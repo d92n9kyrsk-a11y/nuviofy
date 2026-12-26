@@ -33,7 +33,7 @@
   1,                /* destaque com outra arte: DESLIGADO (mesma foto do card, 19/09) */
   1,                /* trailer no destaque: DESLIGADO (V_LIGA: 1 = Desligado) */
 
-  FIL_LIMITE_PADRAO,/* limite de fileiras: 7, o pedido do dono (espelho de fileiras.c) */
+  FIL_LIMITE_PADRAO,/* row limit: 7 on TVs, 16 on Android (mirror of fileiras.h) */
   0,                /* ordenar fileiras: acao */
   // AQUI HAVIA `1, /* resetar foco ao iniciar */`, UMA OPCAO QUE NAO EXISTE
   // no enum (entrou em 876742e so neste vetor). Esta lista e POSICIONAL: cada
@@ -164,13 +164,17 @@
   0, 0,             /* endereco, testar: acoes */
   0,                /* posteres personalizados: DESLIGADO (indice 0) */
   0, 0, 0, 0, 0, 0,/* endereco, token, parametros, chave, modelo, testar: acoes */
-  HOME_LAYOUT_NUVIOFY, /* Home layout: Nuviofy */
+  // Casa (2026-12-19): Opera is the home of a fresh install (owner: "di default nelle nuove installazioni"). A saved
+  // file keeps its homeLayoutLocal, so whoever already picked or got Nuviofy stays on it.
+  HOME_LAYOUT_OPERA, /* Home layout: Opera */
   0, 0, 0, 0, 0, 0, 0, 0, /* chaves e testes de debrid: acoes */
   1,                /* usar sempre o Cinemeta: DESLIGADO (V_LIGA: 1 = Desligado) -> catalogo primeiro */
-  // Notas na linha do titulo: de fabrica so o que a linha ja mostrava antes de
-  // existir a escolha (IMDb, Rotten Tomatoes, Trakt). V_LIGA: 0 = Ligado.
-  0, 0, 0, 1, 1,   /* imdb, tomates, popcornmeter (On), metacritic, metacritic usuarios */
-  0, 1, 1, 1, 1, 1,/* trakt, tmdb, letterboxd, mal, ebert, nota do mdblist */
+  // Notas na linha do titulo. V_LIGA: 0 = Ligado.
+  // Casa (2026-12-18): all Off from the factory: the green thumb (the average of the ratings, polegar.h) is the only
+  // rating shown by default on the home hero, the title page and the episode cards (owner). Each source is opt-in;
+  // older files keep the choices people made (notaTituloMigrar in ajustes.c).
+  1, 1, 1, 1, 1,   /* imdb, tomates, popcornmeter, metacritic, metacritic usuarios */
+  1, 1, 1, 1, 1, 1,/* trakt, tmdb, letterboxd, mal, ebert, nota do mdblist */
   1,                /* perfil pesquisavel: DESLIGADO (V_LIGA: 1 = Desligado). Padrao de todo mundo. */
   0,                /* meu perfil publico: acao */
   0,                /* glass contour: On (aesthetic, never automatic) */
@@ -204,7 +208,7 @@
   0,                /* sincronia da miniatura: 0 s (a documentacao: nada automatico) */
   0,                /* ao sair do player: a home, minimizando na ilha (com o relogio) */
   0,                /* perguntar o que achou nos creditos: LIGADO (V_LIGA: 0 = Ligado) */
-  2,                /* espera pelos add-ons: 5 s (#221; indice 2 da lista do #202) */
+  1,                /* espera pelos add-ons: 3 s. Casa (2026-12-23): was 5 s (index 2); a video must start in a couple of seconds (owner) */
   0,                /* ver o registro na tela: acao */
   0,                /* medidor de desempenho: DESLIGADO (V_MEDIDOR: 0 = Desligado) */
   0,                /* guia de uso: acao */
@@ -371,7 +375,7 @@
   0, /* Casa (2026-12-12): audio test, an action with no stored value */
   0, /* Casa (2026-12-13): TMDB key, an action; the value is in tmdb-chave.txt */
   0, /* Casa (2026-12-14): Xtream from the phone, an action with no stored value */
-  1, /* Casa (2026-12-14): search layout, unified (Gianluca asked for it as the factory choice) */
+  1, /* Casa (2026-12-14): search layout, unified (the owner asked for it as the factory choice) */
   1, /* Casa (2026-12-14): MDBList watch tracking, off (V_LIGA: 1 = off) */
   0, /* Casa (2026-12-14): refresh rate follows the video only when seamless */
   1, /* Casa (2026-12-14): remember last profile, off (V_LIGA: 1 = off) */
@@ -387,3 +391,45 @@
   0, /* Casa (2026-12-15): item 52, Details age badge, old TV badges (V_SELO_ESTILO 0) */
   0, /* Casa (2026-12-15): Details content icons, on (V_LIGA 0) */
   1, /* Casa (2026-12-16): surround to stereo, off (V_LIGA 1 = off) */
+  0, /* Casa (2026-12-17): age badge, on (V_LIGA 0) */
+  1, /* Casa (2026-12-17): static highlight, off (V_LIGA 1 = off) */
+  1, /* Casa (2026-12-17): poster size of the Nuviofy home, medium */
+  0, /* Casa (2026-12-18): Sources grouped by language, on (V_LIGA 0) */
+  0, /* Casa (2026-12-18): names under the Nuviofy home posters, never */
+  1, /* Casa (2026-12-18): source summary pills on the Title page, off (V_LIGA 1 = off) */
+  1, /* Casa (2026-12-19): the expanding poster only zooms, off (V_LIGA 1 = off): the landscape opening stays the default */
+  0, /* Casa (2026-12-20): top bar of the Nuviofy/Opera homes, on (V_LIGA 0) */
+  1, /* Casa (2026-12-20): fast images (small metahub backgrounds), off (V_LIGA 1 = off) */
+  1, /* Casa (2026-12-21): clock during playback, off (V_LIGA 1 = off) */
+  0, /* Casa (2026-12-21): audio night mode, off (Casa 2026-12-22: levels, 0 = off) */
+  1, /* Casa (2026-12-21): prefer IMAX, off (V_LIGA 1 = off) */
+  1, /* Casa (2026-12-21): denser See all grid, off (V_LIGA 1 = off) */
+  0, /* Casa (2026-12-21): R44 copy settings from another TV, an action (nothing stored) */
+  0, /* Casa (2026-12-22): the sources guide, an action */
+  0, /* Casa (2026-12-22): R27 Ratings section of the Title page, large (as before) */
+  1, /* Casa (2026-12-22): R38 Sport hub in the menu, off (V_LIGA 1 = off) */
+  4, /* Casa (2026-12-22): Reddit spriteangel44 (B44), shape of Continue watching on the Opera home; its own option because the Nuviofy one defaults to Zoom and would change every Opera home. */
+  0, /* Casa (2026-12-22): GitHub #22 MrReflexFN (R55), Opera's short highlight above the rows can be switched off; the tall one at the top stays. V_LIGA, on by default. */
+  1, /* Casa (2026-12-22): Reddit JuniorEmergency7687 (R52), a Live TV row on Home; off by default, nobody's Home changes. */
+  1, /* Casa (2026-12-22): Reddit ProcedureSoggy5193 (R5, R32), the highlight as one framed banner of fixed height with plot and two buttons; off by default. */
+  0, /* Casa (2026-12-22): Reddit acamas125 (R62), notices open from the clock's place, top right, as in Legacy. Casa (2026-12-23): ON by default (V_LIGA 0 = on), now that the notice grows out of the clock's pill and the owner asked for that animation on every notice; off puts them back at the bottom right. */
+  1, /* Casa (2026-12-22): Reddit Medium_Wrap_4026 (R49), a Nuviofy row on the home screen of Android TV itself; off by default. */
+  1, /* Casa (2026-12-22): the owner, ready-made collections of what is popular now on each streaming service of the country (prontas.c); off by default. */
+  0, /* Casa (2026-12-22): dialogue volume, Normal */
+  1, /* Casa (2026-12-22): R34 immersive series Title page, off (V_LIGA 1 = off) */
+  0, /* Casa (2026-12-22): R15 second player (mpv), off. The lettore-mpv branch added AJ_MPV without its default and failed the static assert. */
+  0, /* Casa (2026-12-22): R38 goal alerts, on (V_LIGA 0 = on): they need the Sport hub and a followed team anyway */
+  1, /* Casa (2026-12-22): R38 goal alerts over a film or an episode, off */
+  0, /* Casa (2026-12-22): R38 delay of the goal alerts, none */
+  0, /* Casa (2026-12-22): R38 nothing about the match on screen, on */
+  0, /* Casa (2026-12-22): R38 final whistle, on */
+  0, /* Casa (2026-12-22): R38 reminder before the start, on */
+  1, /* Casa (2026-12-22): R38 the score that stays in the player, off */
+  0, /* Casa (2026-12-23): quotes on the Title page, on */
+  0, 0, 0, /* Casa (2026-12-24): Movies, TV Shows and Library in the menu, on */
+  0, /* Casa (2026-12-24): the sheet of the player's buttons */
+  0, /* Casa (2026-12-24): the glass style, Pearl (0 Pearl, 1 Bubble, 2 Classic) */
+  0, /* Casa (2026-12-26): send an M3U file, an action */
+  0, 0, 0, /* Casa (2026-12-26): hero details, menu entries, TMDB data: sheets, no value of their own */
+  0, 0, 1, /* Casa (2026-12-26): where title data comes from, second subtitle place, prepare ahead: must match the defaults of the settings they gather */
+  0, /* Casa (2026-12-26): the Christmas opening, on (V_LIGA 0 = on); it only shows from 8 December to 6 January */

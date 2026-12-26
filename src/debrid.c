@@ -1,4 +1,5 @@
 #include "debrid.h"
+#include "provalocal.h"   // Casa (2026-12-26): test switch, see provalocal.h
 #include "rede.h"
 #include "js.h"
 #include <stdio.h>
@@ -161,6 +162,9 @@ static int semPlanoMarcar(int q, int status) {
 }
 static const char *chaveDoFio(int q) {
   const DebridContexto *c = contextoDoFio();
+  // Casa (2026-12-26): with the no-debrid test file every resolver sees no key, so a hand-picked torrent falls
+  // through to P2P instead of being sent to the account (volta() skips services without a key).
+  if (prova_sem_debrid()) return "";
   return c && q >= 0 && q < SN ? c->chave[q] : "";
 }
 
@@ -179,6 +183,7 @@ int debrid_servico_disponivel(int q) {
   const DebridContexto *c = contextoDoFio();
   int vale = 0;
   if (q < 0 || q >= SN) return 0;
+  if (prova_sem_debrid()) return 0;   // Casa (2026-12-26): no-debrid test on this TV (provalocal.h)
   pthread_mutex_lock(&chaveTrava);
   if (!c || contextoValeSemTrava(c))
     vale = (c ? c->chave[q][0] : chave[q][0]) &&
@@ -303,6 +308,7 @@ int debrid_origens(const char **o, int max) {
                                        "https://www.premiumize.me", "https://api.alldebrid.com" };
   const DebridContexto *c = contextoDoFio();
   int q, k = 0;
+  if (prova_sem_debrid()) return 0;   // Casa (2026-12-26): no-debrid test on this TV (provalocal.h)
   pthread_mutex_lock(&chaveTrava);
   if (!c || contextoValeSemTrava(c))
     for (q = 0; q < SN && k < max; q++)
@@ -313,6 +319,7 @@ int debrid_origens(const char **o, int max) {
 int debrid_ativo(void) {
   const DebridContexto *c = contextoDoFio();
   int q, r = 0;
+  if (prova_sem_debrid()) return 0;   // Casa (2026-12-26): no-debrid test on this TV (provalocal.h)
   pthread_mutex_lock(&chaveTrava);
   if (!c || contextoValeSemTrava(c))
     for (q = 0; q < SN; q++)
@@ -367,6 +374,7 @@ int debrid_fora_de_cache(void) { return atomic_load(&foraCache); }
 int debrid_sem_plano(void) {
   const DebridContexto *c = contextoDoFio();
   int q, m = 0;
+  if (prova_sem_debrid()) return 0;   // Casa (2026-12-26): no-debrid test on this TV (provalocal.h)
   pthread_mutex_lock(&chaveTrava);
   if (!c || contextoValeSemTrava(c))
     for (q = 0; q < SN; q++)
@@ -382,7 +390,7 @@ const char *debrid_sem_plano_frase(int mascara) {
   int rd = (mascara & (1 << SRD)) != 0, ad = (mascara & (1 << SAD)) != 0;
   for (int q = 0; q < SN; q++)
     if (q != SAD && (mascara & (1 << q)) && atomic_load(&semPlano[q]) == 2)
-      return "Chave de debrid recusada — confira em Ajustes > Integrações > Debrid";
+      return "Chave de debrid recusada: confira em Ajustes › Fontes › Conectar as fontes";
   pthread_mutex_lock(&contaMutex);
   int vencida = 0;
   for (int q = 0; q < SN; q++)
@@ -397,7 +405,7 @@ const char *debrid_sem_plano_frase(int mascara) {
   // semPlano == 2 e a chave RECUSADA (AUTH_BAD_APIKEY), nao o plano: a
   // pessoa age em lugares diferentes (trocar a chave x assinar).
   if (ad) return atomic_load(&semPlano[SAD]) == 2
-      ? "Sua chave do AllDebrid foi recusada — confira em Ajustes > Integrações > Debrid"
+      ? "Sua chave do AllDebrid foi recusada: confira em Ajustes › Fontes › Conectar as fontes"
       : "Sua conta AllDebrid não é premium — as fontes torrent do AllDebrid ficam de fora";
   return NULL;
 }
@@ -416,6 +424,7 @@ const char *debrid_sem_plano_nome(int mascara) {
 
 int debrid_sem_plano_novo(void) {
   int q, m = 0;
+  if (prova_sem_debrid()) return 0;   // Casa (2026-12-26): no-debrid test on this TV (provalocal.h)
   pthread_mutex_lock(&chaveTrava);
   for (q = 0; q < SN; q++) {
     int zero = 0;
@@ -452,6 +461,109 @@ static void urlenc(char *dst, unsigned n, const char *s) {
   dst[k] = 0;
 }
 
+// Casa (17/12/2026): HTTP 429 ("too many requests") IS A PAUSE, NOT A VERDICT. Before this, the
+// first 429 of TorBox or Real-Debrid counted as an account refusal (erroDeConta) and the service was
+// dropped for the rest of the search, even though the account was fine and one second later the same
+// call would have worked. Now every API call of a service goes through a brake shared by the threads:
+//   - at least FREIO_GAP_MS between two requests to the same service;
+//   - after a 429 it waits the Retry-After of the response (capped at FREIO_MAX_MS) or, without it,
+//     0.5 s, 1 s, 2 s, 4 s, then 8 s while the 429s keep coming (the count survives between calls,
+//     so a burst of candidates does not hammer a service that is already saying no);
+//   - up to FREIO_TENTATIVAS requests per call; only when all of them get 429 does the caller see the
+//     429, and then the service sits out THIS search only (recusado[] is cleared by debrid_nova_busca).
+// The waits run on the resolver threads (never the drawing thread: see app.c, debrid_resolver_escolhido
+// "NUM FIO PROPRIO", and the streams.c verification thread) and are cut in FREIO_FATIA_MS slices that
+// check contextoVale, so a new search or a profile change does not wait for an old brake.
+// Behaviour learned from Debrid Stream (studied with the author's permission, 17/12/2026), code our own.
+// AllDebrid's MAGNET_TOO_MANY_ACTIVE, translated to 429 by adStatusSintetico, is not touched here: it
+// arrives as HTTP 200 and is a real limit of active magnets, which waiting a few seconds does not lift.
+#ifndef FREIO_GAP_MS          // tests/debrid.sh lowers it
+#define FREIO_GAP_MS 500
+#endif
+#define FREIO_BASE_MS 500
+#define FREIO_MAX_MS 8000
+#define FREIO_FALHAS_MAX 5
+#define FREIO_TENTATIVAS 5
+#define FREIO_FATIA_MS 100
+
+typedef struct {
+  int falhas;            // consecutive 429s of this service, at most FREIO_FALHAS_MAX
+  long long proximaMs;   // first moment (monotonic clock) a new request may leave
+} FreioServ;
+static FreioServ freio[SN];
+static pthread_mutex_t freioTrava = PTHREAD_MUTEX_INITIALIZER;
+
+static long long freioAgoraMs(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+// Waits for this service's turn and books the next one (FREIO_GAP_MS later).
+// 0 = the search was abandoned while waiting: the caller gives up without asking.
+static int freioEsperarVez(int q) {
+  for (;;) {
+    long long agora = freioAgoraMs(), falta;
+    pthread_mutex_lock(&freioTrava);
+    falta = freio[q].proximaMs - agora;
+    if (falta <= 0) {
+      freio[q].proximaMs = agora + FREIO_GAP_MS;
+      pthread_mutex_unlock(&freioTrava);
+      return 1;
+    }
+    pthread_mutex_unlock(&freioTrava);
+    // Only a call made for a search gives up: debrid_tb_adicionar and the other calls that do not
+    // depend on the search run without a context and simply wait their turn.
+    if (contextoDoFio() && !contextoVale()) return 0;
+    usleep((useconds_t)((falta < FREIO_FATIA_MS ? falta : FREIO_FATIA_MS) * 1000));
+  }
+}
+
+// Records the answer: a 429 pushes the next turn back, anything that came back from the service
+// (any status but 0, which is "no response") clears the count.
+static long long freioResposta(int q, int st, int retryAfterS) {
+  long long espera = 0;
+  pthread_mutex_lock(&freioTrava);
+  if (st == 429) {
+    if (freio[q].falhas < FREIO_FALHAS_MAX) freio[q].falhas++;
+    espera = retryAfterS > 0 ? (long long)retryAfterS * 1000
+                             : (long long)FREIO_BASE_MS << (freio[q].falhas - 1);
+    if (espera > FREIO_MAX_MS) espera = FREIO_MAX_MS;
+    freio[q].proximaMs = freioAgoraMs() + espera;
+  } else if (st > 0) {
+    freio[q].falhas = 0;
+  }
+  pthread_mutex_unlock(&freioTrava);
+  return espera;
+}
+
+// GET (corpo == NULL) or form POST to a debrid API, with the brake above. Same contract as
+// rede_baixar_st / rede_postar_st: NULL only without a response, the body of a 4xx comes back.
+static char *pedirComFreio(int q, const char *url, int segundos, const char *const *cab,
+                           const char *corpo, int *st) {
+  char *r = NULL;
+  int tent, s = 0;
+  for (tent = 1; tent <= FREIO_TENTATIVAS; tent++) {
+    int depois = 0;
+    long long espera;
+    if (!freioEsperarVez(q)) { s = 0; r = NULL; break; }
+    r = corpo ? rede_postar_st_retry(url, segundos, cab, corpo, &s, &depois)
+              : rede_baixar_st_retry(url, segundos, cab, &s, &depois);
+    espera = freioResposta(q, s, depois);
+    if (s != 429) break;
+    if (tent == FREIO_TENTATIVAS) {
+      printf("[debrid] %s: HTTP 429 em %d tentativas seguidas (muitas requisicoes), fora so desta "
+             "busca, volta na proxima\n", nomeServ[q], FREIO_TENTATIVAS);
+      break;
+    }
+    printf("[debrid] %s: HTTP 429, tentativa %d/%d em %lld ms%s\n", nomeServ[q], tent + 1,
+           FREIO_TENTATIVAS, espera, depois > 0 ? " (Retry-After)" : "");
+    free(r); r = NULL;
+  }
+  if (st) *st = s;
+  return r;
+}
+
 // All three services accept the key as "Authorization: Bearer", which is what each one's
 // documentation recommends, including Premiumize's, which still accepts ?apikey= for
 // compatibility and says in plain text that the header exists precisely so the key does NOT
@@ -463,7 +575,7 @@ static char *get_auth(const char *base, const char *rota, int qual, int *st) {
   snprintf(url, sizeof url, "%s/%s", base, rota);
   snprintf(auth, sizeof auth, "Authorization: Bearer %s", chaveDoFio(qual));
   cab[0] = auth; cab[1] = NULL;
-  return rede_baixar_st(url, 15, cab, st);
+  return pedirComFreio(qual, url, 15, cab, NULL, st);
 }
 static char *post_form(const char *base, const char *rota, int qual,
                        const char *corpo, int *st) {
@@ -473,7 +585,7 @@ static char *post_form(const char *base, const char *rota, int qual,
   snprintf(url, sizeof url, "%s/%s", base, rota);
   snprintf(auth, sizeof auth, "Authorization: Bearer %s", chaveDoFio(qual));
   cab[0] = auth; cab[1] = "Content-Type: application/x-www-form-urlencoded"; cab[2] = NULL;
-  return rede_postar_st(url, 15, cab, corpo, st);
+  return pedirComFreio(qual, url, 15, cab, corpo, st);
 }
 static int ok2xx(const char *r, int st) { return r && st >= 200 && st < 300; }
 
@@ -533,7 +645,8 @@ static int contem(const char *r, const char *s) {
 //   - the body says the item is not in cache -> of the TORRENT: the next torrent of the same
 //     search may be, keep trying the service;
 //   - 401, 403 or 429 -> of the ACCOUNT: key, plan or limit are the same for every torrent, and
-//     repeating only costs up to 15 s per attempt;
+//     repeating only costs up to 15 s per attempt; (Casa, 17/12/2026: a 429 only gets here after
+//     pedirComFreio has already waited and retried FREIO_TENTATIVAS times, and recusado[] lasts one search);
 //   - the TorBox account error codes in any status (ACTIVE_LIMIT, MONTHLY_LIMIT, COOLDOWN_LIMIT,
 //     PLAN_RESTRICTED_FEATURE, BAD_TOKEN, AUTH_ERROR, NO_AUTH: list from the TorBox documentation/SDK,
 //     NOT yet checked against a real response: the new log is what will show which of them the 403
@@ -772,6 +885,154 @@ static int resolverRD(const char *infoHash, int fileIdx, char *url, unsigned n,
 // urlencoded would give a 4xx that only shows up at the home of someone who has TorBox.
 #define BND "----nuvio-debrid"
 
+// Casa (2026-12-22): ONE QUESTION FOR ALL THE HASHES. An add-on without a debrid key gives bare hashes and
+// does not say which ones are cached, so the automatic choice asked TorBox one torrent at a time: a call of
+// about 0.3 s (plus the 0.5 s brake) for each one that was not there. checkcached also takes a list in the
+// body of a POST (what the official Nuvio does), so the whole list costs one call. The answers are kept here
+// for TB_SABIDO_S: resolverTB then skips its own check, and streams.c leaves out what is known to be absent.
+// The TorBox cache is the same for every account, so a change of key or profile does not touch the table.
+#define TB_SABIDO_S 600
+#define TB_SABIDO_N 1024               // power of two
+#define TB_LOTE_MAX 100                // TorBox documents "less than 1 second per 100"
+typedef struct { char h[41]; signed char em; time_t ate; } TbSabido;
+static TbSabido tbSabido[TB_SABIDO_N];
+static int tbSabidos;
+static pthread_mutex_t tbSabidoTrava = PTHREAD_MUTEX_INITIALIZER;
+
+static int tbHashValido(const char *h) {
+  return strlen(h) == 40 && strspn(h, "0123456789abcdef") == 40;
+}
+// Slot of `h`, or the free one where it would go. Called with tbSabidoTrava; the table never fills up.
+static TbSabido *tbSabidoLugar(const char *h) {
+  char ini[8];
+  unsigned i;
+  snprintf(ini, sizeof ini, "%.7s", h);
+  for (i = (unsigned)strtoul(ini, NULL, 16) % TB_SABIDO_N; tbSabido[i].h[0] && strcmp(tbSabido[i].h, h);)
+    i = (i + 1) % TB_SABIDO_N;
+  return &tbSabido[i];
+}
+// 1 cached, 0 not cached, -1 unknown or too old.
+static int tbSaber(const char *h) {
+  int r = -1;
+  if (!tbHashValido(h)) return -1;
+  pthread_mutex_lock(&tbSabidoTrava);
+  { const TbSabido *s = tbSabidoLugar(h);
+    time_t falta = s->ate - time(NULL);
+    // The second half: the TV's clock was corrected backwards after the answer.
+    if (s->h[0] && falta > 0 && falta <= TB_SABIDO_S) r = s->em; }
+  pthread_mutex_unlock(&tbSabidoTrava);
+  return r;
+}
+// em: 1 cached, 0 not cached, -1 forget.
+static void tbAnotar(const char *h, int em) {
+  TbSabido *s;
+  if (!tbHashValido(h)) return;
+  pthread_mutex_lock(&tbSabidoTrava);
+  s = tbSabidoLugar(h);
+  if (!s->h[0] && em >= 0) {
+    if (tbSabidos >= TB_SABIDO_N * 3 / 4) {
+      memset(tbSabido, 0, sizeof tbSabido);
+      tbSabidos = 0; s = tbSabidoLugar(h);
+    }
+    snprintf(s->h, sizeof s->h, "%s", h);
+    tbSabidos++;
+  }
+  if (s->h[0]) { s->em = (signed char)em; s->ate = em < 0 ? 0 : time(NULL) + TB_SABIDO_S; }
+  pthread_mutex_unlock(&tbSabidoTrava);
+}
+
+// The request itself: `h` has `n` distinct lower-case hashes. Any doubt (HTTP error, success:false, `data`
+// that is not a list) writes nothing down, and each torrent is then checked on its own, as before.
+static void tbPedirLote(char (*h)[41], int n) {
+  char auth[260], b[16], *corpo, *r;
+  const char *cab[3], *e;
+  char achou[TB_LOTE_MAX] = {0};
+  int i, st = 0, prontos = 0, estranhos = 0;
+  size_t k, cap = (size_t)n * 43 + 16;
+  long long t0 = freioAgoraMs();
+  if (!(corpo = malloc(cap))) return;
+  k = (size_t)snprintf(corpo, cap, "{\"hashes\":[");
+  for (i = 0; i < n; i++) k += (size_t)snprintf(corpo + k, cap - k, "%s\"%s\"", i ? "," : "", h[i]);
+  snprintf(corpo + k, cap - k, "]}");
+  snprintf(auth, sizeof auth, "Authorization: Bearer %s", chaveDoFio(STB));
+  cab[0] = auth; cab[1] = "Content-Type: application/json"; cab[2] = NULL;
+  // 5 s and not 15: this question is a shortcut, it may not cost more than what it saves.
+  r = pedirComFreio(STB, TB "/torrents/checkcached?format=list", 5, cab, corpo, &st);
+  free(corpo);
+  e = ok2xx(r, st) ? js_array(r, NULL, "data") : NULL;
+  if (!ok2xx(r, st) || !js_bruto(r, NULL, "success", b, sizeof b) || strncmp(b, "true", 4)
+      || (!e && (!js_bruto(r, NULL, "data", b, sizeof b) || (b[0] != '[' && strncmp(b, "null", 4))))) {
+    printf("[debrid] TorBox checkcached de %d torrents: HTTP %d sem o esperado; um por vez\n", n, st);
+    free(r); return;
+  }
+  for (; e; e = js_prox(js_fim(e))) {
+    char t[80], m[80];
+    if (!js_texto(e, js_fim(e), "hash", t, sizeof t)) { estranhos++; continue; }
+    hashMin(m, sizeof m, t);
+    for (i = 0; i < n && strcmp(h[i], m); i++) {}
+    if (i == n) estranhos++;
+    else if (!achou[i]) { achou[i] = 1; prontos++; }
+  }
+  free(r);
+  // A hash nobody asked for is the canonical name of one that was (the official Nuvio handles the same case),
+  // and there is no telling of which: the missing ones stay unknown.
+  for (i = 0; i < n; i++) if (achou[i] || !estranhos) tbAnotar(h[i], achou[i]);
+  printf("[debrid] TorBox: %d torrents conferidos de uma vez, %d em cache%s (%lld ms)\n", n, prontos,
+         estranhos ? ", o resto sem resposta certa" : "", freioAgoraMs() - t0);
+}
+
+// Casa (2026-12-23): `contar` 0 = the early question asked while the add-ons are still answering
+// (debrid_tb_conferir_cedo): it writes the answers down but does not count the "there is a torrent to download"
+// notice, because nothing has been chosen yet; the question at choice time counts it as before.
+static void tbConferirLote(const char *const *hashes, int n, int contar) {
+  char (*novos)[41] = malloc(TB_LOTE_MAX * sizeof *novos);
+  DebridContexto c;
+  int i, j, m = 0, fora = 0, abriu;
+  if (!novos) return;
+  if (prova_sem_debrid()) { free(novos); return; }   // Casa (2026-12-26): no-debrid test on this TV (provalocal.h)
+  for (i = 0; i < n && m < TB_LOTE_MAX; i++) {
+    char h[80];
+    hashMin(h, sizeof h, hashes[i]);
+    if (!tbHashValido(h) || tbSaber(h) >= 0) continue;
+    for (j = 0; j < m && strcmp(novos[j], h); j++) {}
+    if (j == m) snprintf(novos[m++], sizeof *novos, "%s", h);
+  }
+  abriu = contextoAbrir(&c);
+  // The account is asked first, as in volta(): a free account answers 403 to everything.
+  if (debrid_servico_disponivel(STB)) {
+    if (m >= 2) debrid_testar_conta(STB, NULL, 0, NULL, 0);
+    if (m >= 2 && debrid_servico_disponivel(STB)) tbPedirLote(novos, m);
+    for (i = 0; contar && i < n && !fora; i++) fora = debrid_sabido_fora(hashes[i]);
+    // What is left out without being tried still counts for the "there is a torrent to download" notice.
+    pthread_mutex_lock(&chaveTrava);
+    if (fora && contextoValeSemTrava(contextoDoFio())) atomic_fetch_add(&foraCache, 1);
+    pthread_mutex_unlock(&chaveTrava);
+  }
+  if (abriu) debrid_contexto_sair();
+  free(novos);
+}
+void debrid_tb_conferir_lote(const char *const *hashes, int n) { tbConferirLote(hashes, n, 1); }
+void debrid_tb_conferir_cedo(const char *const *hashes, int n) { tbConferirLote(hashes, n, 0); }
+int debrid_tb_pronto(void) { return debrid_servico_disponivel(STB); }
+
+void debrid_tb_esquecer(const char *hash) {
+  char h[80];
+  if (!hash) return;
+  hashMin(h, sizeof h, hash);
+  tbAnotar(h, -1);
+}
+
+int debrid_sabido_fora(const char *hash) {
+  char h[80];
+  int q;
+  if (!hash || !*hash) return 0;
+  hashMin(h, sizeof h, hash);
+  if (tbSaber(h) != 0 || !debrid_servico_disponivel(STB)) return 0;
+  // Another service with a key may have it: only its own answer counts.
+  for (q = 0; q < SN; q++) if (q != STB && debrid_servico_disponivel(q)) return 0;
+  return 1;
+}
+
 // `soCache` 1 = add_only_if_cached (the automatic one); 0 = the person chose the out-of-cache torrent
 // and TorBox must DOWNLOAD it: that is TorBox's "P2P".
 static char *tbCriarCom(const char *chaveTB, const char *magnet, int soCache, int *st) {
@@ -789,7 +1050,8 @@ static char *tbCriarCom(const char *chaveTB, const char *magnet, int soCache, in
            "--" BND "\r\nContent-Disposition: form-data; name=\"magnet\"\r\n\r\n%s\r\n"
            "--" BND "\r\nContent-Disposition: form-data; name=\"add_only_if_cached\"\r\n\r\n%s\r\n"
            "--" BND "--\r\n", magnet, soCache ? "true" : "false");
-  return rede_postar_st(url, 15, cab, corpo, st);
+  // Casa (17/12/2026): through the 429 brake too; createtorrent is the call TorBox rate-limits first.
+  return pedirComFreio(STB, url, 15, cab, corpo, st);
 }
 static char *tb_criar(const char *magnet, int soCache, int *st) {
   if (!contextoVale()) { if (st) *st = 0; return NULL; }
@@ -816,6 +1078,12 @@ static int resolverTB(const char *infoHash, int fileIdx, char *url, unsigned n,
 
   hashMin(h, sizeof h, infoHash);
   if (baixar) goto criar;
+
+  // Casa (2026-12-22): already answered by the single question for the whole list (debrid_tb_conferir_lote).
+  switch (tbSaber(h)) {
+    case 1: goto criar;                // add_only_if_cached still protects if it left the cache meanwhile
+    case 0: printf("[debrid] TorBox: %s fora de cache (ja conferido)\n", h); return FORA;
+  }
 
   // 1) ONLY CONTENT ALREADY IN CACHE plays right away. `data` comes back as a list of {name,size,hash}; a
   //    missing or empty list means out of cache, and then nothing is requested from the service.
@@ -855,6 +1123,7 @@ criar:
     // too: it is not a failure.
     int foraC = !baixar && r && (contem(r, "not cached") || contem(r, "not_cached"));
     int v = falha(STB, "createtorrent", st, r); free(r);
+    if (foraC) tbAnotar(h, 0);          // Casa (2026-12-22): the list said cached, it is not any more
     return v == 0 && foraC ? FORA : v;
   }
   free(r);
@@ -1212,6 +1481,7 @@ int debrid_testar_conta(int q, char *msg, unsigned n, char *data, unsigned nd) {
   if (data && nd) data[0] = 0;
   if (q == SAD) return debrid_testar_alldebrid(msg, n, data, nd);
   if (q < 0 || q >= SN) return 0;
+  if (prova_sem_debrid()) { if (msg && n) snprintf(msg, n, "sem chave"); return 0; }   // Casa (2026-12-26): no-debrid test
   pthread_mutex_lock(&consultaMutex);
   pthread_mutex_lock(&contaMutex);
   if (!chave[q][0]) {
@@ -1219,7 +1489,10 @@ int debrid_testar_conta(int q, char *msg, unsigned n, char *data, unsigned nd) {
     pthread_mutex_unlock(&contaMutex);
     pthread_mutex_unlock(&consultaMutex); return 0;
   }
-  if (!contaConsultada[q] || agora - contaConsultada[q] >= 300) {
+  // Casa (2026-12-26): "sem resposta válida" used to stay for the full five minutes, so the "Test" row kept
+  // repeating it after the connection came back. Only that row passes `msg`: playback (msg NULL) still keeps
+  // the failure for five minutes, otherwise a service that is down would cost 15 s at every torrent.
+  if (!contaConsultada[q] || agora - contaConsultada[q] >= 300 || (msg && !contaEstado[q])) {
     char *r, b[64] = "", status[32] = "", k[200], auth[260];
     const char *cab[] = { auth, "Content-Type: application/x-www-form-urlencoded", NULL };
     int st = 0;
@@ -1409,6 +1682,8 @@ int debrid_resolver_escolhido(const char *infoHash, int fileIdx, char *url,
   if (!infoHash || !*infoHash || !url || n == 0) return 0;
   abriu = contextoAbrir(&c);
   printf("[debrid] escolha manual do torrent %s: em cache primeiro, depois baixar\n", infoHash);
+  // Casa (2026-12-22): the person may be coming back to a torrent TorBox has just finished: ask again.
+  debrid_tb_esquecer(infoHash);
   r = volta(infoHash, fileIdx, url, n, 0, -1, &qb, &p, &fora, &winner);
   if (r != 1 && (fora & (1 << STB)) && contextoVale()) {
     int qb2 = -1, p2 = -1;
@@ -1438,6 +1713,8 @@ int debrid_resolver_escolhido(const char *infoHash, int fileIdx, char *url,
 // or the key. The key is copied under the lock at that moment; logout erases it and the next call goes out "sem chave" (no key).
 static int tbChave(char *dst, size_t n) {
   int ok;
+  if (dst && n) dst[0] = 0;
+  if (prova_sem_debrid()) return 0;   // Casa (2026-12-26): no-debrid test on this TV (provalocal.h)
   pthread_mutex_lock(&chaveTrava);
   snprintf(dst, n, "%s", chave[STB]);
   ok = dst[0] != 0;

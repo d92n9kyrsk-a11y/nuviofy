@@ -182,6 +182,9 @@ int simkl_scrobble_ocioso(void);
 // Resumes the stops persisted for the current link, at most one attempt every
 // 30 s. Call it from the main loop with no player open; the network stays on the thread.
 void simkl_scrobble_retentar(void);
+// Casa (2026-12-22): simklauth calls it after a renewal, with the old and the new access token, so the stops still
+// waiting on disk follow the link. Never call it holding simklauth's lock.
+void simkl_token_renovado(const char *velho, const char *novo);
 // Espera ate `ms` o fio esvaziar. Stops sem resposta sobrevivem em disco.
 void simkl_scrobble_drenar(unsigned ms);
 

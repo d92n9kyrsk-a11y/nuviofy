@@ -49,6 +49,7 @@ int dados_gravar(const char *nome, const char *buf) {
   fputs(buf, f);
   return fclose(f) == 0;
 }
+int dados_gravar_leve(const char *nome, const char *buf) { return dados_gravar(nome, buf); }
 int dados_apagar(const char *nome) {
   char caminho[512];
   snprintf(caminho, sizeof caminho, "%s/%s", disco, nome);
@@ -82,6 +83,15 @@ int simklauth_invalidar_se(unsigned long long cred) {
   tokenAtual = ""; nInvalidar++; credGeracao++;
   return 1;
 }
+// Casa (2026-12-22): 0 = V1 token, nothing to renew with (what the older scenarios expect); 1 = V2 link with a
+// refresh token. As in the real one, another credential is never renewed.
+static int renovavel, nRenovar;
+int simklauth_renovar_apos_401(unsigned long long cred) {
+  if (!renovavel || cred != credGeracao) return 0;
+  nRenovar++;
+  return 1;
+}
+int simklauth_perfil_atual(void) { return 1; }
 const char *nuvem_simkl_cliente(void) { return "cid-teste"; }
 const char *nuvem_simkl_app(void) { return "nuvio"; }
 void nuvem_url_escapar(const char *v, char *dst, unsigned tam) { snprintf(dst, tam, "%s", v); }
@@ -174,6 +184,17 @@ char *rede_apagar(const char *url, int s, const char *const *cab, int *st) {
   return strdup("");
 }
 
+// Casa (2026-12-22): the GNU linker keeps the catalog/anime readers of simkl.c that the macOS one dropped.
+// No scrobble scenario gets here: they abort instead of answering something made up.
+int rede_pedir(const RedePedido *p, RedeResposta *r) { (void)p; (void)r; abort(); }
+void rede_resposta_limpar(RedeResposta *r) { (void)r; abort(); }
+char *rede_baixar_st_retry(const char *url, int s, const char *const *cab, int *st, int *retry) {
+  (void)url; (void)s; (void)cab; (void)st; (void)retry;
+  abort();
+}
+const char *metaprov_idioma(void) { abort(); }
+char *fichameta_ler(const char *chave, long ttl) { (void)chave; (void)ttl; abort(); }
+
 // ---------------------------------------------------------------- ajudantes
 
 static void esperar(void) {
@@ -242,7 +263,7 @@ static void especial(void) {
   assert(mandar(SCR_EV_TOCANDO, "tt12409194:0:1", 60, 2400, 60, 0) == SCR_START);
   assert(strstr(ultimoCorpo, "\"show\"") && strstr(ultimoCorpo, "\"season\":0"));
   assert(!strstr(ultimoCorpo, "\"movie\""));
-  stScr = 500;
+  stScr = 404;   // Casa (2026-12-22): since 2026-12-18 only a plain refusal falls back at once; 5xx waits in the journal
   assert(mandar(SCR_EV_SAIU, "tt12409194:0:1", 2400, 2400, 2000, 1) == SCR_STOP);
   assert(nHist == 1 && !strcmp(ultimaRota, "/sync/history"));
   assert(strstr(ultimoCorpo, "\"shows\"") && strstr(ultimoCorpo, "\"number\":0"));
@@ -291,6 +312,21 @@ static void falhaNaoAutorizada(void) {
   corpoScr = "{\"id\":1}";
 }
 
+// Casa (2026-12-22): with a refresh token the 401 asks for a renewal, keeps the link and holds the next sends.
+static void falhaRenovavel(void) {
+  int antes = nInvalidar;
+  renovavel = 1; nRenovar = 0; stScr = 401;
+  assert(mandar(SCR_EV_TOCANDO, "tt3100001", 300, 3000, 300, 0) == SCR_START && nScr == 1);
+  assert(nRenovar == 1 && nInvalidar == antes && simkl_ativo());
+  stScr = 200; renovavel = 0;
+  mandar(SCR_EV_TOCANDO, "tt3100002", 300, 3000, 300, 0);
+  assert(nScr == 0);
+  esperarJanela();
+  mandar(SCR_EV_TOCANDO, "tt3100003", 300, 3000, 300, 0);
+  assert(nScr == 1);
+  OK("Casa: 401 com renovacao mantem o vinculo e espera");
+}
+
 static void espera(void) {
   stScr = 429;
   assert(mandar(SCR_EV_TOCANDO, "tt4000001", 300, 3000, 300, 0) == SCR_START);
@@ -328,6 +364,7 @@ static void espera(void) {
   OK("5xx e 400 RATE_LIMIT esperam; 404 nao abre janela");
 }
 
+static int jornalTem(const char *id);
 static void stopQueFalha(void) {
   esperarJanela();
   stScr = 500;
@@ -335,7 +372,19 @@ static void stopQueFalha(void) {
   esperarJanela();
   stScr = 500;
   assert(mandar(SCR_EV_SAIU, "tt5000001:2:3", 2400, 2400, 2000, 1) == SCR_STOP);
-  assert(nScr == 1 && nHist == 1);
+  // Casa (2026-12-22): follows the 2026-12-18 rule. After a 5xx no history right away: the stop waits in the journal
+  // and goes out by itself once Simkl answers again.
+  assert(nScr == 1 && nHist == 0 && jornalTem("tt5000001:2:3"));
+  simkl_esquecer();   // clears the wait and the retry clock, not the journal
+  stScr = 200;
+  nScr = nHist = 0;
+  simkl_scrobble_retentar(); esperar();
+  assert(nScr == 1 && nHist == 0 && strstr(ultimoCorpo, "tt5000001") && !jornalTem("tt5000001:2:3"));
+  OK("Casa: stop com 5xx fica no jornal e sai depois");
+  // A refusal that waiting does not fix goes to the history at once.
+  stScr = 404;
+  assert(mandar(SCR_EV_SAIU, "tt5000001:2:3", 2400, 2400, 2000, 1) == SCR_STOP);
+  assert(nScr == 1 && nHist == 1 && !jornalTem("tt5000001:2:3"));
   assert(!strcmp(ultimaRota, "/sync/history"));
   assert(strstr(ultimoCorpo, "\"number\":2") && strstr(ultimoCorpo, "\"number\":3"));
   OK("stop que falha cai no historico (o visto nao se perde)");
@@ -495,7 +544,7 @@ static void vistoSobreviveSaida(void) {
   simkl_esquecer();
   stScr = stHist = 500;
   simkl_scrobble_retentar(); esperar();
-  assert(nScr == 1 && nHist == 1);
+  assert(nScr == 1 && nHist == 0);   // Casa (2026-12-22): no history inside the 5xx window
   posts = 0;
   simkl_scrobble_retentar(); esperar();
   assert(posts == 0);   // falhou: sem tempestade de retry
@@ -540,7 +589,7 @@ static void fallbackNaoTrocaDePerfil(void) {
   pthread_t t;
   int i;
   tokenAtual = TOKEN;
-  stScr = 500;
+  stScr = 404;   // Casa (2026-12-22): the answer that still falls back to the history
   segurarHist = 1;
   assert(!pthread_create(&t, NULL, segurarCorpo, NULL));
   for (i = 0; i < 400 && !histSegurado; i++) usleep(5000);
@@ -567,6 +616,33 @@ static void fallbackNaoTrocaDePerfil(void) {
   OK("P2: fallback do stop nao usa o perfil trocado e fica pendente para o original");
 }
 
+// Casa (2026-12-22): the renewal changes the access token without changing the link. The stops waiting on disk go with
+// it. (The retry count that starts again after a success is not covered here: the wait between tries is 30 s.)
+static void renovacaoLevaOsPendentes(void) {
+  char id[32];
+  int i;
+  tokenAtual = TOKEN; credGeracao++;
+  simkl_esquecer();
+  stScr = stHist = 500;
+  for (i = 1; i <= 8; i++) {
+    snprintf(id, sizeof id, "tt8100001:1:%d", i);
+    assert(simkl_scrobble(SCR_EV_SAIU, id, 2400, 2400, 2000, 1) == SCR_STOP);
+    esperar();
+    simkl_esquecer();   // reopens the wait window; the journal stays
+  }
+  assert(jornalTem("tt8100001:1:1") && jornalTem("tt8100001:1:8"));
+  simkl_token_renovado(TOKEN, "TOKEN-RENOVADO");
+  tokenAtual = "TOKEN-RENOVADO";   // same credGeracao: it is the same link
+  stScr = stHist = 200;
+  nScr = 0;
+  simkl_scrobble_retentar(); esperar();
+  assert(nScr == 1 && strstr(ultimoCorpo, "tt8100001") && !jornalTem("tt8100001:1:1\n"));
+  assert(jornalTem("tt8100001:1:8"));
+  simkl_token_renovado("TOKEN-RENOVADO", "TOKEN-RENOVADO");   // same token: nothing to move
+  assert(jornalTem("tt8100001:1:8"));
+  OK("Casa: os pendentes seguem o token renovado");
+}
+
 int main(int argc, char **argv) {
   char caminho[NVT_MAX]; nvt_set(caminho, sizeof caminho, "/nuvio-simkl-scr-XXXXXX");
   int fd = mkstemp(caminho), salvo = dup(1);
@@ -583,6 +659,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "logout")) logoutDuranteEspera();
     else if (!strcmp(argv[1], "shutdown")) vistoSobreviveSaida();
     else if (!strcmp(argv[1], "perfil")) fallbackNaoTrocaDePerfil();
+    else if (!strcmp(argv[1], "renova")) renovacaoLevaOsPendentes();
     else abort();
   } else {
     semVinculo();
@@ -592,6 +669,7 @@ int main(int argc, char **argv) {
     guardas();
     indevido();
     falhaNaoAutorizada();
+    falhaRenovavel();
     espera();
     stopQueFalha();
     naoRespondeAoPerfilErrado();

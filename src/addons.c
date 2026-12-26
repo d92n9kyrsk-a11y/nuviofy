@@ -1076,47 +1076,6 @@ static const char *pulaEspaco(const char *p) {
   return p;
 }
 
-// Copies the textual value of "chave" inside the object that starts at `obj`, respecting escapes.
-// Returns 1 if it found it.
-static int campoTexto(const char *obj, const char *fimObj, const char *chave,
-                      char *dst, size_t tam) {
-  char busca[48];
-  const char *p;
-  size_t k = 0;
-  snprintf(busca, sizeof busca, "\"%s\"", chave);
-  p = strstr(obj, busca);
-  if (!p || p >= fimObj) return 0;
-  p = pulaEspaco(p + strlen(busca));
-  if (*p != ':') return 0;
-  p = pulaEspaco(p + 1);
-  if (*p != '"') return 0;
-  p++;
-  while (*p && *p != '"' && k + 1 < tam) {
-    if (*p == '\\' && p[1]) {
-      p++;
-      // \u..... becomes "?" on purpose: the names come full of emoji and the text is only for display.
-      // Decoding UTF-16 here would be work with no return.
-      if (*p == 'u') { p += 5; dst[k++] = ' '; continue; }
-      if (*p == 'n' || *p == 't' || *p == 'r') { p++; dst[k++] = ' '; continue; }
-    }
-    dst[k++] = *p++;
-  }
-  dst[k] = 0;
-  return k > 0;
-}
-
-// Finds the end of the JSON object that starts at `p` (which points to '{').
-static const char *fimObjeto(const char *p) {
-  int prof = 0, texto = 0;
-  for (; *p; p++) {
-    if (texto) { if (*p == '\\') p++; else if (*p == '"') texto = 0; continue; }
-    if (*p == '"') texto = 1;
-    else if (*p == '{') prof++;
-    else if (*p == '}' && --prof == 0) return p + 1;
-  }
-  return p;
-}
-
 // --- legendas ---------------------------------------------------------------
 
 static Legenda legs[LEG_MAX];
@@ -3616,6 +3575,59 @@ int addons_consulta_consultar(const AddonsConsulta *snapshot, const char *id, co
   pthread_mutex_destroy(&c.arm.trava);
   if (incompleta) { free(resultado); return -1; }
   *out = resultado; return n;
+}
+
+// Casa (2026-12-18): "Test add-on sources" (Reddit request: find and switch off dead add-ons without listing them by hand
+// in the sources sheet). Asks ONE add-on of a captured snapshot for the streams of a well-known title, through the same
+// fioFontes path as the real search (same URL, ids, parsing, debrid context). BLOCKS: call it from a worker. Movie
+// tt0111161 when the add-on declares movie streams, else series tt0903747 S1E1. Returns the number of sources (>= 0, may be
+// 0), -1 = no usable response (error, timeout or truncated), -2 = cancelled or the profile session changed, -3 = the
+// add-on does not serve the test titles (off, no stream resource, other types). *ms gets the elapsed time. The count is of
+// sources PARSED from the answer (before the app's own filters); *uteis, when given, is how many of them the app would
+// actually offer (stream_fonte_disponivel), so a torrent add-on without debrid is not mistaken for a dead one.
+int addons_consulta_n(const AddonsConsulta *snapshot) { return snapshot ? snapshot->n : 0; }
+// Casa (2026-12-18): add-on i of the SNAPSHOT (not of the live list): 1 when it is on and may serve streams; copies its address.
+int addons_consulta_stream(const AddonsConsulta *snapshot, int i, char *base, unsigned tam) {
+  if (!snapshot || i < 0 || i >= snapshot->n || !snapshot->addons[i].ativo || !snapshot->addons[i].fonte) return 0;
+  snprintf(base, tam, "%s", snapshot->addons[i].base);
+  return 1;
+}
+int addons_consulta_teste(const AddonsConsulta *snapshot, int i, int prazoS,
+                          int (*cancelado)(void *), void *ctx, unsigned *ms, int *uteis) {
+  const char *tipo, *id;
+  struct ArmFontes arm;
+  BaldeFonte balde = { .idx = i };
+  Uint32 inicio = SDL_GetTicks();
+  int n;
+  if (ms) *ms = 0;
+  if (uteis) *uteis = 0;
+  if (!snapshot || i < 0 || i >= snapshot->n) return -2;
+  if (!nv_perfil_sessao_atual(snapshot->sessao) || (cancelado && cancelado(ctx))) return -2;
+  if (candidatoStream(&snapshot->addons[i], "movie", "tt0111161")) { tipo = "movie"; id = "tt0111161"; }
+  else if (candidatoStream(&snapshot->addons[i], "series", "tt0903747:1:1")) { tipo = "series"; id = "tt0903747:1:1"; }
+  else return -3;
+  memset(&arm, 0, sizeof arm);
+  pthread_mutex_init(&arm.trava, NULL);
+  Consulta pedido = { .id = id, .tipo = tipo, .baldes = &balde, .nBaldes = 1,
+    .cancelado = cancelado, .ctx = ctx, .timeout = prazoS > 0 ? prazoS : 20,
+    .origens = snapshot->addons, .nOrigens = snapshot->n,
+    .sessao = snapshot->sessao, .congelada = 1, .arm = &arm };
+  pthread_mutex_init(&pedido.trava, NULL);
+  debrid_contexto_entrar(&snapshot->debrid);
+  fioFontes(&pedido);
+  debrid_contexto_sair();
+  pthread_mutex_destroy(&pedido.trava);
+  pthread_mutex_destroy(&arm.trava);
+  if (ms) *ms = SDL_GetTicks() - inicio;
+  n = balde.n;
+  if (uteis) {
+    debrid_contexto_entrar(&snapshot->debrid);
+    for (int k = 0; k < n; k++) if (stream_fonte_disponivel(&balde.achados[k])) (*uteis)++;
+    debrid_contexto_sair();
+  }
+  free(balde.achados);
+  if (consultaCancelada(&pedido)) return -2;
+  return balde.respondeu ? (n > 0 ? n : 0) : -1;
 }
 
 // LIST counts (not the query's), for "there is no one to ask".

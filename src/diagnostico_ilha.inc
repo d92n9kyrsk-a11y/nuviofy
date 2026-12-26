@@ -135,7 +135,13 @@ static void dgApresentacao(int primeiraAbertura) {
   int i;
   m.h = 52 + 22 + 48 + 22 + 25 + 14 + 150 + 28 + 60 + 18 + 56 + 30 + 30 + 52;
   m.y = (NV_TELA_H - m.h) * 0.5f;
-  ajustes_ui_veu();
+  // Casa (2026-12-19): Liquid Glass UI's GlassDialog motion (see dgApJan in diagnostico.c) in place of the
+  // fixed veil; the group opacity carries the fade to the helpers that take no alpha.
+  float ja, jg = gfx_opacidade_grupo, ji;
+  gfx_janela_veu(&dgApJan[primeiraAbertura ? 1 : 0], 1);
+  ji = gfx_janela_ini(&dgApJan[primeiraAbertura ? 1 : 0], m, 1, &ja);
+  if (!ji) return;
+  gfx_opacidade_grupo = jg * ja;
   ajustes_ui_ilha(m, 36, 1);
   x = m.x + 56; y = m.y + 52;
   ajustes_ui_kicker("Diagnóstico e otimização", x, y, 1);
@@ -164,6 +170,8 @@ static void dgApresentacao(int primeiraAbertura) {
     float dw = ajustes_ui_dicas(k, l, 2, 0, 0, 0);
     txt_desenhar_alpha(n, x, y + (30 - n.h) * 0.5f, 0.48f);
     ajustes_ui_dicas(k, l, 2, m.x + m.w - 56 - dw, y, 1); }
+  gfx_opacidade_grupo = jg;
+  gfx_janela_fim(ji);
 }
 
 // --- ESTADO 0: OBJETIVO --------------------------------------------------------

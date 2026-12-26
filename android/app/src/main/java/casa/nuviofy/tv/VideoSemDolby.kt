@@ -153,7 +153,7 @@ open class FabricaRender(ctx: Context, private val semDolby: Boolean) : DefaultR
     // Casa (2026-12-15): MPEG audio layer 1/2 (the MP2 of Rai and most Italian DVB channels) never goes to
     // the Amlogic hardware decoder. On the Mi Box c2.amlogic.audio.decoder.mp2 lost frame sync on Rai 1 and
     // reported a new sample rate / channel count every 50 ms (11025, 32000, 44100, 48000 Hz, mono/stereo):
-    // a new AudioTrack each time, heard as screeching, then the stall Gianluca saw while zapping (and the
+    // a new AudioTrack each time, heard as screeching, then the stall the owner saw while zapping (and the
     // likely cause of the earlier 4003 on Rai 1). With no hardware decoder left, the FFmpeg renderer
     // (extension mode ON, after MediaCodec) decodes MP2 in software, which is cheap for MP2.
     override fun buildAudioRenderers(
@@ -162,13 +162,31 @@ open class FabricaRender(ctx: Context, private val semDolby: Boolean) : DefaultR
         eventHandler: android.os.Handler,
         eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener, out: ArrayList<Renderer>
     ) {
+        // Casa (2026-12-22): GitHub #28, DTS follows the same path. On a Skyworth Google TV stick
+        // c2.amlogic.audio.decoder.dts starts, the AudioTrack advances and nothing is heard, while AC-3 in the
+        // same file plays; there is no error to react to, so the choice has to be made before. Only when FFmpeg
+        // can decode it, and passthrough is not touched: the sink is asked first, without this list.
         val semMp2Amlogic = MediaCodecSelector { mime, seguro, tunel ->
             val lista = mediaCodecSelector.getDecoderInfos(mime, seguro, tunel)
-            if (mime == MimeTypes.AUDIO_MPEG_L2 || mime == MimeTypes.AUDIO_MPEG_L1)
+            val dts = (mime == MimeTypes.AUDIO_DTS || mime == MimeTypes.AUDIO_DTS_HD) &&
+                androidx.media3.decoder.ffmpeg.FfmpegLibrary.supportsFormat(mime)
+            if (dts || mime == MimeTypes.AUDIO_MPEG_L2 || mime == MimeTypes.AUDIO_MPEG_L1)
                 lista.filterNot { it.name.startsWith("c2.amlogic.") || it.name.startsWith("OMX.amlogic.") }
             else lista
         }
         super.buildAudioRenderers(context, extensionRendererMode, semMp2Amlogic, enableDecoderFallback,
             audioSink, eventHandler, eventListener, out)
+    }
+
+    // Casa (2026-12-18): the ASS/SSA tracks of MKV files reach the text renderer as raw events and are drawn by
+    // libass there (AssLegenda.decodificadores), so only the track on screen is drawn, at the moment it is shown.
+    // Raw (non-cue) text needs Media3's legacy decoding path; every other format keeps Media3's own decoders.
+    @Suppress("DEPRECATION")
+    override fun buildTextRenderers(
+        context: Context, output: androidx.media3.exoplayer.text.TextOutput, outputLooper: android.os.Looper,
+        extensionRendererMode: Int, out: ArrayList<Renderer>
+    ) {
+        out.add(androidx.media3.exoplayer.text.TextRenderer(output, outputLooper, AssLegenda.decodificadores())
+            .apply { experimentalSetLegacyDecodingEnabled(true) })
     }
 }

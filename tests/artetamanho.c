@@ -76,6 +76,18 @@ int main(void) {
   fica("https://images.metahub.space/logo/medium/tt3032476/img", 128);
   puts("ok  fundo do metahub: small ate 480, medium acima; cartaz e logo intactos");
 
+  // Casa (2026-12-20): "Fast images" on: small up to a 960 ceiling (the expanded card), medium above (the hero).
+  arte_tamanho_rapidas(1);
+  vira("https://images.metahub.space/background/medium/tt3032476/img", 768,
+       "https://images.metahub.space/background/small/tt3032476/img");
+  vira("https://images.metahub.space/background/medium/tt3032476/img", 960,
+       "https://images.metahub.space/background/small/tt3032476/img");
+  fica("https://images.metahub.space/background/medium/tt3032476/img", 992);
+  fica("https://images.metahub.space/background/medium/tt3032476/img", 1280);
+  arte_tamanho_rapidas(0);
+  fica("https://images.metahub.space/background/medium/tt3032476/img", 768);
+  puts("ok  Imagens rapidas: small ate 960, medium para o hero; desligado volta a 480");
+
   // 5b. High quality does not drop the background from 480 for a card of up to 640.
   assert(arte_tamanho_fundo_pequeno(520, 0));   // Default: small, as #72
   assert(arte_tamanho_fundo_pequeno(640, 0));

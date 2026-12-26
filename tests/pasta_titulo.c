@@ -16,7 +16,7 @@ int main(void) {
       assert(row == -1);
       row = i;
     }
-  assert(row > 0 && TELA[row - 1].op == AJ_HERO_DURACAO);
+  assert(row > 1 && TELA[row - 2].op == AJ_HERO_DADOS);   // Casa (26/12/2026): the year, the duration... are gathered there
   valor[op] = 1;
   assert(!ajustes_hero_pasta_detalhes());
   valor[op] = 0;

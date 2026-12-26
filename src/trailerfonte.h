@@ -107,6 +107,5 @@ int  trailerfonte_ajuste(void);
 int  trailerfonte_tizen(void);
 
 void trailerfonte_definir_so_idioma(int sim);
-int  trailerfonte_so_idioma(void);
 
 #endif

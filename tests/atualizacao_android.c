@@ -60,6 +60,16 @@ int main(void) {
                     url, sizeof url, hash, sizeof hash), "Lite never falls back to universal APKs");
 #endif
   CONFERE(!acharApk("{\"assets\":[]}", url, sizeof url, hash, sizeof hash), "sem anexo devolve 0");
+  // Casa (2026-12-22): after a failed download the reopened card must offer the button again.
+  snprintf(apkUrl, sizeof apkUrl, "https://x/a.apk"); snprintf(apkHash, sizeof apkHash, "aa"); snprintf(apkVer, sizeof apkVer, "1.7.0");
+  estado = AT_FALHOU; instPct = 40.0f; snprintf(instPasso, sizeof instPasso, "Install");
+  CONFERE(!podeAtualizarApk(), "no button on the card that saw the failure");
+  esquecerFalha();
+  CONFERE(podeAtualizarApk() && instPct == 0.0f && !instPasso[0], "button back after the failure is forgotten");
+  estado = AT_INSTALANDO;
+  esquecerFalha();
+  CONFERE(estado == AT_INSTALANDO, "a running install is left alone");
+  estado = AT_PARADO;
   printf(falhas ? "atualizacao_android: %d FALHA(S)\n" : "atualizacao_android: ok\n", falhas);
   return falhas != 0;
 }

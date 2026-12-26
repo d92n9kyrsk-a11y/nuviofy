@@ -524,8 +524,15 @@ int main(int argc, char **argv) {
 
   assert(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) == 0);
   IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
+#ifdef NV_LINUX_DESKTOP
+  // Casa (2026-12-18): on Linux the shaders are GLES2 (gl_compat.h), so the context must be too (as homelayouts_shot.c).
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
   janela = SDL_CreateWindow("Nuvio: secoes novas da pagina de titulo",
                             SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                             1920, 1080, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
@@ -591,15 +598,30 @@ int main(int argc, char **argv) {
         assert(topoSec[SEC_RELACIONADOS] > topoSec[SEC_NOTAS]);
       } else {
         assert(conteudoSec[SEC_NOTAS] > conteudoSec[SEC_EPISODIOS]);
+#if DET_ELENCO_ANTES
+        // Casa (2026-12-22): R29, tabs and cast right below the episodes, Ratings after the cast.
+        assert(topoSec[SEC_ABAS_INFO] > conteudoSec[SEC_EPISODIOS]);
+        assert(topoSec[SEC_NOTAS] >= baseDaAbaAtiva());
+        // Season numbers right after the Ratings, and the recommendations after both.
+        assert(topoSec[SEC_AUD_ARCO] >= conteudoSec[SEC_NOTAS] + alturaSecao(SEC_NOTAS));
+        assert(topoSec[SEC_RELACIONADOS] >= topoSec[SEC_AUD_ARCO] + alturaSecao(SEC_AUD_ARCO));
+#else
         assert(topoSec[SEC_ABAS_INFO] >= conteudoSec[SEC_NOTAS] + alturaSecao(SEC_NOTAS));
         assert(topoSec[SEC_ELENCO] > topoSec[SEC_NOTAS]);
         // Season numbers right after the Ratings, before the tabs.
         assert(topoSec[SEC_AUD_ARCO] >= conteudoSec[SEC_NOTAS] + alturaSecao(SEC_NOTAS));
         assert(topoSec[SEC_ABAS_INFO] >= topoSec[SEC_AUD_ARCO] + alturaSecao(SEC_AUD_ARCO));
+#endif
       }
       // D-pad: down from the episodes (series) / from Notas (movie) walks the order.
       if (!item) {
         ev.key.keysym.sym = SDLK_DOWN; detail_evento(&ev);
+#if DET_ELENCO_ANTES
+        // Casa (2026-12-22): R29, the tabs and the cast come first; the Ratings are reached after them
+        // (and after "Your progress" when the fixture has it).
+        assert(foco.fileira == SEC_ABAS_INFO || foco.fileira == SEC_ELENCO);
+        for (int q = 0; q < 4 && foco.fileira != SEC_NOTAS; q++) detail_evento(&ev);
+#endif
         assert(foco.fileira == SEC_NOTAS);
         for (int q = 0; q < 90; q++) { SDL_Delay(16); quadros(1); }
         snprintf(nome, sizeof nome, "%s-series-notas-below-episodes.png", saida);
@@ -608,6 +630,16 @@ int main(int argc, char **argv) {
         // then to the tabs/cast.
         for (int q = 0; q < 8 && foco.fileira == SEC_NOTAS; q++) detail_evento(&ev);
         assert(foco.fileira == SEC_AUD_ARCO);
+#if DET_ELENCO_ANTES
+        // Casa (2026-12-22): R29, going back up crosses the Ratings, then the cast and the tabs, then the episodes.
+        ev.key.keysym.sym = SDLK_UP; detail_evento(&ev);
+        assert(foco.fileira == SEC_NOTAS);
+        foco.coluna = 0;
+        detail_evento(&ev);
+        assert(foco.fileira == SEC_PROGTEMP || foco.fileira == SEC_ELENCO || foco.fileira == SEC_ABAS_INFO);
+        for (int q = 0; q < 4 && foco.fileira != SEC_EPISODIOS; q++) detail_evento(&ev);
+        assert(foco.fileira == SEC_EPISODIOS);
+#else
         detail_evento(&ev);
         assert(foco.fileira == SEC_ABAS_INFO || foco.fileira == SEC_ELENCO);
         ev.key.keysym.sym = SDLK_UP; detail_evento(&ev);
@@ -615,6 +647,7 @@ int main(int argc, char **argv) {
         detail_evento(&ev); assert(foco.fileira == SEC_NOTAS);
         foco.coluna = 0;
         detail_evento(&ev); assert(foco.fileira == SEC_EPISODIOS);
+#endif
       } else {
         for (int q = 0; q < 90; q++) { SDL_Delay(16); quadros(1); }
         snprintf(nome, sizeof nome, "%s-movie-notas-first.png", saida);
@@ -663,6 +696,11 @@ int main(int argc, char **argv) {
       gravar(nome);
       SDL_Event ev = {0}; ev.type = SDL_KEYDOWN; ev.key.keysym.sym = SDLK_DOWN;
       detail_evento(&ev);
+#if DET_ELENCO_ANTES
+      // Casa (2026-12-22): R29, on a series the Progress / Ratings / Numbers block may sit between the cast and
+      // the recommendations.
+      if (item == 0) for (int q = 0; q < 16 && foco.fileira != SEC_RELACIONADOS; q++) detail_evento(&ev);
+#endif
       assert(foco.fileira == SEC_RELACIONADOS);
       assert(relNaLista());
       for (int q = 0; q < 45; q++) { SDL_Delay(16); quadros(1); }
@@ -677,6 +715,9 @@ int main(int argc, char **argv) {
       snprintf(nome, sizeof nome, "%s-%s-recommendations-scrolled.png", saida, item ? "movie" : "series");
       gravar(nome);
       ev.key.keysym.sym = SDLK_UP; detail_evento(&ev);
+#if DET_ELENCO_ANTES
+      if (item == 0) for (int q = 0; q < 16 && foco.fileira != SEC_ELENCO; q++) detail_evento(&ev);
+#endif
       assert(foco.fileira == SEC_ELENCO);
       assert(!relNaLista());
     }
@@ -891,7 +932,9 @@ int main(int argc, char **argv) {
   quadros(60);
   snprintf(nome, sizeof nome, "%s-23-filme-botao-trailer.png", saida);
   gravar(nome);
-  botao = nBotoesTodos() - 1; for (int w = 0; w < 12; w++) { quadros(5); SDL_Delay(150); }
+  // Casa (2026-12-18): nBotoesTodos() is gone with the action group, nBotoes() is now the whole row.
+  botao = nBotoes() - 1 - 2 * temAtalhos();   // Casa (2026-12-22): R34, a series row ends with the two shortcuts, "..." sits before them
+  for (int w = 0; w < 12; w++) { quadros(5); SDL_Delay(150); }
   quadros(40);
   snprintf(nome, sizeof nome, "%s-24-filme-botao-trailer-foco.png", saida);
   gravar(nome);

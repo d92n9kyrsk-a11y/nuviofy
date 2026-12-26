@@ -29,6 +29,7 @@
 #include "ponteiro.h"
 #include "rolagemtoque.h"
 #include "telefoneui.h"
+#include "reacao.h"   // Casa (2026-12-22): R30, the Rate button
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -63,6 +64,9 @@
 #define PP_EP_RAIO    24.0f
 // PASSO entre linhas, nao vao: txt_bloco poe a linha i em y + i*leading.
 #define PP_LD_SIN     28.0f
+// Casa (2026-12-22): R30, the Rate button of the next-episode card.
+#define PP_AVALIAR_GAP    16.0f
+#define PP_AVALIAR_ICONE  "pl_star-f"
 
 static int    visivel, serie, idx = -1, foco;
 #ifdef NV_TOUCH_UI
@@ -93,10 +97,19 @@ static float  anim;
 static Uint32 fecharEm;              // 0 = sem contagem
 static int    pedT, pedE, pedTitulo = -1;
 static int    pedAutomatico, automaticoEntregue, recuou, aguardaBusca;
+static int    aguardaCenaAtiva(void);   // Casa (2026-12-22): R30, `aguardaCena` is declared further down
 static int    proxT, proxE;          // proximo episodio, quando ha
 static char   proxNome[120];
 // Season0 is a special; what tells absence apart is the episode number.
 static int temProximo(void) { return serie && proxT >= 0 && proxE > 0; }
+// Casa (2026-12-22): R30 (Reddit ProcedureSoggy5193). With "Perguntar o que achou: Com o botão" the question
+// no longer rises by itself: the next-episode card gets a second button, "Avaliar", to the right of "Começar
+// agora" (foco 1), and the movie's related titles take UP. While the focus is on it, or the card is open, the
+// countdown to the next episode stands still; when the card closes the focus goes back to "Começar agora"
+// and the countdown starts again, so rating never costs the automatic next episode.
+static int avaliarAberto;
+static int botaoAvaliar(void) { return ajustes_reacao_botao() && !aguardaCenaAtiva(); }
+static int focoAvaliar(void) { return serie && foco == 1 && botaoAvaliar(); }
 static int temPedidoEpisodio(void) { return pedT >= 0 && pedE > 0; }
 static char   preEpisodio[64], preAlvo[64];
 static int    preTentou;
@@ -113,6 +126,7 @@ static void cancelarPreparo(int apagar) {
 // the person chose to continue; the card comes back in full at the real end. Only the UI action waits: watched
 // state and progress still follow the credits threshold (player.c, concluiuAgora).
 static int    cenaPendente, cenaNoFim, aguardaCena;
+static int    aguardaCenaAtiva(void) { return aguardaCena; }
 int posplay_visivel(void) { return visivel; }
 // Preserve a pending card/Next; a dismissed card leaves no choice at EOF.
 int posplay_aguarda_escolha(void) {
@@ -141,6 +155,7 @@ static void esconder(void) {
   // keeps the same worker/token.
   if (!temPedidoEpisodio()) proximopreparo_cancelar();
   visivel = 0; fecharEm = 0; foco = 0; dispensado = 1;
+  avaliarAberto = 0;
 }
 
 void posplay_fechar(void) {
@@ -151,6 +166,7 @@ void posplay_fechar(void) {
   preTentou = 0; preEpisodio[0] = preAlvo[0] = 0;
   preVideoTentou = preVideoRenovou = 0;
   visivel = 0; fecharEm = 0; foco = 0;
+  avaliarAberto = 0;
   cenaPendente = cenaNoFim = aguardaCena = 0;
   durVista = 0.0; durEstavel = 0.0;   // titulo novo: a duracao comeca de novo
   pedT = pedE = 0; pedTitulo = -1;
@@ -438,11 +454,13 @@ void posplay_atualizar(float dt, Uint32 agora, double posSeg, double durSeg,
     // The countdown starts with the card if autoplay is on.
     deveAparecer = janelaSerie && durEstavel >= PP_DUR_ESTAVEL_S;
   } else {
+    // Casa (2026-12-18): one cat_item() read: a catalog swap between two calls gave NULL.
+    const CatItem *ciP = cat_item(idx);
     // MOVIE: the whole rule lives in posplay_regra_filme, just above, which the test calls without a player or network.
     // Only the STABLE DURATION enters here: see durEstavel.
     deveAparecer = durEstavel >= PP_DUR_ESTAVEL_S &&
                    (posplay_regra_filme(posSeg, durSeg, creditosSeg) ||
-                    (cat_item(idx) && cat_item(idx)->posCreditos && durSeg - posSeg <= PP_FIM_TOL_S));
+                    (ciP && ciP->posCreditos && durSeg - posSeg <= PP_FIM_TOL_S));
   }
 
   // Left the zone (the owner went back in the movie): the dismissal loses its validity and the panel can rise again when
@@ -492,7 +510,9 @@ void posplay_atualizar(float dt, Uint32 agora, double posSeg, double durSeg,
 
   // Arma ao abrir o cartao. Desligado, espera OK.
   // Recuo e busca pendente suspendem a mesma contagem configuravel.
-  if (visivel && serie && janelaSerie && !recuou && !aguardaBusca) {
+  // Casa (2026-12-22): R30, the Rate card closed (answered, Back or its 8 s): back to "Começar agora".
+  if (avaliarAberto && !reacao_aberta()) { avaliarAberto = 0; if (serie && visivel) foco = 0; }
+  if (visivel && serie && janelaSerie && !recuou && !aguardaBusca && !focoAvaliar()) {
     // #202: at 1.5x the file's seconds pass faster than the clock's.
     double resta = vel_tempo_real(durSeg - posSeg, player_velocidade_efetiva());
     if (aguardaCena) fecharEm = 0;
@@ -542,10 +562,27 @@ int posplay_evento(const SDL_Event *e) {
     return 0;
   }
   if (serie) {
+    // Casa (2026-12-22): R30, the Rate button beside "Começar agora". Moving onto it stops the countdown
+    // (the person is choosing); OK opens the question for the episode that just played.
+    if (botaoAvaliar()) {
+      if (k == SDLK_RIGHT) { if (foco == 0) { cancelarAutomatico(); foco = 1; } return 1; }
+      if (k == SDLK_LEFT && foco == 1) { foco = 0; return 1; }
+      if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && foco == 1) {
+        if (!e->key.repeat)
+          avaliarAberto = reacao_player_abrir(cat_item(cat_indice_vivo(idx, idTitulo)), 1, SDL_GetTicks());
+        return 1;
+      }
+    }
     if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
       player_aprender_creditos(); pedT = proxT; pedE = proxE; pedAutomatico = 0; esconder(); return 1;
     }
     return 0;
+  }
+  // Casa (2026-12-22): R30, movie: UP opens the question (the row of posters keeps LEFT/RIGHT and OK).
+  if (k == SDLK_UP && botaoAvaliar()) {
+    if (!e->key.repeat)
+      avaliarAberto = reacao_player_abrir(cat_item(cat_indice_vivo(idx, idTitulo)), 0, SDL_GetTicks());
+    return 1;
   }
   { int n = extras_n_relacionados();
     if (n > PP_MAX) n = PP_MAX;
@@ -607,6 +644,13 @@ static void anelContagem(float cx, float cy, float frac, float a) {
 // the focus follows the arrow variable (the poster); OK opens the title, it does not play anything.
 static void ponteiroComecar(int a, int b) { (void)a; (void)b; }
 static void ponteiroCena(int i, int b) { (void)b; if (visivel && aguardaCena && temProximo()) foco = i; }
+// Casa (2026-12-22): R30, the pointer over "Começar agora" / "Avaliar" moves the same focus as the arrows.
+static void ponteiroAvaliar(int i, int b) {
+  (void)b;
+  if (!visivel || !serie || !botaoAvaliar() || foco == i) return;
+  if (i == 1) cancelarAutomatico();
+  foco = i;
+}
 static void ponteiroCartaz(int i, int b) {
   int n = extras_n_relacionados();
   (void)b;
@@ -623,9 +667,10 @@ static const char *const dicasTeclas[2] = { "\xe2\x86\x93", "Voltar" };
 static const char *const dicasRotulos[2] = { "Voltar ao player", "Ficar nos créditos" };
 
 // Keep the approved row until it needs more room; cap at the existing 40px margin.
-static int ilhaDicas(GfxRect *ilha, float buttonX, const char *button) {
+// Casa (2026-12-22): R30, `extra` = width of what sits between the button and the hints (the Rate button and its gap).
+static int ilhaDicas(GfxRect *ilha, float buttonX, const char *button, float extra) {
   float hints = plrui_dicas_video(dicasTeclas, dicasRotulos, 2, -1, 0, 0, 0);
-  float needed = buttonX + plrui_botao_largura(button, "pl_play-f") + 22 + hints + 28;
+  float needed = buttonX + plrui_botao_largura(button, "pl_play-f") + extra + 22 + hints + 28;
   ilha->w = fminf(fmaxf(ilha->w, needed), NV_TELA_W - 80);
   if (ilha->x + ilha->w > NV_TELA_W - 40) ilha->x = (NV_TELA_W - ilha->w) * .5f;
   if (needed <= ilha->w) return 0;
@@ -655,7 +700,7 @@ static void posplay_desenharCorpo_(Uint32 agora, float baseY) {
     float sobe = (1.0f - a) * 20.0f;
     GfxRect ilha = { x, NV_TELA_H - 252.0f + sobe, 1180.0f, 140.0f };
     float by, bw;
-    int wrap = ilhaDicas(&ilha, 28, "Cena pós-créditos — continuar assistindo");
+    int wrap = ilhaDicas(&ilha, 28, "Cena pós-créditos — continuar assistindo", 0.0f);
     by = ilha.y + 40.0f;
     gfx_rect((GfxRect){ 0.0f, NV_TELA_H - 400.0f, NV_TELA_W, 400.0f }, 0, GFX_VEU_BAIXO,
              0, 0, 0, 0.0f, 0.0f, 0.0f, 0.0f, 0.62f * a);
@@ -680,7 +725,8 @@ static void posplay_desenharCorpo_(Uint32 agora, float baseY) {
     int wrap = 0;
     if (!aguardaCena || !temProximo())
       wrap = ilhaDicas(&ilha, 28 + 448 + 30,
-                      aguardaCena ? "Cena pós-créditos — continuar assistindo" : "Começar agora");
+                      aguardaCena ? "Cena pós-créditos — continuar assistindo" : "Começar agora",
+                      botaoAvaliar() ? PP_AVALIAR_GAP + plrui_botao_largura("Avaliar", PP_AVALIAR_ICONE) : 0.0f);
     if (ilha.x + ilha.w > NV_TELA_W - 40.0f) ilha.x = (NV_TELA_W - ilha.w) * 0.5f;
     for (i = 0; i < n; i++) {
       const CatEp *e = cat_episodio(idx, i);
@@ -738,6 +784,17 @@ static void posplay_desenharCorpo_(Uint32 agora, float baseY) {
           }
           return;
         }
+        if (botaoAvaliar()) {   // Casa (2026-12-22): R30, começar agora | avaliar
+          float b0 = plrui_botao_video(tx, by, "Começar agora", "pl_play-f", foco == 0 ? 1.0f : 0.0f, a);
+          float b1 = plrui_botao_video(tx + b0 + PP_AVALIAR_GAP, by, "Avaliar", PP_AVALIAR_ICONE, foco == 1 ? 1.0f : 0.0f, a);
+          if (visivel && a > 0.99f && a < 1.01f) {
+            ponteiro_alvo(tx, by, b0, 60.0f, ponteiroAvaliar, NULL, 0, 0);
+            ponteiro_alvo(tx + b0 + PP_AVALIAR_GAP, by, b1, 60.0f, ponteiroAvaliar, NULL, 1, 0);
+          }
+          plrui_dicas_video(dicasTeclas, dicasRotulos, 2,
+                            wrap ? ilha.x + 28 : tx + b0 + PP_AVALIAR_GAP + b1 + 22, by + (wrap ? 82 : 30), 0, a);
+          return;
+        }
         float bw = plrui_botao_video(tx, by, aguardaCena ? "Cena pós-créditos — continuar assistindo" : "Começar agora", "pl_play-f", 1.0f, a);
         if (visivel && a > 0.99f && a < 1.01f)   // only once settled (without the rise)
           ponteiro_alvo(tx, by, bw, 60.0f, ponteiroComecar, NULL, 0, 0);
@@ -759,7 +816,7 @@ static void posplay_desenharCorpo_(Uint32 agora, float baseY) {
       if (telefoneui_ativo()) yc += 34;
       else kx += kickerW + 16;
       if (foco < n) {
-        float nomeW = 700;
+        float nomeW = botaoAvaliar() ? 520 : 700;   // Casa (2026-12-22): R30, room for the fourth hint
         TxtLinha ano = txt_linha(TXT_G18R, extras_relacionado_ano(foco), 243, 242, 239, 128);
         if (telefoneui_ativo()) nomeW = ilha.w - 68 - (ano.w ? ano.w + 16 : 0);
         TxtLinha t = txt_linha_corta(TXT_ILHA_SECAO, extras_relacionado_titulo(foco), 243, 242, 239, 255, nomeW);
@@ -770,7 +827,11 @@ static void posplay_desenharCorpo_(Uint32 agora, float baseY) {
         }
       }
       { const char *k[3] = { "OK", "\xe2\x86\x93", "Voltar" }, *r[3] = { "Abrir", "Voltar ao player", "Dispensar" };
-        if (!telefoneui_ativo()) plrui_dicas_video(k, r, 3, ilha.x + ilha.w - 34.0f, yc, 1, a); } }
+        // Casa (2026-12-22): R30, with the Rate button mode the row of hints also names UP.
+        const char *k4[4] = { "OK", "\xe2\x86\x91", "\xe2\x86\x93", "Voltar" }, *r4[4] = { "Abrir", "Avaliar", "Voltar ao player", "Dispensar" };
+        if (telefoneui_ativo()) { }
+        else if (botaoAvaliar()) plrui_dicas_video(k4, r4, 4, ilha.x + ilha.w - 34.0f, yc, 1, a);
+        else plrui_dicas_video(k, r, 3, ilha.x + ilha.w - 34.0f, yc, 1, a); } }
     y += 30.0f + 22.0f + extra;
     cx = ilha.x + 34.0f;
 #ifdef NV_TOUCH_UI

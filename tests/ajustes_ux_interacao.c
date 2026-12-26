@@ -356,30 +356,12 @@ int main(void) {
     valor[AJ_LARGURA_DP] = valorPadrao[AJ_LARGURA_DP];
     sair = 0; focoIndice = 1; uxTopo = AJ2_T_TOUR; key(SDLK_LEFT); assert(sair); sair = 0;
     uxIndice = 1; focoIndice = 1; uxTopo = -1; }
-  // #339 "Lista": one column. Down walks every category across the groups, Up on
-  // the first climbs to the tour, Down from either discovery card lands on the
-  // first category, Left leaves, Right stays.
-  { valor[AJ_LAYOUT_AJUSTES] = 1; assert(ajustes_layout_lista());
-    focoIndice = 1; uxTopo = AJ2_T_TOUR;
-    key(SDLK_DOWN); assert(uxTopo < 0 && uxIndice == 2);
-    { int k; for (k = 1; k < nSecoes; k++) { key(SDLK_DOWN); assert(uxIndice == 2 + k && focoIndice); } }
-    key(SDLK_DOWN); assert(uxIndice == 2 + nSecoes - 1);                         // last stays
-    key(SDLK_RIGHT); assert(uxIndice == 2 + nSecoes - 1 && focoIndice && uxTopo < 0);
-    { int k; for (k = nSecoes - 1; k > 0; k--) key(SDLK_UP); } assert(uxIndice == 2);
-    key(SDLK_UP); assert(uxTopo == AJ2_T_TOUR);
-    uxTopo = AJ2_T_RESOLVER; key(SDLK_DOWN); assert(uxTopo < 0 && uxIndice == 2);   // one column: the first
-    key(SDLK_RETURN); assert(!focoIndice && secAtual == 0);
-    key(SDLK_LEFT); assert(focoIndice && uxIndice == 2);
-    sair = 0; key(SDLK_LEFT); assert(sair); sair = 0;
-    valor[AJ_LAYOUT_AJUSTES] = 0;
-    uxIndice = 1; focoIndice = 1; uxTopo = -1; }
-  // #339: the "Painel | Lista" toggle on both screens, same key as Aparencia.
-  // Index: the pill at the end of the top row; OK flips and focus stays on it.
-  { valor[AJ_LAYOUT_AJUSTES] = 0;
+  // Casa (2026-12-19): the TV "List" arrangement is gone. A TV with it saved keeps the panel, and the top row has
+  // no layout pill: Right from the differences pill stays there.
+  { valor[AJ_LAYOUT_AJUSTES] = 1; assert(!ajustes_layout_lista());
     focoIndice = 1; uxTopo = AJ2_T_DIF;
-    key(SDLK_RIGHT); assert(uxTopo == AJ2_T_LAYOUT);
-    key(SDLK_RETURN); assert(ajustes_layout_lista() && focoIndice && uxTopo == AJ2_T_LAYOUT);
-    key(SDLK_RETURN); assert(!ajustes_layout_lista() && focoIndice && uxTopo == AJ2_T_LAYOUT);
+    key(SDLK_RIGHT); assert(uxTopo == AJ2_T_DIF && focoIndice);
+    valor[AJ_LAYOUT_AJUSTES] = 0;
     // Casa (07/12/2026): the category page header toggle is reached only by
     // pointer now (aj2PonteiroCabLayout); the keys never set uxCabLayout, so the
     // old "Up until the header" walk looped forever. Keys: OK opens, Left leaves.

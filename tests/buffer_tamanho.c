@@ -12,10 +12,10 @@ int main(void) {
     assert(cacheboost_buffer_mb(0, available[i]) == 0);
   }
   assert(CB_BUFFER_PISO_MB == 100);
-  for (long freeMb = 0; freeMb <= 500; freeMb++) {
-    for (int option = 1; option <= 3; option++) {
+  for (long freeMb = 0; freeMb <= 2000; freeMb++) {
+    for (int option = 1; option <= 5; option++) {
       int mb = cacheboost_buffer_mb(option, freeMb);
-      assert(!mb || freeMb - mb - 4 >= 100);
+      assert(!mb || freeMb - mb - 4 >= (mb > 256 ? CB_BUFFER_PISO_GRANDE_MB : 100));
     }
   }
   assert(cacheboost_buffer_mb(3, 359) == 128);
@@ -24,7 +24,13 @@ int main(void) {
   assert(cacheboost_buffer_mb(2, 232) == 128);
   assert(cacheboost_buffer_mb(1, 167) == 0);
   assert(cacheboost_buffer_mb(1, 168) == 64);
-  assert(cacheboost_buffer_mb(4, 4096) == 0);
+  // Casa (2026-12-22): 512 MiB and 1 GiB keep 384 MiB free, or step down to what fits.
+  assert(cacheboost_buffer_mb(5, 1412) == 1024);
+  assert(cacheboost_buffer_mb(5, 1411) == 512);
+  assert(cacheboost_buffer_mb(5, 899) == 256);
+  assert(cacheboost_buffer_mb(4, 900) == 512);
+  assert(cacheboost_buffer_mb(4, 700) == 256);
+  assert(cacheboost_buffer_mb(6, 4096) == 0);
   assert(cacheboost_buffer_mb(-1, 4096) == 0);
   puts("buffer_tamanho: ok");
   return 0;

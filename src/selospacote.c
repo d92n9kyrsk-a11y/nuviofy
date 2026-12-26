@@ -2,6 +2,7 @@
 #include "regexjs.h"
 #include "dados.h"
 #include "perfis.h"
+#include "sync.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -631,7 +632,19 @@ static void selospacote_escolher_i(int i) {
   ativo = i >= 0 && pac[i].nc ? i : -1;
   versao++;
 }
-void selospacote_escolher(int i) { travar(); selospacote_escolher_i(i); soltar(); }
+// Casa (18/12/2026): Reddit B4. Badge packs are part of the per-device account snapshot; without marking
+// the change as local, closing the app before the next sync cycle (~5 min) let the old snapshot win at
+// the next start and wipe the pack. Every user change now protects the local settings and queues the push.
+// Casa (21/12/2026): Reddit B4 again (spriteangel44, still lost on 2.1.6). sync_proteger_ajustes_locais() is a
+// no-op while the account restore of this start is still pending, and then the account's device snapshot (older,
+// without the new pack) rewrites selos-p<N>-<k>.json. A per-profile mark on disk now tells the snapshot restore to
+// leave the badge files alone until a settings push carried them to the account (sync.c clears it).
+static void marcarLocal(void) {
+  char nome[48];
+  snprintf(nome, sizeof nome, "selos-local-p%d.txt", perfilLido);
+  dados_gravar(nome, "1\n");
+}
+void selospacote_escolher(int i) { travar(); selospacote_escolher_i(i); marcarLocal(); soltar(); sync_proteger_ajustes_locais(); }
 
 static int selospacote_adicionar_i(const char *json, const char *origem) {
   J *raiz;
@@ -671,7 +684,7 @@ static int selospacote_adicionar_i(const char *json, const char *origem) {
   reconstruir();
   return SELOS_OK;
 }
-int selospacote_adicionar(const char *json, const char *origem) { int r; travar(); r = selospacote_adicionar_i(json, origem); soltar(); return r; }
+int selospacote_adicionar(const char *json, const char *origem) { int r; travar(); r = selospacote_adicionar_i(json, origem); if (r == SELOS_OK) marcarLocal(); soltar(); if (r == SELOS_OK) sync_proteger_ajustes_locais(); return r; }
 
 static int selospacote_remover_i(int i) {
   int k, era;
@@ -692,7 +705,7 @@ static int selospacote_remover_i(int i) {
   reconstruir();
   return 1;
 }
-int selospacote_remover(int i) { int r; travar(); r = selospacote_remover_i(i); soltar(); return r; }
+int selospacote_remover(int i) { int r; travar(); r = selospacote_remover_i(i); if (r) marcarLocal(); soltar(); if (r) sync_proteger_ajustes_locais(); return r; }
 
 // ---- matching ---------------------------------------------------------------
 // badgeMatchCandidates: each field broken into lines, spaces collapsed, no

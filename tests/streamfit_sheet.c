@@ -11,6 +11,12 @@ static uint64_t fixtureNow(void) { return fakeNow; }
 #undef streamfit_agora_ms
 #include <assert.h>
 /* Parts/P2P are unavailable in this source-sheet-only fixture. */
+// Casa (2026-12-18): streams.c now also reads partial addon tabs, the original language and the
+// dead-source version; none of those files is linked in this sheet-only fixture.
+int addons_parcial_abas(AddonAba *out, int max) { (void)out; (void)max; return 0; }
+unsigned addons_parcial_rev(void) { return 0; }
+const char *extras_idioma_original(void) { return ""; }
+unsigned fontesmortas_versao(void) { return 0; }
 const char *ajustes_p2p_url(void) { return ""; }
 int partes_disponivel(void) { return 0; }
 const PartesLista *partes_sessao_lista(void) { return NULL; }
@@ -56,10 +62,12 @@ static const char *qualidadeTeste = "Automatica";
 static int prioridadeTeste;
 const char *ajustes_qualidade(void) { return qualidadeTeste; }
 int ajustes_fonte_texto_addon(void) { return 0; }
+int ajustes_fonte_grupo_idioma(void) { return 0; }   // Casa (2026-12-18)
 // Externals that the build/automatic path pulls since #402/#409: without a stub,
 // dynamic_lookup leaves them NULL and the sheet dies before the first assert. The
 // sheet was already breaking at HEAD, unrelated to #205.
 int ajustes_dolby_atmos(void) { return 0; }
+int ajustes_imax(void) { return 0; }   // Casa (2026-12-21): R48 stub
 int ajustes_dolby_vision(void) { return 0; }
 int ajustes_dv_mkv(void) { return 0; }
 int ajustes_fonte_escopo(void) { return 0; }
@@ -91,6 +99,8 @@ int ilha_rect(float *x, float *y, float *w, float *h) {
   (void)x; (void)y; (void)w; (void)h;
   return 0;
 }
+// Casa (2026-12-22): the sheet hangs from the clock's top since it follows the top bar (src/ilha.c). Here: no bar, 100 %.
+float ilha_topo(void) { return NV_ILHA_Y; }
 // The sheet owns only a token: playback itself stays outside this fixture.
 static unsigned sourceContext;
 static int sourceReloads;
@@ -106,10 +116,32 @@ static double catalogRuntime(const char *alvo) {
   snprintf(lastLookup,sizeof lastLookup,"%s",alvo); lookups++;
   return !strcmp(alvo,"tt3") ? lookupValue : 0; // answers only for its own id
 }
+// Casa (2026-12-22): montarBase asks for the glass since 2.1.6 (55d5c8fa5); without this the test did not link.
+int ajustes_vidro(void) { return 0; }
+int fontecanais_enganosa(const Stream *s) { (void)s;return 0; }
 void ondever_apps_atualizar(void) {}
 int ondever_n(const char *id) { (void)id;return 2; }
-int ondever_item(const char *id,int ix,OndeVer *o) { (void)id;(void)ix;(void)o;return 0; }
-int ondever_abrir(const char *nome) { (void)nome;return ONDE_INFO; }
+GLuint tex_obter_larg(const char *s,float w) { (void)s;(void)w;return 0; }
+void gfx_rect(GfxRect r,GLuint t,GfxModo m,float f,float px,float py,float q,float cr,float cg,float cb,float a) {
+  (void)r;(void)t;(void)m;(void)f;(void)px;(void)py;(void)q;(void)cr;(void)cg;(void)cb;(void)a;
+}
+static int whereOk, whereOpened, whereState, whereTitle;   // Casa (2026-12-22): see whereToWatch
+int ondever_item(const char *id,int ix,OndeVer *o) {
+  (void)id;(void)ix;if(whereOk){memset(o,0,sizeof *o);snprintf(o->nome,sizeof o->nome,"Netflix");}return whereOk;
+}
+int ondever_estado(const char *nome) { (void)nome;return whereState; }
+int ondever_titulo(const char *imdb,const char *nome) { (void)imdb;(void)nome;return whereTitle; }
+int ondever_abrir_titulo(const char *imdb,const char *nome) { (void)imdb;(void)nome;whereOpened+=whereOk;return whereState; }
+// Casa (2026-12-22): the service row draws three texts; each one leaves here the room it was given and its height.
+static struct { char text[64]; float room, x, y; int w; } drawn[4]; static int drawnN;
+TxtLinha txt_linha_corta(TxtEstilo e,const char *s,int r,int g,int b,int a,float room) {
+  (void)e;(void)r;(void)g;(void)b;(void)a;TxtLinha l={0};l.w=(int)strlen(s)*13;if(l.w>room)l.w=(int)room;
+  if(drawnN<4){snprintf(drawn[drawnN].text,sizeof drawn[0].text,"%s",s);drawn[drawnN].room=room;drawn[drawnN++].w=l.w;}
+  return l;
+}
+void txt_desenhar_alpha(TxtLinha l,float x,float y,float a) {
+  (void)a;for(int i=0;i<drawnN;i++) if(drawn[i].w==l.w && !drawn[i].y) {drawn[i].x=x;drawn[i].y=y;return;}
+}
 TxtLinha txt_linha(TxtEstilo estilo,const char *s,int r,int g,int b,int a) {
   (void)estilo;(void)r;(void)g;(void)b;(void)a;TxtLinha l={0};l.w=(int)strlen(s)*8;return l;
 }
@@ -120,9 +152,14 @@ static Stream source(int id,long mb,uint64_t exact,int h) {
   snprintf(s.arquivo,sizeof s.arquivo,"file-%d.mp4",id);return s;
 }
 static uint64_t sizeAt(int kbps) { return (uint64_t)kbps*1000*7200/8; }
-static void expect(const int *expected,int count) {
-  assert(nOrdem==count);for(int i=0;i<count;i++) assert(ordem[i]==expected[i]);
+static void expectAt(const int *expected,int count,int line) {
+  // Casa (2026-12-18): print both orders on a mismatch, so a failure says which call and what changed.
+  int ok=nOrdem==count;for(int i=0;ok&&i<count;i++) ok=ordem[i]==expected[i];
+  if(!ok){fprintf(stderr,"expect line %d: got",line);for(int i=0;i<nOrdem;i++)fprintf(stderr," %d",ordem[i]);
+    fprintf(stderr," want");for(int i=0;i<count;i++)fprintf(stderr," %d",expected[i]);fprintf(stderr,"\n");}
+  assert(ok);
 }
+#define expect(e,c) expectAt((e),(c),__LINE__)
 static void sourceKey(Uint32 type, SDL_Keycode key, int repeat) {
   SDL_Event event = {0};
   event.type = type; event.key.keysym.sym = key; event.key.repeat = repeat;
@@ -169,6 +206,50 @@ static void playbackActions(void) {
   assert(sourceReloads == 1 && !stream_folha_aberta());
   sourceContext = 0;
   puts("source playback actions: PASS (refresh, release, repeat, stale token, Back)");
+}
+// Casa (2026-12-22): opening the service's app is neither a pick nor a dismissal: the sheet is still there on the way
+// back, and the player waiting for a pick shows no error.
+static void whereToWatch(void) {
+  int choice = -1;
+  Stream one = source(0,1000,0,1080);
+  stream_definir_alvo("tt-where");stream_definir_lista(&one,1);
+  whereOk = 1; whereState = ONDE_ABRIR;
+  stream_folha_abrir();
+  filtro = -1; grupo = 1; foco = 0;
+  montar(automaticaDaFolha()); assert(filtrado(foco) == -2);
+  sourceKey(SDL_KEYDOWN, SDLK_RETURN, 0);
+  sourceKey(SDL_KEYDOWN, SDLK_RETURN, 1);   // a held OK opens it once
+  assert(whereOpened == 1 && stream_folha_aberta());
+  assert(!stream_folha_escolheu(&choice) && choice == -1 && !stream_folha_fechou_voltar());
+  sourceKey(SDL_KEYDOWN, SDLK_ESCAPE, 0);
+  assert(!stream_folha_aberta() && stream_folha_fechou_voltar());
+  sourceAction(BT_FECHAR);                  // the Close button is the same as Back
+  sourceKey(SDL_KEYDOWN, SDLK_RETURN, 0);
+  assert(!stream_folha_aberta() && stream_folha_fechou_voltar());
+  // The row: no label is cut, and the name keeps the same room whatever the label says.
+  float nameRoom = 0;
+  static const struct { int state, title; const char *label; } rows[] = {
+    {ONDE_INFO,0,"Disponível neste serviço"}, {ONDE_ABRIR,0,"Abrir app"}, {ONDE_ABRIR,1,"Abrir o título"},
+    {ONDE_LOJA,0,"Ver na loja"}, {ONDE_PROCURAR,0,"Procurar na loja"} };
+  for (int i = 0; i < 5; i++) {
+    OndeVer o; int name = -1, label = -1, plan = -1;
+    assert(ondever_item("tt-where",0,&o)); whereState = rows[i].state; whereTitle = rows[i].title;
+    memset(drawn,0,sizeof drawn); drawnN = 0;
+    desenharOnde((GfxRect){0,0,716,112}, 26, 690, &o, 0, 1);
+    for (int k = 0; k < drawnN; k++) {
+      if (!strcmp(drawn[k].text,"Netflix")) name = k;
+      else if (!strcmp(drawn[k].text,rows[i].label)) label = k;
+      else if (!strcmp(drawn[k].text,"Na assinatura")) plan = k;
+    }
+    assert(drawnN == 3 && name >= 0 && label >= 0 && plan >= 0);
+    assert(drawn[label].w == (int)strlen(rows[i].label)*13);
+    assert(drawn[label].x >= drawn[plan].x + drawn[plan].w + 28);
+    assert(drawn[label].y >= drawn[name].y + 34);   // the 28 px name ends above it
+    if (!i) nameRoom = drawn[name].room;
+    assert(drawn[name].room == nameRoom);
+  }
+  whereOk = whereState = whereTitle = 0;
+  puts("where to watch: PASS (the sheet waits under the other app, Close = Back, whole labels)");
 }
 static void liveTvActions(void) {
   int oldMp4 = soMp4, oldCache = soCache, oldDub = soDub;
@@ -294,20 +375,22 @@ int main(void) {
   // A service tab never enters the source partition or source-index space.
   filtro=-1;montar(automaticaDaFolha());const int services[]={-2,-3};expect(services,2);
   filtro=0;montar(automaticaDaFolha());expect(incremental,6);
+  // Casa (2026-12-18): since d28ff9e77 the sheet rebuilds only when folhaRevisao moves; the real code bumps it
+  // whenever it marks a source out of cache, so every direct foraCache change below does the same.
   // #205: a card "outside the cache" stays at the END of its own quality group, not
   // dumped after all the groups. And the focused card that has just become outside-the-
   // cache takes the focus with it (foraCacheFoco, as verificarUma does).
-  lista[2].foraCache=1;
+  lista[2].foraCache=1;atomic_fetch_add(&folhaRevisao,1);
   { const int regra[]={3,1,0,5,2,4};montar(automaticaDaFolha());expect(regra,6); }
   // The focus follows the card: the change arrives as it really arrives, the thread marks
   // foraCache and the index, without mounting in the middle, and the update pins the focus
   // by the index with the Y of the layout from BEFORE.
-  lista[2].foraCache=0;montar(automaticaDaFolha());expect(incremental,6);
-  lista[2].foraCache=1;
+  lista[2].foraCache=0;atomic_fetch_add(&folhaRevisao,1);montar(automaticaDaFolha());expect(incremental,6);
+  lista[2].foraCache=1;atomic_fetch_add(&folhaRevisao,1);
   atomic_store(&foraCacheFoco,2);
   stream_folha_atualizar(.016f,0);
   assert(filtrado(foco)==2); // o foco seguiu a carta para o lugar novo
-  lista[2].foraCache=0;montar(automaticaDaFolha());expect(incremental,6);
+  lista[2].foraCache=0;atomic_fetch_add(&folhaRevisao,1);montar(automaticaDaFolha());expect(incremental,6);
   foco=linhaDe(2); // the next section starts from the focus on card 2, as before
   stream_atualizar_lista(sources,5);assert(filtrado(foco)==focused);
   { const int reaberta[]={3,1,2,0,4};expect(reaberta,5); } // the best one (3) returns as the first line
@@ -354,10 +437,12 @@ int main(void) {
   assert(fitTexto(2,txt,sizeof txt)==SF_DESCONHECIDA && !strcmp(txt,"Conexão: servidor ainda não medido"));
   // Heavy rows keep their place inside the group (moved after the adequate/unknown).
   { int seen0=linhaDe(0),seen1=linhaDe(1),seen2=linhaDe(2); assert(seen0>=0 && seen2>=0 && seen1>seen0 && seen1>seen2); }
-  // The focused row opens the connection line even when there is no file name.
+  // Casa (2026-12-22): since 0356d56aa an unmeasured source opens no line; a measured one opens its two.
+  { float d=alturaLinha(0,-1,1.0f)-alturaLinha(0,-1,0.0f); assert(d>2*FOLHA_FIT_H-.01f && d<2*FOLHA_FIT_H+.01f); }
   { int r=linhaDe(2); lista[2].arquivo[0]=0; assert(!arquivoDa(&lista[2])[0]);
-    foco=r; grupo=1; abreFoco=1; nOrdem=r; float h=alturaLinha(2,-1);
-    assert(h>=FOLHA_LINHA_H+FOLHA_FIT_H-.01f); nOrdem=r+1; float o=alturaLinha(2,-1);
+    // Casa (2026-12-18): alturaLinha now takes the opening fraction (porLinha computes it): 1 for the focused row, 0 for a closed one.
+    foco=r; grupo=1; abreFoco=1; nOrdem=r; float h=alturaLinha(2,-1,1.0f);
+    nOrdem=r+1; float o=alturaLinha(2,-1,0.0f); assert(h>o-.01f && h<o+.01f);
     assert(o<FOLHA_LINHA_H+FOLHA_MARCA_H+.01f); montar(automaticaDaFolha()); }
   stream_fit_duracao("tt3",0,SF_DUR_DESCONHECIDA);stream_folha_abrir();
   assert(fitTexto(0,txt,sizeof txt)==SF_DESCONHECIDA && !strcmp(txt,"Conexão: duração do título desconhecida"));
@@ -372,6 +457,7 @@ int main(void) {
   assert(queue[0]==0 && queue[1]==1 && queue[2]==2 && fonteauto_tentativas(FONTEAUTO_PRIMEIRA,9)==1);
   liveTvActions();
   playbackActions();
+  whereToWatch();
   addonOrder();
   threeSourceExample();
   stream_definir_lista(NULL,0);free(ordem);free(linhaY);free(linhaH);free(grupoTmp);free(grupoFitTmp);free(fitResultados);free(fitClasses);

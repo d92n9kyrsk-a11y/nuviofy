@@ -81,6 +81,7 @@ static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 // whoever left. Local capture, with no renewal or network in the UI.
 extern int sessao_identidade_local_copiar(char *, size_t, char *, size_t) NV_PERFIL_OPCIONAL;
 extern const char *sessao_usuario(void) NV_PERFIL_OPCIONAL;
+extern void simkl_token_renovado(const char *, const char *) NV_PERFIL_OPCIONAL;
 static char usuarioFio[80], usuarioEstado[80];
 static void usuarioCopiar(char dst[80]) {
   char jwt[3000];
@@ -554,7 +555,7 @@ static void *fioPoll(void *u) {
 // 180 days slide on every use.
 static void *fioRenovar(void *u) {
   char *r, corpo[SMK_TK * 3 + 400], cid[200], rnEsc[SMK_TK * 3];
-  char ac[SMK_TK] = "", rn[SMK_TK] = "";
+  char ac[SMK_TK] = "", rn[SMK_TK] = "", velho[SMK_TK] = "";
   long long ex = 0;
   int st = 0, ok = 0, definitivo = 0;
   (void)u;
@@ -582,6 +583,7 @@ static void *fioRenovar(void *u) {
   if (gerFio == geracao && mesmaConta(usuarioFio) && !strcmp(refresco, refrescoFio)) {
     if (ok) {
       // Same account, same grant: a new access token only. credGeracao stays, so reads in flight are not discarded.
+      snprintf(velho, sizeof velho, "%s", token);
       snprintf(token, sizeof token, "%s", ac);
       snprintf(refresco, sizeof refresco, "%s", rn);
       expira = ex;
@@ -599,11 +601,16 @@ static void *fioRenovar(void *u) {
     // so the new pair goes to the file of the profile that owned it (if that file still holds this grant).
     char a2[SMK_TK], r2[SMK_TK];
     long long e2;
-    if (lerArquivo(perfilFio, a2, sizeof a2, r2, sizeof r2, &e2) && strcmp(a2, "!") && !strcmp(r2, refrescoFio))
+    if (lerArquivo(perfilFio, a2, sizeof a2, r2, sizeof r2, &e2) && strcmp(a2, "!") && !strcmp(r2, refrescoFio)) {
+      snprintf(velho, sizeof velho, "%s", a2);
       gravarEm(perfilFio, ac, rn, ex);
+    }
     memset(a2, 0, sizeof a2); memset(r2, 0, sizeof r2);
   }
   pthread_mutex_unlock(&trava);
+  // Casa (2026-12-22): outside the lock, simkl.c takes its own and then this one. Weak: the sign-in tests link without it.
+  if (velho[0] && simkl_token_renovado) simkl_token_renovado(velho, ac);
+  memset(velho, 0, sizeof velho);
   memset(ac, 0, sizeof ac);
   memset(rn, 0, sizeof rn);
   fioPronto = 1;

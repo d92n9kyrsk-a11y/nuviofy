@@ -97,6 +97,7 @@ int ajustes_social(void) { return 1; }
 int ajustes_hist_conta(void) { return 1; }
 void ajustes_perfil_guardar(int perfil) { (void)perfil; }
 int  ajustes_perfil_restaurar(int perfil) { (void)perfil; return 0; }
+int  ajustes_tocados_fim(void) { return 0; }
 void ajustes_perfil_esquecer(void) { }
 void arteesc_esquecer(void) { }
 void sorg_esquecer(void) { }

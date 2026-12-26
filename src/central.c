@@ -1,5 +1,6 @@
 // Ver central.h.
 #define NV_ESCALA_TELA
+#include "resvideo.h"   // Casa (17/12/2026)
 #include "central.h"
 #include "centrallista.h"
 #include "chsegura.h"
@@ -446,8 +447,10 @@ static int tocando(char *tit, size_t nt, char *meta, size_t nm) {
   if (c && c->titulo[0]) snprintf(tit, nt, "%s", c->titulo);
   ep = player_linha_episodio();
   if (ep && ep[0]) u += (size_t)snprintf(meta + u, nm - u, "%s", ep);
+  // Casa (17/12/2026): the nominal height from width OR height (resvideo.h): a 1920x800 film said "800p", now "1080p".
   if (video_altura() > 0 && u < nm)
-    u += (size_t)snprintf(meta + u, nm - u, "%s%dp", u ? " · " : "", video_altura());
+    u += (size_t)snprintf(meta + u, nm - u, "%s%dp", u ? " · " : "",
+                          resvideo_altura(video_largura(), video_altura()));
   hdr = video_hdr();
   if (hdr && hdr[0] && strcmp(hdr, "none") && strcmp(hdr, "SDR") && u < nm)
     u += (size_t)snprintf(meta + u, nm - u, "%s%s", u ? " · " : "",
@@ -801,42 +804,6 @@ static void corpo(GfxRect r, float a, void *u) {
     TxtLinha l = txt_linha_corta(TXT_ILHA_HORA, aviso, 240, 184, 107, 255, cw);
     txt_desenhar_alpha(l, cx, r.y + r.h - CC_PAD * 0.5f - (float)l.h, a);
   }
-}
-
-// THE PREVIEW (novidades201.c): the same drawing as the open control centre, with
-// the factory shortcuts, without reading or writing the person's list, without a
-// pointer target and without touching their focus.
-static void previaEntrar(CentralLista *salva, int *est) {
-  *salva = lista;
-  est[0] = foco; est[1] = aberta; est[2] = editando;
-  centrallista_padrao(&lista);
-  aberta = 0; editando = 0; previa = 1;
-}
-static void previaSair(const CentralLista *salva, const int *est) {
-  lista = *salva;
-  foco = est[0]; aberta = est[1]; editando = est[2];
-  previa = 0; previaInverte = -1;
-}
-float central_previa_altura(void) {
-  CentralLista s;
-  int e[3];
-  float h;
-  previaEntrar(&s, e);
-  h = altura(1);
-  previaSair(&s, e);
-  return h;
-}
-void central_previa_desenhar(float x, float y, float a, int f, int inverte) {
-  CentralLista s;
-  int e[3];
-  previaEntrar(&s, e);
-  foco = f;
-  previaInverte = inverte;
-  // The preview does not go through central_atualizar, so the springs would stay
-  // where the last real session left them. The demo asks for the final frame (dt=0).
-  centralPassoFoco(0.0f);
-  corpo((GfxRect){ x, y, CC_W, altura(1) }, a, NULL);
-  previaSair(&s, e);
 }
 
 float central_rotulo_w(void) {

@@ -30,6 +30,8 @@
 # Uso: bash tools/icones-lucide.sh            (baixa e rasteriza)
 #      bash tools/icones-lucide.sh --offline  (so rasteriza os SVG guardados)
 # Precisa de: curl, sips (macOS), magick.
+# Casa (2026-12-22): R38, `trophy` (Sport hub) was rasterised with tools/icone-lucide.py, which needs
+# only Python: the server that builds Nuviofy has no sips and no ImageMagick.
 set -e
 cd "$(dirname "$0")/.."
 
@@ -61,6 +63,7 @@ alarm-clock badge-check captions chart-column chevrons-down circle-check circle-
 pipette blend spotlight paint-roller
 ellipsis
 hard-drive volume-2 package tag
+trophy
 "
 # A linha que comeca em "clock" e da ILHA DO RELOGIO (02/10, mockup aprovado em design/ilha):
 # os icones dos avisos (alerta, wifi, debrid baixando, Trakt desconectado...) e

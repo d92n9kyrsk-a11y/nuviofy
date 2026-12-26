@@ -73,6 +73,10 @@ int  reacao_nota(const char *imdb);
 unsigned reacao_tags(const char *id);
 int reacao_episodio_abrir(const CatItem *ci, int temporada, int episodio);
 void reacao_player_episodio(int temporada, int episodio);
+// Casa (2026-12-22): R30 (Reddit ProcedureSoggy5193), the same card as the automatic question, opened by
+// hand from the Rate button of the end panel (posplay.c) for what is playing now: the episode told by
+// reacao_player_episodio, or the movie. It leaves no pending question behind. 1 = opened.
+int  reacao_player_abrir(const CatItem *ci, int ehSerie, Uint32 agora);
 void reacao_nota_definir(const char *imdb, int nota);
 int  reacao_nota_para_reacao(int nota);   // >=7 gostei, 4-6 mais ou menos, 1-3 nao
 // Casa (2026-12-14): per frame; imports the ratings of the linked Simkl account (see reacao.c). No network on the caller.

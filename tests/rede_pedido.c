@@ -83,6 +83,34 @@ static void verificaCorte(int geracao) {
   assert(rede_job_estado(j) != REDE_OK);
   rede_job_soltar(j); rede_job_soltar(outro);
 }
+/* Casa (2026-12-22): the client port the server saw, which names the connection. */
+static void porta(RedePedido *p, char *dst, size_t cap) {
+  RedeResposta r;
+  assert(rede_pedir(p, &r) && r.status == 200 && r.n_corpo && r.n_corpo < cap);
+  memcpy(dst, r.corpo, r.n_corpo + 1);
+  rede_resposta_limpar(&r);
+}
+/* The strict handle kept per thread (rede_pedido.inc, pedidoFioTomar). */
+static void reuso(void) {
+  char a[16], b[16];
+  RedePedido p;
+  RedeResposta r;
+  const char *off = getenv("NUVIO_REDE_REUSO");
+  if (off && off[0] == '0') return;
+  p = pedido("/porta"); porta(&p, a, sizeof a);
+  p = pedido("/porta"); porta(&p, b, sizeof b);
+  assert(!strcmp(a, b));                       /* two clean requests: one connection */
+  p = pedido("/porta"); p.ca_arquivo = ca; porta(&p, b, sizeof b);
+  assert(strcmp(a, b));                        /* another trust root: never the kept handle */
+  p = pedido("/porta"); p.tls_pessoal = 1; porta(&p, b, sizeof b);
+  assert(strcmp(a, b));                        /* check off on a personal server: never the kept handle */
+  p = pedido("/porta"); porta(&p, b, sizeof b);
+  assert(!strcmp(a, b));                       /* and neither of them disturbed it */
+  p = pedido("/large-chunk"); p.max_bytes = 127;
+  assert(!rede_pedir(&p, &r) && r.erro == REDE_LIMITE_CORPO); rede_resposta_limpar(&r);
+  p = pedido("/porta"); porta(&p, b, sizeof b);
+  assert(strcmp(a, b));                        /* a request that did not end clean destroys the handle */
+}
 static void *paralelo(void *u) {
   size_t cap = (size_t)u;
   char destino[4096];
@@ -230,10 +258,24 @@ int main(int argc, char **argv) {
   assert(rede_pedir(&p, &r) && r.status == 200); rede_resposta_limpar(&r);
   rede_discord_ca(ca); p.ca_arquivo = NULL;
   assert(rede_pedir(&p, &r) && r.status == 200); rede_resposta_limpar(&r);
-  rede_discord_ca(NULL);
+  /* Casa (2026-12-22): reuse never skips the check. First prove that the thread's kept handle holds a LIVE verified
+   * TLS connection for this origin (two requests, one client port); then take the trust root away: the same request
+   * must be refused although that connection and its TLS session are still there to be reused. */
+  { char a[16], b[16];
+    const char *off = getenv("NUVIO_REDE_REUSO");
+    snprintf(url, sizeof url, "%s/porta", tlsBase);
+    porta(&p, a, sizeof a); porta(&p, b, sizeof b);
+    if (!(off && off[0] == '0')) assert(!strcmp(a, b));
+    rede_discord_ca(NULL);
+    assert(!rede_pedir(&p, &r) && r.erro == REDE_TRANSPORTE && !r.corpo); rede_resposta_limpar(&r);
+  }
   /* #290: personal server, self-signed: no CA, only its own origin skips verification. */
   snprintf(url, sizeof url, "%s/ok", tlsBase); p = (RedePedido){0}; p.url = url; p.tls_pessoal = 1;
   assert(rede_pedir(&p, &r) && r.status == 200); rede_resposta_limpar(&r);
+  /* Casa (2026-12-22): the unverified connection of the personal server was not kept for anyone else. */
+  p.tls_pessoal = 0;
+  assert(!rede_pedir(&p, &r) && r.erro == REDE_TRANSPORTE && !r.corpo); rede_resposta_limpar(&r);
+  p.tls_pessoal = 1;
   snprintf(url, sizeof url, "%s/tlsother", tlsBase); p.seguir = 1;
   assert(!rede_pedir(&p, &r) && r.erro == REDE_TRANSPORTE); rede_resposta_limpar(&r);
   p.ca_arquivo = ca;
@@ -245,6 +287,7 @@ int main(int argc, char **argv) {
     b = rede_baixar_st_retry(p.url, 5, NULL, &status, &retry);
     assert(b && status == 429 && retry >= 85 && retry <= 90); free(b);
   }
+  reuso();
   puts("rede_pedido: PASS (local HTTP/TLS, limits, generation, cancel, deadline, redirects, wire intervals)");
   return 0;
 }

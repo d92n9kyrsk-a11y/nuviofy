@@ -50,6 +50,5 @@ int       mus_guardado(const char *imdb, int temp);
 // Liga/desliga; devolve o novo estado (1 = guardado).
 int       mus_alternar_guardado(const char *imdb, int temp, const char *album,
                                 const char *artista);
-void      mus_esquecer(void); // memoria apenas (teste / troca de perfil)
 
 #endif

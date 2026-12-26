@@ -50,6 +50,13 @@ typedef struct {
   float insetEsq;           // left inset of the body header (the title); 0 = 28
   int semSombra;            // 1 = material sem a sombra caida (Fontes)
   int tituloLeve;           // 1 = delicate title (PLR_TIT_*): Medium one step down, polished grey
+  // Casa (2026-12-18): alpha of a near-opaque veil in the solid material's colour laid over the glass core
+  // (0 = plain glass). The sources sheet over a playing or waiting video was see-through on the Mi Box.
+  float opaco;
+  // Casa (2026-12-23): 1 = the body is a card of its own (the goal alert, sportgol.c): it is laid out at its final
+  // place from the first frame, without the menu's zoom, and shows each part once the glass has gone past it
+  // (plrilha_cabe); the header keeps the clock's line alone, with no title beside it.
+  int cartao;
 } PlrIlhaPedido;
 
 // Delicate title (#205, "Central de controle"): #A8ADB5 on the dark glass (~8:1).
@@ -78,6 +85,17 @@ int  plrilha_rect(GfxRect *r);
 // The request of this frame has a body and it is already settled (for whoever needs to know whether the body is standing,
 // like the focus of the error).
 float plrilha_corpo_alfa(void);
+// Casa (2026-12-23): for a body that is born from the clock without the OSD (the goal alert, sportgol.c).
+// _hora: the hour's pill stands in this frame, as it does with the OSD up; the "ends at" is left as the player gave it.
+// _corpo_e: 1 = the body on the island (growing, standing or going back into the pill) is this one.
+// _cabe: inside the body of a request with `cartao`, how much of one part shows (0 until the growing glass has gone
+// past it, as ilha_aviso_cabe); 1 anywhere else.
+// _largar: the player is closed; drops this body's request and what the island still held of it (a request made
+// outside the player's drawing is not taken once the island is no longer drawn).
+void  plrilha_hora(void);
+int   plrilha_corpo_e(PlrIlhaCorpo corpo);
+float plrilha_cabe(GfxRect parte);
+void  plrilha_largar(PlrIlhaCorpo corpo);
 
 #ifdef NV_SHOT_HOOKS
 // Capturas: hora fixa (0 = a do relogio).

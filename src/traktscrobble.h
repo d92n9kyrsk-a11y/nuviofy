@@ -11,7 +11,8 @@
 enum { SCR_NADA = 0, SCR_START, SCR_PAUSE, SCR_STOP };
 enum { SCR_EV_TOCANDO = 1, SCR_EV_PAUSOU, SCR_EV_SAIU, SCR_EV_PONTO };
 
-typedef struct { char id[64]; int ativo; } ScrobbleEstado;
+// Casa (2026-12-24): pausado/pausadoPct remember a pause already sent, so leaving right after it does not send it twice.
+typedef struct { char id[64]; int ativo; int pausado; double pausadoPct; } ScrobbleEstado;
 typedef struct { char id[64]; int tvdbEp; } TraktScrobbleAlvo;
 int scrobble_alvo_congelar(TraktScrobbleAlvo *out, int *pronto, const char *id,
                            int listaFinal, int parFinalExiste, int tvdbEp);

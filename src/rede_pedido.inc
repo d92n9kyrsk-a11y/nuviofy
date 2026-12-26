@@ -1,6 +1,9 @@
 /* N01: included only by the native rede.c, after libcurl initialization.
  * A request owns its easy handle and callback context. No compiler TLS and
  * no implicit retries; legacy workers keep their existing connection cache.
+ * Casa (2026-12-22): a verified request with default trust may now take its
+ * handle from the thread's strict slot (pedidoFioTomar); the handle is still
+ * owned by one request at a time and is never the legacy workers' one.
  * CURLOPT_NOSIGNAL prevents process-wide alarms. A libcurl built with a
  * blocking DNS resolver can still block inside DNS past the deadline; the
  * application cannot interrupt that resolver. Never advertise synchronous
@@ -229,6 +232,91 @@ static int pedidoCabsValidos(const char *const *cab, size_t teto) {
   }
   return !cab || !cab[k];
 }
+/* Casa (2026-12-22): ONE STRICT HANDLE PER THREAD, KEPT BETWEEN REQUESTS.
+ * rede_pedir made and destroyed an easy handle per request, so every plugin fetch
+ * paid DNS + TCP + TLS again, and with mbedTLS (Android) each handshake parses the
+ * whole CA bundle (189 KB, 121 certificates). The plugin scrapers run on a pool of
+ * long-lived threads (pluginjs.c fioRede) and ask the same sites many times in the
+ * seconds after a title opens: that is when the draw thread needs the CPU.
+ *
+ * What makes the kept handle safe:
+ *  - It is NOT the legacy per-thread handle (pegarHandle), whose requests mostly go
+ *    out unverified. This slot only ever holds a handle that made verified requests
+ *    with the default trust: a request with tls_pessoal (personal server, check off
+ *    on its own origin) or with ca_arquivo (another trust root) keeps using a
+ *    throwaway handle, exactly as before. So no connection and no TLS session in the
+ *    slot was ever accepted without the certificate check. libcurl also refuses to
+ *    reuse a connection or session whose TLS settings differ (tests/rede_pedido.c).
+ *  - A connection serves one host:port only; nothing of a request survives it:
+ *    curl_easy_reset runs when the handle is parked and again when it is taken, so
+ *    URL, headers (tokens), body and callbacks are gone. There is no cookie engine
+ *    and no connection-bound authentication on this path.
+ *  - ONLY A CLEAN HANDLE IS KEPT, as in soltarHandleDesde: any curl error, cancel,
+ *    deadline or cap on any hop destroys it with its connections. A request to TMDB
+ *    never keeps it (its fallback to the alias host hides a first failure).
+ *  - Media probes (janela_corpo_ms) stay on a throwaway handle: they cut the body on
+ *    purpose and measure a connection from scratch.
+ *  - Idle limit: the slot is dropped after ociosoMaxMs (20 s) and libcurl does not
+ *    reuse a connection idle for longer (CURLOPT_MAXAGE_CONN). A libcurl without
+ *    that option (before 7.65) keeps the old behaviour: no kept handle.
+ * NUVIO_REDE_REUSO=0 turns this off together with the legacy reuse (curl_reset NULL). */
+typedef struct { void *c; uint64_t ms; } PedidoFio;
+static pthread_key_t pedidoFioChave;
+static pthread_once_t pedidoFioUma = PTHREAD_ONCE_INIT;
+static int pedidoFioTemChave;
+static void pedidoFioSoltar(void *v) {
+  PedidoFio *f = v;
+  if (!f) return;
+  if (f->c && curl_cleanup) curl_cleanup(f->c);
+  free(f);
+}
+static void pedidoFioCriarChave(void) { pedidoFioTemChave = !pthread_key_create(&pedidoFioChave, pedidoFioSoltar); }
+/* *manter comes back 1 only if the handle may be parked again after a clean request. */
+static void *pedidoFioTomar(int *manter) {
+  PedidoFio *f;
+  void *c = NULL;
+  long seg = ociosoMaxMs ? (long)(ociosoMaxMs / 1000UL) : 118L;   /* 118 s is libcurl's own default */
+  *manter = 0;
+  if (!curl_reset) return curl_init();
+  pthread_once(&pedidoFioUma, pedidoFioCriarChave);
+  if (!pedidoFioTemChave) return curl_init();
+  f = pthread_getspecific(pedidoFioChave);
+  if (f && f->c) {
+    /* Out of the slot while in use: a path that fails cannot leave it behind, and a
+     * request made from inside a callback of this one gets a handle of its own. */
+    c = f->c; f->c = NULL;
+    if (ociosoMaxMs && pedidoAgoraMs() - f->ms > ociosoMaxMs) { curl_cleanup(c); c = NULL; }
+    else curl_reset(c);
+  }
+  if (!c) c = curl_init();
+  if (!c) return NULL;
+  if (seg < 1) seg = 1;
+  if (curl_setopt_f(c, 288 /* CURLOPT_MAXAGE_CONN */, seg)) return c;   /* old libcurl: throwaway, as before */
+  curl_setopt_f(c, OPT_TCP_KEEPALIVE, 1L);
+  curl_setopt_f(c, OPT_TCP_KEEPIDLE, 15L);
+  curl_setopt_f(c, OPT_TCP_KEEPINTVL, 5L);
+  *manter = 1;
+  return c;
+}
+static void pedidoFioDevolver(void *c) {
+  PedidoFio *f = pthread_getspecific(pedidoFioChave);
+  if (!f) {
+    f = calloc(1, sizeof *f);
+    if (f && pthread_setspecific(pedidoFioChave, f)) { free(f); f = NULL; }
+  }
+  if (!f) { curl_cleanup(c); return; }
+  curl_reset(c);                         /* nothing of this request stays in the parked handle */
+  if (f->c) curl_cleanup(f->c);          /* a nested request parked its own first: keep one */
+  f->c = c; f->ms = pedidoAgoraMs();
+}
+/* How much the kept handle saves, for the log of a real device: one line every 32 requests. */
+static void pedidoFioContar(long novas) {
+  static unsigned pedidos, conexoes;
+  unsigned n = __atomic_add_fetch(&pedidos, 1, __ATOMIC_RELAXED);
+  unsigned k = novas > 0 ? __atomic_add_fetch(&conexoes, (unsigned)novas, __ATOMIC_RELAXED)
+                         : __atomic_load_n(&conexoes, __ATOMIC_RELAXED);
+  if (!(n % 32u)) { printf("[rede] pedir: %u pedidos, %u conexoes novas\n", n, k); fflush(stdout); }
+}
 unsigned rede_pedido_capacidades(void) {
   return REDE_CAP_CORPO | REDE_CAP_JOB | REDE_CAP_REDIRECT | REDE_CAP_INTERVALO;
 }
@@ -240,6 +328,7 @@ int rede_pedir(const RedePedido *p, RedeResposta *r) {
   size_t nCorpo;
   char url[4096], origem[300], origemPessoal[300];
   int tls, headersPermitidos = 1, hop, ok = 0;
+  int manter = 0, sujo = 0;   /* Casa (2026-12-22): see pedidoFioTomar */
   if (!r) return 0;
   memset(r, 0, sizeof *r); memset(&c, 0, sizeof c);
   c.p = p; c.r = r;
@@ -266,7 +355,8 @@ int rede_pedir(const RedePedido *p, RedeResposta *r) {
   if (!abrir() || !curl_cleanup || !curl_getinfo || !slist_append || !slist_free) {
     r->erro = REDE_INDISPONIVEL; goto fim;
   }
-  curl = curl_init();
+  /* Casa (2026-12-22): only a verified request with the default trust takes the kept handle. */
+  curl = !p->tls_pessoal && !p->ca_arquivo && !p->janela_corpo_ms ? pedidoFioTomar(&manter) : curl_init();
   if (!curl) { r->erro = REDE_MEMORIA; goto fim; }
   strcpy(url, p->url); corpo = p->corpo; nCorpo = p->n_corpo;
   for (hop = 0; ; hop++) {
@@ -333,6 +423,11 @@ int rede_pedir(const RedePedido *p, RedeResposta *r) {
     strcpy(r->final, url);
     rede_url_publica(url, r->host, sizeof r->host);
     r->curl_erro = performTmdb(curl, url);
+    if (r->curl_erro) sujo = 1;
+    /* A TMDB request may have failed once and succeeded on the alias host (tmdbFallback): curl_erro is 0 but the
+     * handle saw a transport failure. TMDB hardly ever comes through here, so its handles are simply never kept. */
+    if (!sujo) { char *alias = tmdbUrl(url); if (alias) { free(alias); sujo = 1; } }
+    if (manter) { long novas = -1; curl_getinfo(curl, INFO_NUM_CONNECTS, &novas); pedidoFioContar(novas); }
     { char *final = NULL;
       if (!curl_getinfo(curl, INFO_URL_FINAL, &final) && final)
         snprintf(r->final, sizeof r->final, "%s", final);
@@ -390,7 +485,8 @@ fim:
   r->ms = pedidoMs(pedidoAgoraMs() - c.inicio);
   if (!ok) { free(r->corpo); r->corpo = NULL; r->n_corpo = 0; }
   if (lista) slist_free(lista);
-  if (curl) curl_cleanup(curl);
+  /* Casa (2026-12-22): parked only after a clean request, see pedidoFioTomar. */
+  if (curl) { if (manter && ok && !sujo) pedidoFioDevolver(curl); else curl_cleanup(curl); }
   /* Cleanup may block briefly; fence generation again at the handoff. */
   if (ok) {
     RedeErro e = rede_job_estado(p->job);

@@ -21,6 +21,13 @@
 // took 12 s to the tracks and 24 s to the first frame; the 30 s deadline
 // discarded the good source. A frame already drawn never loses (owner, 12/10).
 #define INICIO_ABRE_PESADO_MS    60000u
+// Casa (2026-12-23): STUCK OPENING. Inception 4K on the Mi Box: 60 s at 98-118 Mbit/s into the socket while the
+// player's sample queue stayed at 0 bytes, then the long 4K deadline gave up. Once this many bytes have been read
+// and none reached the player, the source is not slow, it is stuck: past INICIO_ABRE_PRESO_MS it loses even when
+// heavy. 128 MB leaves room for big MKV attachments (fonts) read before the first sample; a slow network takes
+// longer to read them, so it keeps its time (Interstellar read 3 MB in its first 10 s and must not lose).
+#define INICIO_ABRE_PRESO_BYTES  (128ll * 1024 * 1024)
+#define INICIO_ABRE_PRESO_MS     8000u
 
 typedef struct {
   int tocou;             // the source has already played in this session (never loses)
@@ -29,10 +36,13 @@ typedef struct {
   int quadro;            // the player has already drawn a frame of this source (never loses)
   int pesado;            // fonte 4K ou Dolby Vision
   unsigned desdeMs;      // since the source was handed to the player
+  long long bytesLidos;  // Casa (2026-12-23): socket bytes since the open; -1 = unknown
+  long long amostrasBytes; // Casa (2026-12-23): bytes in the player's sample queue; -1 = unknown
 } InicioAbertura;
 
 unsigned inicio_abre_prazo_ms(const InicioAbertura *g);
 int      inicio_abre_vencida(const InicioAbertura *g);
+int      inicio_abre_presa(const InicioAbertura *g);
 
 // --- THE EXPLANATION ON THE ISLAND --------------------------------------------------------
 // Past INICIO_EXPLICA_MS without an image, or there was a source switch: the island says in words what it is waiting for. Transient and never blocking.

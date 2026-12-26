@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 static void erroMarcarUrl(const char *url,uint64_t rev,int codigo,int status);   // Casa (2026-12-15): see m3u_erro_pegar
+static int pareceHtml(const char *b,long n);
 #include <stdlib.h>
 #include <ctype.h>
 #include <inttypes.h>
@@ -83,8 +84,14 @@ static void limparEpg(int p) {
     if(!contexto()->sid){snprintf(nome,sizeof nome,"epg-extra-m3u-p%d.%s",p,ext[i]);dados_apagar(nome);}
   }
 }
+// A channel that a complete reading did not find is not looked for again for a while: each search is the whole list.
+#define PROCURA_NAO_S 300
+static pthread_mutex_t naoTrava=PTHREAD_MUTEX_INITIALIZER;
+static struct{char id[80];uint64_t chave;time_t ate;}naoAchado;
 static void invalidar(void) {
   cancelada=1;
+  // Casa (2026-12-26): a second file keeps the same address, so the answer about the first one has to go.
+  pthread_mutex_lock(&naoTrava);naoAchado.ate=0;pthread_mutex_unlock(&naoTrava);
   esquecerAchado(&achado);grande=0;
   liberarLigacoes(canais,nCanais); canais=NULL; nCanais=total=0; carregada=0; epgDetectada[0]=0; renovarCache=0; revisao++;
 }
@@ -106,18 +113,52 @@ int m3u_url_valida(const char *s) {
   if(strlen(s)>=sizeof lista||strpbrk(s,"\r\n\t "))return 0;
   return !strncmp(s,"http://",7)||!strncmp(s,"https://",8);
 }
-static int definir(const char *url,const char *grade) {
+// Casa (2026-12-26): a list from a file, see m3u.h. Only the name written by m3u_arquivo_adotar is ever opened.
+#define ARQ_PREFIXO "arquivo:"
+int m3u_arquivo_local(const char *s) {
+  return s&&!strncmp(s,ARQ_PREFIXO "m3u-arq-p",sizeof ARQ_PREFIXO-1+9)&&!strchr(s,'/')&&!strstr(s,"..");
+}
+static void nomeArquivo(char *s,unsigned n,int p){snprintf(s,n,"m3u-arq-p%d-s%u.txt",p,contexto()->sid);}
+static void apagarArquivo(const char *url){if(m3u_arquivo_local(url))dados_apagar(url+sizeof ARQ_PREFIXO-1);}
+int m3u_arquivo_fluxo(const char *url,int (*cb)(const char *,size_t,void *),void *u,long long *bytes) {
+  char caminho[1024],b[16*1024];size_t n;int ok=1;
+  if(bytes)*bytes=0;
+  if(!m3u_arquivo_local(url)||!dados_caminho(caminho,sizeof caminho,url+sizeof ARQ_PREFIXO-1))return 0;
+  FILE *f=fopen(caminho,"rb");if(!f)return 0;
+  while((n=fread(b,1,sizeof b,f))>0){if(bytes)*bytes+=(long long)n;if(!cb(b,n,u))break;}
+  if(ferror(f))ok=0;
+  fclose(f);return ok;
+}
+int m3u_arquivo_parece(const char *caminho) {
+  char *b=malloc(65537);if(!b)return 0;
+  FILE *f=fopen(caminho,"rb");size_t n=f?fread(b,1,65536,f):0;if(f)fclose(f);
+  for(size_t i=0;i<n;i++)if(!b[i])b[i]=' ';
+  b[n]=0;
+  int ok=n>0&&!pareceHtml(b,(long)n)&&(strstr(b,"#EXTINF")||strstr(b,"://"));
+  free(b);return ok;
+}
+// `arquivo` = path of a received file: it takes the place of the account's list and `url` is ignored.
+static int definir(const char *url,const char *grade,const char *arquivo) {
+  char local[96],destino[1024];
   if((url && !m3u_url_valida(url)) || (grade && !m3u_url_valida(grade)))return 0;
   pthread_mutex_lock(&trava);carregar();
+  if(arquivo){
+    int k=snprintf(local,sizeof local,"%s",ARQ_PREFIXO);nomeArquivo(local+k,sizeof local-(unsigned)k,perfil);
+    if(!dados_caminho(destino,sizeof destino,local+k)){pthread_mutex_unlock(&trava);return 0;}
+    url=local;
+  }
   char body[2300],nome[64];nomeConfig(nome,sizeof nome,perfil);
   snprintf(body,sizeof body,"lista\t%s\nepg\t%s\n",url?url:lista,grade?grade:epg);
   int atual=nv_perfil_sessao_travar(sessaoLida);
-  int ok=atual && dados_gravar(nome,body);
+  // Same account, second file: the address on disk does not change, so there is nothing else that can fail after the rename.
+  int igual=arquivo && !grade && !strcmp(lista,local);
+  int ok=atual && (!arquivo || !rename(arquivo,destino)) && (igual || dados_gravar(nome,body));
+  if(!ok&&atual&&arquivo&&strcmp(lista,local))apagarArquivo(local);
   if(ok){
     limparEpg(perfil);
     if (url && lista[0] && strcmp(lista,url)) {
       char cache[96];nomeCache(cache,sizeof cache,perfil,lista);
-      dados_apagar(cache);
+      dados_apagar(cache);apagarArquivo(lista);
     }
     if(url)snprintf(lista,sizeof lista,"%s",url);
     if(grade)snprintf(epg,sizeof epg,"%s",grade);
@@ -126,15 +167,16 @@ static int definir(const char *url,const char *grade) {
   if(atual)nv_perfil_sessao_destravar();
   pthread_mutex_unlock(&trava);return ok;
 }
-int m3u_definir_lista(const char *s){return s?definir(s,NULL):0;}
-int m3u_definir_epg(const char *s){return s?definir(NULL,s):0;}
-int m3u_conta_definir(const char *s,const char *e){return s && *s && e?definir(s,e):0;}
+int m3u_definir_lista(const char *s){return s?definir(s,NULL,NULL):0;}
+int m3u_definir_epg(const char *s){return s?definir(NULL,s,NULL):0;}
+int m3u_conta_definir(const char *s,const char *e){return s && *s && e?definir(s,e,NULL):0;}
+int m3u_arquivo_adotar(const char *caminho,const char *e){return caminho&&*caminho?definir(NULL,e,caminho):0;}
 void m3u_esquecer(void) {
   pthread_mutex_lock(&trava);carregar();
   if (nv_perfil_sessao_travar(sessaoLida)) {
     char nome[96];limparEpg(perfil);
     nomeCache(nome,sizeof nome,perfil,lista);
-    dados_apagar(nome);nomeConfig(nome,sizeof nome,perfil);dados_apagar(nome);
+    dados_apagar(nome);apagarArquivo(lista);nomeConfig(nome,sizeof nome,perfil);dados_apagar(nome);
     lista[0]=epg[0]=0;invalidar();
     nv_perfil_sessao_destravar();
   }
@@ -151,7 +193,7 @@ void m3u_esquecer_todos(void) {
     if(body) {
       char *u=!strncmp(body,"lista\t",6)?body+6:NULL;
       if(u) { char *fim=strchr(u,'\n');if(fim)*fim=0;
-        nomeCache(nome,sizeof nome,p,u);dados_apagar(nome);
+        nomeCache(nome,sizeof nome,p,u);dados_apagar(nome);apagarArquivo(u);
       }
       free(body);
     }
@@ -174,6 +216,24 @@ static int pareceHtml(const char *b,long n){
   while(i<n&&isspace((unsigned char)b[i]))i++;
   return i<n&&b[i]=='<';
 }
+// Casa (2026-12-26): the whole local list, up to `max`; past it *grandeDemais and NULL (then it is read as a stream).
+typedef struct{char *b;size_t n,cap,max;int demais,falta;}M3uInteiro;
+static int juntar(const char *d,size_t n,void *u) {
+  M3uInteiro *x=u;
+  if(cancelada){x->falta=1;return 0;}
+  if(x->n+n>x->max){x->demais=1;return 0;}
+  if(x->n+n+1>x->cap){size_t c=x->cap?x->cap*2:256*1024;while(c<x->n+n+1)c*=2;char *b=realloc(x->b,c);if(!b){x->falta=1;return 0;}x->b=b;x->cap=c;}
+  // A stray NUL would cut the list there.
+  for(size_t i=0;i<n;i++)x->b[x->n+i]=d[i]?d[i]:' ';
+  x->n+=n;x->b[x->n]=0;return 1;
+}
+static char *lerLocal(const char *url,size_t max,int *grandeDemais) {
+  M3uInteiro x={0};x.max=max;
+  int ok=m3u_arquivo_fluxo(url,juntar,&x,NULL);
+  *grandeDemais=x.demais;
+  if(!ok||x.demais||x.falta){free(x.b);return NULL;}
+  return x.b;
+}
 // Fetch/parse on the guide/resolver worker, never in a frame or Settings getter.
 static int atualizar(uint64_t sessao,int renovar,M3uCanal *saida,int max) {
   char url[1100],nome[96],descoberta[1100];uint64_t rev;int p;
@@ -186,12 +246,17 @@ static int atualizar(uint64_t sessao,int renovar,M3uCanal *saida,int max) {
   nomeCache(nome,sizeof nome,p,url);
   pthread_mutex_unlock(&trava);
   char *body=NULL;
-  if(!renovar){
+  const int local=m3u_arquivo_local(url);
+  if(local){   // Casa (2026-12-26): the file is the list; no cache copy, no network.
+    int demais=0;body=lerLocal(url,16*1024*1024,&demais);
+    if(demais){pthread_mutex_lock(&trava);if(rev==revisao)grande=1;pthread_mutex_unlock(&trava);}
+    else if(!body&&!cancelada)erroMarcarUrl(url,rev,M3U_ERRO_VAZIA,0);
+  } else if(!renovar){
     char caminho[1024];struct stat st;
     if(dados_caminho(caminho,sizeof caminho,nome)&&!stat(caminho,&st)&&time(NULL)-st.st_mtime<3600)body=dados_ler(nome);
   }
   int daRede=0,semResposta=0;   // Casa (2026-12-15): semResposta, see below
-  if(!body){
+  if(!body&&!local){
     RedeControle ctl={0};RedeMedida med={0};long bytes=0;
     ctl.max_bytes=16*1024*1024;ctl.cancelado=&cancelada;
     body=rede_baixar_bin_medido_controle(url,45,NULL,&ctl,&bytes,&med);
@@ -211,7 +276,8 @@ static int atualizar(uint64_t sessao,int renovar,M3uCanal *saida,int max) {
     }
     if(!body||med.status<200||med.status>=300||med.limitado||bytes<=0){
       // Never the address: it has the user and the password in it.
-      printf("[m3u] list not kept in memory: HTTP %d, %ld KB%s\n",med.status,bytes/1024,med.limitado?", over 16 MB":"");fflush(stdout);
+      // Casa (2026-12-21): Reddit "HTTP 0": the curl code (no address) tells DNS, TLS and timeout apart.
+      printf("[m3u] list not kept in memory: HTTP %d, %ld KB%s %s\n",med.status,bytes/1024,med.limitado?", over 16 MB":"",med.status?"":rede_ultimo_erro());fflush(stdout);
       if(med.limitado){pthread_mutex_lock(&trava);if(rev==revisao)grande=1;pthread_mutex_unlock(&trava);}
       // Casa (2026-12-15): over 16 MB is not an error (the guide reads it as a stream); a refusal or no answer is.
       // Casa (2026-12-15): no answer at all (status 0) is told only if the copy on disk gives no channel either and the
@@ -223,12 +289,13 @@ static int atualizar(uint64_t sessao,int renovar,M3uCanal *saida,int max) {
     else if(memchr(body,0,(size_t)bytes)){free(body);body=NULL;}
     else {char *b=realloc(body,(size_t)bytes+1);if(b){body=b;body[bytes]=0;daRede=1;}else{free(body);body=NULL;}}
   }
-  if(!body)body=dados_ler(nome);
+  if(!body&&!local)body=dados_ler(nome);
   M3uCanal *meta=body?calloc(GUIACORTE_MAX_CANAL,sizeof *meta):NULL;
   char *cache=body&&daRede?strdup(body):NULL;
   int totalNovo=0,n=meta?m3u_processar(body,url,meta,GUIACORTE_MAX_CANAL,descoberta,sizeof descoberta,&totalNovo):0;
   free(body);
   if(semResposta&&!n&&!rede_saude_offline())erroMarcarUrl(url,rev,M3U_ERRO_HTTP,0);
+  if(local&&meta&&!n&&!cancelada)erroMarcarUrl(url,rev,M3U_ERRO_VAZIA,0);
   // A malformed HTTP 200 must preserve the previous playlist, too.
   if(!n&&daRede&&meta){
     erroMarcarUrl(url,rev,M3U_ERRO_VAZIA,200);   // Casa (2026-12-15): HTTP 200 but no channel in it
@@ -248,7 +315,7 @@ static int atualizar(uint64_t sessao,int renovar,M3uCanal *saida,int max) {
   pthread_mutex_lock(&trava);
   if(n>0&&rev==revisao&&p==perfil&&nv_perfil_sessao_travar(sessao)){
     liberarLigacoes(canais,nCanais);canais=novo;novo=NULL;nCanais=n;total=totalNovo;
-    carregada=daRede?time(NULL):(renovar?0:time(NULL));renovarCache=0;
+    carregada=daRede||local?time(NULL):(renovar?0:time(NULL));renovarCache=0;
     snprintf(epgDetectada,sizeof epgDetectada,"%s",descoberta);
     if(saida){if(n>max)n=max;memcpy(saida,meta,sizeof *saida*(size_t)n);}
     gravar=cache!=NULL;
@@ -322,10 +389,6 @@ static int alimentarProcura(const char *d,size_t n,void *u) {
   }
   return 1;
 }
-// A channel that a complete reading did not find is not looked for again for a while: each search is the whole list.
-#define PROCURA_NAO_S 300
-static pthread_mutex_t naoTrava=PTHREAD_MUTEX_INITIALIZER;
-static struct{char id[80];uint64_t chave;time_t ate;}naoAchado;
 static int naoEsta(const char *id,uint64_t h) {
   pthread_mutex_lock(&naoTrava);
   int r=naoAchado.chave==h&&!strcmp(naoAchado.id,id)&&naoAchado.ate>time(NULL);
@@ -346,7 +409,8 @@ static int procurarFluxo(const char *id,uint64_t sessao) {
   if(url[0])h=hash(url);
   if(url[0]&&!naoEsta(id,h)) {
     x->id=id;x->origem=url;x->sessao=sessao;recomecarProcura(x);
-    leu=rede_baixar_fluxo(url,120,vlc?UA_VLC:NULL,alimentarProcura,x,200LL<<20,&st,&bytes);
+    leu=m3u_arquivo_local(url)?m3u_arquivo_fluxo(url,alimentarProcura,x,&bytes):   // Casa (2026-12-26)
+        rede_baixar_fluxo(url,120,vlc?UA_VLC:NULL,alimentarProcura,x,200LL<<20,&st,&bytes);
     if(!x->achou&&!x->estourou&&!cancelada&&x->n>x->linha) { // last line without a line break
       x->entrada[x->n]=0;if(x->entrada[x->linha]!='#')x->achou=entradaProcura(x);
     }

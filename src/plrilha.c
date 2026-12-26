@@ -7,6 +7,7 @@
 #include "horafmt.h"
 #include "plrilha.h"
 #include "plrui.h"
+#include "pausavidro.h"
 #include "ajustes.h"
 #include "anim.h"
 #include "idioma.h"
@@ -16,6 +17,7 @@
 #include "desempenho.h"
 #include "velocidade.h"
 #include "ponteiro.h"
+#include "ilha.h"   // Casa (2026-12-23): ilha_vidro_cabe
 #define NV_ESCALA_TELA   // o arquivo inteiro mede pela tela virtual (escala.h)
 #include "escala.h"
 #include <math.h>
@@ -23,9 +25,6 @@
 #include <string.h>
 #include <time.h>
 
-// A mola da ilha (ilha.c, ILHA_MOLA_W/Z; o Spotlight usa a mesma, SP_MOLA).
-#define MOLA_W 10.0f
-#define MOLA_Z 0.72f
 // Mesma margem e mesmo topo da ilha da Home (dono, 12/10: simetrica com os
 // selos do lado oposto em player.c, que seguem a mesma margem).
 #define X_ESQ   NV_ILHA_MARGEM_D
@@ -46,7 +45,22 @@ static double falta = -1.0;
 // #202: a velocidade da reproducao (centesimos); fora de 1x vai na pilula,
 // depois do "termina as", no acento.
 static int velCent = VEL_NORMAL;
-static float W, vW, H, vH, A, corpoA, textoA = 1.0f;
+static float W, H, A, corpoA;
+// Casa (2026-12-22): the island moves as Liquid Glass UI does, like ilha.c: the pill comes and goes as their toast, takes
+// a new size as their GlassReveal, and a body is their GlassMenu: the pill's own glass grown into the panel.
+static GfxMenuVidro corpoV;
+static GfxJanela pilJan, cenJan;
+static GfxTransita trW, trH, trCw, trCh, trCenW, trCenH;
+static float trocaA = 1.0f;         // the body that took another's place with the panel open
+static int pilEspera;
+// What the pill's line shows left of the hour: it fades with the change of what is asked, and stays while the pill leaves.
+static PlrIlhaPedido lin;
+static char linTexto[200], linDir[80], linIcone[32];
+static int linTem;
+static float linA = 1.0f, fimA = 1.0f;
+// Casa (2026-12-18): the clock alone in Liquid Glass (soHoraVidro) and the cross-fade towards that material.
+static int soHoraVidro;
+static float liqA;
 static GfxRect ultRect;
 static int ultOk;
 static Uint32 ultQuadro;
@@ -65,18 +79,6 @@ static int shotTemFim;
 void plrilha_shot_linha(float *t, float *f, int *tf) { *t = shotTxtX; *f = shotFimX; *tf = shotTemFim; }
 #endif
 
-static float mola(float *v, float x, float alvo, float dt) {
-  int k;
-  if (anim_politica_reduzida || ajustes_animacoes_reduzidas()) { *v = 0.0f; return alvo; }
-  if (dt > 0.05f) dt = 0.05f;
-  for (k = 0; k < 4; k++) {
-    float h = dt * 0.25f, ac = MOLA_W * MOLA_W * (alvo - x) - 2.0f * MOLA_Z * MOLA_W * (*v);
-    *v += ac * h;
-    x += *v * h;
-  }
-  return x;
-}
-
 static void copiar(PlrIlhaPedido *d, const PlrIlhaPedido *s, char *t, char *dr, char *ic) {
   *d = *s;
   snprintf(t, 200, "%s", s->texto ? s->texto : "");
@@ -90,12 +92,12 @@ static void copiar(PlrIlhaPedido *d, const PlrIlhaPedido *s, char *t, char *dr, 
 // CARTAO CENTRAL (dono, 03/10: "ao abrir o filme pode deixar o componente de
 // opening source no meio da tela, centralizado, mesmo sem o relogio"): o
 // pedido com `centro` nao passa pela ilha do canto. Vira um cartao no mesmo
-// material, so com o corpo, no centro, que entra e sai por alfa.
+// material, so com o corpo, no centro.
+// Casa (2026-12-22): it comes and goes as Liquid Glass UI's dialog and grows to what it shows as their GlassReveal.
 static PlrIlhaPedido cen, cenUlt;
 static char cenT[200], cenD[80], cenI[32], cenUT[200], cenUD[80], cenUI[32];
 static int temCen;
-static float cenA, cenCorpoA, cenW, cenH, cenVW, cenVH;
-static Uint32 cenQuadro;
+static float cenA;
 // Quanto a pilula da HORA segura depois que um corpo com `voltaRelogio` acaba,
 // antes de encolher e sair (o corpo vira o relogio e ai some).
 #define HORA_SEGURA_MS 800u
@@ -110,7 +112,9 @@ void plrilha_pedir(const PlrIlhaPedido *p) {
   }
   // BAIXA PRIORIDADE (guia parental): nunca derruba um pedido que ja esta no
   // quadro, e qualquer outro pedido a derruba, venha antes ou depois dela.
-  if (p->baixa && temPed) return;
+  // Casa (2026-12-23): but a card (the goal alert, which asks first in the frame, from the app's step) gives way to
+  // another low priority request too: the parental guide has only the film's first seconds to be seen.
+  if (p->baixa && temPed && !(ped.baixa && ped.cartao && !p->cartao)) return;
   if (temPed && ped.baixa) temPed = 0;
   // Quem tem corpo vence quem e so aviso: a lista aberta nao vira toast.
   if (temPed && ped.w > 0.0f && p->w <= 0.0f) return;
@@ -140,12 +144,29 @@ int plrilha_direita(void) {
 
 int plrilha_rect(GfxRect *r) { if (ultOk && r) *r = ultRect; return ultOk; }
 float plrilha_corpo_alfa(void) { return temUlt ? corpoA : 0.0f; }
+// Casa (2026-12-23): see plrilha.h. cabeOn = the body of a `cartao` request is being drawn.
+static int cabeOn;
+void plrilha_hora(void) { relA = 1.0f; }
+int plrilha_corpo_e(PlrIlhaCorpo c) { return temUlt && c && ult.corpo == c; }
+// Casa (2026-12-23): the player is gone and nothing draws the island any more, so a request made outside its drawing
+// (the goal card asks from the app's step) was never taken: it, and the body left on screen, would be the first thing
+// the next film shows.
+void plrilha_largar(PlrIlhaCorpo c) {
+  if (!c) return;
+  if (temPed && ped.corpo == c) temPed = 0;
+  if (temUlt && ult.corpo == c) {
+    ultOk = 0; W = H = A = corpoA = 0.0f; corpoV.viva = 0; temUlt = 0;
+    prevVolta = 0; horaAte = 0; relA = 0.0f;
+  }
+}
+float plrilha_cabe(GfxRect p) { return cabeOn && corpoV.viva ? ilha_vidro_cabe(&corpoV, p) : 1.0f; }
 
 // --- a linha da pilula ------------------------------------------------------------
 typedef struct {
   TxtLinha txt, hora, fim, dir, vel;
   float w;                 // largura do conteudo (sem o recuo)
   float horaW, fimW;       // Casa (2026-12-12): fixed slots, the minute no longer moves the row
+  float fimK;              // Casa (2026-12-22): how much of the "ends at" is in the row (it slides in and out)
   float ds;                // o trecho do medidor no fim da linha (0 = nada)
   int temIcone, temTxt, temFim, temVel;
 } Linha;
@@ -162,14 +183,16 @@ static void horaAgora(char *h, size_t n, char *fim, size_t nf) {
   if (falta >= 0.0) relogio_fim_ilha(fim, nf, t, falta);
 }
 
-static float montar(const PlrIlhaPedido *p, Linha *L) {
+static float montar(const PlrIlhaPedido *p, Linha *L, float fimK) {
   char h[16], fim[RELOGIO_FIM_MAX];
   float w = 0.0f;
   memset(L, 0, sizeof *L);
   horaAgora(h, sizeof h, fim, sizeof fim);
   L->temIcone = p && p->icone;
   L->temTxt = p && p->texto;
-  L->temFim = (!p || !p->semFim) && fim[0];
+  if (fimK < 0.0f) fimK = !p || !p->semFim ? 1.0f : 0.0f;   // the row at rest
+  L->fimK = fimK;
+  L->temFim = fimK > 0.01f && fim[0];
   L->hora = txt_linha(TXT_ILHA_NOME, h, 243, 242, 239, 255);
   if (L->temIcone) w += 24.0f + 12.0f;
   if (p && p->respira) w += 10.0f + 14.0f;
@@ -185,7 +208,7 @@ static float montar(const PlrIlhaPedido *p, Linha *L) {
   if (L->temFim) {
     L->fim = txt_linha(TXT_G19M, fim, 243, 242, 239, 153);
     L->fimW = txt_largura_fixa(TXT_G19M, fim);
-    w += 12.0f + 1.0f + 12.0f + L->fimW;
+    w += (12.0f + 1.0f + 12.0f + L->fimW) * fimK;
   }
   if (velCent != VEL_NORMAL) {
     char v[16];
@@ -207,21 +230,23 @@ static float montar(const PlrIlhaPedido *p, Linha *L) {
 // tOff/tK: o texto sai da linha (#205, `insetEsq`): ele desenha em x+tOff e
 // abre mao do seu espaco na razao tK (1 = fora da linha; o resto encolhe para
 // a direita, onde o relogio continua encostado).
-static void desenharLinha(const PlrIlhaPedido *p, const Linha *L, float x, float yc, float a, float tOff, float tK) {
+// aE: the opacity of what is left of the hour.
+static void desenharLinha(const PlrIlhaPedido *p, const Linha *L, float x, float yc, float a, float aE, float tOff, float tK) {
   float cr = 1, cg = 1, cb = 1;
+  aE *= a;
   if (a < 0.01f) return;
   if (L->temIcone) {
     if (p->corIcone == 1) { cr = 0.941f; cg = 0.725f; cb = 0.290f; }
     else if (p->corIcone == 2) ajustes_acento(&cr, &cg, &cb);
-    gfx_icone((GfxRect){ x, yc - 12.0f, 24.0f, 24.0f }, p->icone, cr, cg, cb, a);
+    gfx_icone((GfxRect){ x, yc - 12.0f, 24.0f, 24.0f }, p->icone, cr, cg, cb, aE);
     x += 24.0f + 12.0f;
   }
   if (p && p->respira) {
-    plrui_respira(x + 5.0f, yc, 10.0f, SDL_GetTicks(), a);
+    plrui_respira(x + 5.0f, yc, 10.0f, SDL_GetTicks(), aE);
     x += 10.0f + 14.0f;
   }
   if (L->temTxt) {
-    txt_desenhar_alpha(L->txt, x + tOff, yc - (float)L->txt.h * 0.5f, a);
+    txt_desenhar_alpha(L->txt, x + tOff, yc - (float)L->txt.h * 0.5f, aE);
 #ifdef NV_SHOT_HOOKS
     shotTxtX = x + tOff;
 #endif
@@ -234,21 +259,20 @@ static void desenharLinha(const PlrIlhaPedido *p, const Linha *L, float x, float
     x += 4.0f;
     for (i = 0; i < p->pontos; i++) {
       GfxRect d = { x, yc - 4.0f, 8.0f, 8.0f };
-      if (i == p->ponto) gfx_cor(d, 0.5f, ar, ag, ab, a);
-      else gfx_cor(d, 0.5f, 1, 1, 1, 0.25f * a);
+      if (i == p->ponto) gfx_cor(d, 0.5f, ar, ag, ab, aE);
+      else gfx_cor(d, 0.5f, 1, 1, 1, 0.25f * aE);
       x += 8.0f + 7.0f;
     }
     x += 12.0f - 7.0f;
   }
-  if (L->temTxt || (p && p->pontos > 0)) { plrui_sep(x, yc, a); x += 1.0f + 12.0f; }
+  if (L->temTxt || (p && p->pontos > 0)) { plrui_sep(x, yc, aE); x += 1.0f + 12.0f; }
   txt_desenhar_alpha(L->hora, x, yc - (float)L->hora.h * 0.5f, a);
   x += L->horaW;
   if (L->temFim) {
-    x += 12.0f;
-    plrui_sep(x, yc, a);
-    x += 1.0f + 12.0f;
-    txt_desenhar_alpha(L->fim, x, yc - (float)L->fim.h * 0.5f + 1.0f, a);
-    x += L->fimW;
+    float af = a * anim_clamp(L->fimK * 2.0f - 1.0f, 0.0f, 1.0f);
+    plrui_sep(x + 12.0f, yc, af);
+    txt_desenhar_alpha(L->fim, x + 12.0f + 1.0f + 12.0f, yc - (float)L->fim.h * 0.5f + 1.0f, af);
+    x += (12.0f + 1.0f + 12.0f + L->fimW) * L->fimK;
   }
   if (L->temVel) {
     x += 12.0f;
@@ -264,172 +288,232 @@ static void desenharLinha(const PlrIlhaPedido *p, const Linha *L, float x, float
 }
 
 static void plrilha_desenharCorpo_(Uint32 agora);
+// Casa (2026-12-18): the veil of PlrIlhaPedido.opaco, only with glass on (the solid material is already opaque).
+static void veuOpaco(GfxRect R, float raioPx, float opaco, float a) {
+  if (opaco <= 0.0f || !ajustes_vidro() || R.h <= 1.0f) return;
+  gfx_cor(R, raioPx / R.h, 0.082f, 0.086f, 0.102f, opaco * a);
+}
 // Camada ampliada (escala.h): o corpo desenha na tela virtual.
-static void cartaoCentro(Uint32 agora) {
-  float dt = cenQuadro ? (float)(agora - cenQuadro) / 1000.0f : 1.0f / 60.0f;
+static void cartaoCentro(void) {
+  const PlrIlhaPedido *c = &cenUlt;
   int quer = temCen;
-  cenQuadro = agora;
-  if (dt > 0.1f) dt = 0.1f;
+  float w, h, esc, raio = RAIO_CORPO;
+  GfxRect R, F;
   if (temCen) copiar(&cenUlt, &cen, cenUT, cenUD, cenUI);
-  // A SAIDA E A DA ILHA: a mesma mola (MOLA_W/MOLA_Z, mola()) leva a forma ao
-  // disco de PIL_H*0.6 e o alfa cai com a mesma taxa (12) de quando a ilha some.
-  // O corpo sai antes da forma encolher (26, a taxa do corpo da ilha).
-  { float alvoW = quer ? cenUlt.w : PIL_H * 0.6f, alvoH = quer ? cenUlt.h : PIL_H * 0.6f;
-    if (cenW <= 0.0f) { cenW = alvoW; cenH = alvoH; }
-    cenW = mola(&cenVW, cenW, alvoW, dt);
-    cenH = mola(&cenVH, cenH, alvoH, dt); }
-  if (anim_politica_reduzida || ajustes_animacoes_reduzidas()) {
-    cenA = quer ? 1.0f : 0.0f; cenCorpoA = cenA;
-  } else {
-    cenA = anim_mola(cenA, quer ? 1.0f : 0.0f, dt, quer ? 10.0f : 12.0f);
-    cenCorpoA = anim_mola(cenCorpoA, quer ? 1.0f : 0.0f, dt, quer ? 10.0f : 26.0f);
-  }
   temCen = 0;
 #ifdef NV_SHOT_HOOKS
   shotCentro = (GfxRect){0};
 #endif
-  if (cenA < 0.01f) { cenA = cenCorpoA = 0.0f; cenW = cenH = 0.0f; cenVW = cenVH = 0.0f; return; }
-  { const PlrIlhaPedido *c = &cenUlt;
-    float w = cenW < 8.0f ? 8.0f : cenW, h = cenH < 8.0f ? 8.0f : cenH;
-    GfxRect R = { (NV_TELA_W - w) * 0.5f, (NV_TELA_H - h) * 0.5f, w, h };
-    GfxRect F = { (NV_TELA_W - c->w) * 0.5f, (NV_TELA_H - c->h) * 0.5f, c->w, c->h };
+  if (!quer && !cenJan.viva) { cenA = 0.0f; return; }
+  if (!cenJan.viva) { gfx_lg_transita_ja(&trCenW, c->w); gfx_lg_transita_ja(&trCenH, c->h); }
+  w = gfx_lg_transita(&trCenW, c->w, 1); h = gfx_lg_transita(&trCenH, c->h, 1);
+  if (w < 8.0f) w = 8.0f;
+  if (h < 8.0f) h = 8.0f;
+  R = (GfxRect){ (NV_TELA_W - w) * 0.5f, (NV_TELA_H - h) * 0.5f, w, h };
+  F = (GfxRect){ (NV_TELA_W - c->w) * 0.5f, (NV_TELA_H - c->h) * 0.5f, c->w, c->h };
+  esc = gfx_janela_ini(&cenJan, R, quer, &cenA);
+  if (esc <= 0.0f) { cenA = 0.0f; return; }
 #ifdef NV_SHOT_HOOKS
-    shotCentro = R;
+  shotCentro = R;
 #endif
-    if (c->ancoraTopo) F.y = R.y;   // o conteudo desce/sobe com a forma (nao salta para o centro novo)
-    // O raio acompanha a forma como na ilha: da pilula (meia altura) ao do corpo.
-    float cresce = anim_clamp((h - PIL_H) / 120.0f, 0.0f, 1.0f);
-    float raio = RAIO_CORPO * cresce + h * 0.5f * (1.0f - cresce);
-    if (raio > h * 0.5f) raio = h * 0.5f;
-    if (raio > w * 0.5f) raio = w * 0.5f;
-    if (c->video) plrui_material_video(R, raio, cenA);
-    else plrui_material_s(R, raio, c->modal, cenA, c->semSombra);
-    gfx_recorte(R.x, R.y, R.w, R.h);
-    // O corpo fica no tamanho final e o recorte da forma o corta (centrado, ou
-    // preso ao topo da forma com `ancoraTopo`).
-    if (c->corpo && cenCorpoA > 0.01f) c->corpo(F, cenCorpoA * cenA, c->u);
-    gfx_sem_recorte(); }
+  if (c->ancoraTopo) F.y = R.y;   // o conteudo desce/sobe com a forma (nao salta para o centro novo)
+  if (raio > h * 0.5f) raio = h * 0.5f;
+  if (raio > w * 0.5f) raio = w * 0.5f;
+  if (c->video) plrui_material_video(R, raio, cenA);
+  else { plrui_material_s(R, raio, c->modal, cenA, c->semSombra); veuOpaco(R, raio, c->opaco, cenA); }
+  // O corpo fica no tamanho final e o recorte da forma o corta (centrado, ou
+  // preso ao topo da forma com `ancoraTopo`).
+  gfx_recorte(R.x, R.y, R.w, R.h);
+  if (c->corpo && cenA > 0.01f) c->corpo(F, cenA, c->u);
+  gfx_sem_recorte();
+  gfx_janela_fim(esc);
 }
 
 void plrilha_desenhar(Uint32 agora) {
   ESCALA_INI();
   plrilha_desenharCorpo_(agora);
-  cartaoCentro(agora);
+  cartaoCentro();
   ESCALA_FIM();
 }
+// The same thing left of the hour (its text may change: "Source 2 of 3", the aspect ratio), or another one.
+static int mesmaLinha(const PlrIlhaPedido *a, const PlrIlhaPedido *b) {
+  return !a->texto == !b->texto && !a->pontos == !b->pontos && a->respira == b->respira &&
+         !strcmp(a->icone ? a->icone : "", b->icone ? b->icone : "");
+}
 static void plrilha_desenharCorpo_(Uint32 agora) {
+  const int seco = anim_politica_reduzida || ajustes_animacoes_reduzidas();
   float dt = ultQuadro ? (float)(agora - ultQuadro) / 1000.0f : 1.0f / 60.0f;
-  const PlrIlhaPedido *p;
+  const PlrIlhaPedido *p, *q;   // the line on screen, and the one the pill is asked for
+  const GfxMenuVidro *V;
   PlrIlhaPedido vazio;
   Linha L;
-  float alvoW, alvoH, pilH, pad, x, conteudoW, cresce;
-  int corpo, quer;
+  float alvoW = trW.alvo, alvoH = trH.alvo, x, pad, aE, esc;
+  int corpo, quer, nasce, liquido, trocando = 0;
   ultQuadro = agora;
   if (dt > 0.1f) dt = 0.1f;
   memset(&vazio, 0, sizeof vazio);
   dir = plrilha_direita();
 
-  if (temPed && ped.w > 0.0f) { copiar(&ult, &ped, ultTexto, ultDir, ultIcone); temUlt = 1; }
-  else if (!corpoA) temUlt = 0;   // escondida neste quadro zerou o ultimo
-  p = temPed ? &ped : &vazio;
-  corpo = temPed && ped.w > 0.0f;
+  corpo = temPed && ped.w > 0.0f && !escondida;
+  if (corpo) {
+    trocaA = temUlt && ult.corpo != ped.corpo && corpoA > 0.02f && !seco ? 0.0f : anim_mola(trocaA, 1.0f, dt, 10.0f);
+    copiar(&ult, &ped, ultTexto, ultDir, ultIcone); temUlt = 1;
+  } else if (corpoA < 0.02f) temUlt = 0;   // escondida neste quadro zerou o ultimo
+  q = temPed ? &ped : &vazio;
   // VOLTA AO RELOGIO: o corpo que pediu `voltaRelogio` acabou. Com o relogio
   // ligado a pilula da hora segura HORA_SEGURA_MS (o corpo encolhe ate ela) e so
   // depois sai pelo caminho de sempre (!quer). Desligado, nao ha pilula para a
-  // qual voltar: encolhe e some no lugar, direto.
+  // qual voltar: some no lugar, direto.
   if (prevVolta && !temPed && ajustes_relogio_ligado()) horaAte = agora + HORA_SEGURA_MS;
   prevVolta = temPed && ped.w > 0.0f && ped.voltaRelogio;
   if (temPed || !ajustes_relogio_ligado()) horaAte = 0;
   quer = !escondida && (temPed || relA > 0.01f || central_segurar_progresso(agora) > 0.0f ||
                        (horaAte && (int)(horaAte - agora) > 0));
+  nasce = quer && !pilJan.viva;
 
-  // O que a linha da pilula mostra: o pedido, ou (encolhendo depois de um
-  // corpo) a linha dele ate o corpo apagar — a hora volta com a forma.
-  if (!temPed && temUlt && corpoA > 0.02f) p = &ult;
+  // THE PILL'S LINE. It is born with what is asked and leaves with what it had. In between, another icon or phrase waits
+  // for the old one to fade; the hour stays where it is, at the right end.
+  if (corpo || nasce) {
+    if (corpo) copiar(&lin, &vazio, linTexto, linDir, linIcone);   // the panel's header takes over
+    else copiar(&lin, q, linTexto, linDir, linIcone);
+    linTem = !corpo && temPed; linA = 1.0f;
+  } else if (quer) {
+    trocando = !mesmaLinha(&lin, q);
+    if (trocando) {
+      linA = seco ? 0.0f : anim_mola(linA, 0.0f, dt, 26.0f);
+      if (linA < 0.06f || !linTem) { copiar(&lin, q, linTexto, linDir, linIcone); linTem = temPed; linA = 0.0f; }
+    } else { copiar(&lin, q, linTexto, linDir, linIcone); linTem = temPed; }
+  }
   // O medidor entra so na hora sozinha: aviso, lista ou carregamento na ilha
   // o tiram (e ele volta quando ela fica so com a hora).
-  dsP = p == &vazio && quer ? desempenho_forma() : DS_DESLIGADO;
-  pilH = p->aberta || corpo ? CAB_H : PIL_H;
-  pad = pilH > PIL_H + 0.5f ? 28.0f : 24.0f;
-  conteudoW = montar(p, &L);
-  alvoW = corpo ? ped.w : conteudoW + pad * 2.0f;
-  alvoH = corpo ? CAB_H + ped.h : pilH;
-  { float bw = 0.0f, bh = 0.0f;
+  if (quer) dsP = !temPed && !temUlt && !linTem ? desempenho_forma() : DS_DESLIGADO;
+  // Casa (2026-12-18): the clock alone, with the Liquid Glass bar on, is a 60 px pill of the same glass as the
+  // capsule (version D). Any request, body or meter keeps the island material, which carries text and lists.
+  // Casa (2026-12-22): `liquido` = that is the pill a body grows out of and goes back into.
+  liquido = plrui_vidro_liquido_ok() && !linTem && (corpo || !temPed) && dsP == DS_DESLIGADO;
+  if (quer) soHoraVidro = liquido && !corpo && !temUlt;
+
+  // ITS SIZE: what the line asks for. With a body open the pill under it waits as it was (born with one, it is the hour's).
+  if (quer && (!corpo || nasce)) {
+    const PlrIlhaPedido *m = corpo ? &vazio : q;
+    const int antes = txt_pendentes;
+    float ph = m->aberta ? CAB_H : plrui_vidro_liquido_ok() && (corpo || !temPed) && dsP == DS_DESLIGADO ? 60.0f : PIL_H, bw = 0.0f, bh = 0.0f;
+    alvoW = montar(m, &L, -1.0f) + (ph > PIL_H + 0.5f ? 28.0f : 24.0f) * 2.0f;
+    alvoH = ph;
     desempenho_corpo_tam(dsP, &bw, &bh);
     if (bh > 0.0f) { if (bw > alvoW) alvoW = bw; alvoH = CAB_H + bh; }
-    dsA = (anim_politica_reduzida || ajustes_animacoes_reduzidas()) ? (bh > 0.0f ? 1.0f : 0.0f)
-        : anim_mola(dsA, bh > 0.0f && fabsf(H - alvoH) < 0.2f * alvoH ? 1.0f : 0.0f, dt, 12.0f); }
-  if (!quer) { alvoW = PIL_H * 0.6f; alvoH = PIL_H * 0.6f; }
-  if (W <= 0.0f) { W = alvoW; H = alvoH; }
-  W = mola(&vW, W, alvoW, dt);
-  H = mola(&vH, H, alvoH, dt);
-  A = anim_mola(A, quer ? 1.0f : 0.0f, dt, quer ? 9.0f : 12.0f);
-  // Corpo: entra quando a forma chegou perto do tamanho final, sai antes de ela
-  // encolher (a lista nunca e espremida dentro da pilula).
-  { float alvoC = 0.0f;
-    if (corpo && fabsf(H - alvoH) < 0.35f * alvoH && fabsf(W - alvoW) < 0.35f * alvoW) alvoC = 1.0f;
-    corpoA = (anim_politica_reduzida || ajustes_animacoes_reduzidas())
-           ? alvoC : anim_mola(corpoA, alvoC, dt, alvoC > corpoA ? 10.0f : 26.0f);
-    if (!corpo && corpoA < 0.02f) { corpoA = 0.0f; temUlt = 0; } }
-  textoA = anim_mola(textoA, 1.0f, dt, 12.0f);
-
+    // Its text is not ready (the frame's text budget): it waits for it, instead of appearing narrow and growing.
+    if (nasce && txt_pendentes != antes && ++pilEspera < 30) quer = nasce = 0;
+    else pilEspera = 0;
+    dsA = seco ? (bh > 0.0f ? 1.0f : 0.0f)
+        : anim_mola(dsA, bh > 0.0f && fabsf(H - alvoH) < 0.2f * alvoH ? 1.0f : 0.0f, dt, 12.0f);
+  }
   temPed = 0; relA = 0.0f; escondida = 0;
-  if (A < 0.01f) { ultOk = 0; W = H = 0.0f; vW = vH = 0.0f; return; }
+  if (!quer && !pilJan.viva) {
+    ultOk = 0; W = H = A = corpoA = 0.0f; corpoV.viva = 0; temUlt = 0;
+    return;
+  }
+  if (nasce) { gfx_lg_transita_ja(&trW, alvoW); gfx_lg_transita_ja(&trH, alvoH); }
+  W = gfx_lg_transita(&trW, alvoW, 1);
+  H = gfx_lg_transita(&trH, alvoH, 1);
+  if (!trocando && !corpo && quer && fabsf(W - alvoW) < 0.18f * alvoW) linA = seco ? 1.0f : anim_mola(linA, 1.0f, dt, 10.0f);
 
   x = dir ? NV_TELA_W - X_ESQ : X_ESQ;
-  { float w = (W < H && H <= CAB_H) ? H : W, h = H < 8.0f ? 8.0f : H;
-    GfxRect R = { dir ? x - w : x, Y_TOPO, w, h };
-    float raioPx = h * 0.5f;
-    cresce = anim_clamp((h - pilH) / 120.0f, 0.0f, 1.0f);
+  { float w = (W < H && H <= CAB_H) ? H : W, h = H < 8.0f ? 8.0f : H, k = 0.0f, cresce, raioPx = h * 0.5f;
+    GfxRect r = { dir ? x - w : x, Y_TOPO, w, h }, R = r;
+    cresce = anim_clamp((h - CAB_H) / 120.0f, 0.0f, 1.0f);
     if (raioPx > RAIO_CORPO * cresce + h * 0.5f * (1.0f - cresce)) raioPx = RAIO_CORPO * cresce + h * 0.5f * (1.0f - cresce);
-    if (raioPx > h * 0.5f) raioPx = h * 0.5f;
+    // THE BODY: the same glass, from the pill to the panel at its corner.
+    if (!corpoV.viva) { gfx_lg_transita_ja(&trCw, ult.w); gfx_lg_transita_ja(&trCh, CAB_H + ult.h); }
+    { float cw = gfx_lg_transita(&trCw, ult.w, 0), ch = gfx_lg_transita(&trCh, CAB_H + ult.h, 0);
+      V = gfx_menu_vidro(&corpoV, r, raioPx, (GfxRect){ dir ? x - cw : x, Y_TOPO, cw, ch }, RAIO_CORPO, corpo) ? &corpoV : NULL; }
+    // Casa (2026-12-23): a card keeps its size all the way (PlrIlhaPedido.cartao), as the notice born from the clock
+    // outside the player does (ilha.c, banVidro).
+    if (V && ult.cartao) corpoV.zoom = 1.0f;
+    corpoA = V ? V->conteudo : 0.0f;
+    if (!corpo && corpoA < 0.02f) temUlt = 0;
+    if (V) {
+      R = V->r; raioPx = V->raio;
+      k = anim_clamp(V->p[0], 0.0f, 1.0f);
+      if (!liquido) corpoV.fosco = 1.0f;   // the pill was the island's frosted glass already
+    }
+    liqA = seco || V ? (liquido ? 1.0f : 0.0f) : anim_mola(liqA, soHoraVidro ? 1.0f : 0.0f, dt, 12.0f);
+    // Encolhendo depois de um corpo, a linha dele ate o corpo apagar: a hora fica.
+    p = temUlt ? &ult : &lin;
+    aE = temUlt ? corpoA : linA;
+    fimA = nasce || seco ? (p->semFim ? 0.0f : 1.0f) : anim_mola(fimA, p->semFim ? 0.0f : 1.0f, dt, 14.0f);
+    if (fimA > 0.995f) fimA = 1.0f;
+    montar(p, &L, fimA);
+
     ultRect = R; ultOk = 1;
+    esc = gfx_aviso_ini(&pilJan, r, quer, &A);
+    if (esc <= 0.0f) { ultOk = 0; W = H = A = corpoA = 0.0f; corpoV.viva = 0; temUlt = 0; return; }
     // PONTEIRO (#99): a pilula que pediu clique (ponteiroOk), so assentada —
     // sem corpo, opaca e no tamanho final. Sem camada propria: o alvo cai na
     // camada de quem estiver por cima no player, como a pilula cai na tela.
     // O corpo de uma folha (faixas, fontes, episodios) registra os seus alvos
     // ele mesmo, na camada da folha, quando a ilha o chama abaixo.
-    if (p->ponteiroOk && !corpo && A > 0.99f && fabsf(W - alvoW) < 1.0f && fabsf(H - alvoH) < 1.0f)
+    if (p->ponteiroOk && quer && !V && A > 0.99f && fabsf(W - alvoW) < 1.0f && fabsf(H - alvoH) < 1.0f)
       ponteiro_alvo(R.x, R.y, R.w, R.h, p->ponteiroOk, NULL, 0, 0);
-    if (temUlt && ult.video) plrui_material_video(R, raioPx, A);
-    else plrui_material_s(R, raioPx, (temUlt ? ult.modal : 0), A, temUlt ? ult.semSombra : 0);
+    if (V && ajustes_vidro()) {
+      pausavidro_desenhar(R, raioPx / (R.h > 1.0f ? R.h : 1.0f), A);   // paused, the still frame blurred, as in the clock's pill
+      if (ult.semSombra) gfx_menu_vidro_face(V, A);
+      else gfx_menu_vidro_corpo(V, A);
+      veuOpaco(R, raioPx, ult.opaco * anim_clamp(k / 0.3f, 0.0f, 1.0f), A);
+    } else if (V) {
+      if (ult.video) plrui_material_video(R, raioPx, A);
+      else plrui_material_s(R, raioPx, ult.modal, A, ult.semSombra);
+    } else {
+      // Casa (2026-12-18): the two materials cross-fade, so a warning that leaves the clock alone does not pop.
+      if (liqA < 0.99f) plrui_material_s(R, raioPx, 0, A * (1.0f - liqA), 0);
+      if (liqA > 0.01f) plrui_vidro_liquido(R, raioPx, A * liqA);
+    }
     central_segurar_desenhar(R, raioPx / (R.h > 1.0f ? R.h : 1.0f), A, agora);
     gfx_recorte(R.x, R.y, R.w, R.h);
-    { float cabH = h < CAB_H ? h : CAB_H;
-      float yc = R.y + cabH * 0.5f;
+    { float yc = R.y + (R.h < CAB_H ? R.h : CAB_H) * 0.5f;
       // A linha: centrada na pilula; com corpo, encostada a DIREITA do
       // cabecalho — dono, 11/10: o relogio do lado direito nos paineis que
       // nascem da ilha. `insetEsq` (#205) tira so o TEXTO da conta: ele fica
       // no recuo pedido, a esquerda, e o relogio (com o "termina as") continua
       // encostado a direita — a linha inteira caberia de menos no painel.
-      float ie, k;
-      { float lx = R.x + (R.w - L.w) * 0.5f;
-        int ins = p->insetEsq > 0.0f && L.temTxt;
-        float wAnc = L.w - (ins ? (float)L.txt.w + 12.0f : 0.0f);
-        float ex = R.x + R.w - 28.0f - wAnc;
-        ie = p->insetEsq > 0.0f ? p->insetEsq : 28.0f;
-        k = anim_clamp((R.w - (wAnc + pad * 2.0f)) / 40.0f, 0.0f, 1.0f);
-        lx = lx + (ex - lx) * k;
-        desenharLinha(p, &L, lx, yc, A * textoA, ins ? (R.x + ie - lx) * k : 0.0f, ins ? k : 0.0f); }
-      if (p->direita && k > 0.0f)
-        txt_desenhar_alpha(L.dir, R.x + ie, yc - (float)L.dir.h * 0.5f + 1.0f, A * k);
+      // Casa (2026-12-22): always from the right end: settled in its pill that is the centre, and while the pill
+      // changes width or grows the hour does not move.
+      float ie = p->insetEsq > 0.0f ? p->insetEsq : 28.0f, kd, aC;
+      { int ins = p->insetEsq > 0.0f && L.temTxt;
+        float wAnc = L.w - (ins ? (float)L.txt.w + 12.0f : 0.0f), lx;
+        pad = 24.0f + 4.0f * anim_clamp((h - PIL_H) / 4.0f, 0.0f, 1.0f);
+        kd = V ? k : anim_clamp((R.w - (wAnc + pad * 2.0f)) / 40.0f, 0.0f, 1.0f) * cresce;
+        aC = V ? corpoA : kd;
+        lx = R.x + R.w - (pad + (28.0f - pad) * kd) - wAnc;
+        ins = ins && V;
+        desenharLinha(p, &L, lx, yc, A, aE, ins ? R.x + ie - lx : 0.0f, ins ? 1.0f : 0.0f); }
+      if (p->direita && aC > 0.0f)
+        txt_desenhar_alpha(L.dir, R.x + ie, yc - (float)L.dir.h * 0.5f + 1.0f, A * aC);
       // Sem `direita`, o lado esquerdo leva o titulo, cortado na largura
       // final do painel (a da mola mudaria a textura a cada quadro).
-      else if (titulo[0] && k > 0.0f && !(p->insetEsq > 0.0f)) {
-        float max = alvoW - L.w - 28.0f - ie - 24.0f;
+      else if (titulo[0] && aC > 0.0f && !(p->insetEsq > 0.0f) && !p->cartao) {   // Casa (2026-12-23): a card's header is the clock alone
+        float max = (V ? ult.w : alvoW) - montar(p, &L, -1.0f) - 28.0f - ie - 24.0f;
         if (max > 40.0f) {
           TxtLinha t = txt_linha_corta(TXT_G19M, titulo, 243, 242, 239, 200, max);
-          txt_desenhar_alpha(t, R.x + ie, yc - (float)t.h * 0.5f + 1.0f, A * k);
+          txt_desenhar_alpha(t, R.x + ie, yc - (float)t.h * 0.5f + 1.0f, A * aC);
         }
       }
       // Fio de 1 px sob o cabecalho, so com o corpo de pe.
-      if (h > CAB_H + 4.0f && dsP == DS_DESLIGADO)
-        gfx_cor((GfxRect){ R.x, R.y + CAB_H, R.w, 1.0f }, 0.0f, 1, 1, 1, 0.07f * A * cresce); }
-    if (temUlt && corpoA > 0.01f && ult.corpo && h > CAB_H + 4.0f) {
-      GfxRect c = { R.x, R.y + CAB_H, R.w, h - CAB_H };
-      ult.corpo(c, A * corpoA, ult.u);
-    }
-    if (dsP != DS_DESLIGADO && dsA > 0.01f && h > CAB_H + 4.0f)
+      if (V && R.h > CAB_H + 4.0f)
+        gfx_cor((GfxRect){ R.x, R.y + CAB_H, R.w, 1.0f }, 0.0f, 1, 1, 1, 0.07f * A * corpoA); }
+    if (!V && dsP != DS_DESLIGADO && dsA > 0.01f && h > CAB_H + 4.0f)
       desempenho_corpo(dsP, (GfxRect){ R.x, R.y + CAB_H, R.w, h - CAB_H }, A * dsA);
-    gfx_sem_recorte(); }
+    gfx_sem_recorte();
+    // The body at its final place, cut to the glass on the way.
+    if (V && temUlt && ult.corpo && corpoA * trocaA > 0.01f) {
+      const GfxRect m = V->menu;
+      int d = gfx_menu_vidro_dentro(V);
+      if (d) {
+        cabeOn = ult.cartao;   // Casa (2026-12-23): plrilha_cabe answers for this body only
+        ult.corpo((GfxRect){ m.x, m.y + CAB_H, m.w, m.h - CAB_H }, A * corpoA * trocaA, ult.u);
+        cabeOn = 0;
+        gfx_menu_vidro_fora(V, d);
+      }
+    }
+    gfx_janela_fim(esc); }
 }

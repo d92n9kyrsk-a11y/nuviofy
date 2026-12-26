@@ -1,71 +1,39 @@
-// Card of WHAT'S NEW IN 1.7: the clock island, Spotlight and the Apple TV layout.
+// The two preview scenes of 1.7 that the Usage Guide still shows ("See example"): the clock island and Spotlight.
 //
-// THE MOLD IS THAT OF 1.4.8, of 1.6.0 and of 1.6.6 (which never came out and became this one):
-// on the left a LIVE PREVIEW, drawn with the app's real parts (botoes.h, badges.h, the guide mark,
-// the key of the saved-items hub in salvosintro.h) at the sizes of the real components: the island with its
-// springs and island sizes from ilha.c, its modal, the Saved panel that is born from it, the Spotlight box,
-// the bar and the carousel of Dinamica; on the right the title and a SHORT list (only the essentials, at the
-// owner's request), each line with icon, name and what changed; in the footer two pills. Three scenes change
-// by themselves.
+// Casa (2026-12-22): this was the whole release-notes card of 1.7. Nobody could open the card in Nuviofy, so the
+// window, its list, its buttons and the third scene (the Apple TV layout) were removed; the original is in git.
 //
 // WHY COPIES AT THE PREVIEW'S SCALE and not the real modules: ilha.c, spotlight.c and salvospainel.c are
-// global screen state (queue of notices, cards, focus, query) with full-screen positions (the modal is 1120 px,
-// the Spotlight box 1480). Calling the real ones from here would change the app's state under the card. The
-// copies use the same fonts, colours, radii, the same underdamped spring (ILHA_MOLA_* of ilha.c, already at the
-// slower speeds) and the same texts (the i18n keys are theirs).
+// global screen state (queue of notices, cards, focus, query) with full-screen positions. Calling the real ones
+// from here would change the app's state. The copies use the same fonts, colours, radii, the same underdamped
+// spring (ILHA_MOLA_* of ilha.c) and the same texts (the i18n keys are theirs).
 //
-// DATA, NOT CODE. The scenes (CENAS) and the lines (ITENS) are tables: each resource is ONE entry, and deleting
-// a line reorganises the card by itself.
-//
-// COST (LG C9): text only through txt_linha/txt_bloco, which keep the texture per (style, colour, text). The text
-// colour NEVER changes per frame, only the alpha. The list opens through the text gate (textogate.h). The NEXT
-// scene is drawn once in a 1 px slice, with almost zero alpha, so its lines already exist when it comes in.
-// Each art file is requested at one width only.
-//
-// THE MARK IS "novidades-170-ui.txt" (N170_ARQ). The version number lives only in N170_VERSAO (novidades170.h).
-// Whoever saw the card of 1.6.6 does not exist: it never came out.
+// COST: text only through txt_linha/txt_bloco, which keep the texture per (style, colour, text). The text colour
+// NEVER changes per frame, only the alpha. Each art file is requested at one width only.
 #include "novidades170.h"
 #include "ajustes.h"
 #include "anim.h"
 #include "badges.h"
 #include "botoes.h"
-#include "dados.h"
 #include "gfx.h"
 #include "idioma.h"
-#include "idiomacod.h"
 #include "layout.h"
-#include "menu.h"
-#include "ponteiro.h"
 #include "salvosintro.h"
 #include "teclado.h"
 #include "tex_cache.h"
 #include "text.h"
-#include "textogate.h"
 #define NV_ESCALA_TELA_ATIVA   // measures by the screen of the active factor (escala.h)
 #include "escala.h"
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
-#define N170_ARQ          "novidades-170-ui.txt"
-#define N170_W            1720.0f
 #define N170_H            1000.0f
-#define N170_X            ((NV_TELA_W - N170_W) * 0.5f)
-#define N170_Y            ((NV_TELA_H - N170_H) * 0.5f)
 #define N170_PAD            52.0f
-#define N170_RAIO           32.0f
 // The preview: the whole left column, above the footer.
 #define N170_PV_W          760.0f
 #define N170_PV_H          (N170_H - 2.0f * N170_PAD - BOTAO_H_PRIMARIO - 28.0f)
 #define N170_PV_RAIO        26.0f
-#define N170_COL_GAP        64.0f
-#define N170_TXT_X        (N170_X + N170_PAD + N170_PV_W + N170_COL_GAP)
-#define N170_TXT_W        (N170_X + N170_W - N170_PAD - N170_TXT_X)
-#define N170_ICONE          40.0f
-#define N170_ABRIR_MS      280.0f
-#define N170_FECHAR_MS     160.0f
-#define N170_TRANSICAO_S     0.55f
 // Margin of the scene: the badge with the name and the cycle ticks take up the top.
 #define N170_M              48.0f
 // Width at which ALL background art is requested (a "cover" crop of a 16:9 frame the height of the preview): one
@@ -75,18 +43,7 @@
 #define N170_LOGO_W        330.0f
 #define N170_EP_W          480.0f   // the episode still (the width of ilha.c)
 
-enum { B_DEPOIS = 0, B_SPOT = 1, B_N };
-
-// What subject each scene and each line are about: the scene's line on screen gains the disc in the highlight. An
-// id and not an index, so an entry can be deleted without misaligning the rest.
-enum { ID_NADA = 0, ID_ILHA, ID_SPOT, ID_SALVOS, ID_ATV, ID_LIVE, ID_CONSERTOS };
-
-static int   aberto, decidido, foco = B_SPOT, naPrevia, pedido;
-static int   cena, cenaAntiga;
-static float entrada, transicao = 1.0f, relogioCena, tempoAntiga;
 static char  dirArte[512] = "deploy/app/art";
-static TextoGate gateLista;
-static unsigned aquecida;   // bit per scene: its lines are already in the cache
 
 // ------------------------------------------------------------------ the art
 //
@@ -95,23 +52,23 @@ static unsigned aquecida;   // bit per scene: its lines are already in the cache
 // elenco/NN_k.jpg.
 enum {
   // fundos (N170_ARTE_W)
-  A_HOME, A_R1, A_R2, A_R3, A_CE, A_C0, A_C1, A_C2, A_MERCY, A_MANIAC,
+  A_HOME, A_R1, A_R2, A_R3, A_C2, A_MERCY, A_MANIAC,
   A_FIM_FUNDO,
   // cartazes e fotos (N170_CAPA_W)
   A_P_FALLOUT = A_FIM_FUNDO, A_P_HAIL, A_P_LOST, A_P_WIDOW, A_P_3BODY, A_P_MRK,
   A_P_MANIAC, A_P_MARTIAN, A_P_MARSH, A_F_MERYL, A_F_MARK,
   A_FIM_CAPA,
   // logos (N170_LOGO_W)
-  A_L_HOME = A_FIM_CAPA, A_L_C0, A_L_C1, A_L_C2, A_L_FALLOUT,
+  A_L_HOME = A_FIM_CAPA, A_L_FALLOUT,
   A_FIM_LOGO,
   A_EP_FALLOUT = A_FIM_LOGO,   // N170_EP_W
   A_N
 };
 static const char *const ARQ[A_N] = {
-  "03.jpg", "13.jpg", "12.jpg", "07.jpg", "06.jpg", "07.jpg", "13.jpg", "12.jpg", "16.jpg", "39.jpg",
+  "03.jpg", "13.jpg", "12.jpg", "07.jpg", "12.jpg", "16.jpg", "39.jpg",
   "poster/00.jpg", "poster/13.jpg", "poster/21.jpg", "poster/01.jpg", "poster/15.jpg", "poster/38.jpg",
   "poster/39.jpg", "poster/12.jpg", "poster/28.jpg", "elenco/07_0.jpg", "elenco/11_2.jpg",
-  "logo/03.png", "logo/07.png", "logo/13.png", "logo/12.png", "logo/00.png",
+  "logo/03.png", "logo/00.png",
   "ep/00_1_03.jpg",
 };
 static char arq[A_N][600];
@@ -185,14 +142,6 @@ static void recorteVolta(void) { recorte(clipCena); }
 // Passagem de 0 a 1 com saida suave a partir de `ini`, durando `dur` segundos.
 static float passo(float t, float ini, float dur) {
   return anim_suave(anim_clamp((t - ini) / dur, 0.0f, 1.0f));
-}
-// THE SPRING of the bar, as a function of time (the preview is deterministic: the capture jumps to any instant): it
-// passes about 6 % of the target and settles.
-static float mola(float t, float ini, float dur) {
-  float u = (t - ini) / dur;
-  if (u <= 0.0f) return 0.0f;
-  if (u >= 1.0f) return 1.0f;
-  return 1.0f - expf(-7.0f * u) * cosf(8.0f * u);
 }
 // THE UNDERDAMPED SPRING OF THE ISLAND (ilha.c, molaIlhaWZ) in closed form: the step response of
 // x'' = w^2 (1 - x) - 2 z w x'. The same w and zeta as the real island, so the "bounce" of the preview is that of the
@@ -277,7 +226,6 @@ static void homeDinamica(float x, float y, float ah, float a) {
 #define IL_T_PAINEL  6.35f   // to the right of the last one: the panel is born from the modal
 #define IL_T_RECOLHE 9.3f    // Back: it folds into the pill
 #define IL_T_ESTREIA 10.6f   // a vez da estreia
-#define IL_DUR      13.2f
 
 // Nomes proprios e numeros: iguais em todo idioma.
 static const char *const TIT_VIVO = "Fallout", *const TIT_ESTREIA = "Widow's Bay";
@@ -594,7 +542,6 @@ static void cenaIlha(float x, float y, float t, float a) {
 #define SPV_T_LETRA   1.05f
 #define SPV_T_LISTA   5.2f   // o foco entra na lista (melhor resultado)
 #define SPV_T_DESCE   6.5f   // e desce uma linha
-#define SPV_DUR       9.0f
 static const char SPV_CONSULTA[] = "mar";
 
 enum { SL_CAB, SL_TOPO, SL_TITULO, SL_PESSOA, SL_CANAL, SL_RECENTE, SL_LIMPAR };
@@ -891,304 +838,18 @@ static void cenaSpot(float x, float y, float t, float a) {
     spotDica(&dx, rodY, i18n("Voltar"), i18n("Fechar"), a); }
 }
 
-// ============================================ SCENE 2: THE APPLE TV LAYOUT
-//
-// The bar (the pill "‹ (casa) Inicio" that grows into the floating panel, with the focus going down the items and Streaming)
-// and, joined to it, the carousel: the row's card opens into the big card, the trailer plays inside it and the strip moves.
-#define N170_P_W      300.0f
-#define N170_P_CAB     70.0f
-#define N170_P_LIN     56.0f
-#define N170_P_PIL     50.0f
-#define N170_P_ROT     34.0f
-#define N170_P_COLX    26.0f    // centre of the icon column, starting from the pill
-#define N170_P_ROTX    54.0f    // rotulo, a partir da pilula
-#define N170_PIL_H     50.0f
-#define N170_PIL_CIRC  38.0f
-#define N170_SETA      22.0f
-#define N170_ABRE_T     0.75f
-#define N170_ANDA_T     1.45f
-#define N170_ANDA_S     0.34f
-#define N170_FECHA_T    4.05f
-#define N170_CARRO_T    4.45f   // daqui em diante, o carrossel
-#define N170_CARRO_X    0.40f   // a passagem entre os dois
-
-static const int BARRA_DEST[6] = { MENU_INICIO, MENU_BUSCAR, MENU_EXPLORAR, MENU_GUIA,
-                                   MENU_BIBLIOTECA, MENU_AJUSTES };
-static const char *const BARRA_ICONE[6] = { "menu_home", "menu_search", "portal", "menu_guide",
-                                            "menu_library", "menu_settings" };
-static const char *const PASTA_NOME[2] = { "Sci-Fi", "Drama" };
-static const int PASTA_CAPA[2] = { A_P_3BODY, A_P_LOST };
-#define N170_FOCOS 8   // seis itens e as duas pastas
-
-// Top of each focus inside the panel (0 = top of the panel).
-static float yFoco(int i) {
-  if (i < 6) return N170_P_CAB + (float)i * N170_P_LIN;
-  return N170_P_CAB + 6.0f * N170_P_LIN + N170_P_ROT + (float)(i - 6) * N170_P_LIN;
-}
-static float painelAltura(void) { return yFoco(N170_FOCOS - 1) + N170_P_LIN + 10.0f; }
-
-// Circulo de pasta de Streaming: a capa recortada em circulo (cover).
-static void circuloPasta(int p, float cx, float cy, float d, float a) {
-  GfxRect c = { cx - d * 0.5f, cy - d * 0.5f, d, d };
-  capa(PASTA_CAPA[p], c, d * 0.5f, a);
-}
-
-static void cenaBarra(float x, float y, float t, float a) {
-  const float H = N170_PV_H;
-  float s = mola(t, N170_ABRE_T, 0.62f) * (1.0f - passo(t, N170_FECHA_T, 0.34f));
-  float px = x + 24.0f, py = y + 88.0f;
-  const char *rotIni = menu_rotulo(MENU_INICIO);
-  TxtLinha lIni = txt_linha(TXT_CALLOUT, rotIni, 245, 245, 248, 255);
-  GfxRect P = { px + N170_SETA, py, 7.0f + N170_PIL_CIRC + 12.0f + (float)lIni.w + 22.0f, N170_PIL_H };
-  GfxRect Q = { px, py, N170_P_W, painelAltura() };
-  GfxRect R = misturaRect(P, Q, s);
-  float raio = mistura(P.h * 0.5f, 30.0f, s);
-  float ar, ag, ab;
-  int i;
-  ajustes_acento(&ar, &ag, &ab);
-
-  // ---- the Dinamica home behind. Open, the panel sits over the highlight block: it steps back so as not to read as text over text.
-  homeDinamica(x, y, a * (1.0f - 0.85f * anim_clamp(s, 0.0f, 1.0f)), a);
-
-  // ---- the veil only on the left side, like tvSombra: flat colour bands.
-  if (s > 0.01f) {
-    float sx = x + 360.0f;
-    gfx_cor((GfxRect){ x, y, 360.0f, H }, 0.0f, 0, 0, 0, 0.26f * s * a);
-    for (i = 1; i <= 12; i++, sx += 20.0f)
-      gfx_cor((GfxRect){ sx, y, 20.0f, H }, 0.0f, 0, 0, 0, 0.26f * s * a * (1.0f - (float)i / 13.0f));
-  }
-
-  // ---- a superficie: escura translucida, tingida de leve pelo realce.
-  { float vr = 0.100f + ar * 0.05f, vg = 0.104f + ag * 0.05f, vb = 0.118f + ab * 0.05f;
-    gfx_cor(R, raio / R.h, vr, vg, vb, 0.90f * a);
-    gfx_anel(R, raio / R.h, 1.2f, 1.0f, 1.0f, 1.0f, 0.12f * a); }
-
-  // ---- fechada: a seta solta sobre a arte, o circulo e a secao.
-  { float ap = a * (1.0f - anim_clamp(s * 3.0f, 0.0f, 1.0f));
-    if (ap > 0.01f) {
-      TxtLinha seta = txt_linha(TXT_HEADLINE, "\xE2\x80\xB9", 245, 245, 248, 255);
-      TxtLinha sombra = txt_linha(TXT_HEADLINE, "\xE2\x80\xB9", 0, 0, 0, 255);
-      float cy = P.y + P.h * 0.5f, sx = px + (N170_SETA - (float)seta.w) * 0.5f - 3.0f;
-      float sy = cy - (float)seta.h * 0.5f - 2.0f;
-      GfxRect c = { P.x + 6.0f, cy - N170_PIL_CIRC * 0.5f, N170_PIL_CIRC, N170_PIL_CIRC };
-      txt_desenhar_alpha(sombra, sx + 1.0f, sy + 2.0f, ap * 0.35f);
-      txt_desenhar_alpha(seta, sx, sy, ap * 0.9f);
-      gfx_cor(c, 0.5f, 1, 1, 1, 0.22f * ap);
-      gfx_icone((GfxRect){ c.x + 8.0f, c.y + 8.0f, 22.0f, 22.0f }, "menu_home", 0.97f, 0.97f, 0.98f, ap);
-      txt_desenhar_alpha(lIni, c.x + c.w + 12.0f, cy - (float)lIni.h * 0.5f, ap);
-    } }
-
-  // ---- open: header, items and the folders, held to the rectangle that grows.
-  { float ac = a * anim_clamp((s - 0.22f) / 0.7f, 0.0f, 1.0f);
-    if (ac > 0.01f) {
-      float pos = anim_clamp((t - N170_ANDA_T) / N170_ANDA_S, 0.0f, (float)(N170_FOCOS - 1));
-      int k = (int)pos;
-      float m = passo(pos - (float)k, 0.0f, 0.55f);
-      float fy = mistura(yFoco(k), yFoco(k + 1 < N170_FOCOS ? k + 1 : k), m);
-      const int TINTA = 22;
-      recorteDentro(R);
-      { float cy = py + N170_P_CAB * 0.5f + 6.0f;
-        GfxRect av = { px + 10.0f + N170_P_COLX - 18.0f, cy - 18.0f, 36.0f, 36.0f };
-        TxtLinha ini = txt_linha(TXT_CAPTION2, "N", 255, 255, 255, 255);
-        TxtLinha nome = txt_linha(TXT_BODY, i18n("Sua conta"), 240, 240, 240, 255);
-        TxtLinha rel = txt_linha(TXT_CAPTION2, "21:40", 200, 200, 200, 255);
-        gfx_cor(av, 0.5f, 0.20f, 0.48f, 0.95f, ac);
-        txt_desenhar_alpha(ini, av.x + (av.w - (float)ini.w) * 0.5f, av.y + (av.h - (float)ini.h) * 0.5f, ac);
-        txt_desenhar_alpha(nome, px + 10.0f + N170_P_ROTX, cy - (float)nome.h * 0.5f, ac);
-        txt_desenhar_alpha(rel, px + N170_P_W - 20.0f - (float)rel.w, cy - (float)rel.h * 0.5f, ac); }
-      { GfxRect pill = { px + 8.0f, py + fy + (N170_P_LIN - N170_P_PIL) * 0.5f, N170_P_W - 16.0f, N170_P_PIL };
-        if (fy > yFoco(0) + 1.0f)
-          gfx_cor((GfxRect){ pill.x, py + yFoco(0) + (N170_P_LIN - N170_P_PIL) * 0.5f, pill.w, N170_P_PIL },
-                  0.5f, 1, 1, 1, 0.09f * ac);
-        gfx_cor(pill, 0.5f, 0.95f, 0.95f, 0.96f, ac); }
-      { TxtLinha st = txt_linha(TXT_CAPTION2, "Streaming", 150, 152, 160, 255);
-        txt_desenhar_alpha(st, px + 10.0f + N170_P_COLX - 12.0f, py + yFoco(6) - (float)st.h - 8.0f, ac); }
-      for (i = 0; i < N170_FOCOS; i++) {
-        float ly = py + yFoco(i), cy = ly + N170_P_LIN * 0.5f;
-        float f = anim_clamp(1.0f - fabsf(fy - yFoco(i)) / (N170_P_PIL * 0.8f), 0.0f, 1.0f);
-        const char *rot = i < 6 ? menu_rotulo(BARRA_DEST[i]) : PASTA_NOME[i - 6];
-        TxtLinha l = txt_linha(TXT_CALLOUT, rot, 235, 235, 235, 255);
-        TxtLinha le = txt_linha(TXT_CALLOUT, rot, TINTA, TINTA, TINTA, 255);
-        float ccx = px + 8.0f + N170_P_COLX, lx = px + 8.0f + N170_P_ROTX;
-        if (i < 6) {
-          GfxRect ic = { ccx - 11.0f, cy - 11.0f, 22.0f, 22.0f };
-          if (f < 1.0f) gfx_icone(ic, BARRA_ICONE[i], 1.0f, 1.0f, 1.0f, ac * 0.85f * (1.0f - f));
-          if (f > 0.0f) gfx_icone(ic, BARRA_ICONE[i], 0.08f, 0.08f, 0.08f, ac * f);
-        } else circuloPasta(i - 6, ccx, cy, 36.0f, ac);
-        if (f < 1.0f) txt_desenhar_alpha(l, lx, cy - (float)l.h * 0.5f, ac * (1.0f - f));
-        if (f > 0.0f) txt_desenhar_alpha(le, lx, cy - (float)le.h * 0.5f, ac * f);
-      }
-      recorteVolta();
-    } }
-}
-
-// The carousel: the row's focused card OPENS into the big card, with the neighbours peeking from the sides; the trailer
-// plays inside it and the strip moves. It is the GFX_JANELA of detail.c: the art in "cover" on a 16:9 frame the height of
-// the preview, seen through a rounded window.
-#define N170_CAR_ABRE   0.55f
-#define N170_CAR_ABRE_S 0.80f
-#define N170_TRAILER_T  1.85f
-#define N170_ANDA_CAR   4.10f
-#define N170_CAR_VAO    26.0f
-#define N170_CAR_DUR    6.0f
-
-typedef struct { int fundo, logo; const char *meta; int imdb; } TituloCar;
-static const TituloCar CAR[4] = {
-  { A_CE, -1,     "",                  0 },
-  { A_C0, A_L_C0, "2026  ·  1h 59min", 75 },
-  { A_C1, A_L_C1, "2026  ·  2h 37min", 0 },
-  { A_C2, A_L_C2, "2015  ·  2h 21min", 80 },
-};
-
-static void janela(int f, GfxRect r, GfxRect quadro, float zoom, float raioPx, float a) {
-  GLuint t = tex(f);
-  float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
-  if (a <= 0.003f) return;
-  if (!t) { gfx_cor(r, rr(raioPx, r), 0.16f, 0.17f, 0.19f, a); return; }
-  gfx_janela_atual[2] = r.w / quadro.w / zoom;
-  gfx_janela_atual[3] = r.h / quadro.h / zoom;
-  gfx_janela_atual[0] = (cx - quadro.x) / quadro.w - gfx_janela_atual[2] * 0.5f;
-  gfx_janela_atual[1] = (cy - quadro.y) / quadro.h - gfx_janela_atual[3] * 0.5f;
-  gfx_tex_aspect_atual = tex_aspecto(arq[f]);
-  if (gfx_tex_aspect_atual <= 0.0f) gfx_tex_aspect_atual = 16.0f / 9.0f;
-  gfx_rect(r, t, GFX_JANELA, 0.86f, 0.0f, 0.0f, raioPx / r.h, 1, 1, 1, a);
-  gfx_tex_aspect_atual = 0.0f;
-  gfx_janela_atual[0] = gfx_janela_atual[1] = 0.0f;
-  gfx_janela_atual[2] = gfx_janela_atual[3] = 1.0f;
-}
-
-// Logo, the film line and the buttons in the bottom corner of the card.
-static void conteudoCartao(const TituloCar *c, GfxRect r, float a) {
-  const char *rp = i18n("Reproduzir");
-  float wp = botao_largura(rp, "play", 1), by = r.y + r.h - 40.0f - 58.0f, my, x0 = r.x + 40.0f;
-  static const char *const IC[3] = { "mais", "visto", "trailer" };
-  int i;
-  if (a <= 0.003f) return;
-  my = by - 22.0f - BADGE_H;
-  logoTitulo(c->logo, x0, my - 18.0f, 290.0f, 120.0f, a);
-  { float xm = x0;
-    TxtLinha l = txt_linha(TXT_DET_META2, c->meta, 214, 218, 226, 255);
-    if (c->imdb) xm += badge_imdb(xm, my, c->imdb, 0, a) + 14.0f;
-    txt_desenhar_alpha(l, xm, my + (BADGE_H - (float)l.h) * 0.5f, a); }
-  botao_pilula((GfxRect){ x0, by, wp, 58.0f }, rp, "play", 1.0f, 1, 0, a);
-  for (i = 0; i < 3; i++)
-    botao_disco((GfxRect){ x0 + wp + 14.0f + (float)i * 70.0f, by, 58.0f, 58.0f }, IC[i], 0.0f, a);
-}
-
-static void cenaCarrossel(float x, float y, float t, float a) {
-  const float W = N170_PV_W, H = N170_PV_H;
-  GfxRect pv = { x, y, W, H };
-  GfxRect quadro = { x + (W - H * 16.0f / 9.0f) * 0.5f, y, H * 16.0f / 9.0f, H };
-  GfxRect C = { x + 58.0f, y + 92.0f, W - 116.0f, H - 92.0f - 30.0f };
-  float o = passo(t, N170_CAR_ABRE, N170_CAR_ABRE_S);
-  float off = passo(t, N170_ANDA_CAR, 0.62f);
-  float ar, ag, ab;
-  int k;
-  GfxRect fila[3];
-  ajustes_acento(&ar, &ag, &ab);
-  for (k = 0; k < 3; k++)
-    fila[k] = (GfxRect){ x + (W - 300.0f) * 0.5f + (float)(k - 1) * 324.0f, y + 330.0f, 300.0f, 169.0f };
-
-  // The home behind: the art of the title in focus, darkened (the Dinamica background).
-  if (o < 0.999f) {
-    float ah = a * (1.0f - anim_clamp(o * 3.0f, 0.0f, 1.0f));
-    arte(A_C0, pv, N170_PV_RAIO, 1.0f, ah);
-    gfx_cor(pv, rr(N170_PV_RAIO, pv), 0.02f, 0.02f, 0.03f, 0.55f * ah);
-    for (k = 0; k < 3; k++) {
-      int f = k == 0 ? A_CE : k == 1 ? A_C0 : A_C1;
-      arte(f, fila[k], 14.0f, 0.2f, ah);
-    }
-    gfx_anel_fora(fila[1], rr(14.0f, fila[1]), 3.0f, 3.0f, 0.97f, 0.97f, 0.98f, ah);
-  }
-  // The sheet: opaque for a third of the opening (the home stops being drawn).
-  gfx_cor(pv, rr(N170_PV_RAIO, pv), 0.105f, 0.110f, 0.125f, a * anim_clamp(o * 3.0f, 0.0f, 1.0f));
-
-  { GfxRect h = misturaRect(fila[1], C, o);
-    float raio = mistura(14.0f, 30.0f, o), passoX = h.w + N170_CAR_VAO;
-    float zoom = 1.0f + 0.10f * anim_clamp((t - N170_TRAILER_T) / 2.6f, 0.0f, 1.0f);
-    for (k = 0; k < 4; k++) {
-      GfxRect r = { h.x + ((float)(k - 1) - off) * passoX, h.y, h.w, h.h };
-      float ak = k == 1 ? a * anim_clamp(o * 2.5f, 0.0f, 1.0f)
-                        : a * anim_clamp((o - 0.55f) * 2.2f, 0.0f, 1.0f);
-      if (r.x >= x + W || r.x + r.w <= x) continue;
-      { GfxRect qa = { r.x, r.y, r.h * 16.0f / 9.0f, r.h };
-        qa.x = r.x + (r.w - qa.w) * 0.5f;
-        janela(CAR[k].fundo, r, misturaRect(qa, (GfxRect){ quadro.x + (r.x - h.x), quadro.y, quadro.w, quadro.h }, o),
-               k == 1 ? zoom : 1.0f, raio, ak); }
-    }
-    { float aIn = a * passo(o, 0.75f, 0.25f);
-      GfxRect r1 = { h.x - off * passoX, h.y, h.w, h.h }, r2 = { r1.x + passoX, h.y, h.w, h.h };
-      if (off < 0.5f) conteudoCartao(&CAR[1], r1, aIn * (1.0f - anim_clamp(off * 3.0f, 0.0f, 1.0f)));
-      if (off > 0.4f) conteudoCartao(&CAR[2], r2, a * passo(off, 0.55f, 0.45f)); }
-    { float at = a * passo(t, N170_TRAILER_T, 0.3f) * (1.0f - anim_clamp(off * 4.0f, 0.0f, 1.0f));
-      if (at > 0.003f) {
-        TxtLinha l = txt_linha(TXT_CAPTION2, i18n("Trailer"), 236, 238, 244, 255);
-        GfxRect p = { h.x + h.w - 28.0f - 36.0f - 44.0f - (float)l.w + 14.0f, h.y + 26.0f,
-                      44.0f + (float)l.w + 22.0f, 40.0f };
-        gfx_cor(p, 0.5f, 0.02f, 0.02f, 0.03f, 0.62f * at);
-        gfx_icone((GfxRect){ p.x + 14.0f, p.y + 9.0f, 22.0f, 22.0f }, "trailer", ar, ag, ab, at);
-        txt_desenhar_alpha(l, p.x + 44.0f, p.y + (p.h - (float)l.h) * 0.5f, at);
-        { float pr = anim_clamp((t - N170_TRAILER_T) / 5.0f, 0.0f, 1.0f);
-          gfx_cor((GfxRect){ p.x + 14.0f, p.y + p.h - 6.0f, p.w - 28.0f, 2.0f }, 0.5f, 1, 1, 1, 0.18f * at);
-          gfx_cor((GfxRect){ p.x + 14.0f, p.y + p.h - 6.0f, (p.w - 28.0f) * pr, 2.0f }, 0.5f, ar, ag, ab, at); }
-      } } }
-}
-
-// As duas emendadas: a barra ate fechar, e o carrossel por cima dela.
-static void cenaAppleTV(float x, float y, float t, float a) {
-  // In sequence, not overlapping: two different homes mixed together read as a double image. The bar goes out in the first
-  // half, the carousel lights up in the second.
-  float s = anim_clamp((t - N170_CARRO_T) / N170_CARRO_X, 0.0f, 1.0f);
-  if (s < 0.5f) cenaBarra(x, y, t, a * (1.0f - anim_suave(s * 2.0f)));
-  if (s > 0.5f) cenaCarrossel(x, y, t - N170_CARRO_T, a * anim_suave(s * 2.0f - 1.0f));
-}
-
-// ================================================================ as tabelas
+// =============================================================== the scenes
 typedef struct {
-  const char *nome;                              // badge at the top of the preview
   void (*desenhar)(float x, float y, float t, float a);
-  float duracao, estatico;                       // s; o quadro das animacoes reduzidas
-  int id, id2;                                   // the list lines it illustrates
+  float estatico;   // s: the frame shown with reduced animations
 } Cena;
 
 static const Cena CENAS[] = {
-  { "Ilha do relógio", cenaIlha,    IL_DUR,                         4.6f, ID_ILHA, ID_SALVOS },
-  { "Spotlight",       cenaSpot,    SPV_DUR,                        5.6f, ID_SPOT, ID_NADA },
-  { "Layout Apple TV", cenaAppleTV, N170_CARRO_T + N170_CAR_DUR,    2.75f, ID_ATV, ID_NADA },
+  { cenaIlha, 4.6f },
+  { cenaSpot, 5.6f },
 };
 #define N170_NC ((int)(sizeof CENAS / sizeof *CENAS))
 
-typedef struct { int id; const char *icone, *nome, *linha; } Item;
-
-// THE LIST: only the essentials, a name and one phrase with the path when there is one.
-static const Item ITENS[] = {
-  { ID_ILHA,      "sino",                "Ilha do relógio",
-    "O episódio pela metade e a estreia nova ficam no relógio. CH+ abre, → leva aos Salvos." },
-  { ID_SPOT,      "menu_search",         "Spotlight",
-    "A tecla CH− abre a busca em qualquer tela. A lista muda a cada letra." },
-  { ID_SALVOS,    "aj_folders",          "Organizar Salvos",
-    "Categorias suas, a ordem que quiser e o estilo da lista, no painel de Salvos." },
-  { ID_ATV,       "aj_layout-dashboard", "Layout Apple TV",
-    "Barra em pílula com o Streaming e títulos em carrossel. Ajustes › Layout." },
-  { ID_LIVE,      "menu_guide",          "Live TV",
-    "Canais HLS tocam na LG, e o diagnóstico do guia testa os canais nesta TV." },
-  { ID_CONSERTOS, "check",               "Consertos",
-    "Vídeo atrás do menu na Samsung, retomar pelo card e séries no seu idioma." },
-};
-#define N170_NI ((int)(sizeof ITENS / sizeof *ITENS))
-
-// ------------------------------------------------------------------- estado
-int novidades170_itens(void) { return N170_NI; }
-int novidades170_item_largura(int i, int *limite, const char **nome) {
-  float tx = N170_TXT_X + N170_ICONE + 20.0f;
-  if (i < 0 || i >= N170_NI) return 0;
-  if (limite) *limite = (int)(N170_TXT_X + N170_TXT_W - tx);
-  if (nome) *nome = ITENS[i].nome;
-  return txt_largura(TXT_CAPTION, i18n(ITENS[i].linha));
-}
-
-int novidades170_cenas(void) { return N170_NC; }
-static float tempoDe(int c, float t);
 float novidades170_previa_altura(void) { return N170_PV_H; }
 void novidades170_cena_desenhar(int c, float x, float y, float t) {
   if (c < 0 || c >= N170_NC) return;
@@ -1197,312 +858,11 @@ void novidades170_cena_desenhar(int c, float x, float y, float t) {
   clipCena = (GfxRect){ x, y, N170_PV_W, N170_PV_H };
   recorte(clipCena);
   gfx_cor(clipCena, rr(N170_PV_RAIO, clipCena), 0.062f, 0.066f, 0.080f, 1);
-  CENAS[c].desenhar(x, y, tempoDe(c, t), 1.0f);
+  CENAS[c].desenhar(x, y, ajustes_animacoes_reduzidas() ? CENAS[c].estatico : t, 1.0f);
   gfx_sem_recorte();
 }
-int novidades170_cena(void) { return cena; }
-int novidades170_aberto(void) { return aberto; }
-int novidades170_foco_na_previa(void) { return naPrevia; }
 
 void novidades170_dir(const char *d) {
   if (d && d[0]) snprintf(dirArte, sizeof dirArte, "%s", d);
   montarCaminhos();
-}
-
-int novidades170_pedido(void) {
-  int p = pedido;
-  pedido = N170_PEDIU_NADA;
-  return p;
-}
-
-static void mudarCena(int nova) {
-  if (nova < 0) nova = N170_NC - 1;
-  if (nova >= N170_NC) nova = 0;
-  if (nova == cena) return;
-  tempoAntiga = relogioCena;
-  cenaAntiga = cena;
-  cena = nova;
-  transicao = ajustes_animacoes_reduzidas() ? 1.0f : 0.0f;
-  relogioCena = 0.0f;
-}
-
-void novidades170_ir(int c, float t) {
-  cena = cenaAntiga = (c % N170_NC + N170_NC) % N170_NC;
-  transicao = 1.0f;
-  relogioCena = t;
-}
-
-static void comecar(float e) {
-  aberto = decidido = 1;
-  foco = B_SPOT;
-  naPrevia = 0;
-  cena = cenaAntiga = 0;
-  entrada = e;
-  transicao = 1.0f;
-  relogioCena = tempoAntiga = 0.0f;
-  aquecida = 0;
-  textogate_reiniciar(&gateLista);
-  if (!arq[0][0]) montarCaminhos();
-  pedirArtes();
-}
-
-void novidades170_abrir(void) { comecar(1.0f); }
-
-void novidades170_primeira_vez(void) {
-  char *s;
-  if (decidido) return;
-  decidido = 1;
-#ifdef NV_NUVIOFY
-  // Casa (2026-12-12): no inherited release-notes card opens by itself in Nuviofy
-  // (they describe the original app and carry its donation links). Still reachable
-  // from Settings.
-  return;
-#endif
-  s = dados_ler(N170_ARQ);
-  if (s) { free(s); return; }
-  comecar(0.0f);
-}
-
-static void fechar(int oQue) {
-  aberto = 0;
-  dados_gravar(N170_ARQ, "1\n");
-  pedido = oQue;
-}
-
-// D-PAD. Two focus rows: the buttons (factory, in the primary) and the preview (above). On the preview, left/right change the
-// scene; on the buttons, they move between them.
-void novidades170_evento(const SDL_Event *e) {
-  SDL_Keycode k;
-  if (!aberto || !e || e->type != SDL_KEYDOWN) return;
-  k = e->key.keysym.sym;
-  if (k == SDLK_UP)   { naPrevia = 1; return; }
-  if (k == SDLK_DOWN) { naPrevia = 0; return; }
-  if (k == SDLK_LEFT) {
-    if (naPrevia) mudarCena(cena - 1);
-    else if (foco > 0) foco--;
-    return;
-  }
-  if (k == SDLK_RIGHT) {
-    if (naPrevia) mudarCena(cena + 1);
-    else if (foco < B_N - 1) foco++;
-    return;
-  }
-  if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
-    if (naPrevia) { mudarCena(cena + 1); return; }
-    fechar(foco == B_SPOT ? N170_PEDIU_SPOT : N170_PEDIU_NADA);
-    return;
-  }
-  if (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == SDLK_BACKSPACE ||
-      k == SDLK_DELETE || e->key.keysym.scancode == NV_SCANCODE_BACK)
-    fechar(N170_PEDIU_NADA);
-}
-
-void novidades170_atualizar(float dt, Uint32 agora) {
-  (void)agora;
-  if (!aberto && entrada < 0.002f) { entrada = 0.0f; return; }
-  if (aberto) pedirArtes();
-  if (ajustes_animacoes_reduzidas()) {
-    // No transition, no movement inside the scene; the change continues, dry.
-    entrada = aberto ? 1.0f : 0.0f;
-    transicao = 1.0f;
-    if (aberto) {
-      relogioCena += dt;
-      if (relogioCena >= CENAS[cena].duracao) mudarCena(cena + 1);
-    }
-    return;
-  }
-  entrada = anim_rampa(entrada, aberto ? 1.0f : 0.0f, dt, aberto ? N170_ABRIR_MS : N170_FECHAR_MS);
-  if (aberto) {
-    if (transicao < 1.0f) {
-      transicao += dt / N170_TRANSICAO_S;
-      if (transicao > 1.0f) transicao = 1.0f;
-      tempoAntiga += dt;
-    }
-    relogioCena += dt;
-    if (relogioCena >= CENAS[cena].duracao) mudarCena(cena + 1);
-  }
-}
-
-// ------------------------------------------------------------------ desenho
-static float tempoDe(int c, float t) {
-  return ajustes_animacoes_reduzidas() ? CENAS[c].estatico : t;
-}
-
-static void desenhaCena(int c, float x, float y, float t, float a) {
-  if (a <= 0.003f) return;
-  CENAS[c].desenhar(x, y, tempoDe(c, t), a);
-}
-
-// The badge with the scene's name and the cycle ticks, at the top of the preview. With focus on the preview, the badge becomes
-// the focus pill of the buttons.
-static GfxRect seloRect;
-static void selo(float x, float y, float a) {
-  float fr, fg, fb, ti = botao_cor_foco(&fr, &fg, &fb);
-  int tinta = (int)(ti * 255.0f + 0.5f), i;
-  const char *nome = i18n(CENAS[cena].nome);
-  TxtLinha l = txt_linha(TXT_CAPTION, nome, 236, 238, 244, 255);
-  TxtLinha lf = txt_linha(TXT_CAPTION, nome, tinta, tinta, tinta, 255);
-  GfxRect s = { x + 24.0f, y + 24.0f, (float)l.w + 36.0f, 44.0f };
-  float tA = anim_suave(transicao);
-  gfx_cor(s, 0.5f, 0.02f, 0.02f, 0.03f, 0.58f * a);
-  if (naPrevia) { botao_luz(s, 1.0f, a); gfx_cor(s, 0.5f, fr, fg, fb, a); }
-  txt_desenhar_alpha(naPrevia ? lf : l, s.x + 18.0f, s.y + (s.h - (float)l.h) * 0.5f, a * tA);
-  seloRect = s;
-  { float tw = 26.0f, gap = 8.0f, lw = (float)N170_NC * (tw + gap) - gap;
-    GfxRect p = { x + N170_PV_W - 24.0f - lw - 16.0f, y + 32.0f, lw + 32.0f, 28.0f };
-    gfx_cor(p, 0.5f, 0.02f, 0.02f, 0.03f, 0.50f * a); }
-  for (i = 0; i < N170_NC; i++) {
-    float tw = 26.0f, gap = 8.0f;
-    float tx = x + N170_PV_W - 24.0f - (float)(N170_NC - i) * (tw + gap) + gap;
-    GfxRect tr = { tx, y + 44.0f, tw, 4.0f };
-    gfx_cor(tr, 0.5f, 1, 1, 1, 0.26f * a);
-    if (i < cena) gfx_cor(tr, 0.5f, 1, 1, 1, 0.62f * a);
-    if (i == cena) {
-      float p = anim_clamp(relogioCena / CENAS[cena].duracao, 0.0f, 1.0f);
-      tr.w *= p;
-      if (tr.w > 1.0f) gfx_cor(tr, 0.5f, 1, 1, 1, 0.94f * a);
-    }
-  }
-}
-
-// One line of the list. `vivo` 0..1: the scene in the preview is talking about this line.
-static float linhaH[32];
-static void desenhaItem(int i, float y, float vivo, int maxL, float a) {
-  float fr, fg, fb, ti = botao_cor_foco(&fr, &fg, &fb);
-  float tx = N170_TXT_X + N170_ICONE + 20.0f, tw = N170_TXT_X + N170_TXT_W - tx;
-  GfxRect d = { N170_TXT_X, y + 4.0f, N170_ICONE, N170_ICONE };
-  GfxRect ic = { d.x + 9.0f, d.y + 9.0f, 22.0f, 22.0f };
-  float c = 0.90f + (ti - 0.90f) * vivo;
-  gfx_cor(d, 0.5f, 1, 1, 1, 0.08f * a);
-  if (vivo > 0.0f) gfx_cor(d, 0.5f, fr, fg, fb, vivo * a);
-  gfx_icone(ic, ITENS[i].icone, c, c, c + (vivo > 0.5f ? 0.0f : 0.02f), a);
-  { TxtLinha n = txt_linha_corta(TXT_BODY, i18n(ITENS[i].nome), 244, 246, 250, 255, tw);
-    txt_desenhar_alpha(n, tx, y, a); }
-  txt_bloco_corta(TXT_CAPTION, i18n(ITENS[i].linha), 176, 182, 196, tx, y + 33.0f, tw, 27.0f, a, maxL);
-}
-
-// Measures the list (without rasterising) and distributes the space. A description that does not fit on one line gets a second
-// while there is height (in list order). The space between the lines is what remains, between 8 and 34 px.
-static int linhaMax[32];
-static void medirLista(float alto, float *gap) {
-  float tx = N170_TXT_X + N170_ICONE + 20.0f, tw = N170_TXT_X + N170_TXT_W - tx;
-  float soma = 60.0f * (float)N170_NI, folga;
-  int i;
-  folga = alto - soma - 8.0f * (float)(N170_NI - 1);
-  for (i = 0; i < N170_NI; i++) {
-    int larga = txt_largura(TXT_CAPTION, i18n(ITENS[i].linha)) > (int)tw;
-    linhaMax[i] = 1;
-    linhaH[i] = 60.0f;
-    if (larga && folga >= 27.0f) {
-      linhaMax[i] = 2; linhaH[i] += 27.0f; soma += 27.0f; folga -= 27.0f;
-    }
-  }
-  *gap = N170_NI > 1 ? anim_clamp((alto - soma) / (float)(N170_NI - 1), 8.0f, 34.0f) : 0.0f;
-}
-
-static void ponteiroFoco(int b, int nada) { (void)nada; foco = b; naPrevia = 0; }
-static void focarSelo(int nada, int nada2) { (void)nada; (void)nada2; naPrevia = 1; }
-static void ponteiroSelo(int nada, int nada2) { (void)nada; (void)nada2; naPrevia = 1; mudarCena(cena + 1); }
-
-static void novidades170_desenharCorpo_(Uint32 agora);
-// Card on an almost full screen: enlarged only if it still fits (escala.h).
-void novidades170_desenhar(Uint32 agora) {
-  ESCALA_SE_COUBER_INI(N170_W, N170_H);
-  novidades170_desenharCorpo_(agora);
-  ESCALA_SE_COUBER_FIM();
-}
-static void novidades170_desenharCorpo_(Uint32 agora) {
-  float a = anim_suave(entrada), dy, y0, ar, ag, ab;
-  GfxRect card;
-  (void)agora;
-  if (entrada < 0.002f) return;
-  if (aberto) ponteiro_camada();
-  ajustes_acento(&ar, &ag, &ab);
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, 0.78f * entrada);
-  dy = (1.0f - a) * 34.0f;
-  y0 = N170_Y + dy;
-  card = (GfxRect){ N170_X, y0, N170_W, N170_H };
-  gfx_vidro_ou_solido(card, N170_RAIO / N170_H, GFX_VIDRO_DENS_MODAL, a, 0.050f, 0.053f, 0.062f, 0.96f);
-  gfx_rect(card, 0, GFX_ANEL, 0, 1.2f / N170_H, 0, N170_RAIO / N170_H, 1, 1, 1, 0.06f * a);
-  gfx_luz_canto(card, N170_RAIO / N170_H, N170_PAD + N170_PV_W * 0.5f, -120.0f, 820.0f,
-                ar, ag, ab, 0.10f * a);
-  recorte(card);
-
-  // ----- the preview: the scene that leaves and the scene that comes in, each in its own slice.
-  { float px = N170_X + N170_PAD, py = y0 + N170_PAD;
-    float t = anim_suave(transicao);
-    GfxRect pv = { px, py, N170_PV_W, N170_PV_H };
-    clipCena = pv;
-    recorte(pv);
-    gfx_cor(pv, rr(N170_PV_RAIO, pv), 0.062f, 0.066f, 0.080f, a);
-    if (transicao < 1.0f && cenaAntiga != cena)
-      desenhaCena(cenaAntiga, px - t * 24.0f, py, tempoAntiga, a * (1.0f - anim_clamp(t / 0.5f, 0.0f, 1.0f)));
-    desenhaCena(cena, px + (1.0f - t) * 24.0f, py, relogioCena,
-                a * (cenaAntiga != cena ? anim_clamp((t - 0.38f) / 0.62f, 0.0f, 1.0f) : t));
-    // Aquecer a cena seguinte: numa tesoura de 1 px e alfa quase nulo.
-    { int prox = (cena + 1) % N170_NC;
-      if (!(aquecida & (1u << prox)) && transicao >= 1.0f) {
-        int pend0 = txt_pendentes;
-        clipCena = (GfxRect){ px, py, 1.0f, 1.0f };
-        recorte(clipCena);
-        desenhaCena(prox, px, py, CENAS[prox].estatico, NV_TXTGATE_AQUECER);
-        if (txt_pendentes == pend0) aquecida |= 1u << prox;
-        clipCena = pv;
-        recorte(pv);
-      }
-      if (txt_pendentes == 0) aquecida |= 1u << cena; }
-    selo(px, py, a);
-    if (aberto)
-      ponteiro_alvo(seloRect.x, seloRect.y, seloRect.w, seloRect.h, focarSelo, ponteiroSelo, 0, 0);
-    recorte(card); }
-
-  // ----- the right column: the top line, the title and the list.
-  { char tit[64];
-    float ya = y0 + N170_PAD, ta;
-    int pend0 = txt_pendentes, i;
-    float gap, alto, yy;
-    float fechado = textogate_aberto(&gateLista) ? 0.0f : 1.0f;
-    ta = fechado > 0.0f ? NV_TXTGATE_AQUECER : a * textogate_passo(&gateLista, 0, SDL_GetTicks());
-    snprintf(tit, sizeof tit, i18n("Novidades da %s"), N170_VERSAO);
-    { TxtLinha k = txt_linha(TXT_CAPTION2, i18n("ILHA DO RELÓGIO E SPOTLIGHT"),
-                             (int)(ar * 90.0f + 150.0f), (int)(ag * 90.0f + 150.0f),
-                             (int)(ab * 90.0f + 150.0f), 255);
-      txt_desenhar_alpha(k, N170_TXT_X, ya, ta); }
-    txt_bloco(TXT_TITULO2, tit, 248, 249, 252, N170_TXT_X, ya + 30.0f, N170_TXT_W, 62.0f, ta, 1);
-    yy = ya + 30.0f + 88.0f + 12.0f;
-    alto = (y0 + N170_PAD + N170_PV_H) - yy;
-    medirLista(alto, &gap);
-    for (i = 0; i < N170_NI; i++) {
-      float vivo = 0.0f, tA = anim_suave(transicao);
-      float local = ajustes_animacoes_reduzidas() || fechado > 0.0f
-                  ? 1.0f : anim_clamp((a - 0.04f * (float)i) * 3.0f, 0.0f, 1.0f);
-      if (ITENS[i].id == CENAS[cena].id || ITENS[i].id == CENAS[cena].id2) vivo += tA;
-      if (transicao < 1.0f && (ITENS[i].id == CENAS[cenaAntiga].id || ITENS[i].id == CENAS[cenaAntiga].id2))
-        vivo += 1.0f - tA;
-      if (vivo > 1.0f) vivo = 1.0f;
-      desenhaItem(i, yy + (1.0f - local) * 12.0f, vivo, linhaMax[i], ta * local);
-      yy += linhaH[i] + gap;
-    }
-    if (fechado > 0.0f) textogate_passo(&gateLista, txt_pendentes - pend0, SDL_GetTicks()); }
-
-  // ----- o rodape: a dica do D-pad a esquerda, os dois botoes a direita.
-  { float yBase = y0 + N170_H - N170_PAD;
-    const char *rotS = i18n("Abrir o Spotlight");
-    const char *rotD = i18n("Agora não");
-    float wS = botao_largura(rotS, "menu_search", 1), wD = botao_largura(rotD, NULL, 0);
-    GfxRect bS = { N170_X + N170_W - N170_PAD - wS, yBase - BOTAO_H_PRIMARIO, wS, BOTAO_H_PRIMARIO };
-    GfxRect bD = { bS.x - BOTAO_GAP - wD, yBase - BOTAO_H_PRIMARIO * 0.5f - BOTAO_H_SECUNDARIO * 0.5f,
-                   wD, BOTAO_H_SECUNDARIO };
-    { TxtLinha h = txt_linha_corta(TXT_CAPTION2,
-                     i18n(naPrevia ? "← → Trocar a prévia  ·  ↓ Botões" : "↑ Escolher a prévia"),
-                     150, 156, 170, 255, bD.x - 32.0f - (N170_X + N170_PAD));
-      txt_desenhar_alpha(h, N170_X + N170_PAD + 4.0f, yBase - BOTAO_H_PRIMARIO * 0.5f - (float)h.h * 0.5f,
-                         a * 0.9f); }
-    botao_pilula(bD, rotD, NULL, !naPrevia && foco == B_DEPOIS ? 1.0f : 0.0f, 0, 0, a);
-    botao_pilula(bS, rotS, "menu_search", !naPrevia && foco == B_SPOT ? 1.0f : 0.0f, 1, 0, a);
-    if (aberto) {
-      ponteiro_alvo(bD.x, bD.y, bD.w, bD.h, ponteiroFoco, NULL, B_DEPOIS, 0);
-      ponteiro_alvo(bS.x, bS.y, bS.w, bS.h, ponteiroFoco, NULL, B_SPOT, 0);
-    } }
-  gfx_sem_recorte();
 }

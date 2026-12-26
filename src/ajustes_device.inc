@@ -2,6 +2,9 @@
 #include "legmemoria.h"
 #include "fontepref.h"
 #include "salvosorg.h"
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 // Account-private device backup. Only the fixed allowlist can become a local
 // filename; neither JSON property names nor a remote path reach filesystem APIs.
@@ -10,6 +13,7 @@ static int ajusteAparelho(int op) {
     case AJ_DV7: return 0;
     case AJ_VIDRO: case AJ_VIDRO_CONTORNO: case AJ_FUNDO:
     case AJ_VIDRO_OPAC: case AJ_VIDRO_FOSCO: case AJ_RAIL_BLUR:
+    case AJ_VIDRO_ESTILO:   // Casa (2026-12-24)
     case AJ_PROVEDORES_ESCOPO: case AJ_AUDIO_OFFSET:
       return 1;
     default: return !ajustePortavel(op) && CHAVE[op] && CHAVE[op][0] != '-' &&
@@ -233,6 +237,42 @@ static char *ajusteUnhex(const char *v, const char *f) {
   }
   text[n / 2] = 0; return text;
 }
+// Casa (21/12/2026): R44. A readable name for this TV inside its account backup, so another TV can offer "copy from
+// <name>". It is fixed for the device, so it changes the backup only once (the first push after the update).
+static void ajDeviceNome(char *d, size_t n) {
+  d[0] = 0;
+#ifdef __ANDROID__
+  char marca[PROP_VALUE_MAX] = "", modelo[PROP_VALUE_MAX] = "";
+  if (__system_property_get("ro.product.manufacturer", marca) <= 0) marca[0] = 0;
+  if (__system_property_get("ro.product.model", modelo) <= 0) modelo[0] = 0;
+  if (*marca && *modelo && strncasecmp(modelo, marca, strlen(marca))) snprintf(d, n, "%s %s", marca, modelo);
+  else snprintf(d, n, "%s", *modelo ? modelo : marca);
+#endif
+  if (!d[0]) snprintf(d, n, "TV");
+}
+
+// Casa (21/12/2026): R44. Values that describe the hardware of a TV (GPU, memory, panel, audio chain, disk, consent to send
+// logs). Copying them from another TV could make this one slow or wrong, so a copy from another TV keeps this TV's own.
+static int ajusteDoHardware(int op) {
+  switch (op) {
+    case AJ_AMPLIAR_UI: case AJ_AMPLIACAO_ALGO: case AJ_AMPLIACAO_NITIDEZ: case AJ_RESOLUCAO:
+    case AJ_TEX_MB: case AJ_QUALIDADE_IMG: case AJ_GPU_EFEITOS: case AJ_ITENS_FILEIRA:
+    case AJ_VIDRO_QUALIDADE: case AJ_RAIL_BLUR: case AJ_HDR_UI: case AJ_HDR_INTERFACE: case AJ_TUNNELING:
+    case AJ_TAXA_FILME:   // Casa (2026-12-22): the refresh rates on offer are the panel's, as Settings already says
+    case AJ_AUDIO_OFFSET: case AJ_MANTER_VIDEO: case AJ_RETOMADA_MORNA: case AJ_MANTER_PRAZO:
+    case AJ_ESMAECER: case AJ_BRILHO_PLAYER: case AJ_PROPORCAO_PADRAO:
+    case AJ_P2P_LIMITE: case AJ_P2P_DESTINO: case AJ_ENVIO_AUTO: case AJ_LOG_REDE:
+    // Review: what the panel or the receiver can decode, the player's memory, the screen size and distance, the
+    // remote's microphone, the keyboard and the apps installed on this TV.
+    case AJ_DV: case AJ_DV_MKV: case AJ_ATMOS: case AJ_DTS_AC3: case AJ_DOWNMIX: case AJ_AUDIO_NOITE: case AJ_AUDIO_FALAS: case AJ_MPV:
+    case AJ_BUFFER: case AJ_CACHE_SEEK: case AJ_LEG_SYNC_AUDIO:
+    case AJ_TAMANHO_UI: case AJ_TAMANHO_AJUSTES: case AJ_ESCALA_TEXTO:
+    case AJ_MIC_BUSCA: case AJ_TECLADO_ANDROID: case AJ_PLAYER_EXTERNO: case AJ_PLAYER_ANIME: case AJ_TRAILER_ZOOM_TPK:
+      return 1;
+    default: return 0;
+  }
+}
+
 static char *ajustesDeviceSnapshot(void) {
   Jsw w; jsw_iniciar(&w); jsw_obj_ini(&w);
   jsw_chave(&w, "values"); jsw_obj_ini(&w);
@@ -247,6 +287,8 @@ static char *ajustesDeviceSnapshot(void) {
   char order[EX_NFONTES * 8] = ""; size_t n = 0;
   for (int i = 0; i < EX_NFONTES; i++) n += (size_t)snprintf(order + n, sizeof order - n, "%d ", ajustes_nota_fonte(i));
   jsw_cs(&w, "rating_order", order);
+  { char b[PLRB_N * 4 + 16]; plrBotEscrever(b, sizeof b); jsw_cs(&w, "player_buttons", b); }   // Casa (2026-12-24): R76
+  { char nome[96]; ajDeviceNome(nome, sizeof nome); jsw_cs(&w, "name", nome); }   // Casa (21/12/2026): R44
   jsw_chave(&w, "files"); jsw_obj_ini(&w);
   for (int i = 0; i < AJ_DEVICE_FILES; i++) {
     if (ajusteDeviceSegredo(i)) continue;
@@ -278,15 +320,20 @@ static void ajustesSnapshotAtual(void) {
   }
 }
 
-static int ajustesDeviceAplicar(const char *json) {
+// Casa (21/12/2026): R44. `id` is whose backup to apply: this TV's own (the restore after a reinstall, alheio = 0) or
+// another TV of the same account ("Copy settings from another TV", alheio = 1). A copy from another TV skips the hardware
+// values (ajusteDoHardware), never writes secret files even if an old blob still holds them, and never deletes a file
+// of this TV just because the other TV does not have it.
+static int ajustesDeviceAplicarDe(const char *json, const char *id, int alheio) {
   const char *devices, *de, *dev, *end, *values, *ve, *v, *f;
-  const char *id = dados_aparelho_id();
-  if (!*id || !ajJsonGet(json, json + strlen(json), "c_devices_v1", &devices, &de) ||
-      !ajJsonGet(devices, de, id, &dev, &end)) return 0;
+  if (!id || !*id || !ajJsonGet(json, json + strlen(json), "c_devices_v1", &devices, &de) ||
+      !ajJsonGet(devices, de, id, &dev, &end) || *dev != '{') return alheio ? -1 : 0;   // R44: -1 = that TV's backup is gone
   int changed = 0;
   ajustesSnapshotAtual();
   if (ajJsonGet(dev, end, "values", &values, &ve)) {
     for (int i = 0; i < AJ_N; i++) if (ajusteAparelho(i)) {
+      if (alheio && ajusteDoHardware(i)) continue;
+      if (!alheio && ajTocado[i]) continue;   // Casa (2026-12-26): changed here while the account was on the way
       char key[96]; snprintf(key, sizeof key, "c_%s", CHAVE[i]);
       if (!ajJsonGet(values, ve, key, &v, &f)) continue;
       char *tail; long num = strtol(v, &tail, 10);
@@ -301,6 +348,7 @@ static int ajustesDeviceAplicar(const char *json) {
       {"c_language_source", &idiomaFonteGravada, IDA_TMDB, IDA_PADRAO}
     };
     for (size_t i = 0; i < sizeof extra / sizeof *extra; i++) {
+      if (alheio && extra[i].value == &memoriaEscolhida) continue;   // the memory choice follows this TV's RAM
       if (!ajJsonGet(values, ve, extra[i].key, &v, &f)) continue;
       char *tail; long n = strtol(v, &tail, 10);
       if (tail == f && n >= extra[i].min && n <= extra[i].max && *extra[i].value != (int)n) {
@@ -308,6 +356,12 @@ static int ajustesDeviceAplicar(const char *json) {
       }
     }
   }
+  { char novo[PLRB_N * 4 + 16], antes[PLRB_N * 4 + 16], depois[PLRB_N * 4 + 16];   // Casa (2026-12-24): R76
+    plrBotEscrever(antes, sizeof antes);
+    if (js_texto(dev, end, "player_buttons", novo, sizeof novo) && plrBotLer(novo)) {
+      plrBotEscrever(depois, sizeof depois);
+      if (strcmp(antes, depois)) changed++;
+    } }
   char order[EX_NFONTES * 8];
   if (js_texto(dev, end, "rating_order", order, sizeof order)) {
     int seen[EX_NFONTES] = {0}, next[EX_NFONTES], i; char *p = order;
@@ -326,7 +380,18 @@ static int ajustesDeviceAplicar(const char *json) {
       snprintf(key, sizeof key, "file%d", i);
       if (!ajJsonGet(values, ve, key, &v, &f)) continue;
       ajusteDeviceFile(i, name, sizeof name); if (!*name) continue;
+      // Casa (21/12/2026): R44, keys and tokens never come from another TV; nor do the external player package (file1),
+      // the P2P server of that TV's house (file5) or the plugin repositories, whose manifest URLs can carry a key (file23).
+      if (alheio && (ajusteDeviceSegredo(i) || i == 1 || i == 5 || i == 23)) continue;
+      // Casa (21/12/2026): Reddit B4. Badge packs changed on this TV and not yet pushed win over the snapshot
+      // (selospacote.c writes the mark, sync.c clears it after a successful push).
+      if (i >= 17 && i <= 20) {
+        char marca[48]; snprintf(marca, sizeof marca, "selos-local-p%d.txt", perfis_ativo());
+        char *m = dados_ler(marca);
+        if (m) { free(m); printf("[selos] copia da conta ignorada para %s: mudanca local ainda nao enviada\n", name); continue; }
+      }
       if (f - v == 4 && !strncmp(v, "null", 4)) {
+        if (alheio) continue;   // Casa (21/12/2026): R44, the other TV lacking a file is no reason to delete ours
         char *old = dados_ler(name);
         if (i != 8 && !ajusteDeviceSegredo(i) && old) { dados_apagar(name); changed++; }
         free(old); continue;
@@ -347,6 +412,8 @@ static int ajustesDeviceAplicar(const char *json) {
   if (!changed) return 0;
   player_dir(dados_dir()); player_leg_estilo_carregar();
   ppCarregar(); fanartCarregar(); seekrCarregar(); p2pCarregar(); pstCarregar();
+  // Casa (2026-12-26): the "Test" rows still showed the answer of the key and the server this TV had before.
+  atomic_store_explicit(&skTeste, 0, memory_order_release); p2pTesteEsquecer();
   ajustes_provedores_abrir_sessao();
   fil_recarregar(); fonteregra_carregar(); fontefalha_config_ler();
   ltv_pref_carregar(perfis_ativo()); ltv_urls_carregar(perfis_ativo());
@@ -364,4 +431,28 @@ static int ajustesDeviceAplicar(const char *json) {
   interfaceAplicar();
   if (changed) gravar();
   return changed;
+}
+static int ajustesDeviceAplicar(const char *json) { return ajustesDeviceAplicarDe(json, dados_aparelho_id(), 0); }
+
+// Casa (21/12/2026): R44. The other TVs that left a backup in this profile's account blob (c_devices_v1), with the
+// name they wrote (older versions wrote none: "TV" and the start of the id then tell them apart).
+typedef struct { char id[64]; char nome[112]; } AjOutraTv;
+static int ajustesOutrasTvs(const char *json, AjOutraTv *out, int max) {
+  const char *devices, *de, *p, *v, *f;
+  const char *meu = dados_aparelho_id();
+  int n = 0;
+  if (!json || !ajJsonGet(json, json + strlen(json), "c_devices_v1", &devices, &de)) return 0;
+  p = devices;
+  char key[64];
+  while (n < max && ajJsonNext(&p, de, key, sizeof key, &v, &f)) {
+    if (*v != '{' || !*key || !strcmp(key, meu)) continue;
+    char nome[96] = "";
+    if (!js_texto(v, f, "name", nome, sizeof nome) || !*nome) snprintf(nome, sizeof nome, "TV");
+    snprintf(out[n].id, sizeof out[n].id, "%s", key);
+    // The last four characters of the id keep two TVs of the same model apart.
+    size_t k = strlen(key);
+    snprintf(out[n].nome, sizeof out[n].nome, "%s · %s", nome, k > 4 ? key + k - 4 : key);
+    n++;
+  }
+  return n;
 }

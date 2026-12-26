@@ -762,7 +762,7 @@ static void *todaRecortar(void *u) {
 
 static void todaApagarTex(void) {   // fio de desenho
   if (todaTex) {
-    for (int i = 0; i < todaN; i++) if (todaTex[i]) glDeleteTextures(1, &todaTex[i]);
+    for (int i = 0; i < todaN; i++) if (todaTex[i]) { gfx_tex_esquecer(todaTex[i]); glDeleteTextures(1, &todaTex[i]); }
     free(todaTex); gfx_tex_esquecer(0);
   }
   todaTex = NULL; todaN = 0;

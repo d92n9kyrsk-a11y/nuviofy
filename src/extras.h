@@ -54,11 +54,9 @@ void extras_mdblist_chave_copiar(char *dst, size_t n);
 void extras_definir_chave(const char *chave);
 
 // Rating of the source, RAW multiplied by 10 (the imdb comes with one decimal place and must fit in an
-// integer). 0 = none. Divide by 10 and use extras_fonte_percentual() to know whether the result is "6.2"
+// integer). 0 = none. Divide by 10; the source decides whether the result is "6.2"
 // or "66%".
 int  extras_nota(int fonte);
-int  extras_fonte_percentual(int fonte);
-const char *extras_fonte_marca(int fonte);
 // ABSOLUTE path of the mark file. See the note in extras.c: a relative one does not work, because the app's
 // working directory is not the art folder.
 const char *extras_caminho_marca(int fonte);
@@ -103,6 +101,8 @@ int  extras_comentarios_ep_carregando(void);
 
 // 1 while the extras search is in the air. Whoever draws uses it to show a skeleton instead of an empty section.
 int  extras_carregando(void);
+// Casa (2026-12-18): 1 once the Trakt and MDBList rating trips of the open title are over (or the thread ended).
+int  extras_notas_prontas(void);
 const char *extras_comentario_ep_usuario(int i);
 const char *extras_comentario_ep_texto(int i);
 int  extras_comentario_ep_curtidas(int i);
@@ -241,8 +241,6 @@ int         extras_hero_trailer_parse(const char *json, char *dst, unsigned cap)
 // for anyone who wants the raw data of the current visit.
 const char *extras_agenda_status(void);       // "Returning Series", "Ended"
 const char *extras_agenda_data(void);         // "2026-09-18"; "" = nao ha
-const char *extras_agenda_data_ultimo(void);  // last episode that aired
-const char *extras_agenda_nome_ep(void);
 int         extras_agenda_temporada(void);
 int         extras_agenda_episodio(void);
 

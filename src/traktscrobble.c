@@ -32,6 +32,7 @@ int scrobble_decidir(ScrobbleEstado *s, int evento, const char *id, double pct) 
     if (s->ativo && mesmo) return SCR_NADA;
     snprintf(s->id, sizeof s->id, "%s", id);
     s->ativo = 1;
+    s->pausado = 0;
     return SCR_START;
   }
   if (evento == SCR_EV_PONTO) {
@@ -41,12 +42,20 @@ int scrobble_decidir(ScrobbleEstado *s, int evento, const char *id, double pct) 
   if (evento == SCR_EV_PAUSOU) {
     if (!s->ativo || !mesmo) return SCR_NADA;
     s->ativo = 0;
-    return pausaAceita(pct) ? SCR_PAUSE : SCR_NADA;
+    if (!pausaAceita(pct)) return SCR_NADA;
+    s->pausado = 1; s->pausadoPct = pct;
+    return SCR_PAUSE;
   }
   if (evento == SCR_EV_SAIU) {
+    // Casa (2026-12-24): Back on Interstellar sent "pause" twice (Mi Box log, both HTTP 200): stopping playback fires
+    // SCR_EV_PAUSOU and then the exit fires SCR_EV_SAIU. A pause already sent for this id at the same progress (within
+    // 1 point) is not repeated; a different progress (a seek while paused) still is, and the completion stop always goes.
+    int jaPausado = mesmo && s->pausado && pct - s->pausadoPct < 1.0 && s->pausadoPct - pct < 1.0;
     snprintf(s->id, sizeof s->id, "%s", id);
     s->ativo = 0;
+    s->pausado = 0;
     if (pct >= SCR_STOP_PCT) return SCR_STOP;
+    if (jaPausado) return SCR_NADA;
     return pausaAceita(pct) ? SCR_PAUSE : SCR_NADA;
   }
   return SCR_NADA;

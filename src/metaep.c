@@ -163,6 +163,15 @@ int metaep_nome(const char *corpo, int t, int e, char *dst, size_t n) {
   return js_texto(p, f, "title", dst, n);
 }
 
+int metaep_sinopse(const char *corpo, int t, int e, char *dst, size_t n) {
+  const char *f;
+  const char *p = video_por_se(corpo, t, e, &f);
+  if (!p || !dst || !n) return 0;
+  dst[0] = 0;
+  if (js_texto(p, f, "overview", dst, n) && dst[0]) return 1;
+  return js_texto(p, f, "description", dst, n) && dst[0];
+}
+
 int metaep_lancamento(const char *corpo, int t, int e, char *dst, size_t n) {
   const char *f;
   const char *p = video_por_se(corpo, t, e, &f);

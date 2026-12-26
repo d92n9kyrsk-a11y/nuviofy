@@ -5,6 +5,7 @@
 #include "simklauth.h"
 #include "sync.h"
 #include <assert.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,23 +39,29 @@ static int nRot, iRot, nPolls, nPedidos;
 static unsigned instantes[4096];
 extern unsigned teste_agora;
 unsigned teste_agora;
-char *rede_baixar_st(const char *url, int seg, const char *const *cab, int *st) {
-  (void)seg; (void)cab;
-  if (strstr(url, "/oauth/pin/")) {
+// Casa (2026-12-26): V2 sign-in: forms posted to /oauth2/device and /oauth2/token; "pending" is an HTTP 400 there.
+char *rede_postar_st(const char *url, int seg, const char *const *cab, const char *corpo, int *st) {
+  (void)seg; (void)cab; (void)corpo;
+  if (strstr(url, "/oauth2/token")) {
     instantes[nPolls++] = teste_agora;
     if (iRot < nRot) { *st = roteiro[iRot].st; return roteiro[iRot++].corpo ? strdup(roteiro[iRot - 1].corpo) : NULL; }
-    *st = 200; return strdup("{\"result\":\"KO\",\"message\":\"Authorization pending\"}");
+    *st = 400; return strdup("{\"error\":\"authorization_pending\"}");
   }
   nPedidos++;
   *st = 200;
-  return strdup("{\"result\":\"OK\",\"user_code\":\"AB12\",\"verification_url\":\"https://simkl.com/pin\","
+  return strdup("{\"result\":\"OK\",\"user_code\":\"AB12\",\"verification_uri\":\"https://simkl.com/pin\","
                 "\"expires_in\":600,\"interval\":5,\"device_code\":\"x\"}");
 }
 
-#include <unistd.h>
-// avanca o relogio em 1 s por volta ate `ate_ms`, deixando o fio terminar
+// Casa (2026-12-26): the worker runs INSIDE the step (simklauth.sh renames pthread_create/detach to these two). With a real
+// thread the fake clock ran ahead of it on a busy machine and the measured interval came out short.
+int teste_fio(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *arg) {
+  (void)a; *t = pthread_self(); f(arg); return 0;
+}
+int teste_solta(pthread_t t) { (void)t; return 0; }
+// avanca o relogio em 1 s por volta ate `ate_ms`
 static void anda(unsigned ate_ms) {
-  while (teste_agora < ate_ms) { teste_agora += 1000; simklauth_passo(teste_agora); usleep(1500); }
+  while (teste_agora < ate_ms) { teste_agora += 1000; simklauth_passo(teste_agora); }
 }
 
 int main(void) {
@@ -71,6 +78,11 @@ int main(void) {
   assert(simklauth_classificar(200, "<html>Just a moment</html>", t, sizeof t) == SMK_POLL_FALHA);
   assert(simklauth_classificar(503, "{}", t, sizeof t) == SMK_POLL_FALHA);        // antes: erro fatal
   assert(simklauth_classificar(0, NULL, t, sizeof t) == SMK_POLL_FALHA);
+  // V2 bodies: the reason is in "error", with HTTP 400 or 401
+  assert(simklauth_classificar(400, "{\"error\":\"authorization_pending\"}", t, sizeof t) == SMK_POLL_ESPERA);
+  assert(simklauth_classificar(400, "{\"error\":\"slow_down\"}", t, sizeof t) == SMK_POLL_LENTO);
+  assert(simklauth_classificar(400, "{\"error\":\"expired_token\"}", t, sizeof t) == SMK_POLL_NEGADO);
+  assert(simklauth_classificar(401, "{\"error\":\"invalid_client\"}", t, sizeof t) == SMK_POLL_NEGADO);
   printf("ok  classificacao das respostas do poll\n");
 
   // --- flow: transient garbage in the middle does not break it; pace = interval; only one PIN
@@ -98,7 +110,7 @@ int main(void) {
   printf("ok  so expira depois de expires_in\n");
 
   // --- negado de verdade encerra
-  nRot = iRot = 0; roteiro[nRot].st = 200; roteiro[nRot++].corpo = "{\"result\":\"KO\",\"message\":\"Code expired\"}";
+  nRot = iRot = 0; roteiro[nRot].st = 400; roteiro[nRot++].corpo = "{\"error\":\"expired_token\"}";
   simklauth_cancelar(); simklauth_comecar();
   anda(teste_agora + 30000);
   assert(simklauth_estado() == SMK_ERRO);

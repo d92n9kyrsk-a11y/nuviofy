@@ -100,11 +100,19 @@ static int episodio(const char *url, int limite, char *saida, size_t tam) {
 
 // images.metahub.space/background/<size>/<tt>/img: small is 480x270 and the rest is
 // the same 1920x1080. Background only: the metahub poster and logo have no measured ladder.
+// Casa (2026-12-20): "Fast images" (owner, for slow connections): a card wider than 480 px downloads the 1920x1080
+// background (about 600 KB, a full HD JPEG to decode) because metahub has nothing in between. With the switch on the
+// 480x270 small one (about 12 KB) serves up to a 960 px request: that covers the expanded landscape card, whose request
+// is its layout width x 1.25 margin rounded to 32 (roughly 770-900 on the Mi Box), and stays below the hero's ceiling
+// (1280 and up), which keeps the large background. The card opens sooner and looks softer, as the setting says.
+static int fundoRapido;
+void arte_tamanho_rapidas(int ligado) { fundoRapido = ligado != 0; }
+
 static int fundoMetahub(const char *url, int limite, char *saida, size_t tam) {
   static const char *GRANDES[] = { "medium", "big", "large", "original" };
   const char *tok = depoisDoHost(url, "images.metahub.space/background/"), *fim;
   size_t i;
-  if (!tok || limite > 480 || !(fim = strchr(tok, '/'))) return 0;
+  if (!tok || limite > (fundoRapido ? 960 : 480) || !(fim = strchr(tok, '/'))) return 0;
   for (i = 0; i < sizeof GRANDES / sizeof GRANDES[0]; i++)
     if ((size_t)(fim - tok) == strlen(GRANDES[i]) && !strncmp(tok, GRANDES[i], strlen(GRANDES[i])))
       return trocar(url, tok, (size_t)(fim - tok), "small", saida, tam);

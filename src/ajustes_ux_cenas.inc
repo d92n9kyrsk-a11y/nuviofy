@@ -260,10 +260,12 @@ static AjcHome ajcHomePadrao(void) {
 // Tres diagramas de layout lado a lado; o atual no acento.
 static void ajcCenaLayouts(void) {
   int i, atual = (int)(ajcValor(AJ_HOME_LAYOUT) + 0.5f);
-  for (i = 0; i < HOME_LAYOUT_N; i++) {   // Casa (07/12/2026): five, with Cinema and Nuviofy
-    float x = 20 + i * 121, y = 100, w = 114, h = 64.0f;
+  for (int pos = 0; pos < nValores(AJ_HOME_LAYOUT); pos++) {   // Casa (2026-12-18): the three listed layouts
+    i = ajOrdemValor(AJ_HOME_LAYOUT, pos);   // Casa (2026-12-18): Nuviofy and Opera first, as in the list
+    float x = 20 + pos * 101, y = 100, w = 94, h = 53.0f;   // Casa (2026-12-18): six now, narrower so they fit in 640
     AjcHome o = ajcHomePadrao();
-    o.layout = i == HOME_LAYOUT_CINEMA || i == HOME_LAYOUT_NUVIOFY ? HOME_LAYOUT_MODERNA : i; o.hero = 1; o.rail = 1;
+    o.layout = i == HOME_LAYOUT_CINEMA || i == HOME_LAYOUT_NUVIOFY || i == HOME_LAYOUT_OPERA ? HOME_LAYOUT_MODERNA : i;   // Casa (2026-12-18): + Opera
+    o.hero = 1; o.rail = 1;
     o.focoAnda = i == atual ? o.focoAnda : -1;
     ajc_tv(x, y, w, h, 1);
     gfx_recorte(ajc_x(x + 4), ajc_y(y + 4), ajc_px(w - 8), ajc_px(h - 8));
@@ -279,6 +281,8 @@ static void ajcCenaLayouts(void) {
 static void ajcCenaHome(int op) {
   AjcHome o = ajcHomePadrao();
   switch (op) {
+    case AJ_CW_FORMA_OPERA: o.hero = 0; o.cw = 1; o.marca = AJC_M_CW; break;   // Casa (2026-12-22)
+    case AJ_OPERA_FAIXA: o.layout = 0; o.hero = ajcLig(op); o.marca = AJC_M_HERO; break;   // Casa (2026-12-22)
     case AJ_HERO: o.hero = ajcLig(op); o.marca = AJC_M_HERO; break;
     case AJ_HERO_CW: case AJ_FUNDO_NUV: o.layout = 0; o.marca = AJC_M_HERO; break;   // Casa (2026-12-14)
     case AJ_HERO_ESTILO: o.layout = 0; o.heroCheio = (valor[op] == AJ_HERO_ESTILO_CHEIO) * 0.45f; o.marca = AJC_M_HERO; break;   // Casa (2026-12-14): reuses the full-screen hero scene
@@ -290,17 +294,20 @@ static void ajcCenaHome(int op) {
       o.layout = 0; o.hero = 1; o.info = 1; ajcInfoOp = op; break;
     // Row options without a scene of their own: the rows, ringed.
     case AJ_ABAS_ESTILO: case AJ_AMIGOS_ESTILO: case AJ_CURADORIA_URL: case AJ_TITULO_FIL:
-    case AJ_PALCO_FUNDO: case AJ_COLECAO_EXIBICAO:
+    case AJ_PALCO_FUNDO: case AJ_COLECAO_EXIBICAO: case AJ_GRADE_DENSA:
       o.hero = 0.0f; o.marca = AJC_M_FILEIRAS; break;
     case AJ_CW_PROXIMO: o.hero = 0; o.cw = 1; o.marca = AJC_M_CW; break;
     case AJ_LANDSCAPE: o.paisagem = ajcLig(op); break;
     case AJ_FIL_ORDEM: case AJ_FIL_LIMITE: case AJ_ITENS_FILEIRA: case AJ_OCULTAR_NLANC:
-    case AJ_OCULTAR_FILMES_VISTOS: case AJ_BIB_HOME:
+    case AJ_OCULTAR_FILMES_VISTOS: case AJ_BIB_HOME: case AJ_CANAIS_HOME: case AJ_CANAL_TV: case AJ_POPULARES:   // Casa (2026-12-22): + the last three
       o.hero = 0.0f; o.marca = AJC_M_FILEIRAS; break;
     case AJ_ROTULOS: case AJ_NOME_ADDON: case AJ_SUFIXO_TIPO: o.hero = 0; o.marca = AJC_M_TITULOS; break;
-    case AJ_NOTAS_HOME: case AJ_SELO_VISTO: o.hero = 0; break;
+    case AJ_SELO_VISTO: o.hero = 0; break;
     case AJ_MENU_TOPO: case AJ_RAIL_MODERNA: case AJ_RAIL: case AJ_MENU_EXPLORAR: case AJ_MENU_GUIA: case AJ_MENU_AGENDA:
     case AJ_MENU_PERFIL: case AJ_RAIL_BLUR: case AJ_DESCOBRIR:
+    case AJ_BARRA_TOPO:   // Casa (2026-12-20)
+    case AJ_MENU_SPORT:   // Casa (2026-12-22): R38
+    case AJ_MENU_FILMES: case AJ_MENU_SERIES: case AJ_MENU_BIBLIOTECA:   // Casa (2026-12-24)
       o.marca = AJC_M_RAIL; break;
     default:
       if ((op == AJ_CW_LIGADO || op == AJ_CW_OK || op == AJ_CW_ESTILO || op == AJ_CW_THUMB ||
@@ -323,13 +330,12 @@ static void ajcCenaHome(int op) {
     for (i = 0; i < 3; i++) ajc_bolinha(300 + i * 16, 186, i == (float)ajc_passo(1.4f, 3) ? 9 : 6, 1, 1, 1, (0.4f + 0.5f * k) * o.hero);
     ajc_luz(0, 0, 640, 200, 0, 520, 40, 200, 1, 1, 1, 0.10f * k);
   }
-  if (op == AJ_NOTAS_HOME || op == AJ_SELO_VISTO) {
+  if (op == AJ_SELO_VISTO) {
     float k = ajcLig(op);
     int j;
     for (j = 0; j < 5; j++) {
       float px = 80 + j * (o.paisagem > 0.5f ? 112 : 70), py = 230 - 74 + 16;
-      if (op == AJ_NOTAS_HOME) { ajc_ret(px + 4, py + 4, 30, 14, 4, 0.96f, 0.77f, 0.18f, 0.95f * k); }
-      else if (j % 2 == 0) { float ar, ag, ab; ajc_acento(&ar, &ag, &ab);
+      if (j % 2 == 0) { float ar, ag, ab; ajc_acento(&ar, &ag, &ab);
         ajc_bolinha(px + (o.paisagem > 0.5f ? 88 : 46), py + 12, 18, ar, ag, ab, k);
         ajc_icone_tinta("aj_check", px + (o.paisagem > 0.5f ? 88 : 46), py + 12, 11, k); }
     }
@@ -420,7 +426,7 @@ static void ajcCenaCartazes(int op) {
     exp = fr > 1 ? anim_suave((fr - 1) * 3 > 1 ? 1 : (fr - 1) * 3) : 0;
     ajc_anel(x0 + 118 + 50, y0 - 46, 18, fr > 1 ? 1 : fr, 1);
   }
-  if (ajcNoBloco(op, "Forma dos cartazes") && op != AJ_LARGURA_DP && op != AJ_RAIO_DP) prof = ajcLig(AJ_PROF) * ajc_onda(2.8f);
+  if (op >= AJ_PROF && op <= AJ_PROF_TRAILERS) prof = ajcLig(AJ_PROF) * ajc_onda(2.8f);
   ajc_cartaz(0, 0, 640, 110, 3, 0.35f);
   ajc_veu(0, 0, 640, 110, 0, 0.8f);
   for (i = 0; i < 5; i++) {
@@ -437,7 +443,7 @@ static void ajcCenaCartazes(int op) {
   if (op == AJ_GRAD_CLASSICO) ajc_veu(x0 + w + gap, y0 + h * 0.4f, w, h * 0.6f, 0, 0.8f * ajcLig(op));
   ajc_barra(x0 + w + gap, y0 + h + 18, 80, 0.7f);
   // de onde vem a arte: o cartaz recebe a arte de uma fonte (seta)
-  if (ajcNoBloco(op, "De onde vem a arte")) {
+  if (ajcNoBloco(op, "Imagens e cartazes")) {
     float k = ajc_fase(2.4f);
     ajc_ladrilho("aj_download", 560, 60, 48, 1, 1);
     ajc_bolinha(560 - (560 - (x0 + w + gap + w * 0.5f)) * k, 60 + (y0 + 40 - 60) * k, 10, 1, 1, 1, 1 - k * 0.6f);
@@ -698,6 +704,17 @@ static void ajcCenaMovimento(int op) {
     ajc_vidro(500, 16, 120, 40, 20, ajcLig(AJ_RELOGIO) > 0.5f || op == AJ_RELOGIO_12H ? 1 : 0.2f);
     ajcTexto(op == AJ_RELOGIO_12H && ajcLig(op) > 0.5f ? "8:30 PM" : "20:30", 18, 1, 520, 25, ajcLig(AJ_RELOGIO) > 0.5f ? 1 : 0.2f);
     ajcChaveCanto(ajcLig(op));
+    return;
+  }
+  if (op == AJ_AVISOS_RELOGIO) {   // Casa (2026-12-22): the notice at the clock's place or at the bottom
+    AjcHome o = ajcHomePadrao();
+    float s = ajcLig(op), k = ajc_onda(4.0f), y = s > 0.5f ? 16.0f : 304.0f;
+    ajcHome(&o);
+    ajc_vidro(500, 16, 120, 40, 20, s > 0.5f ? 1 - k : 1);
+    ajcTexto("20:30", 18, 1, 520, 25, s > 0.5f ? 1 - k : 1);
+    ajc_vidro(380, y, 240, 40, 14, k);
+    ajc_ret(396, y + 16, 180, 8, 4, 1, 1, 1, 0.7f * k);
+    ajcChaveCanto(s);
     return;
   }
   { // descanso: a tela vai escurecendo e a arte lenta passa
@@ -1168,7 +1185,7 @@ static void ajcCenaLegenda(int op) {
     float yb = 330 - (e->posicao > 0 ? e->posicao : 0) * 26.0f, y2 = yb - h, y1 = y2 - gap - h;
     float a = 1 - (e->opacidade > 0 && e->opacidade < 4 ? e->opacidade : 0) * 0.25f;
     float pulso = 0.4f + 0.6f * ajc_onda(2.0f);
-    unsigned bc = e->corBorda >= 0 ? video_legenda_borda_rgb(e->corBorda) : 0;
+    unsigned bc = ajustes_leg_borda_rgb(e->corBorda);   // Casa (2026-12-26): same colour as the player
     float br = ((bc >> 16) & 255) / 255.0f, bg = ((bc >> 8) & 255) / 255.0f, bb = (bc & 255) / 255.0f;
     float atraso = op == AJ_LEG1_ATRASO ? fminf(fabsf((float)e->atrasoMs) / 2000.0f, 1) : 0;
     float bt = e->negrito ? 1.5f : 0;
@@ -1281,7 +1298,7 @@ static void ajcCenaConta(int op) {
 static void ajcCenaDesempenho(int op) {
   int i;
   if (op == AJ_RESOLUCAO) { ajcCenaQualidade(op); return; }
-  if (op == AJ_GPU_EFEITOS || op == AJ_QUALIDADE_IMG) { ajcCenaVidro(AJ_VIDRO); return; }
+  if (op == AJ_GPU_EFEITOS || op == AJ_QUALIDADE_IMG || op == AJ_IMG_RAPIDAS) { ajcCenaVidro(AJ_VIDRO); return; }   // Casa (2026-12-20): + fast images
   if (op == AJ_NAV_RAPIDA) {   // a fileira correndo: com a navegacao rapida o foco pula de 3 em 3
     float p = ajc_fase(2.0f) * 6.0f;
     for (i = 0; i < 8; i++) ajc_cartaz(30 + i * 80 - p * 20, 110, 70, 105, i, 1);
@@ -1324,11 +1341,13 @@ static void ajcCenaIcone(int op, int sec) {
 #include "ajustes_ux_cenas_home.inc"
 #include "ajustes_ux_cenas_titulo.inc"
 #include "ajustes_ux_cenas_casa.inc"
+#include "ajustes_ux_cenas_nuv.inc"   // Casa (2026-12-26): faithful miniatures of the home, the glass and the player
 
 // --- despacho ------------------------------------------------------------------------
 static int ajcSecCena(int sec, int op) {
   switch (op) {
     case AJ_EXPANDIR: case AJ_EXPANDIR_ATRASO: case AJ_BORDA_FOCO: case AJ_MENU_CARTAZ:
+    case AJ_EXPANDIR_ZOOM:   // Casa (2026-12-19)
     case AJ_LARGURA_DP: case AJ_RAIO_DP: case AJ_PROF: case AJ_PROF_BRILHO:
     case AJ_GRAD_CLASSICO: case AJ_MURAL_TITULOS:
     case AJ_HERO_FUNDO: case AJ_HERO_ARTE_DIF: case AJ_POSTER_PROV: case AJ_FANART_CHAVE: case AJ_TMDB_CHAVE:
@@ -1351,6 +1370,7 @@ static int ajcSecCena(int sec, int op) {
   return sec;
 }
 static void ajcCenaOpcao(int sec, int op) {
+  if (ajcNovaNuv(op)) return;   // Casa (2026-12-26)
   if (ajcNovaCasa(op)) return;   // Casa (13/12/2026): ours first
   if (ajcNovaReproducao(sec, op) || ajcNovaCartazes(sec, op) || ajcNovaServicos(sec, op) ||
       ajcNovaHome(sec, op) || ajcNovaTitulo(sec, op)) return;
@@ -1359,12 +1379,12 @@ static void ajcCenaOpcao(int sec, int op) {
     case AJ_PS_FUNDO: case AJ_PS_CONTINUAR: ajcCenaPerfis(op); return;
     case AJ_TEMA: case AJ_COR_LOGO: ajcCenaCor(op); return;
     case AJ_FUNDO: ajcCenaFundo(); return;
-    case AJ_VIDRO: case AJ_VIDRO_CONTORNO: case AJ_VIDRO_OPAC: case AJ_VIDRO_FOSCO: case AJ_VIDRO_QUALIDADE: ajcCenaVidro(op); return;
+    case AJ_VIDRO: case AJ_VIDRO_CONTORNO: case AJ_VIDRO_OPAC: case AJ_VIDRO_FOSCO: case AJ_VIDRO_QUALIDADE: case AJ_VIDRO_ESTILO: ajcCenaVidro(op); return;   // Casa (2026-12-24): + style
     case AJ_FOCO_ACENTO: ajcCenaFocoAcento(op); return;
     case AJ_LOGO_APP: case AJ_ABERTURA: case AJ_ICONE_APP: ajcCenaMarca(op); return;
     case AJ_FONTE_UI: case AJ_TAMANHO_UI: case AJ_TAMANHO_AJUSTES: ajcCenaTexto(op); return;
     case AJ_LAYOUT_AJUSTES: ajcCenaLayoutAjustes(op); return;
-    case AJ_ANIM: case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_ESMAECER: case AJ_DESCANSO_ESTILO: case AJ_DESCANSO_FONTE:
+    case AJ_ANIM: case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_RELOGIO_PLAYER: case AJ_AVISOS_RELOGIO: case AJ_ESMAECER: case AJ_DESCANSO_ESTILO: case AJ_DESCANSO_FONTE:
       ajcCenaMovimento(op); return;
     case AJ_QUALIDADE: case AJ_DV: case AJ_ATMOS: case AJ_FONTE_HDR: ajcCenaQualidade(op); return;
     case AJ_ADDONS: case AJ_PLUGINS: case AJ_ADDONS_PRINCIPAL: case AJ_BUSCA_CINEMETA: case AJ_BUSCA_NUVIO: case AJ_BUSCA_ORIGEM: case AJ_BUSCA_ESTILO: ajcCenaAddons(op); return;

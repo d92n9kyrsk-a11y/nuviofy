@@ -25,11 +25,13 @@ static int count;
 static int altaMarca;
 static ColFolder extras[COL_EXTRA_MAX];
 static int nExtras;
+static ColFolder prontas[COL_PRONTAS_MAX];   // Casa (2026-12-22): the ready-made collections, see colecoes.h
+static int nProntas;
 // SOURCES. `fontesConta` is the block of the set on screen (package or account); `novas` is what the
 // assembly in progress fills, and it becomes `fontesConta` in fecharMontagem. Both end with COL_SOURCE_MAX
 // zeroed slack positions: whoever keeps the address of a folder and reads sources[k] with a k of a PREVIOUS
 // folder that lived there reads zeros, not someone else's memory. Same guarantee as the embedded vector.
-static ColSource *fontesConta, *novas, *extrasFontes;
+static ColSource *fontesConta, *novas, *extrasFontes, *prontasFontes;
 static int nFontes, nNovas, capNovas;
 // Destination of the folders left over from a larger set. Only zeros.
 static ColSource vazias[COL_SOURCE_MAX];
@@ -130,6 +132,7 @@ static void aplicarExtras(void) {
   for (i = 0; i < count; i++) if (!PASTA(i).extra) { if (k != i) PASTA(k) = PASTA(i); k++; }
   count = k;
   for (i = 0; i < nExtras && vagaPasta(count); i++) { PASTA(count) = extras[i]; count++; }
+  for (i = 0; i < nProntas && vagaPasta(count); i++) { PASTA(count) = prontas[i]; count++; }
   fecharSobras();
 }
 
@@ -137,37 +140,44 @@ static int fontesValidas(const ColFolder *v) {
   return v->nSources < 0 ? 0 : (v->nSources > COL_SOURCE_MAX ? COL_SOURCE_MAX : v->nSources);
 }
 
-int col_extra_definir(const ColFolder *v, int n) {
+// Casa (2026-12-22): one body for the two sets (the lists' and the ready-made collections').
+static int definirExtras(const ColFolder *v, int n, int max, ColFolder *dst, int *quantas, ColSource **fontes) {
   int i, total = 0;
   ColSource *bloco, *velho;
-  if (n < 0) n = 0;
-  if (n > COL_EXTRA_MAX) n = COL_EXTRA_MAX;
-  for (i = 0; i < n && v; i++) total += fontesValidas(&v[i]);
+  if (n < 0 || !v) n = 0;
+  if (n > max) n = max;
+  for (i = 0; i < n; i++) total += fontesValidas(&v[i]);
   // The sources of the extra folder are COPIED: whoever calls it builds the folder on the stack.
   bloco = calloc((size_t)(total + COL_SOURCE_MAX), sizeof(ColSource));
-  if (!bloco) { printf("[colecoes] pastas extras: sem memoria, ficam as de antes\n"); return nExtras; }
+  if (!bloco) { printf("[colecoes] pastas extras: sem memoria, ficam as de antes\n"); return *quantas; }
   pthread_mutex_lock(&colTrava);
-  velho = extrasFontes;
-  extrasFontes = bloco;
-  nExtras = 0;
-  for (i = 0, total = 0; i < n && v; i++) {
+  velho = *fontes;
+  *fontes = bloco;
+  for (i = 0, total = 0; i < n; i++) {
     int ns = fontesValidas(&v[i]);
-    extras[nExtras] = v[i];
-    extras[nExtras].sources = bloco + total;
-    extras[nExtras].nSources = ns;
+    dst[i] = v[i];
+    dst[i].sources = bloco + total;
+    dst[i].nSources = ns;
     if (ns && v[i].sources) memcpy(bloco + total, v[i].sources, sizeof(ColSource) * (size_t)ns);
     total += ns;
-    extras[nExtras].extra = 1;
-    extras[nExtras].local = 0;   // not from the package: does not compete with the curated art
-    nExtras++;
+    dst[i].extra = 1;
+    dst[i].local = 0;   // not from the package: does not compete with the curated art
   }
+  *quantas = n;
   aplicarExtras();
   free(velho);
   // The home only rebuilds when THIS number changes. Without the bump, pinning a list on the Home would only
   // appear in the next network cycle.
   revisao++;
   pthread_mutex_unlock(&colTrava);
-  return nExtras;
+  return n;
+}
+
+int col_extra_definir(const ColFolder *v, int n) {
+  return definirExtras(v, n, COL_EXTRA_MAX, extras, &nExtras, &extrasFontes);
+}
+int col_prontas_definir(const ColFolder *v, int n) {
+  return definirExtras(v, n, COL_PRONTAS_MAX, prontas, &nProntas, &prontasFontes);
 }
 
 // An account source comes with addonId and no URL; the URL only exists after the probe has read that addon's
@@ -286,9 +296,6 @@ int col_grupo_forma(const char *name) {
   return melhor;
 }
 
-int col_grupo(const char *name,int *indices,int max) {
-  int n=0;for(int i=0;i<count&&n<max;i++) if(!strcasecmp(name,PASTA(i).group)) indices[n++]=i;return n;
-}
 // RESOLVES THE BASE BEFORE COMPARING, and this is the real fix for #18.
 //
 // It was the only reader of `folders[]` that did NOT go through col_folder(), and so the only one that saw the
@@ -328,38 +335,6 @@ int col_fontes_sem_base(void) {
   }
   pthread_mutex_unlock(&colTrava);
   return n;
-}
-
-// THE OTHER SIDE OF THE COMPARISON. The base is REDACTED: the Xperience source carries a JWT in its path, and this
-// log goes into a defect report.
-void col_despejar_fontes(int max) {
-  char seg[120];
-  int i, s2, n = 0;
-  pthread_mutex_lock(&colTrava);
-  for (i = 0; i < count && n < max; i++) {
-    resolverBases(&PASTA(i));
-    for (s2 = 0; s2 < PASTA(i).nSources && n < max; s2++, n++) {
-      const ColSource *v = &PASTA(i).sources[s2];
-      // The addonId GOES into the dump, and it is the field that decides.
-      //
-      // A source without a base is not "half ready": it wants an addon that the app did not know how to point to. Without
-      // the id you cannot tell whether the addon is not installed, whether its manifest failed, or whether the id changed on
-      // both sides: three causes with the same "fontes-sem-base>0". A #18 reporter sent colecoes=137 and fontes-sem-base=360:
-      // without this line there was no way to know WHICH 360.
-      if (v->prov[0])
-        printf("[col]   fonte[%s/%s]: prov=%s tmdbTipo=%s tmdbId=%ld lista=%ld midia=%s\n",
-               PASTA(i).group, PASTA(i).title, v->prov, v->tmdbTipo,
-               v->tmdbId, v->traktLista, v->midia);
-      else
-        printf("[col]   fonte[%s/%s]: addon=%s base=%s tipo=%s id=%s\n",
-               PASTA(i).group, PASTA(i).title,
-               v->addonId[0] ? v->addonId : "(sem id)",
-               v->base[0] ? rede_url_publica(v->base, seg, sizeof seg)
-                          : "(NAO RESOLVIDA)",
-               v->type, v->catId);
-    }
-  }
-  pthread_mutex_unlock(&colTrava);
 }
 
 // WHY THIS ROW WAS NOT SWALLOWED. The source dump did not answer that: with 137 folders it shows the first 6, all from the
@@ -1197,6 +1172,19 @@ void col_chave_grupo(const char *group, char *dst, unsigned n) {
 void col_chave_pasta(const ColFolder *f, char *dst, unsigned n) {
   if (!dst || !n) return;
   snprintf(dst, n, "collection_%s", f ? (f->groupId[0] ? f->groupId : f->group) : "");
+}
+
+int col_pasta_tipos(int i) {
+  int m = 0;
+  if (i < 0 || i >= count) return 3;
+  for (int s = 0; s < PASTA(i).nSources && s < COL_SOURCE_MAX; s++) {
+    const ColSource *o = &PASTA(i).sources[s];
+    const char *t = o->prov[0] && o->midia[0] ? o->midia : o->type;
+    if (!strcasecmp(t, "movie")) m |= 1;
+    else if (!strcasecmp(t, "series") || !strcasecmp(t, "tv")) m |= 2;
+    else m |= 3;
+  }
+  return m ? m : 3;
 }
 
 int col_grupo_chave(const char *chave, int *indices, int max) {

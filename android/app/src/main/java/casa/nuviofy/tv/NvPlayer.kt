@@ -118,6 +118,19 @@ object NvPlayer {
 
     // Everything below runs only on the main thread.
     private var player: ExoPlayer? = null
+    // Casa (2026-12-22): R15, the second player (MpvPlayer.kt), off by default. At most one of `player` and `mpv`
+    // is set; everything the C side sees (events, position, tracks, window) is the same with either.
+    private var mpv: MpvPlayer? = null
+    private var mpvTentado = false      // this opening has already been given to mpv: never a second time
+    private var mpvPedido = 0           // passarAoMpv: the reopening on its way is mpv's (1 hardware, 2 software)
+    private var mpvVelocidade = 1f
+    private var mpvErro: ErroMedia3? = null
+    private var mpvAudios: List<MpvPlayer.Faixa> = emptyList()
+    private var mpvLegendas: List<MpvPlayer.Faixa> = emptyList()
+    private val mpvSaindo = AtomicInteger()
+    private class ErroMedia3(val codigo: Int, val tipo: Int, val texto: String)
+    private fun semVideo() = player == null && mpv == null
+    private fun definirTocar(toca: Boolean) { player?.playWhenReady = toca; mpv?.pausar(!toca) }
     private var sessao = 0
     // Invalidates an open/seek still in the queue before the main thread runs it.
     // The session above keeps protecting the callbacks of the released ExoPlayer.
@@ -140,7 +153,10 @@ object NvPlayer {
     // that clock, moves along and the sound ends up late (or early) relative
     // to the picture. Does not apply in tunneled playback (the hardware syncs).
     @Volatile @JvmStatic var audioAtrasoUs = 0L
-    @JvmStatic fun audioAtraso(ms: Int) { audioAtrasoUs = ms.toLong() * 1000L }
+    @JvmStatic fun audioAtraso(ms: Int) {
+        audioAtrasoUs = ms.toLong() * 1000L
+        principal.post { mpv?.atrasoAudio(ms) }   // Casa (2026-12-22): R15
+    }
     private var urlAtual = ""
     private var cabAtual = ""
     private var abriuEm = 0L
@@ -175,6 +191,10 @@ object NvPlayer {
     private var avisouSemAudio = false
     private var quadrosPerdidos = 0L
     private var statsTiques = 0
+    // Casa (2026-12-17): once a minute during playback, the video decoder's frame counters go to the app log
+    // (stutter reported on The Dog Stars, 16/12: the dropped count only reached the stats panel).
+    private var contadoresSeg = 0
+    private var contAnt = LongArray(4)
     private var bufferAlvoMs = androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MAX_BUFFER_MS
     private var bufferMinMs = 0
     private var bufferBytes = 0
@@ -185,10 +205,17 @@ object NvPlayer {
     @JvmStatic external fun nativeTunneling(): Boolean
     @JvmStatic external fun nativeTaxaFilme(): Boolean   // Casa (2026-12-14)
     @JvmStatic external fun nativeSemDolby(): Boolean   // Casa (2026-12-13): "Dolby Vision" off in Settings
+    @JvmStatic external fun nativeAudioTratado(): Boolean   // Casa (2026-12-22): R42, night mode or dialogue volume on
     @JvmStatic external fun nativeDownmix(): Boolean    // Casa (2026-12-16): "Convert audio to stereo" in Settings
+    @JvmStatic external fun nativeMpv(): Int            // Casa (2026-12-22): R15, "Second player (mpv)": 0 off, 1 only what Media3 cannot play, 2 always
+    @JvmStatic external fun nativeFreioHost(ms: Long)   // Casa (2026-12-17): HTTP 429 from the video host (GitHub #11)
+    // Casa (2026-12-18): B16, native read-ahead slots (ReservaNativa.kt); malloc/free in src/video_android.c.
+    @JvmStatic external fun nativeReservaAlocar(bytes: Int): java.nio.ByteBuffer?
+    @JvmStatic external fun nativeReservaLiberar(buf: java.nio.ByteBuffer)
     @JvmStatic external fun nativeEvento(tipo: Int, a: Int, b: Int)
     // flags (#287): 1 = forcada (SELECTION_FLAG_FORCED), 2 = SDH
     // (ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND); nome = Format.label.
+    // Casa (17/12/2026): for audio, 4 = SELECTION_FLAG_DEFAULT, 8 = ROLE_FLAG_COMMENTARY.
     // mime/canais (#293): codec e canais da faixa de audio.
     @JvmStatic external fun nativeFaixa(tipo: Int, idx: Int, lingua: String, flags: Int, nome: String, mime: String, canais: Int)
     @JvmStatic external fun nativeFaixasFim(selAudio: Int, selLeg: Int)
@@ -196,12 +223,15 @@ object NvPlayer {
     // Casa (2026-12-14): picture subtitles (PGS, VobSub, DVB). Premultiplied RGBA of w x h at
     // (x, y) on a plane of planoW x planoH; null = clear.
     @JvmStatic external fun nativeLegendaImagem(px: ByteArray?, w: Int, h: Int, x: Int, y: Int, planoW: Int, planoH: Int)
+    @JvmStatic external fun nativeQuadroPausa(px: ByteArray, w: Int, h: Int, ger: Int)   // Casa (2026-12-18)
     @JvmStatic external fun nativePos(ms: Long, bufferFimMs: Long, live: Boolean,
                                       sampleBytes: Int, geracao: Int)
     @JvmStatic external fun nativeDecoder4k(hevc: Int, avc: Int, vp9: Int, av1: Int)
     @JvmStatic external fun nativeTela(hdr: Int, dv: Int)
     @JvmStatic external fun nativeHdr(hdr: String, dv: Int, atmos: Int)
     @JvmStatic external fun nativeErroTexto(texto: String)
+    // Casa (2026-12-17): B13. HTTP status behind the next EV_ERRO (0 = none); see video_android.c.
+    @JvmStatic external fun nativeErroHttp(status: Int)
     @JvmStatic external fun nativeAudioLog(texto: String)
     @JvmStatic external fun nativeRetomada(geracao: Int, aceita: Int)
     @JvmStatic external fun nativeFitPassiva(rede: Long, geracao: Int, origem: String, kbps: IntArray, fimMs: Long)
@@ -330,6 +360,38 @@ object NvPlayer {
         return if (lpSv != null && lpSv.width in 2 until c.width && lpSv.height in 2 until c.height) FrameLayout.LayoutParams(lpSv)
                else FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
     }
+    // Casa (2026-12-18): THE PAUSED FRAME BEHIND THE PLAYER'S GLASS (pausavidro.c). Paused, the C side asks for one
+    // small copy of the picture (192 px wide, ~110 KB), blurs it and draws it inside the bar and the clock. The copy
+    // runs on its own thread and nobody waits for it; black (HDR, protected or tunnelled surfaces) or the decoder's
+    // noise is simply not sent, and the glass stays plain. `ger` lets the C side refuse an answer that comes back
+    // after play or after a newer request.
+    private var pausaFio: HandlerThread? = null
+    @Volatile private var pausaCopiando = false
+    @JvmStatic fun quadroPausa(ger: Int) { principal.post { pausaCopiar(ger) } }
+    private fun pausaCopiar(ger: Int) {
+        val sv = superficie ?: return
+        if (semVideo() || !quadroVisto || !sv.holder.surface.isValid || videoW <= 0 || videoH <= 0 || pausaCopiando || capturando) return   // capturando: the zap freeze is copying the same surface
+        if (copiaArriscada()) return   // Casa (2026-12-24): same GPU fault risk as the exit copy; the glass stays plain
+        val w = 192
+        val h = (w * videoH / videoW).coerceIn(1, w)
+        val b = try { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) } catch (_: OutOfMemoryError) { return }
+        val fio = pausaFio ?: HandlerThread("nv-pausa").also { it.start(); pausaFio = it }
+        val em = SystemClock.elapsedRealtime()
+        pausaCopiando = true
+        try {
+            PixelCopy.request(sv, b, { r ->
+                pausaCopiando = false
+                val bom = r == PixelCopy.SUCCESS && !quasePreto(b) && !QuadroSoft.ruidoso(b)
+                Log.i(TAG, "[vidro] paused frame: PixelCopy=$r ${if (bom) "sent" else "not usable"} in ${SystemClock.elapsedRealtime() - em} ms")
+                if (bom) {
+                    val buf = java.nio.ByteBuffer.allocate(w * h * 4)
+                    b.copyPixelsToBuffer(buf)
+                    try { nativeQuadroPausa(buf.array(), w, h, ger) } catch (_: UnsatisfiedLinkError) { }
+                }
+                b.recycle()
+            }, Handler(fio.looper))
+        } catch (e: Exception) { pausaCopiando = false; b.recycle(); Log.w(TAG, "[vidro] PixelCopy: $e") }
+    }
     private fun zapCongelar() {
         val sv = superficie ?: return
         zapEm = SystemClock.elapsedRealtime()
@@ -337,7 +399,8 @@ object NvPlayer {
         // stale start time for the next measurement.
         principal.removeCallbacks(zapPrazo); principal.postDelayed(zapPrazo, 12_000L)
         if (zapInutil) return
-        if (player == null || !quadroVisto || !sv.holder.surface.isValid || capturando || videoW <= 0) return
+        if (semVideo() || !quadroVisto || !sv.holder.surface.isValid || capturando || videoW <= 0) return
+        if (copiaArriscada()) return   // Casa (2026-12-24): same GPU fault risk as the exit copy (a UHD or HDR channel)
         val h = (960 * videoH / videoW).coerceIn(1, 960)
         val b = try { Bitmap.createBitmap(960, h, Bitmap.Config.ARGB_8888) } catch (_: OutOfMemoryError) { return }
         val fio = zapFio ?: android.os.HandlerThread("nv-zap").also { it.start(); zapFio = it }
@@ -410,7 +473,9 @@ object NvPlayer {
     }
     private fun zapAdotar(preparada: Preparo?): RecursosPlayer? {
         val r = zapRec ?: return null
-        if (preparada != null || !canalPedido || trailerPedido || limitedNext || player != null) { zapSoltar(); return null }
+        if (preparada != null || !canalPedido || trailerPedido || limitedNext || player != null || r.som != somPedido(false)) {
+            zapSoltar(); return null
+        }
         principal.removeCallbacks(zapSoltarPrazo)
         zapP = null; zapRec = null
         return r
@@ -473,30 +538,34 @@ object NvPlayer {
             val sv = superficie ?: return@post
             if (!sv.holder.surface.isValid) return@post
             val titulo = tituloAberto; val url = urlAtual; val token = ++quadroPedido
-            val cab = cabAtual; val pos = player?.currentPosition ?: 0L
+            val cab = cabAtual; val pos = player?.currentPosition ?: mpv?.posMs ?: 0L
             val ger = pipGer.get(); val restrito = limitedSession
-            val b = try { Bitmap.createBitmap(480, (480 * videoH / videoW.coerceAtLeast(1)).coerceIn(1, 480), Bitmap.Config.ARGB_8888) }
-                    catch (_: OutOfMemoryError) { return@post }
-            capturando = true
-            try {
-                PixelCopy.request(sv, b, { resultado ->
-                    capturando = false
-                    // Casa (2026-12-12): "success" can still be the decoder's compressed memory
-                    // (coloured noise, seen with AV1) or black: then the frame is decoded again
-                    // from the file (QuadroSoft).
-                    val bom = resultado == PixelCopy.SUCCESS && !quasePreto(b) && !QuadroSoft.ruidoso(b)
-                    if (token != quadroPedido) b.recycle()
-                    else if (bom) guardarQuadro(b, titulo, url)
-                    else {
-                        Log.i(TAG, "[pip] PixelCopy result $resultado not usable")
-                        b.recycle()
-                        if (!restrito) quadroDoArquivo(url, cab, pos, titulo, token, ger)
-                    }
-                }, principal)
-            } catch (_: Exception) { capturando = false; b.recycle() }
+            // Casa (2026-12-24): the exit frame always comes from the file (QuadroSoft), never from a GPU copy of the video
+            // (PixelCopy): see the note on riscoAgora.
+            Log.i(TAG, "[pip] exit frame from the file (no GPU copy)")
+            if (!restrito) quadroDoArquivo(url, cab, pos, titulo, token, ger)
         }
         return 0
     }
+    // Casa (2026-12-24): BLACK SCREEN AFTER LEAVING A FILM. On the Mi Box, Back on Interstellar's 2160p HDR remux made the
+    // Mali GPU take an unhandled page fault in the app's own context at the very moment of the exit copy (PixelCopy
+    // reads the decoder's buffer on the RenderThread, which logged a denied dmabuf access just before); from then on
+    // every frame the app drew came out black until it was restarted. Seen twice in a row on 23/12 with the same log
+    // signature, and every session close went through it (Back, next episode, source change). The exit copy was also
+    // never usable there: 18 of 18 logged exits, 4K and 1080p SDR alike (The Diplomat), gave a black "success". So the
+    // exit frame always comes from the file (QuadroSoft), which feeds the mini PiP and the warm resume as before, and
+    // the pause glass and the channel freeze skip the GPU copy for a UHD or HDR picture.
+    private fun riscoAgora(): Boolean =
+        videoW > 1920 || videoH > 1088 || hdrSaida != "none" || (ultHdr.isNotEmpty() && ultHdr != "none")
+    // The risk outlives liberar(), which zeroes size and HDR: if the exit copy ran after it, the 4K film would look
+    // like an SDR one. It is only reset by the next video's size (notarTamanho).
+    @Volatile private var riscoUlt = false
+    // Casa (2026-12-24): never on a MediaTek panel, whatever the picture. On a TCL C655 pausing or leaving the video froze the
+    // app on a black, flashing screen until a restart (Reddit, XxAugustxX): the two moments that made a GPU copy, on the
+    // family that also rebuilds its surface (recriarSuperficie). The only loss there is the blur behind the paused glass.
+    private fun copiaArriscada(): Boolean = riscoAgora() || riscoUlt || planoMediatek
+    private fun notarTamanho() { riscoUlt = riscoAgora() }
+    private fun notarHdr() { if (riscoAgora()) riscoUlt = true }
     // A good frame serves both the mini PiP and the warm resume.
     private fun guardarQuadro(b: Bitmap, titulo: String, url: String) {
         try { b.copy(Bitmap.Config.ARGB_8888, false)?.let { publicarPip(it) } } catch (_: OutOfMemoryError) {}
@@ -557,6 +626,7 @@ object NvPlayer {
     private fun aplicarGanho() {
         player?.volume = GanhoMath.volumePlayer(ganhoPct)
         processador?.ganho = GanhoMath.reforco(ganhoPct)
+        mpv?.ganho(ganhoPct)   // Casa (2026-12-22): R15, 0..200 % in one step
     }
 
     // Passive StreamFit (PassivoMedidor.kt). Delivery from any thread (the chunks download
@@ -644,9 +714,13 @@ object NvPlayer {
     @Volatile private var preparo: Preparo? = null
     private const val PREPARO_MAX_US = 5_000_000L
     private const val PREPARO_ESPERA_MS = 30_000L
+    // Casa (2026-12-24): first-start threshold for heavy films (CargaPlayer.esperaPesada).
+    private const val INICIO_PESADO_US = 4_000_000L
+    private const val PESADO_BPS = 40_000_000L
+    private const val ESPERA_PESADA_MAX_MS = 1_500L   // Casa (2026-12-24): ceiling of the extra wait, see esperaPesada
 
     private class CargaPlayer(val minMs: Int, maxMs: Int, val bytes: Int, preparando: Boolean, inicioMs: Int = 1_500,
-                              reinicioMs: Int = 5_000) :
+                              reinicioMs: Int = 5_000, val filme: Boolean = false) :
         DefaultLoadControl(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
             // Casa (01/12/2026): starts with 1.5 s in the buffer instead of 2.5 (the
             // owner, on a weak network, saw the wait before the first frame). After
@@ -657,6 +731,9 @@ object NvPlayer {
             // (resume quickly after a stall), films and episodes keep 5 s.
             minMs, maxMs, inicioMs, reinicioMs, bytes, false, 0, false) {
         @Volatile var adotada = !preparando
+        // Casa (2026-12-22): heap ceiling in use. It drops below `bytes` only when a prepared player is adopted with the
+        // native slots of B16, because then the read-ahead lives outside the heap (same budget as a cold open).
+        @Volatile var teto = bytes
         @Volatile var cancelada = false
         // At most 1/16 of the heap (1/32 on low-RAM, where the active player
         // and the parallel downloader already press the limit), with the same
@@ -679,11 +756,55 @@ object NvPlayer {
         }
         fun cheio() = allocator.totalBytesAllocated >= tetoPreparo
         override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
-            if (adotada) super.shouldContinueLoading(parameters)
+            if (adotada) super.shouldContinueLoading(parameters) && (teto >= bytes || allocator.totalBytesAllocated < teto)
             else parameters.bufferedDurationUs < PREPARO_MAX_US && allocator.totalBytesAllocated < tetoPreparo
         override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean =
-            if (adotada) super.shouldStartPlayback(parameters)
+            // At the lowered ceiling nothing more is loaded, so waiting for more seconds would never end.
+            // Casa (2026-12-24): an empty buffer (a seek) restarts the ceiling of esperaPesada, which super gates.
+            if (adotada && parameters.bufferedDurationUs < 300_000L) { esperaDesdeMs = 0L; super.shouldStartPlayback(parameters) || (teto < bytes && allocator.totalBytesAllocated >= teto) }
+            else if (adotada) (super.shouldStartPlayback(parameters) && !esperaPesada(parameters)) ||
+                (teto < bytes && allocator.totalBytesAllocated >= teto)
             else parameters.bufferedDurationUs >= 2_500_000L || allocator.totalBytesAllocated >= tetoPreparo
+        // Casa (2026-12-24): Interstellar's 2160p remux (log of 24/12, Mi Box): first frame 1.5 s after OK, playing at
+        // 4.4 s with the usual 1.5 s of video, stalled 2.5 s later for 4.4 s, while TorBox gave 64-95 Mbps for a file
+        // averaging ~65 Mbps. On a first start (not after a stall, which already asks for 5 s) a film whose buffered
+        // samples run above 40 Mbps waits for 4 s of video instead of 1.5: about 2 s more at the start instead of a
+        // stall right after it. The bitrate is measured on what is buffered (bytes held per buffered second), because
+        // the add-on often declares none and a saved source opens without the list. Never past the byte ceiling in use,
+        // so a full buffer always starts. Live channels and trailers keep their own thresholds (filme = false). It only
+        // matters once super already agrees (>= 1.5 s buffered), so the estimate is never taken on a lone keyframe; a seek
+        // inside a heavy film counts as a start too (not a rebuffer), which is wanted: it would stall the same way.
+        // Casa (2026-12-24): the extra wait has a ceiling (ESPERA_PESADA_MAX_MS from the moment the usual 1.5 s was
+        // there). Interstellar cold on the Mi Box: 23.3 s to the first frame, of which ~15 s with TorBox at 2.8 Mbps
+        // and no sample at all, and ~2 s of this wait at the end; the owner finds 8 s already too long. A connection
+        // that stays slow would otherwise keep the screen waiting for 4 s of video it cannot deliver.
+        private fun esperaPesada(p: LoadControl.Parameters): Boolean {
+            if (!filme || p.rebuffering || p.bufferedDurationUs >= INICIO_PESADO_US || p.bufferedDurationUs < 300_000L)
+                return false
+            val usados = allocator.totalBytesAllocated.toLong()
+            if (usados >= minOf(teto, bytes).toLong() * 9 / 10) return false
+            val bps = usados * 8_000_000L / p.bufferedDurationUs
+            if (bps <= PESADO_BPS) return false
+            val agora = SystemClock.elapsedRealtime()
+            if (esperaDesdeMs == 0L) esperaDesdeMs = agora
+            else if (agora - esperaDesdeMs >= ESPERA_PESADA_MAX_MS) {
+                if (!esperaEsgotada) {
+                    esperaEsgotada = true
+                    Log.i(TAG, "[carga] heavy source: wait ceiling of $ESPERA_PESADA_MAX_MS ms reached with " +
+                        "${p.bufferedDurationUs / 1000} ms of video, starting")
+                }
+                return false
+            }
+            if (!esperaAvisada) {
+                esperaAvisada = true
+                Log.i(TAG, "[carga] heavy source (~${bps / 1_000_000} Mbps buffered): first start waits for " +
+                    "${INICIO_PESADO_US / 1000} ms of video")
+            }
+            return true
+        }
+        @Volatile private var esperaAvisada = false
+        @Volatile private var esperaEsgotada = false
+        @Volatile var esperaDesdeMs = 0L   // reset by shouldStartPlayback on an empty buffer
     }
 
     // Adoption keeps the samples already buffered. At its next progressive
@@ -899,6 +1020,9 @@ object NvPlayer {
         lateinit var rede: (Long) -> DataSource.Factory
         lateinit var renderizadores: androidx.media3.exoplayer.DefaultRenderersFactory
         lateinit var fabricaMidia: DefaultMediaSourceFactory
+        // Casa (2026-12-18): libass for the ASS/SSA tracks of MKV files (AssLegenda.kt); one per player, kept when
+        // montarFontes runs again for the same player.
+        var ass: AssLegenda? = null
         var fontePrecarregada: PreloadMediaSource? = null
         var fioPreparo: HandlerThread? = null
         var seletorPreparo: DefaultTrackSelector? = null
@@ -909,6 +1033,8 @@ object NvPlayer {
         @Volatile var audioFormato = AudioSyncTap.FMT_NENHUM
         @Volatile var velocidadePcm = false
         val proc = GanhoAudioProcessor()
+        var som = 0   // Casa (2026-12-22): somPedido() when the sink was built (R42)
+        val mistura = DownmixAudioProcessor()   // Casa (2026-12-22): kept here so the dialogue volume can change live (R42)
         val tap = AudioSyncTap(
             { pcm, n, pts -> if (adotado) try { nativeAudioPcm(pcm, n, pts) } catch (_: UnsatisfiedLinkError) {} },
             { fmt ->
@@ -918,6 +1044,11 @@ object NvPlayer {
         )
         var cache: CacheMidia? = null
         var cacheEstado = CacheSessao.DESLIGADO
+        // Casa (2026-12-18): B16, this session holds one reference to ReservaNativa (native read-ahead slots).
+        var reserva = false
+        private val reservaSolta = java.util.concurrent.atomic.AtomicBoolean()
+        fun usaReserva() = reserva && !reservaSolta.get()
+        fun soltarReserva() { if (reserva && reservaSolta.compareAndSet(false, true)) ReservaNativa.devolver() }
         fun construido() = ::p.isInitialized
         fun promover(token: Long) {
             origem.fabrica = rede(token)
@@ -979,6 +1110,7 @@ object NvPlayer {
         if (r.construido()) liberarEmFundo(r.p, null) { liberarFontePreparo(r) }
         else liberarFontePreparo(r)
         r.cache?.liberar()
+        r.soltarReserva()
     }
 
     @JvmOverloads @JvmStatic fun preparar(url: String, cabecalhos: String, inicioMs: Int, fracao: Int,
@@ -1004,7 +1136,7 @@ object NvPlayer {
             if (pedido != pedidosPreparo.get()) return@post
             soltarPreparo()
             val s = Preparo(token, pedido, url, cabecalhos, inicioMs.coerceAtLeast(0),
-                if (inicioMs > 0) 0 else fracao.coerceIn(0, 9999), buffer.coerceIn(0, 256), cacheMb.coerceIn(0, 1024), proximo, idiomaAudio, kbps.coerceIn(0, 400_000))
+                if (inicioMs > 0) 0 else fracao.coerceIn(0, 9999), buffer.coerceIn(0, 1024), cacheMb.coerceIn(0, 1024), proximo, idiomaAudio, kbps.coerceIn(0, 400_000))
             preparo = s
             prepararMain(s, SystemClock.elapsedRealtime())
         }
@@ -1017,7 +1149,8 @@ object NvPlayer {
             principal.postDelayed({ prepararMain(s, espera) }, 25)
             return
         }
-        if (act == null || (!s.proximo && (player != null || liberacoesEmCurso.get() > 0))) {
+        // Casa (2026-12-22): R15, mpv cannot take over a source prepared by Media3: nothing is warmed for it.
+        if (act == null || mpv != null || nativeMpv() == 2 || (!s.proximo && (player != null || liberacoesEmCurso.get() > 0))) {
             publicarPreparo(s, -1)
             return
         }
@@ -1169,7 +1302,17 @@ object NvPlayer {
             }
             override fun onUsedByPlayer(mediaSource: PreloadMediaSource) { /* retain queues until player creates its period */ }
             override fun onPreloadError(error: PreloadException, mediaSource: PreloadMediaSource) {
-                Log.w(TAG, "[preparo] proximo falhou: ${error.javaClass.simpleName}")
+                // Casa (2026-12-24): the class alone said nothing. Interstellar's saved TorBox link (6 h old) failed both
+                // warm-ups and the log could not tell an expired link (HTTP 403/404) from a timeout or a parse error.
+                // The cause chain names the reason and the HTTP code; never the address.
+                var causa: Throwable? = error.cause
+                var motivo = ""
+                while (causa != null && motivo.length < 160) {
+                    motivo += " <- " + causa.javaClass.simpleName +
+                        ((causa as? HttpDataSource.InvalidResponseCodeException)?.let { " HTTP ${it.responseCode}" } ?: "")
+                    causa = causa.cause
+                }
+                Log.w(TAG, "[preparo] proximo falhou: ${error.javaClass.simpleName}$motivo")
                 falhou()
             }
         }
@@ -1207,6 +1350,7 @@ object NvPlayer {
     @JvmOverloads @JvmStatic fun abrirPreparada(url: String, cabecalhos: String, inicioMs: Int, fracao: Int,
                                  geracao: Int, token: Int, idiomaAudio: String = "") {
         val pedido = pedidos.incrementAndGet()
+        lembrarAbertura(pedido, url, cabecalhos, inicioMs, if (inicioMs > 0) 0 else fracao, geracao)
         val preparoPedido = synchronized(travaPreparo) {
             val n = pedidosPreparo.incrementAndGet()
             consultaPreparo = ConsultaPreparo(0, 0) // a token can be consumed once
@@ -1220,7 +1364,7 @@ object NvPlayer {
             val r = s?.recursos
             if (preparoPedido == pedidosPreparo.get() && s != null && r != null && s.token == token &&
                 s.url == url && s.cab == cabecalhos && s.inicioMs == inicio && s.fracao == f &&
-                s.idiomaAudio == idiomaAudio &&
+                s.idiomaAudio == idiomaAudio && r.som == somPedido(trailerPedido) &&
                 s.buffer == bufferPreset && s.cacheMb == cacheMbPedido && (!r.construido() || r.p.playerError == null) &&
                 (f == 0 || s.inicioAceito || s.fracaoPendente > 0)) {
                 preparo = null
@@ -1319,9 +1463,70 @@ object NvPlayer {
         val aindaAtual = pedidoAtivo == pedidos.get()
         val pedido = pedidos.incrementAndGet()
         if (aindaAtual) pedidoAtivo = pedido
+        // Casa (2026-12-18): an open the C side asked for that had not started yet (queued on the main thread, or
+        // polling for the previous release) is dropped by the increment above, and nothing told the C side: back
+        // from Home it waited on a loading screen until its deadline marked a good source dead. Remember it, so
+        // onResume can ask for it again if nothing newer came in between (retomarPeloSistema).
+        val ab = ultimaAbertura
+        aberturaCancelada = if (!aindaAtual && ab != null && ab.pedido == pedido - 1) ab else null
+        aberturaCanceladaPedido = pedido
+        // Casa (2026-12-17): remember whether the film was PLAYING (not paused by the person) when the system took
+        // the screen, so onResume can carry on. See retomarPeloSistema.
+        val p = player
+        val m = mpv   // Casa (2026-12-22): R15
+        val tocava = aindaAtual && !pausaPedida && if (m != null) m.tocar || esperaModo
+                     else p != null && (p.playWhenReady || esperaModo) &&
+                     p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE
+        retomarSistemaPedido = if (tocava) pedido else 0
+        retomarSistemaEm = SystemClock.elapsedRealtime()
         // Casa (2026-12-14): the hold for the display mode must not release the film behind the Home.
         cancelarEsperaModo(false)
-        try { player?.pause() } catch (e: Exception) { Log.w(TAG, "pausarPeloSistema: $e") }
+        try { p?.pause() } catch (e: Exception) { Log.w(TAG, "pausarPeloSistema: $e") }
+        m?.pausar(true)
+    }
+
+    // Casa (2026-12-17): Reddit, "opening the TV picture settings pauses the film and it does not resume". A system
+    // overlay (picture or sound menu, volume panel of some TVs) only PAUSES the activity: onPause without onStop.
+    // When it closes, the film goes on by itself, under three conditions:
+    //   1. it was playing when the overlay came (a film the person had paused stays paused);
+    //   2. the activity was never stopped in between (Home key, another app, screen off all go through onStop,
+    //      and there the person really left: esquecerRetomadaSistema clears the mark);
+    //   3. less than RETOMAR_SISTEMA_MS went by and no other opening or pause happened since.
+    private const val RETOMAR_SISTEMA_MS = 10L * 60L * 1000L
+    @Volatile private var retomarSistemaPedido = 0
+    @Volatile private var retomarSistemaEm = 0L
+    @JvmStatic
+    fun esquecerRetomadaSistema() { retomarSistemaPedido = 0 }
+    // Casa (2026-12-18): the last open asked by the C side, and the one onPause cancelled before it started.
+    private class AberturaPedida(val pedido: Int, val url: String, val cab: String, val inicioMs: Int,
+                                 val fracao: Int, val geracao: Int)
+    @Volatile private var ultimaAbertura: AberturaPedida? = null
+    @Volatile private var aberturaCancelada: AberturaPedida? = null
+    @Volatile private var aberturaCanceladaPedido = 0
+    private fun lembrarAbertura(pedido: Int, url: String, cab: String, inicioMs: Int, fracao: Int, geracao: Int) {
+        ultimaAbertura = AberturaPedida(pedido, url, cab, inicioMs, fracao, geracao)
+    }
+    @JvmStatic
+    fun retomarPeloSistema() {
+        val ab = aberturaCancelada
+        aberturaCancelada = null
+        // Only if no open, stop or other pause came after the one that cancelled it: then the C side is still
+        // waiting for exactly this source. Called on the main thread, like the posted opens.
+        if (ab != null && aberturaCanceladaPedido == pedidos.get()) {
+            Log.i(TAG, "[player] abertura cancelada pela pausa do sistema: pedida de novo")
+            abrirRetomada(ab.url, ab.cab, ab.inicioMs, ab.fracao, ab.geracao)
+            return
+        }
+        val pedido = retomarSistemaPedido
+        retomarSistemaPedido = 0
+        if (pedido == 0) return
+        val passou = SystemClock.elapsedRealtime() - retomarSistemaEm
+        if (semVideo() || pedido != pedidos.get() || pedidoAtivo != pedido || pausaPedida || passou > RETOMAR_SISTEMA_MS) {
+            Log.i(TAG, "[player] retomada do sistema: nao (${passou} ms)")
+            return
+        }
+        Log.i(TAG, "[player] retomada do sistema: continua depois de ${passou} ms")
+        try { definirTocar(querTocar()) } catch (e: Exception) { Log.w(TAG, "retomarPeloSistema: $e") }
     }
 
     // onDestroy: solta player e superficie.
@@ -1346,6 +1551,7 @@ object NvPlayer {
     @JvmStatic fun abrirPosicao(url: String, cabecalhos: String, inicioMs: Int, geracao: Int) {
         if (!trailerDeixaPreparo()) cancelarPreparo(0)
         val pedido = pedidos.incrementAndGet()
+        lembrarAbertura(pedido, url, cabecalhos, inicioMs, 0, geracao)
         principal.post {
             if (pedido == pedidos.get()) abrirMain(url, cabecalhos, false, inicioMs.coerceAtLeast(0), geracao, pedido)
         }
@@ -1353,6 +1559,7 @@ object NvPlayer {
     @JvmStatic fun abrirRetomada(url: String, cabecalhos: String, inicioMs: Int, fracao: Int, geracao: Int) {
         if (!trailerDeixaPreparo()) cancelarPreparo(0)
         val pedido = pedidos.incrementAndGet()
+        lembrarAbertura(pedido, url, cabecalhos, inicioMs, fracao, geracao)
         principal.post {
             if (pedido == pedidos.get())
                 abrirMain(url, cabecalhos, false, inicioMs.coerceAtLeast(0), geracao, pedido, fracao.coerceIn(0, 9999))
@@ -1370,7 +1577,7 @@ object NvPlayer {
             // Casa (2026-12-14): held for the display mode, playWhenReady is already false and Media3 reports
             // nothing: the C side is told here, or it would show "playing" over a still picture.
             if (esperaModo && pausaPedida) ev(EV_PAUSADO)
-            player?.playWhenReady = querTocar()
+            definirTocar(querTocar())
         }
     }
     // Casa (2026-12-14): THE NETWORK DROPPED. Loads the same item again in the same player: Media3 keeps the
@@ -1378,6 +1585,11 @@ object NvPlayer {
     @JvmStatic fun repreparar() {
         principal.post {
             if (pedidoAtivo != pedidos.get()) return@post   // another opening is on its way
+            mpv?.let {   // Casa (2026-12-22): R15
+                Log.i(TAG, "[mpv] network: loads again from ${it.posMs} ms")
+                it.recarregar()
+                return@post
+            }
             val p = player
             if (p == null) { ev(EV_ERRO, -1, C.TRACK_TYPE_UNKNOWN); return@post }
             Log.i(TAG, "[player] rede: prepara de novo na mesma sessao=$sessao pos=${p.currentPosition}")
@@ -1414,15 +1626,16 @@ object NvPlayer {
             if (pedido == pedidos.get()) {
                 relatarAudio(sessao, "seek alvoMs=$ms")
                 player?.seekTo(ms.coerceAtLeast(0).toLong())
+                mpv?.buscar(ms.coerceAtLeast(0).toLong())
             }
         }
     }
-    @JvmStatic fun volume(pct: Int) { principal.post { player?.volume = pct.coerceIn(0, 100) / 100f } }
+    @JvmStatic fun volume(pct: Int) { principal.post { player?.volume = pct.coerceIn(0, 100) / 100f; mpv?.ganho(pct.coerceIn(0, 100)) } }
     // F07: cache limit for the NEXT opens (MB, 0 = off) and the session volume
     // 0..200 (above 100 only while the audio is PCM).
     // #338: buffer size in MiB (0 Auto; C already clamped it to free RAM), sticky, read at open.
     @Volatile private var bufferPreset = 0
-    @JvmStatic fun buffer(mb: Int) { bufferPreset = mb.coerceIn(0, 256) }
+    @JvmStatic fun buffer(mb: Int) { bufferPreset = mb.coerceIn(0, 1024) }
     // Declared kbps of the next open (0 = unknown/trailer), sticky like buffer().
     @Volatile private var kbpsDeclarado = 0
     @JvmStatic fun kbps(k: Int) { kbpsDeclarado = k.coerceIn(0, 400_000) }
@@ -1457,13 +1670,13 @@ object NvPlayer {
     // Casa (2026-12-12): a film kept paused behind the Home (mini PiP, two minutes) does not own the
     // screen: the interface asks for its 60 Hz, and gives them up when the film comes back.
     private var retidaUi = false
-    private fun telaDaInterface() = player == null || trailerPedido || retidaUi
+    private fun telaDaInterface() = semVideo() || trailerPedido || retidaUi
     @JvmStatic fun retida(on: Int) {
         principal.post {
-            retidaUi = on != 0 && player != null
+            retidaUi = on != 0 && !semVideo()
             principal.removeCallbacks(voltarTaxa)
             if (retidaUi) { if (!manterModo()) soltarTaxaDoFilme(); principal.postDelayed(voltarTaxa, 1200L) }   // after the flight to the corner
-            else if (player != null) { taxaDaInterface(trailerPedido); modoTentado = false; pedirTaxaDoFilme() }
+            else if (!semVideo()) { taxaDaInterface(trailerPedido); modoTentado = false; pedirTaxaDoFilme() }
         }
     }
     private val voltarTaxa = Runnable {
@@ -1575,7 +1788,7 @@ object NvPlayer {
     private val fimEsperaModo = Runnable {
         if (esperaModo) {
             esperaModo = false
-            player?.playWhenReady = querTocar()
+            definirTocar(querTocar())
             logTaxa("[quadro] filme liberado para tocar (pausa pedida=$pausaPedida)")
         }
     }
@@ -1584,13 +1797,13 @@ object NvPlayer {
         principal.removeCallbacks(sondarModo); principal.removeCallbacks(fimEsperaModo)
         if (!esperaModo) return
         esperaModo = false
-        if (retoma) player?.playWhenReady = querTocar()
+        if (retoma) definirTocar(querTocar())
     }
     // `fps` of the selected video track (onTracksChanged), or the player's own format when the film comes back
     // from behind the Home. `antes` = the film has not shown a frame yet, so it can be held.
     private fun pedirTaxaDoFilme(fpsDado: Float = -1f, antes: Boolean = false) {
         if (!taxaNossa() || telaDaInterface() || modoTentado) return
-        var fps = if (fpsDado >= MODO_FPS_MIN) fpsDado else player?.videoFormat?.frameRate ?: -1f
+        var fps = if (fpsDado >= MODO_FPS_MIN) fpsDado else player?.videoFormat?.frameRate ?: if (mpv != null) fpsInfo else -1f
         if (fps < MODO_FPS_MIN) fps = taxaMedidaFps
         if (fps < MODO_FPS_MIN) {
             // Casa (2026-12-14): issue #2, "set to always, everything stays at 60, no black screen at all". Many MKV
@@ -1626,7 +1839,7 @@ object NvPlayer {
             logTaxa("[quadro] filme ${fps}fps: janela pede o modo ${m.modeId}@${m.refreshRate}, antes de tocar=$antes")
             if (antes) {
                 esperaModo = true; esperaModoDesde = SystemClock.elapsedRealtime(); esperaModoBons = 0
-                player?.playWhenReady = false
+                definirTocar(false)
                 principal.removeCallbacks(sondarModo); principal.removeCallbacks(fimEsperaModo)
                 principal.postDelayed(sondarModo, MODO_SONDA_MS)
             }
@@ -1665,6 +1878,12 @@ object NvPlayer {
     @Volatile private var telaHzInfo = -1f
     @Volatile private var medirInfo = false
     @Volatile private var formatoFps = -1f
+    // Casa (2026-12-21): GitHub #25 (R57), the stats panel names the decoders in use (hardware or software, e.g.
+    // c2.amlogic.hevc.decoder). Set by the main player's analytics listener, cleared on each load; audio stays empty
+    // with passthrough, where no audio decoder runs.
+    @Volatile private var decoderVideoInfo = ""
+    @Volatile private var decoderAudioInfo = ""
+    @JvmStatic fun infoDecoder(qual: Int): String = if (qual == 1) decoderAudioInfo else decoderVideoInfo
     // Casa (2026-12-15): some MKV/TS declare 1000 or 90000 fps; above 121 the declared rate is not believed.
     private fun fpsOk(f: Float) = f >= MODO_FPS_MIN && f <= 121f
     private val infoPts = LongArray(MED_QUADROS)
@@ -1732,6 +1951,21 @@ object NvPlayer {
     @JvmStatic fun cacheTitle(id: String) { tituloPedido = id }
     // Profile switch (C side): the kept cache belongs to the old profile.
     @JvmStatic fun descartarGuardado() { principal.post { CacheMidia.descartar("profile switch"); esquecerQuadro(); esquecerPip() } }
+    // Casa (2026-12-18): R8 night mode. Casa (2026-12-22): R42, a level 0..3 and the dialogue volume in dB.
+    @Volatile private var noitePedida = 0
+    @Volatile private var falasPedida = 1f
+    @JvmStatic fun noite(nivel: Int, falasDb: Int) {
+        principal.post {
+            noitePedida = nivel
+            falasPedida = Math.pow(10.0, falasDb.coerceIn(0, 12) / 20.0).toFloat()
+            recursosAtuais?.let { aplicarNoite(it) }
+        }
+    }
+    private fun aplicarNoite(r: RecursosPlayer) {
+        r.proc.noite = noitePedida
+        r.proc.falas = falasPedida
+        r.mistura.falas = falasPedida
+    }
     @JvmStatic fun ganho(pct: Int) {
         principal.post { ganhoPct = GanhoMath.pct(pct); aplicarGanho() }
     }
@@ -1741,12 +1975,24 @@ object NvPlayer {
         val pedido = pedidos.get()
         principal.post {
             if (pedido != pedidos.get()) return@post
+            mpv?.let { mpvVelocidade = v; it.velocidade(v); return@post }   // Casa (2026-12-22): R15
             val p = player ?: return@post
             val r = recursosAtuais ?: return@post
             val pcm = v != 1f
-            if (r.velocidadePcm != pcm) {
+            // Casa (2026-12-19): hold OK = 2x went black for ~5 s on press AND on release (Mi Box, rebuffers=2 in 13 s):
+            // every change between 1x and another speed did stop/seek/prepare, even with the audio already decoded.
+            // Now the reload happens only when the sink is NOT known to be on decoded PCM: to leave passthrough (an
+            // encoded stream cannot change speed, the decoder must be picked again), or back at 1x when no decoded
+            // audio ever arrived (a track with no PCM decoder stayed silent during 2x and needs passthrough back).
+            // Once the audio is decoded both directions are a plain setPlaybackSpeed: the decoder in use keeps
+            // going, and passthrough returns by itself at the next decoder choice (next video, audio track change).
+            if (r.velocidadePcm != pcm && r.tap.codificado == 0) {
+                r.velocidadePcm = pcm
+                p.setPlaybackSpeed(v)
+            } else if (r.velocidadePcm != pcm) {
                 val pos = p.currentPosition
                 r.velocidadePcm = pcm
+                r.tap.codificado = -1
                 // Re-select the audio decoder against the new sink capabilities.
                 // stop/prepare keeps the media source, track overrides and pause.
                 p.stop()
@@ -1788,7 +2034,7 @@ object NvPlayer {
         // after traversal, and never let an old request acknowledge a new one.
         sv.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                if (pedido != janelaPedido.get() || superficie !== sv || player == null) {
+                if (pedido != janelaPedido.get() || superficie !== sv || semVideo()) {
                     sv.viewTreeObserver.removeOnPreDrawListener(this)
                 } else if (!sv.isLayoutRequested && sv.visibility == View.VISIBLE &&
                            sv.holder.surface.isValid && !recriando && !recriaAgendada) {
@@ -1829,6 +2075,56 @@ object NvPlayer {
         return n.contains("dolby") || Regex("""\.dv(he|h1|av|a1)""").containsMatchIn(n)
     }
 
+    // Casa (2026-12-22): Reddit, "Buffer size" up to 1 GB (see ReservaNativa.vagasDoPreset). Takes the native slots for
+    // the part of the chosen size that does not fit in the heap buffer; false = none. Same exclusions as B16: live
+    // channels, trailers, limited accounts and HLS/DASH never use them.
+    private fun reservarPreset(act: Activity, url: String, preset: Int, noHeap: Int): Boolean {
+        if (preset <= 0 || canalPedido || trailerPedido || limitedNext || TipoMidia.adaptativo(url) ||
+            !ParaleloDataSource.serve(Uri.parse(url))) return false
+        val am = act.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return false
+        val mem = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val n = ReservaNativa.vagasDoPreset(preset.toLong() shl 20, noHeap.toLong(), mem.availMem, mem.totalMem,
+            poucaRamAparelho, android.os.Process.is64Bit())
+        // Casa (2026-12-25): what memory cannot hold of the chosen size goes to disk slots (see ReservaNativa.vagasDisco).
+        val d = ReservaNativa.vagasDisco((preset.toLong() shl 20) - noHeap, n, discoLivre(act))   // the heap part is held already
+        val ok = (n > 0 || d > 0) && ReservaNativa.obter(n, d)
+        Log.i(TAG, "[player] buffer pedido=${preset}MB heap=${noHeap shr 20}MB nativo=" +
+            "${if (ok) (ReservaNativa.capacidade().toLong() * ReservaNativa.VAGA) shr 20 else 0}MB " +
+            "(disco ${if (ok) (ReservaNativa.capacidadeDisco().toLong() * ReservaNativa.VAGA) shr 20 else 0}MB) livre=${mem.availMem shr 20}MB")
+        return ok
+    }
+
+    // Casa (2026-12-22): R42. How the audio sink must be built now: bit 0 decoded sound only, bit 1 mixed to stereo.
+    // Kept in RecursosPlayer.som: a player prepared or held before the setting changed is not adopted with the old sink.
+    private fun somPedido(trailer: Boolean): Int {
+        val downmix = try { nativeDownmix() } catch (_: UnsatisfiedLinkError) { false }
+        val tratado = !trailer && try { nativeAudioTratado() } catch (_: UnsatisfiedLinkError) { false }
+        return (if (downmix || tratado) 1 else 0) or (if (downmix) 2 else 0)
+    }
+
+    // Heap ceiling of ExoPlayer's own buffer on a low-RAM device; also what it keeps next to the B16 slots.
+    private fun tetoHeapPoucaRam() = (Runtime.getRuntime().maxMemory() / 8).coerceIn(24L shl 20, 48L shl 20).toInt()
+
+    // Casa (2026-12-22): the B16 rule for "Buffer size" = Auto, shared by the cold open and by the adoption of a
+    // prepared player, which used to play the whole film without the slots. false = none taken.
+    private fun reservarAuto(act: Activity, url: String, preset: Int): Boolean {
+        if (!poucaRamAparelho || preset > 0 || canalPedido || trailerPedido || limitedNext ||
+            TipoMidia.adaptativo(url) || !ParaleloDataSource.serve(Uri.parse(url))) return false
+        val am = act.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val livre = am?.let { a -> android.app.ActivityManager.MemoryInfo().also { a.getMemoryInfo(it) }.availMem } ?: 0L
+        val n = ReservaNativa.vagasAuto(livre)
+        // Casa (2026-12-25): memory first, then disk slots up to 512 MB in all (see ReservaNativa.vagasDisco).
+        val d = ReservaNativa.vagasDisco(ReservaNativa.ALVO_AUTO, n, discoLivre(act))
+        val ok = (n > 0 || d > 0) && ReservaNativa.obter(n, d)
+        if (!ok) Log.i(TAG, "[player] sem reserva nativa (livre=${livre shr 20} MB)")
+        return ok
+    }
+
+    // Casa (2026-12-25): free space of the app's cache folder, where the disk slots live; 0 = unknown (no disk slots).
+    private fun discoLivre(act: Activity): Long = try {
+        act.cacheDir.also { ReservaNativa.pastaDisco = it }.usableSpace
+    } catch (_: Exception) { 0L }
+
     // Cold opens and prepared opens share renderers, headers, cache, decoder
     // fallback and memory policy. Only preload's audio callbacks and source
     // factory stay dormant until this same player becomes the active session.
@@ -1843,10 +2139,11 @@ object NvPlayer {
         // (PSS ~575 MB, lmkd killed the app). A device with spare RAM is not changed.
         val heap = Runtime.getRuntime().maxMemory()
         val am = act.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-        val totalMem = am?.let { a -> android.app.ActivityManager.MemoryInfo().also { a.getMemoryInfo(it) }.totalMem } ?: 0L
+        val infoMem = am?.let { a -> android.app.ActivityManager.MemoryInfo().also { a.getMemoryInfo(it) } }
+        val totalMem = infoMem?.totalMem ?: 0L
         val poucaRam = (am != null && (am.isLowRamDevice || am.memoryClass <= 128 ||
                         (totalMem in 1L..(3L shl 30)))).also { poucaRamAparelho = it }
-        val tetoBuffer = if (poucaRam) (heap / 8).coerceIn(24L shl 20, 48L shl 20).toInt()
+        val tetoBuffer = if (poucaRam) tetoHeapPoucaRam()
                          else (heap / 4).coerceIn(32L shl 20, 96L shl 20).toInt()
         // preset = MiB from Settings (0 Auto). ExoPlayer holds it in the Java heap: never past heap/3.
         // Auto with a high declared bitrate: 48 MB is ~7 s of a 52.8 Mbps remux
@@ -1854,9 +2151,19 @@ object NvPlayer {
         // and 80 MB on low RAM (the 575 MB PSS kill), heap/3 and 192 MB otherwise.
         val porBitrate = kbps.toLong() * 1000 / 8 * 30
         val tetoAlto = if (poucaRam) minOf(heap / 5, 80L shl 20) else minOf(heap / 3, 192L shl 20)
-        val autoBytes = porBitrate.coerceAtMost(tetoAlto).coerceAtLeast(tetoBuffer.toLong()).toInt()
+        // Casa (2026-12-18): B16 (Reddit, Mi Box 3 with Real-Debrid rebuffering on a 70 GB remux). On a low-RAM box a
+        // progressive film or episode reads ahead into native slots (ReservaNativa, up to 36 x 4 MB) that the Java heap
+        // does not count, and ExoPlayer keeps the small heap budget. Only when the system reports room for them plus
+        // 384 MB, so the slots never push the box into the low-memory killer. Never for live channels, trailers, the
+        // next episode being prepared, a connection-limited IPTV account or HLS/DASH (their pieces are already small).
+        // Casa (2026-12-22): a prepared player takes them when it is adopted (abrirMain); the rule is in reservarAuto.
+        val heapPreset = minOf(preset.toLong() shl 20, heap / 3).toInt()
+        val comReserva = !preparando && (if (preset > 0) reservarPreset(act, url, preset, heapPreset)
+            else reservarAuto(act, url, preset))
+        val autoBytes = if (comReserva) tetoBuffer
+            else porBitrate.coerceAtMost(tetoAlto).coerceAtLeast(tetoBuffer.toLong()).toInt()
         val (minMs, maxMs, bytes) = if (preset > 0)
-            Triple(50_000, 150_000, minOf(preset.toLong() shl 20, heap / 3).toInt())
+            Triple(50_000, 150_000, heapPreset)
         else Triple(50_000, 50_000, autoBytes)
         // Casa (2026-12-15): 350 ms for a live channel (NuvioPlusIPTV starts at 250): measured on the Mi Box with 800,
         // 1.2-1.9 s from the key to the first frame, most of it waiting for a live stream that arrives in real time.
@@ -1864,7 +2171,11 @@ object NvPlayer {
         // Casa (15/12/2026): live channels only: 1.5 s to resume after a stall instead of 5 s. Films and series keep
         // 1.5 s / 5 s. The start threshold stays at the 350 ms measured above (lower than the 700 ms suggested).
         val reinicioCarga = if (!preparando && canalPedido && !trailerPedido) 1_500 else 5_000
-        val r = RecursosPlayer(CargaPlayer(minMs, maxMs, bytes, preparando, inicioCarga, reinicioCarga), maxMs, if (preparando) idiomaAudio else "")
+        // Casa (2026-12-24): films and episodes (a prepared player is always one) get the heavy-source start threshold.
+        val filme = preparando || (!canalPedido && !trailerPedido)
+        val r = try { RecursosPlayer(CargaPlayer(minMs, maxMs, bytes, preparando, inicioCarga, reinicioCarga, filme), maxMs, if (preparando) idiomaAudio else "") }
+            catch (e: Throwable) { if (comReserva) ReservaNativa.devolver(); throw e }
+        r.reserva = comReserva
         try {
             montarFontes(act, url, cabecalhos, r, pedidoCache, preparando, geracao, titulo)
             // ON: platform decoder/passthrough first, FFmpeg only as fallback.
@@ -1873,26 +2184,35 @@ object NvPlayer {
             // asks the TV (bitstream for AC-3/E-AC-3/DTS when HDMI accepts them); without a Context it keeps the
             // capabilities given here. DEFAULT_AUDIO_CAPABILITIES is PCM only, so every track is decoded in the app
             // and reaches DownmixAudioProcessor, which mixes it to two channels before the volume boost.
-            val downmix = try { nativeDownmix() } catch (_: UnsatisfiedLinkError) { false }
-            Log.i(TAG, "[audio] downmix=${if (downmix) 1 else 0}")
+            // Casa (2026-12-22): a prepared player is always a film, even when a trailer was the last thing opened.
+            r.som = somPedido(!preparando && trailerPedido)
+            val downmix = (r.som and 2) != 0
+            // Casa (2026-12-22): R42. Night mode and dialogue volume work on decoded sound: with AC-3/E-AC-3 going out as
+            // bitstream they would do nothing without a word, so the same PCM-only sink is used while one of them is on.
+            // Trailers never get them, and keep the normal sink.
+            val pcm = (r.som and 1) != 0
+            Log.i(TAG, "[audio] downmix=${if (downmix) 1 else 0} pcm=${if (pcm) 1 else 0}")
             r.renderizadores = object : FabricaRender(act, nativeSemDolby()) {
                 override fun buildAudioSink(context: Context, enableFloatOutput: Boolean,
                                             enableAudioTrackPlaybackParams: Boolean): AudioSink {
                     // Sonic needs integer PCM; float output bypasses audio processors.
                     @Suppress("DEPRECATION")
-                    val b = if (downmix) DefaultAudioSink.Builder()
+                    val b = if (pcm) DefaultAudioSink.Builder()
                         .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
                     else DefaultAudioSink.Builder(context)
                     val procs: Array<androidx.media3.common.audio.AudioProcessor> =
-                        if (downmix) arrayOf(DownmixAudioProcessor(), r.proc) else arrayOf(r.proc)
+                        if (downmix) arrayOf(r.mistura, r.proc) else arrayOf(r.proc)
                     return AudioSyncSink(b.setEnableFloatOutput(false)
                         .setEnableAudioTrackPlaybackParams(false)
-                        .setAudioProcessors(procs).build(), r.tap, { r.velocidadePcm })
+                        .setAudioProcessors(procs).build(), r.tap, { r.velocidadePcm },
+                        { canalPedido && !trailerPedido },   // Casa (2026-12-17): live drift correction (B14)
+                        context)   // Casa (2026-12-18): GitHub #14, passthrough back after an HDMI mode change
                 }
             }.setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
                 .setEnableDecoderFallback(true)
             if (construir) construirPlayer(act, r)
-            Log.i(TAG, "[player] buffer preset=$preset min=${minMs / 1000}s max=${maxMs / 1000}s teto=${bytes shr 20}MB preparo=$preparando")
+            Log.i(TAG, "[player] buffer preset=$preset min=${minMs / 1000}s max=${maxMs / 1000}s teto=${bytes shr 20}MB preparo=$preparando" +
+                if (comReserva) " reserva=${(ReservaNativa.capacidade().toLong() * ReservaNativa.VAGA) shr 20}MB" else "")
             return r
         } catch (e: Exception) {
             soltarRecursosPreparo(r)
@@ -1953,9 +2273,10 @@ object NvPlayer {
                               else CacheMidia.criar(act.cacheDir, pedidoCache, aoFalhar)
             r.cache = c; r.cacheEstado = estado
         }
+        val retomando = !preparando && retomarNoQuadroChave   // Casa (2026-12-22): see VoltaDoIndice
         r.rede = { token ->
             val rede: DataSource.Factory = if (limited) serialHttp
-                else ParaleloDataSource.Factory(ua, props, http, medidor, token, adaptativo)
+                else ParaleloDataSource.Factory(ua, props, http, medidor, token, adaptativo, r.usaReserva(), retomando)
             r.cache?.fabrica(rede) ?: rede
         }
         val origemPreparo = r.cache?.fabrica(serialHttp) ?: serialHttp
@@ -1963,7 +2284,8 @@ object NvPlayer {
         r.origem = OrigemPlayer(if (preparando) origemPreparo else r.rede(token), r.carga)
         // Casa (2026-12-12): a channel's clock can jump halfway (see TempoContinuo.kt).
         r.fabricaMidia = (if (TempoContinuoFactory.serve(Uri.parse(url))) DefaultMediaSourceFactory(act, TempoContinuoFactory())
-                          else DefaultMediaSourceFactory(act))
+                          else DefaultMediaSourceFactory(act, (r.ass ?: AssLegenda().also { r.ass = it }).extratores()))
+            // Casa (2026-12-18): only the VOD branch gets libass; the live TS channels above never carry ASS.
             // ParaleloDataSource makes the three transport attempts;
             // do not stack another invisible round of the Loader before the
             // core's 3/10/25 s reconnection state machine.
@@ -1977,7 +2299,11 @@ object NvPlayer {
                     }),
                 report = { Log.i(TAG, it) },
                 liveTsUri = Uri.parse(url).takeIf { LivePlaylistDataSource.isLiveTs(it) },
-            )).let { f -> Uri.parse(url).let { if (ArquivoDataSource.serve(it)) ArquivoDataSource.Factory(f, it) else f } })
+            )).let { f -> Uri.parse(url).let { if (ArquivoDataSource.serve(it)) ArquivoDataSource.Factory(f, it) else f } }
+            // Casa (2026-12-25): a progressive VOD file gets its tiny extractor reads grouped (see LeituraAgrupada:
+            // 1.1 million reads of 3 bytes for a 3 MB MKV index, about 10 s on the Mi Box). Live and HLS/DASH stay as
+            // they were: their extractors already read in big chunks, so there is nothing to gain there.
+            .let { f -> if (!limited && !adaptativo && !LivePlaylistDataSource.isLiveTs(Uri.parse(url))) LeituraAgrupada.Factory(f) else f })
     }
 
     private fun construirPlayer(act: Activity, r: RecursosPlayer) {
@@ -1987,8 +2313,12 @@ object NvPlayer {
             .setDetachSurfaceTimeoutMs(200)
         val seletor = if (r.idiomaAudio.isNotEmpty()) SeletorAudioPreparo(act, r.idiomaAudio)
                       else DefaultTrackSelector(act)
+        // Casa (2026-12-18): GitHub #14. When the audio capabilities come back (HDMI settled after a mode change,
+        // see AudioSyncSink.talvezReler) the tracks are chosen again, so DTS/AC-3 go back to passthrough instead
+        // of staying decoded by FFmpeg for the rest of the file. Media3 leaves this off by default.
         seletor.parameters = seletor.parameters.buildUpon()
-            .setTunnelingEnabled(nativeTunneling()).build()
+            .setTunnelingEnabled(nativeTunneling())
+            .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true).build()
         builder.setTrackSelector(seletor)
         r.fioPreparo?.let { builder.setPlaybackLooper(it.looper) }
         r.bandaPreparo?.let { builder.setBandwidthMeter(it) }
@@ -2029,13 +2359,19 @@ object NvPlayer {
             if (!zap) liberar()
             // The C side sends gain/pause after opening; the wait must not erase them.
             ganhoPct = 100
-            if (!reabrindo) pausaPedida = false
+            if (!reabrindo) {
+                pausaPedida = false
+                mpvTentado = false; mpvPedido = 0; mpvErro = null; mpvVelocidade = 1f   // Casa (2026-12-22): R15
+            }
         }
         // MStar/Amlogic: the old overlay and decoder must go away before the new one.
         // Polling on the Handler keeps Back/stop working while the release runs in the background.
-        if (!zap && (limitedNext || limitedSession || preparada?.proximo == true || (semRecriar && preparada == null))) {
+        // Casa (2026-12-22): R15, going to mpv or coming from it: two players would fight for the decoder and the sound.
+        val modoMpv = if (zap || nativeMpv() == 0 || !mpvServe(url)) 0 else if (mpvPedido != 0) mpvPedido
+                      else if (!mpvTentado && nativeMpv() == 2) 1 else 0
+        if (!zap && (modoMpv != 0 || mpvSaindo.get() > 0 || limitedNext || limitedSession || preparada?.proximo == true || (semRecriar && preparada == null))) {
             val ms = SystemClock.elapsedRealtime() - espera
-            if (liberacoesEmCurso.get() > 0 && (limitedNext || limitedSession || ms < 3000)) {
+            if (liberacoesEmCurso.get() > 0 && (limitedNext || limitedSession || ms < if (mpvSaindo.get() > 0) 8000 else 3000)) {
                 principal.postDelayed({
                     abrirMain(url, cabecalhos, reabrindo, inicioMs, geracao, pedido, fracao, espera, preparada)
                 }, 25)
@@ -2065,19 +2401,35 @@ object NvPlayer {
             ParaleloDataSource.serve(android.net.Uri.parse(url))
         abriuEm = SystemClock.elapsedRealtime()
         if (!reabrindo) { retentou = false; perguntou = false }
+        if (modoMpv != 0) {   // Casa (2026-12-22): R15
+            preparada?.recursos?.let { soltarRecursosPreparo(it) }
+            abrirMpv(act, minha, modoMpv == 1)
+            return
+        }
+        var criadaAgora: RecursosPlayer? = null   // Casa (2026-12-18): B16, see the catch below
         try {
             ParaleloDataSource.Estat.zerar()
-            quadrosPerdidos = 0L; statsTiques = 0
+            quadrosPerdidos = 0L; statsTiques = 0; contadoresSeg = 0; contAnt = LongArray(4)
             val titulo = tituloPedido
             tituloAberto = ""
             tituloQuadro = titulo
             if (titulo.isNotEmpty()) { pipGer.incrementAndGet(); pipToken = 0 }
             val r = preparada?.recursos
                 ?: zapRecursos?.also { montarFontes(act, url, cabecalhos, it, 0, false, geracao, "") }
-                ?: criarPlayer(act, url, cabecalhos, bufferPreset, cacheMbPedido, false, geracao, titulo = titulo)
+                ?: criarPlayer(act, url, cabecalhos, bufferPreset, cacheMbPedido, false, geracao, titulo = titulo).also { criadaAgora = it }
             if (zap) Log.i(TAG, "[zap] same player, new source")
             if (preparada != null) {
                 medidorToken = medidor.sessao(geracao)
+                // Casa (2026-12-22): a prepared player holds no native slots; with a chosen buffer size it takes them now,
+                // before promover, because the parallel source it switches to asks usaReserva().
+                if (!r.reserva && reservarPreset(act, url, preparada.buffer, r.carga.bytes)) r.reserva = true
+                // Casa (2026-12-22): the same for Auto (B16): without it a prepared remux played with the heap buffer only.
+                else if (!r.reserva && reservarAuto(act, url, preparada.buffer)) {
+                    r.reserva = true
+                    r.carga.teto = minOf(r.carga.bytes, tetoHeapPoucaRam())
+                    Log.i(TAG, "[preparo] adotado com reserva=" +
+                        "${(ReservaNativa.capacidade().toLong() * ReservaNativa.VAGA) shr 20}MB heap=${r.carga.teto shr 20}MB")
+                }
                 r.promover(medidorToken)
                 if (!r.construido()) construirPlayer(act, r)
             }
@@ -2101,17 +2453,19 @@ object NvPlayer {
             cancelarEsperaModo(false); modoTentado = false
             medirTaxa = false; medidaPedida = false; taxaMedidaFps = -1f
             medirInfo = false; infoN = 0; fpsInfo = -1f; formatoFps = -1f
+            decoderVideoInfo = ""; decoderAudioInfo = ""   // Casa (2026-12-21): R57
             if (!taxaNossa()) soltarTaxaDoFilme()
             p.setVideoChangeFrameRateStrategy(if (trailerPedido || taxaNossa()) C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
                                               else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             recursosAtuais = r
             player = p
             processador = r.proc
+            aplicarNoite(r)
             r.tap.ligado = tap.ligado
             tap = r.tap
             cacheMidia = r.cache; cacheEstado = r.cacheEstado
             if (r.cache != null) { tituloAberto = titulo; chaveAberta = url.substringBefore('#') }
-            bufferAlvoMs = r.alvoMs; bufferMinMs = r.carga.minMs; bufferBytes = r.carga.bytes
+            bufferAlvoMs = r.alvoMs; bufferMinMs = r.carga.minMs; bufferBytes = r.carga.teto
             if (preparada != null) {
                 decoderDv = preparada.decoderDv
                 p.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
@@ -2189,12 +2543,202 @@ object NvPlayer {
             principal.postDelayed(tique(minha), TIQUE_MS)
         } catch (e: Exception) {
             preparada?.recursos?.let { if (recursosAtuais !== it) soltarRecursosPreparo(it) }
+            // Casa (2026-12-18): B16. A player built here that failed before becoming the current one would keep its
+            // native read-ahead slots (about 150 MB) until the app closes.
+            criadaAgora?.let { if (recursosAtuais !== it) it.soltarReserva() }
             // Casa (2026-12-15): an adopted player that failed before becoming the current one would keep playing muted.
             if (zapRecursos != null && recursosAtuais !== zapRecursos) { zapP = zapRecursos.p; zapRec = zapRecursos; zapSoltar() }
             confirmarRetomada(geracao, false)
             Log.w(TAG, "abrir: $e")
             ev(EV_ERRO, -1, 0)
         }
+    }
+
+    // --- Casa (2026-12-22): R15, the second player ----------------------------
+    //
+    // mpv draws through OpenGL in SDR and never sends the encoded sound to the receiver, so with "only when needed"
+    // it gets just what Media3 has already refused. Trailers, live channels and limited accounts never go there: the
+    // first are muted previews, the others live on Media3's zapping and on one connection at a time.
+    private fun mpvServe(url: String) = android.os.Build.VERSION.SDK_INT >= 26 && !MpvPlayer.quebrado &&
+        !trailerPedido && !canalPedido && !limitedNext &&
+        (url.startsWith("http://", true) || url.startsWith("https://", true) || url.startsWith("file://", true))
+
+    // Media3 gave up on this file before showing a picture: the same opening goes on with mpv. False = not possible,
+    // the caller reports its error as always. The error is kept: if mpv fails too, that is the one the C side gets.
+    private fun passarAoMpv(minha: Int, motivo: String, hardware: Boolean, altura: Int, erro: ErroMedia3): Boolean {
+        if (mpvTentado || mpv != null || quadroVisto || limitedSession || canalAberto || !mpvServe(urlAtual) || nativeMpv() < 1) return false
+        // Decoded by the processor a 4K film is a slide show on these boxes: another source is better.
+        if (altura > 1088) { Log.i(TAG, "[mpv] not used: $altura lines are too many without a hardware decoder"); return false }
+        mpvTentado = true
+        mpvPedido = if (hardware) 1 else 2
+        mpvErro = erro
+        mpvVelocidade = player?.playbackParameters?.speed ?: 1f
+        logTaxa("[mpv] takes over: $motivo")
+        // Full and empty again: the C side's deadline for a source that does not start counts from here.
+        ev(EV_BUFFER, 100); ev(EV_BUFFER, 0)
+        reabrirAqui(minha)
+        return true
+    }
+    // Reopens the current address (the player is chosen by abrirMain), keeping position, pause and volume.
+    private fun reabrirAqui(minha: Int) {
+        val u = urlAtual; val c = cabAtual; val inicio = inicioAtualMs; val geracao = geracaoNative
+        val pedido = pedidoAtivo; val fracao = fracaoAtual; val g = ganhoPct
+        principal.post {
+            if (!atual(minha)) return@post
+            abrirMain(u, c, true, inicio, geracao, pedido, fracao)
+            ganhoPct = g; aplicarGanho()
+        }
+    }
+
+    private fun abrirMpv(act: Activity, minha: Int, hardware: Boolean) {
+        mpvPedido = 0; mpvTentado = true
+        try {
+            // The same housekeeping as an opening with Media3 (abrirMain).
+            ParaleloDataSource.Estat.zerar()
+            quadrosPerdidos = 0L; statsTiques = 0
+            tituloAberto = ""; tituloQuadro = tituloPedido
+            if (tituloQuadro.isNotEmpty()) { pipGer.incrementAndGet(); pipToken = 0 }
+            retidaUi = false
+            taxaFilmeSempre = nativeTaxaFilme()
+            canalAberto = false; canal50 = false
+            cancelarEsperaModo(false); modoTentado = false
+            medirTaxa = false; medidaPedida = false; taxaMedidaFps = -1f
+            medirInfo = false; infoN = 0; fpsInfo = -1f; formatoFps = -1f
+            decoderVideoInfo = ""; decoderAudioInfo = ""
+            if (!taxaNossa()) soltarTaxaDoFilme()
+            relatarCache(minha)
+            val sv = superficie ?: throw IllegalStateException("no surface")
+            // With "match frame rate" the film waits, paused, for its rate to be read (mpvArquivo).
+            mpv = MpvPlayer(act, sv, MpvPlayer.Pedido(urlAtual, cabAtual, inicioAtualMs, fracaoAtual, hardware,
+                nativeDownmix(), poucaRamAparelho, querTocar() && !taxaNossa(), ganhoPct, mpvVelocidade,
+                (audioAtrasoUs / 1000L).toInt(), atrasoMs), ouvinteMpv(minha))
+            taxaDaInterface(false)
+            sv.visibility = View.VISIBLE
+            temJanela = false
+            aplicarEncaixe()
+            if (pausaPedida) ev(EV_PAUSADO)
+            logTaxa("[mpv] opening, decoder=${if (hardware) "hardware first" else "software"} sessao=$minha")
+            principal.postDelayed(tiqueMpv(minha), TIQUE_MS)
+        } catch (e: Throwable) {
+            Log.w(TAG, "[mpv] open: $e")
+            mpvNaoAbriu(minha)
+        }
+    }
+
+    // Nothing was shown. After Media3 the error is Media3's own; with "always", mpv came first and Media3 has its turn.
+    private fun mpvNaoAbriu(minha: Int) {
+        val e = mpvErro
+        if (e == null) { ev(EV_BUFFER, 100); ev(EV_BUFFER, 0); reabrirAqui(minha); return }
+        confirmarRetomada(geracaoNative, false)
+        try { nativeErroTexto(e.texto); nativeErroHttp(0) } catch (_: Throwable) {}
+        ev(EV_ERRO, e.codigo, e.tipo)
+    }
+
+    private fun tiqueMpv(minha: Int): Runnable = object : Runnable {
+        override fun run() {
+            if (!atual(minha)) return
+            val m = mpv ?: return
+            val pos = m.posMs
+            val fim = maxOf(pos, m.bufferFimMs)
+            try {
+                nativePos(pos, fim, false, -1, geracaoNative)
+                if (++statsTiques >= 4) {
+                    statsTiques = 0
+                    nativeStats(-1L, (fim - pos).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), 0, -1, -1, -1L, -1L, "", 0, 0, 0)
+                }
+            } catch (_: UnsatisfiedLinkError) { }
+            principal.postDelayed(this, TIQUE_MS)
+        }
+    }
+
+    private fun ouvinteMpv(minha: Int) = object : MpvPlayer.Ouvinte {
+        override fun mpvArquivo(audios: List<MpvPlayer.Faixa>, legendas: List<MpvPlayer.Faixa>, fps: Float) {
+            if (!atual(minha)) return
+            publicarFaixasMpv(audios, legendas)
+            if (fpsOk(fps)) fpsInfo = fps
+            if (quadroVisto || !taxaNossa()) return
+            if (!modoTentado) pedirTaxaDoFilme(fps, true)
+            definirTocar(querTocar())
+        }
+        override fun mpvPronto(posMs: Long, durMs: Long, w: Int, h: Int) {
+            if (!atual(minha)) return
+            Log.i(TAG, "[mpv] first picture ${w}x$h at $posMs ms, loadMs=${SystemClock.elapsedRealtime() - abriuEm} sessao=$minha")
+            // Before EV_PRONTO: the C side reads the ack when it sees "pronto", and seeks by itself without it.
+            val alvo = if (inicioAtualMs > 0) inicioAtualMs.toLong() else if (fracaoAtual > 0) durMs * fracaoAtual / 10_000L else 0L
+            confirmarRetomada(geracaoNative, alvo > 0 && (posMs > 0 || alvo < 15_000L) && posMs in (alvo - 60_000L)..(alvo + 15_000L))
+            mpvTamanho(w, h)
+            if (decoderVideoInfo.isEmpty()) decoderVideoInfo = "mpv: software"
+            decoderAudioInfo = "mpv"
+            try {
+                nativeAudioEstado(AudioSyncTap.FMT_PCM)   // decoded here: the volume may go above 100 %
+                nativeHdr("none", 0, 0)
+            } catch (_: UnsatisfiedLinkError) { }
+            pronto = true
+            ev(EV_BUFFER, 100)
+            duracaoEnviada = duracaoInt(durMs)
+            ev(EV_PRONTO, duracaoEnviada)
+            if (mpv?.tocar == true) ev(EV_TOCANDO)
+            esconderQuadro()
+            ev(EV_PRIMEIRO_QUADRO)
+            quadroVisto = true
+            avaliarEstavel()
+        }
+        private fun duracaoInt(ms: Long) = ms.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        override fun mpvDuracao(durMs: Long) {
+            if (!atual(minha)) return
+            val d = duracaoInt(durMs)
+            if (d != duracaoEnviada) { duracaoEnviada = d; ev(EV_PRONTO, d) }
+        }
+        override fun mpvTamanho(w: Int, h: Int) {
+            if (!atual(minha) || (w == videoW && h == videoH)) return
+            videoW = w; videoH = h
+            notarTamanho()   // Casa (2026-12-24): see riscoUlt
+            ev(EV_TAMANHO, w, h)
+            if (temJanela) calcularJanela() else aplicarEncaixe()
+        }
+        override fun mpvPausa(pausado: Boolean) {
+            if (!atual(minha)) return
+            if (!pausado) ev(EV_TOCANDO) else if (!esperaModo) ev(EV_PAUSADO)
+        }
+        override fun mpvBuffer(esperando: Boolean) {
+            if (!atual(minha)) return
+            ev(EV_BUFFER, if (esperando) 0 else 100)
+            if (!esperando && mpv?.tocar == true) ev(EV_TOCANDO)
+        }
+        override fun mpvLegenda(texto: String) {
+            // mpv says when a line ends (an empty text follows); the limit only covers a lost one.
+            if (atual(minha)) try { nativeLegenda(texto, if (texto.isEmpty()) 0 else 15_000) } catch (_: UnsatisfiedLinkError) { }
+        }
+        override fun mpvDecoder(nome: String) {
+            if (atual(minha)) { decoderVideoInfo = nome; Log.i(TAG, "[mpv] video decoder: $nome") }
+        }
+        override fun mpvFim() { if (atual(minha)) ev(EV_FIM) }
+        override fun mpvFalhou(motivo: String, tocou: Boolean, rede: Boolean) {
+            if (!atual(minha)) return
+            logTaxa("[mpv] failed: $motivo")
+            if (!tocou) { mpvNaoAbriu(minha); return }
+            // Lost while playing: a network error makes the C side call repreparar() first, the other one gives up.
+            try { nativeErroTexto("mpv: $motivo"); nativeErroHttp(0) } catch (_: Throwable) {}
+            ev(EV_ERRO, if (rede) PlaybackException.ERROR_CODE_IO_UNSPECIFIED else PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+                C.TRACK_TYPE_UNKNOWN)
+        }
+    }
+
+    private fun publicarFaixasMpv(a: List<MpvPlayer.Faixa>, l: List<MpvPlayer.Faixa>) {
+        val nova = a.joinToString(";") { "a${it.id}${it.lingua}" } + l.joinToString(";") { "l${it.id}${it.lingua}" }
+        if (nova == assinatura) return
+        assinatura = nova
+        mpvAudios = a; mpvLegendas = l
+        if (a.isEmpty() && l.isEmpty()) return
+        // As in publicarFaixas: a new list starts with the subtitles off, the C side chooses again.
+        if (l.isNotEmpty()) mpv?.legenda(null)
+        try {
+            for ((n, f) in a.withIndex())
+                nativeFaixa(0, n, f.lingua, if (f.padrao) 4 else 0, f.titulo, MpvPlayer.mimeAudio(f.codec), f.canais.coerceAtLeast(0))
+            for ((n, f) in l.withIndex())
+                nativeFaixa(1, n, f.lingua, (if (f.forcada) 1 else 0) or (if (f.sdh) 2 else 0), f.titulo, MpvPlayer.nomeLegenda(f.codec), 0)
+            nativeFaixasFim(a.indexOfFirst { it.selecionada }, -1)
+        } catch (e: UnsatisfiedLinkError) { Log.w(TAG, "faixas sem lib: $e") }
     }
 
     // Raises the session and releases everything; any pending callback of the old player
@@ -2211,6 +2755,9 @@ object NvPlayer {
         sessao++
         medidor.encerrar()
         val recursos = recursosAtuais
+        // Casa (2026-12-18): B16. The session's native slots go now: a download thread that outlives the player finds
+        // its slot taken back and stops (ReservaNativa checks every access under its lock).
+        recursos?.soltarReserva()
         if (!manter) {
             recursos?.adotado = false
             recursos?.carga?.cancelada = true
@@ -2234,6 +2781,19 @@ object NvPlayer {
         val ouv = ouvinteAtual; val ana = analiticoAtual
         ouvinteAtual = null; analiticoAtual = null
         soltando = null
+        val m = mpv   // Casa (2026-12-22): R15
+        if (m != null) {
+            mpv = null
+            mpvAudios = emptyList(); mpvLegendas = emptyList()
+            liberacoesEmCurso.incrementAndGet(); mpvSaindo.incrementAndGet()
+            // As with Media3: the old surface shrinks, stays with the old player and leaves the screen after it.
+            superficie = null
+            m.fechar {
+                mpvSaindo.decrementAndGet(); liberacoesEmCurso.decrementAndGet()
+                principal.post { if (sv != null && sv !== superficie) (sv.parent as? FrameLayout)?.removeView(sv) }
+            }
+            try { sv?.layoutParams = FrameLayout.LayoutParams(1, 1) } catch (e: Exception) { }
+        }
         if (p != null) {
             // Remove listeners before posting stop/release to the application looper.
             try { if (ouv != null) p.removeListener(ouv) } catch (e: Exception) { }
@@ -2312,13 +2872,18 @@ object NvPlayer {
         liberacoesEmCurso.incrementAndGet()
         val corpo = Runnable {
             val ini = SystemClock.elapsedRealtime()
-            try { p.stop() } catch (e: Exception) { Log.w(TAG, "stop: $e") }
-            try { p.release() } catch (e: Exception) { Log.w(TAG, "release: $e") }
-            try { depois() } catch (e: Exception) { Log.w(TAG, "release preload source: $e") }
-            val ms = SystemClock.elapsedRealtime() - ini
-            if (ms > 5000) Log.w(TAG, "[player] release anterior levou $ms ms (>5 s: HAL de audio preso?)")
-            else Log.i(TAG, "[player] release anterior levou $ms ms")
-            liberacoesEmCurso.decrementAndGet()
+            // Casa (2026-12-18): the counter goes down in finally. An Error (OutOfMemoryError on a 2 GB box) skipped
+            // the decrement, and with limitedNext/limitedSession abrirMain then waited for this release forever.
+            try {
+                try { p.stop() } catch (e: Exception) { Log.w(TAG, "stop: $e") }
+                try { p.release() } catch (e: Exception) { Log.w(TAG, "release: $e") }
+                try { depois() } catch (e: Exception) { Log.w(TAG, "release preload source: $e") }
+                val ms = SystemClock.elapsedRealtime() - ini
+                if (ms > 5000) Log.w(TAG, "[player] release anterior levou $ms ms (>5 s: HAL de audio preso?)")
+                else Log.i(TAG, "[player] release anterior levou $ms ms")
+            } finally {
+                liberacoesEmCurso.decrementAndGet()
+            }
             principal.post {
                 if (sv != null && sv !== superficie) (sv.parent as? FrameLayout)?.removeView(sv)
             }
@@ -2345,6 +2910,22 @@ object NvPlayer {
         }
     }
 
+    // Casa (2026-12-17): one line a minute; values are for the last minute (difference from the previous line),
+    // plus the worst run of consecutive drops and the mean release offset (how early frames are queued).
+    private fun relatarContadores(p: ExoPlayer, c: androidx.media3.exoplayer.DecoderCounters) {
+        val agora = longArrayOf(c.renderedOutputBufferCount.toLong(), c.droppedBufferCount.toLong(),
+            c.skippedOutputBufferCount.toLong(), c.droppedToKeyframeCount.toLong())
+        val d = LongArray(4) { (agora[it] - contAnt[it]).coerceAtLeast(0L) }  // Casa (2026-12-17): Media3 recreates DecoderCounters with the renderer
+        contAnt = agora
+        val offset = if (c.videoFrameProcessingOffsetCount > 0)
+            c.totalVideoFrameProcessingOffsetUs / c.videoFrameProcessingOffsetCount / 1000 else -1L
+        val hz = activity?.windowManager?.defaultDisplay?.refreshRate ?: -1f
+        logTaxa("[quadro] minuto: mostrados=${d[0]} perdidos=${d[1]} saltados=${d[2]} ate-chave=${d[3]} " +
+            "pior-sequencia=${c.maxConsecutiveDroppedBufferCount} offset-medio=${offset}ms " +
+            "fps=${if (fpsOk(fpsInfo)) fpsInfo else formatoFps} tela=${hz}Hz pos=${p.currentPosition / 1000}s" +
+            " deriva-audio=${AudioSyncSink.derivaMs}ms saltos=${AudioSyncSink.saltos}")   // Casa (2026-12-17): B14
+    }
+
     // Once per second, from the main thread: cheap reads, nothing allocated
     // beyond the host string (which JNI copies).
     private fun relatarStats(p: ExoPlayer) {
@@ -2356,6 +2937,7 @@ object NvPlayer {
             c.ensureUpdated()
             quadros = (c.renderedOutputBufferCount + c.droppedBufferCount).toLong()
             perdidos = quadrosPerdidos
+            if (++contadoresSeg >= 60) { contadoresSeg = 0; relatarContadores(p, c) }
         }
         try {
             nativeStats(if (e.usado) e.bytes.get() else -1L, buf,
@@ -2378,7 +2960,7 @@ object NvPlayer {
     private var pedEncaixa = true
 
     private fun definirJanela(x: Int, y: Int, w: Int, h: Int, encaixa: Boolean) {
-        if (player == null) return   // like Video.cs: the C side repeats it after videoInfo
+        if (semVideo()) return   // like Video.cs: the C side repeats it after videoInfo
         pedX = x; pedY = y; pedW = w; pedH = h; pedEncaixa = encaixa
         temJanela = true
         calcularJanela()
@@ -2468,6 +3050,7 @@ object NvPlayer {
         // Not on aplicarEncaixe's own full-screen default (temJanela false), which the C side replaces at once.
         val zv = quadroView
         if (temJanela && zapBitmap != null && zv != null && zv.parent === c) zv.layoutParams = zapLayout(sv, c)
+        if (mpv != null) return   // Casa (2026-12-22): R15, drawn by OpenGL: no hardware video plane to rebuild
         // THE TCL LOCKS THE GEOMETRY OF THE VIDEO PLANE: it applies the first size and
         // position of the surface and ignores the later changes (the owner: "it comes in
         // cropped and never gets out; it comes in stretched and stays stretched"). Recreating the
@@ -2487,7 +3070,11 @@ object NvPlayer {
         // OPENING (see recriarSuperficie); once stable, the mode switch is a request from the
         // owner and the veto does not apply: the TCL plane only follows the new geometry
         // when the layer is born again.
-        if (ultHdr.isEmpty() || ultHdr == "none") recriarSuperficie(RECRIA_ESPERA_MS)
+        // Casa (2026-12-21): GitHub #23 (flicker when the trailer starts) and #22 (freeze on an aspect change). The SDR
+        // rebuild on every geometry change exists for the MediaTek video plane (TCL) that locks its first geometry;
+        // elsewhere the layout alone moves the plane and the GONE/VISIBLE rebuild only flashes black and holds the main
+        // thread (MStar flickered the same way, see RecriaHdr). HDR transitions keep their own path (hdrNaSuperficie).
+        if (ultHdr.isEmpty() || ultHdr == "none") { if (planoMediatek) recriarSuperficie(RECRIA_ESPERA_MS) }
         else if (estavelEmitido) recriarSuperficie(RECRIA_ESPERA_HDR_MS)
     }
 
@@ -2581,6 +3168,16 @@ object NvPlayer {
             f != null
         } catch (e: Throwable) { false }
     }
+    // Casa (2026-12-21): MediaTek decoders (TCL and other MTK panels): the family whose plane needs the SDR rebuild.
+    private val planoMediatek: Boolean by lazy {
+        try {
+            val nomes = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
+                .filter { !it.isEncoder }.map { it.name }
+            val sim = RecriaHdr.mediatek(nomes)
+            Log.i(TAG, "[player] recriar superficie no SDR: ${if (sim) "sim (MediaTek)" else "nao"}")
+            sim
+        } catch (e: Throwable) { true }
+    }
     private fun recriarSuperficie(atrasoMs: Long) {
         Log.i(TAG, "[dvtrace] pedido sessao=$sessao holder=${System.identityHashCode(superficie?.holder)} atrasoMs=$atrasoMs hdr=$ultHdr quadro=$quadroVisto semRecriar=$semRecriar soltando=${soltando != null}")
         // Native DV only skips the recreation of the OPENING (the one born before
@@ -2602,7 +3199,7 @@ object NvPlayer {
     private var hdrRecriadoPara = ""
     private var estavelEmitido = false
     private val estavelRun = Runnable {
-        if (player != null && quadroVisto && !estavelEmitido) {
+        if (!semVideo() && quadroVisto && !estavelEmitido) {
             estavelEmitido = true
             Log.i(TAG, "[aspect] superficie estavel (hdr=$ultHdr) sessao=$sessao soltando=${soltando != null} holder=${System.identityHashCode(superficie?.holder)}")
             ev(EV_SUPERFICIE_ESTAVEL)
@@ -2639,8 +3236,13 @@ object NvPlayer {
     // --- escolha de faixa ----------------------------------------------------
 
     private fun escolherMain(tipo: Int, idx: Int) {
-        if (tipo == 2) { atrasoMs = idx; return }
+        if (tipo == 2) { atrasoMs = idx; mpv?.atrasoLegenda(idx); return }
         if (tipo == 3) { tap.ligado = idx != 0; return }   // F06: escuta de PCM liga/desliga
+        mpv?.let { m ->   // Casa (2026-12-22): R15
+            if (tipo == 0) mpvAudios.getOrNull(idx)?.let { m.audio(it) }
+            else if (tipo == 1) m.legenda(if (idx < 0) null else mpvLegendas.getOrNull(idx) ?: return)
+            return
+        }
         val p = player ?: return
         try {
             val par = p.trackSelectionParameters.buildUpon()
@@ -2790,12 +3392,14 @@ object NvPlayer {
             // Anamorphic pixel enters the width: it is the aspect ratio the C side's zoom uses.
             videoW = (v.width * v.pixelWidthHeightRatio + 0.5f).toInt()
             videoH = v.height
+            notarTamanho()   // Casa (2026-12-24): see riscoUlt
             ev(EV_TAMANHO, videoW, videoH)
             if (temJanela) calcularJanela() else aplicarEncaixe()
         }
 
         override fun onTracksChanged(tracks: Tracks) {
             if (!atual(minha)) return
+            if (videoSemDecoder(minha, tracks)) return   // Casa (2026-12-22): R15
             if (!tracks.isEmpty) player?.let { aoQuadroChave(it) }
             for (g in tracks.groups) if (g.type == C.TRACK_TYPE_VIDEO)
                 for (i in 0 until g.length) if (g.isTrackSelected(i)) {
@@ -2815,6 +3419,30 @@ object NvPlayer {
                 }
             }
             publicarHdr(tracks)
+        }
+
+        // Casa (2026-12-22): R15. A file whose picture no decoder of the box can show used to play as sound over black
+        // (VC-1, DivX, RealVideo), and 10-bit H.264 came out broken on the decoders that take it anyway.
+        private fun videoSemDecoder(minha: Int, tracks: Tracks): Boolean {
+            if (mpvTentado || quadroVisto) return false
+            val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+            if (video.isEmpty()) return false
+            var altura = 0
+            var alguma = false
+            var h264Raro = false
+            for (g in video) for (i in 0 until g.length) {
+                val f = g.getTrackFormat(i)
+                if (g.isTrackSupported(i, true)) alguma = true
+                if (g.isTrackSelected(i) || altura == 0) altura = maxOf(altura, f.height)
+                val c = (f.codecs ?: "").lowercase()
+                // High 10, High 4:2:2 and High 4:4:4, unless this box declares the profile.
+                if (g.isTrackSelected(i) && !g.isTrackSupported(i) && (c.startsWith("avc1.") || c.startsWith("avc3.")) &&
+                    c.substring(5).take(2) in listOf("6e", "7a", "f4")) h264Raro = true
+            }
+            if (alguma && !h264Raro) return false
+            val formato = video[0].getTrackFormat(0).let { "${it.sampleMimeType} ${it.codecs}" }
+            return passarAoMpv(minha, "no video decoder for $formato", !h264Raro, altura, ErroMedia3(
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, C.TRACK_TYPE_VIDEO, "no video decoder: $formato"))
         }
 
         private var temLegImagem = false
@@ -2950,6 +3578,22 @@ object NvPlayer {
                 principal.postDelayed({ if (atual(minha)) abrirMain(u, c, true, inicio, geracao, pedido, fracao) }, 400)
                 return
             }
+            // Casa (2026-12-22): R15. The decoder refused the picture, or the container is one Media3 does not read (WMV).
+            val semImagem = tipo == C.TRACK_TYPE_VIDEO && error.errorCode in
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED..PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+            val recipiente = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+            if ((semImagem || recipiente) && passarAoMpv(minha, error.errorCodeName, recipiente, p?.videoFormat?.height ?: 0,
+                    ErroMedia3(error.errorCode, tipo, diagnostico))) return
+            // Casa (2026-12-17): B13. A link that is gone (404/410, also from a parallel piece) tells the C side
+            // right before the error event, so a film that was already playing asks the addon for a fresh link at
+            // once instead of retrying the expired URL three times (about 50 s on 16/12, TorBox CDN). The C side
+            // decides (VOD only, only after playback started); a first opening keeps its old path. Sent here and
+            // not earlier so no return without EV_ERRO can leave a stale status behind.
+            val sumiu = generateSequence(error.cause) { it.cause }.mapNotNull {
+                (it as? HttpDataSource.InvalidResponseCodeException)?.responseCode ?: (it as? RespostaHttp)?.status
+            }.firstOrNull()
+            try { nativeErroHttp(if (sumiu == 404 || sumiu == 410) sumiu else 0) } catch (_: Throwable) {}
             ev(EV_ERRO, error.errorCode, tipo)
         }
     }
@@ -2987,9 +3631,34 @@ object NvPlayer {
                 "durata ${loadEventInfo.loadDurationMs} ms, ${loadEventInfo.bytesLoaded / 1024} KB")
         }
 
+        // Casa (2026-12-23): diagnostics for the silent 2.5 s before the first frame of a resume. In the first 30 s
+        // after opening, one line per load that starts, is canceled or fails, with its position and time since the
+        // opening, never the address: a retry delay (onLoadError) or a load that waits shows up here.
+        private fun inicioAbertura(): Long { val ms = SystemClock.elapsedRealtime() - abriuEm; return if (atual(minha) && ms in 0..30_000) ms else -1L }
+        override fun onLoadStarted(eventTime: AnalyticsListener.EventTime,
+                                   loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                                   mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData, retryCount: Int) {
+            val ms = inicioAbertura(); if (ms < 0) return
+            Log.i(TAG, "[carga] inicio pos=${loadEventInfo.dataSpec.position} tentativa=$retryCount a $ms ms")
+        }
+        override fun onLoadCanceled(eventTime: AnalyticsListener.EventTime,
+                                    loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                                    mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData) {
+            val ms = inicioAbertura(); if (ms < 0) return
+            Log.i(TAG, "[carga] cancelada pos=${loadEventInfo.dataSpec.position} ${loadEventInfo.bytesLoaded / 1024} KB em ${loadEventInfo.loadDurationMs} ms, a $ms ms")
+        }
+        override fun onLoadError(eventTime: AnalyticsListener.EventTime,
+                                 loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                                 mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+                                 error: java.io.IOException, wasCanceled: Boolean) {
+            val ms = inicioAbertura(); if (ms < 0) return
+            Log.i(TAG, "[carga] erro pos=${loadEventInfo.dataSpec.position} ${error.javaClass.simpleName} cancelada=$wasCanceled a $ms ms")
+        }
+
         override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
                                                initializedTimestampMs: Long, initializationDurationMs: Long) {
             relatarAudio(minha, "decoder=$decoderName initMs=$initializationDurationMs")
+            if (atual(minha)) decoderAudioInfo = decoderName   // Casa (2026-12-21): R57
         }
 
         override fun onAudioInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format,
@@ -3023,6 +3692,7 @@ object NvPlayer {
             initializedTimestampMs: Long, initializationDurationMs: Long
         ) {
             if (!atual(minha)) return
+            decoderVideoInfo = decoderName   // Casa (2026-12-21): R57, the video decoder name for the stats panel
             // DV only counts with a real DV decoder: OMX.dolby.* / c2.dolby.* and,
             // on MediaTek, c2.mtk.dvhe.* / c2.mtk.dvav.* (TCL Smart TV Pro: the
             // panel engaged Dolby Vision and the badge said HDR10, 30/09/2026).
@@ -3119,7 +3789,11 @@ object NvPlayer {
                 val (g, i) = par
                 if (sel < 0 && g.isTrackSelected(i)) sel = n
                 val fmt = g.getTrackFormat(i)
-                nativeFaixa(0, n, fmt.language ?: "", 0, "", fmt.sampleMimeType ?: "", fmt.channelCount.coerceAtLeast(0))
+                // Casa (17/12/2026): audio flags for the automatic choice (audioescolha.c): 4 = default track
+                // of the file, 8 = commentary role; the label lets C spot "Commentary" when the role is missing.
+                val fa = (if (fmt.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0) 4 else 0) or
+                    (if (fmt.roleFlags and C.ROLE_FLAG_COMMENTARY != 0) 8 else 0)
+                nativeFaixa(0, n, fmt.language ?: "", fa, fmt.label ?: "", fmt.sampleMimeType ?: "", fmt.channelCount.coerceAtLeast(0))
             }
             for ((n, par) in l.withIndex()) {
                 val f = par.first.getTrackFormat(par.second)
@@ -3169,6 +3843,7 @@ object NvPlayer {
             principal.post {
                 if (minha != sessao || h == hdrSaida) return@post
                 hdrSaida = h
+                notarHdr()   // Casa (2026-12-24): see riscoUlt
                 player?.let { publicarHdr(it.currentTracks) }
             }
         }
@@ -3196,6 +3871,7 @@ object NvPlayer {
         if (hdr == ultHdr && hdrNativo == ultHdrNativo && dv == ultDv && atmos == ultAtmos) return
         Log.i(TAG, "[dvtrace] hdr sessao=$sessao $ultHdr->$hdr saida=$hdrSaida decoderDv=$decoderDv quadro=$quadroVisto estavel=$estavelEmitido soltando=${soltando != null}")
         ultHdr = hdr; ultHdrNativo = hdrNativo; ultDv = dv; ultAtmos = atmos
+        notarHdr()   // Casa (2026-12-24): see riscoUlt
         try { nativeHdr(hdrNativo, dv, atmos) } catch (e: UnsatisfiedLinkError) { }
         hdrNaSuperficie()
     }

@@ -74,11 +74,18 @@ int sync_empurrar_credencial_pedido(const SyncCredencialPedido *p, const char *p
 int  sync_empurrar_credencial(const char *p, const char *j) { (void)p; (void)j; return 0; }
 const char *i18n(const char *s) { return s; }
 const char *idioma_mes_data(int mes, const char *nomePt) { (void)mes; return nomePt; }
-char *rede_baixar_st(const char *url, int seg, const char *const *cab, int *st) {
+// Casa (2026-12-26): the V2 sign-in (since 2026-12-14) posts a form to /oauth2/device and then to /oauth2/token.
+char *rede_postar_st(const char *url, int seg, const char *const *cab, const char *corpo, int *st) {
   (void)seg; (void)cab;
   *st = 200;
-  if (strstr(url, "/oauth/pin/")) return strdup("{\"result\":\"OK\",\"access_token\":\"SIMKL-FALSO-P2\"}");
-  return strdup("{\"result\":\"OK\",\"user_code\":\"PIN123\",\"verification_url\":\"https://simkl.com/pin\",\"expires_in\":900}");
+  if (strstr(url, "/oauth2/token")) {
+    assert(strstr(corpo, "device_code=DISPOSITIVO-FALSO"));
+    return strdup("{\"access_token\":\"SIMKL-FALSO-P2\",\"refresh_token\":\"RENOVA-FALSO-P2\",\"expires_in\":604800,"
+                  "\"scope\":\"media:read media:write\"}");
+  }
+  assert(strstr(url, "/oauth2/device") && strstr(corpo, "media%3Awrite"));
+  return strdup("{\"device_code\":\"DISPOSITIVO-FALSO\",\"user_code\":\"PIN123\","
+                "\"verification_uri\":\"https://simkl.com/pin\",\"expires_in\":900,\"interval\":5}");
 }
 
 static unsigned relogio = 1000;
@@ -111,6 +118,7 @@ int main(void) {
 
   simklauth_comecar();
   assert(rodaAte(ligadoP2, 3000));
+  assert(contem("simkl-p2.txt", "RENOVA-FALSO-P2"));   // without it the link would die when the access token expires
   assert(!strcmp(simklauth_token(), "SIMKL-FALSO-P2"));
   assert(contem("simkl-p1.txt", "SIMKL-FALSO-P1"));
   assert(simklauth_trocar_perfil(1) == 1 && !strcmp(simklauth_token(), "SIMKL-FALSO-P1"));

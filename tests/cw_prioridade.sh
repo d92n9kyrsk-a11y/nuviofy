@@ -13,7 +13,7 @@ if [ "${SANITIZE:-0}" = 1 ]; then
   if [ "$(uname -s)" != Darwin ]; then flags+=(-fno-pie); gc+=(-no-pie); fi
 fi
 "${CC:-cc}" "${flags[@]}" tests/cw_prioridade.c src/perfis.c src/homeestado.c src/catalogo.c \
-  src/progresso.c src/cwordem.c src/cotacat.c src/js.c src/metaprov.c src/colecoes.c \
+  src/progresso.c src/cwordem.c src/cotacat.c src/js.c src/generocat.c src/metaprov.c src/colecoes.c \
   src/redeurl.c src/catordem.c "${gc[@]}" -o "$work/test"
 for scenario in fresh cached clear stale; do
   mkdir "$work/data-$scenario"

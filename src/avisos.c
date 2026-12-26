@@ -14,6 +14,7 @@
 #include "text.h"
 #include "anim.h"
 #include "layout.h"
+#include "plrui.h"      // the shared row focus
 #include "segurar.h"
 #include "idioma.h"
 #include "ajustes.h"
@@ -117,7 +118,7 @@ static int  nVistos, vistosLidos;
 static int   aberto, foco;
 static Uint32 okDesde;              // OK afundado numa linha da central (soltarOk)
 static void soltarOk(int longo);
-static float entrada, rol;
+static float rol;
 #ifdef NV_TOUCH_UI
 static ToqueRolagem toqueAvisos;
 static int toqueAvisosRolar(const PonteiroRolagem *e);
@@ -528,8 +529,10 @@ static void *enviarRegistro(void *u) {
         cauda = malloc(max / 4 + 1);
         if (cauda) nCauda = lerRegistroCabecaCauda(ant, cauda, max / 4);
         fclose(ant);
+        // Casa (2026-12-19): also a session the watchdog saw stuck ("[vigia]", ArranqueVigia): after a
+        // black screen and a forced stop, the session to look at is the previous one (Reddit Confident_Area).
         if (nCauda && !strstr(cauda, "[player]") && !strstr(cauda, "[video]") &&
-            !strstr(cauda, "[queda]")) { free(cauda); cauda = NULL; nCauda = 0; }
+            !strstr(cauda, "[queda]") && !strstr(cauda, "[vigia]")) { free(cauda); cauda = NULL; nCauda = 0; }
       }
       texto = malloc(max + nCauda + 64);
       if (texto) nTexto = lerRegistroCabecaCauda(f, texto, max);
@@ -945,6 +948,7 @@ static int cartaoEvento(const SDL_Event *e) {
 // filled surface), "Agora nao" the secondary (56 px, outline only). Hierarchy is size
 // and weight, not a second colour. They align on the BASELINE. `ar/ag/ab` are left
 // over from the old signature; the table reads the highlight by itself.
+#define AV_LENTE_CARTAO 0x4156   // Casa (2026-12-26): the id of the one selection of the card's two buttons
 static float botao(float x, float y, const char *rot, int foco, float a, float ar, float ag, float ab, int primario) {
   float h = primario ? BOTAO_H_PRIMARIO : BOTAO_H_SECUNDARIO;
   GfxRect r = { x, y + (BOTAO_H_PRIMARIO - h), botao_largura(rot, NULL, primario), h };
@@ -997,19 +1001,24 @@ static void cartaoPhoneDesenhar(float a) {
 }
 #endif
 
+// Casa (2026-12-19): the card opens and closes with Liquid Glass UI's GlassDialog motion (scale 0.92 to 1 on their
+// spring, 30% backdrop), in place of the old slide and 70% veil.
+static GfxJanela cartaoJan;
 static void cartaoDesenhar(void) {
   const float W = 980.0f, H = 336.0f;
-  float a = cartaoA, x = (NV_TELA_W - W) * 0.5f, y = (NV_TELA_H - H) * 0.5f + (1.0f - a) * 30.0f;
+  float a = cartaoA, x = (NV_TELA_W - W) * 0.5f, y = (NV_TELA_H - H) * 0.5f, ji;
   float ar, ag, ab, bx;
-  int alvos = cartao && a > 0.99f;
+  int alvos;
   char txt[300];
   if (cartao) ponteiro_camada();
-  if (a < 0.01f) return;
 #ifdef NV_TOUCH_UI
-  if (telefoneui_ativo()) { cartaoPhoneDesenhar(a); return; }
+  if (telefoneui_ativo()) { if (a >= 0.01f) cartaoPhoneDesenhar(a); return; }
 #endif
+  gfx_janela_veu(&cartaoJan, cartao);
+  ji = gfx_janela_ini(&cartaoJan, (GfxRect){ x, y, W, H }, cartao, &a);
+  if (!ji) return;
+  alvos = cartao && a > 0.99f;
   ajustes_acento(&ar, &ag, &ab);
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, 0.70f * a);
   // Keeps the card's ambient light to give depth without making the action's focus
   // state a saturated block.
   gfx_vidro_ou_solido((GfxRect){ x, y, W, H }, 28.0f / H, GFX_VIDRO_DENS_MODAL, a, 0.055f, 0.058f, 0.068f, 0.94f);
@@ -1033,15 +1042,26 @@ static void cartaoDesenhar(void) {
       botao(x + W - 56.0f - bw, by, i18n("Fechar"), 1, a, ar, ag, ab, 1); }
   } else {
     float by = y + H - 56.0f - BOTAO_H_PRIMARIO, bw;
-    if (alvos) ponteiro_alvo(bx, by, botao_largura(i18n("Enviar registro"), NULL, 1), BOTAO_H_PRIMARIO,
+    // Casa (2026-12-26): one selection for the two buttons, that goes from one to the other (gfx_vidro_grupo, gfx.h):
+    // the pair is drawn twice, bodies then labels; the pointer targets are told once, in the second pass.
+    const float bx0 = bx;
+    const int duas = gfx_vidro_grupo(AV_LENTE_CARTAO, 1);
+    int ps;
+    for (ps = duas ? 0 : 1; ps < 2; ps++) {
+    bx = bx0;
+    if (alvos && ps) ponteiro_alvo(bx, by, botao_largura(i18n("Enviar registro"), NULL, 1), BOTAO_H_PRIMARIO,
                              ponteiroCartao, NULL, 0, 0);
     bx += botao(bx, by, i18n("Enviar registro"), cartaoFoco == 0, a, ar, ag, ab, 1) + BOTAO_GAP;
     bw = botao_largura(i18n("Agora não"), NULL, 0);
     // The secondary is lower and aligns by the baseline (see button).
-    if (alvos) ponteiro_alvo(bx, by + BOTAO_H_PRIMARIO - BOTAO_H_SECUNDARIO, bw, BOTAO_H_SECUNDARIO,
+    if (alvos && ps) ponteiro_alvo(bx, by + BOTAO_H_PRIMARIO - BOTAO_H_SECUNDARIO, bw, BOTAO_H_SECUNDARIO,
                              ponteiroCartao, NULL, 1, 0);
     botao(bx, by, i18n("Agora não"), cartaoFoco == 1, a, ar, ag, ab, 0);
+    if (!ps) gfx_vidro_grupo(AV_LENTE_CARTAO, 2);
+    }
+    if (duas) gfx_vidro_grupo(AV_LENTE_CARTAO, 0);
   }
+  gfx_janela_fim(ji);
 }
 
 void avisos_encerrar(void) {
@@ -1119,7 +1139,6 @@ static void colherLocais(void) {
 
 void avisos_atualizar(float dt, Uint32 agora) {
   static Uint32 ultColheita;
-  entrada = anim_mola(entrada, aberto ? 1.0f : 0.0f, dt, NV_MOLA_TELA);
   cartaoA = anim_mola(cartaoA, cartao ? 1.0f : 0.0f, dt, NV_MOLA_TELA);
   if (agora - ultColheita > 2000) { ultColheita = agora; colherLocais(); }
 #ifdef NV_LEVE
@@ -1170,7 +1189,7 @@ void avisos_abrir_sessao(void) {
   for (int i = n - 1; i >= 0; i--)
     if (itens[i].tipo == AV_REC || itens[i].tipo == AV_AGENDA || itens[i].tipo == AV_PEDIDO)
       tirar(itens[i].id);
-  aberto = foco = 0; entrada = rol = 0.0f; okDesde = 0;
+  aberto = foco = 0; rol = 0.0f; okDesde = 0;
   toastN = toastPendente = 0; recAnunciada = -1;
   pediuAbrir[0] = 0; pediuCodigo = 0;
 #ifdef NV_TOUCH_UI
@@ -1261,10 +1280,14 @@ int avisos_evento(const SDL_Event *e) {
 
 // --- desenho -----------------------------------------------------------------------
 #include "telefoneui.h"
-#define AVP_W    telefoneui_largura(760.0f, NV_TELA_W, 24.0f)
+// Casa (2026-12-22): 760 -> 960 and the list from 176 to 216: the texts are now 24 and 29 real px (regras_ui.h) and a
+// line still holds the same number of words. AVP_BASE = what the two lines of hints take at the foot.
+#define AVP_W    telefoneui_largura(960.0f, NV_TELA_W, 24.0f)
 #define AVP_X    (NV_TELA_W - AVP_W - (telefoneui_ativo() ? 24.0f : 0.0f))
 #define AVP_MARG  48.0f
-#define AVP_TOPO 176.0f
+#define AVP_TOPO 216.0f
+#define AVP_BASE 124.0f
+#define AVP_LINHA 36.0f   // line step of TXT_R_APOIO
 
 static const char *icone(int tipo) {
   switch (tipo) {
@@ -1505,45 +1528,107 @@ void avisos_ilha_acao(const char *chave, int botao) {
 // (two lines of 25) and the action at 15 to 38%. 18 + 29 + 4 + 50 + 4 + 18 + 18 = 141.
 // It used to be a dark card per line and a full accent block on focus: in the Avisos
 // tab, next to the other three, it read like another app.
-#define AVL_ROW 142.0f
+// Casa (2026-12-22): 24 px support text and the panel title (regras_ui.h), so 16 + 44 + 4 + 72 + 4 + 36 + 16 = 192, radius
+// 24 and the shared row focus (plrui_linha_foco) instead of one drawn here.
 #define AVL_PADX 22.0f
-// THE FOCUSED LINE OF A CHANNEL NOTICE GROWS to the full text (20/09/2026, seen in the
-// preview of the 1.3.4-rc1 notice: two lines cut off exactly the "where to download").
-// The others stay in AVL_ROW. The expanded height is measured at drawing (txt_bloco
-// returns what it occupied) and applies from the next frame: the host's spring
-// swallows the difference frame.
-#define AVL_LINHAS_CANAL 8
-static float alturaCanalFoco = AVL_ROW + 4.0f * 27.0f;
-static int ehCanalExpansivel(int i) { return i >= 0 && i < n && itens[i].tipo == AV_CANAL; }
+#define AVL_PADY 16.0f
+#define AVL_EST_TIT (telefoneui_ativo() ? TXT_R_CORPO_B : TXT_R_PAINEL_B)
+#define AVL_TIT_H (telefoneui_ativo() ? 40.0f : 44.0f)   // Casa (2026-12-22): one line of AVL_EST_TIT
+#define AVL_TXT_Y (AVL_PADY + AVL_TIT_H + 4.0f)
+#define AVL_MAX_LINHAS 3
+// Casa (2026-12-22): NO ROW CHANGES HEIGHT WITH THE FOCUS (owner's standing rule: nothing resizes or moves). A focused
+// row used to gain the "hold OK to dismiss" line, and a channel notice used to unfold from three lines to the whole
+// text (20/09/2026: three lines cut off exactly the "where to download"). Now every row always has the room it needs
+// with the focus, and a channel notice always shows its whole text.
+#define AVL_LINHAS_CANAL 10
 // EACH LINE'S HEIGHT COMES FROM WHAT IT HAS: one- or two-line text, and the action line
-// only when the notice has an action. With a fixed AVL_ROW, a "safe mode" notice (one
+// only when the notice has an action. With one fixed height, a "safe mode" notice (one
 // sentence, no action) gained 40 px of empty surface below on focus: the Avisos tab
 // capture showed it. The text width is that of the last drawing (every host draws
 // before scrolling); before the first one, that of the Social panel's Avisos tab.
 static float larguraTextoAviso = 610.0f;
-static int temAcaoAviso(const Aviso *av) {
-  return av->tipo == AV_REC || av->tipo == AV_AGENDA || av->tipo == AV_UPDATE || av->tipo == AV_CRASH ||
-         av->tipo == AV_PEDIDO;
+// Casa (2026-12-22): the row heights are also asked for OUTSIDE the scaled layer (scrolling, in the update of the
+// host), where the same style has a smaller body and measures narrower: a text could count two lines there and three
+// on screen. The width of a known sentence at the last drawing brings both to the same unit.
+#define AVL_REGUA "Segure OK para dispensar"
+static float reguaDesenho = 0.0f;
+static float larguraNaLista(const char *s) {
+  float agora = (float)txt_largura(TXT_R_APOIO, i18n(AVL_REGUA));
+  float w = (float)txt_largura(TXT_R_APOIO, s);
+  return reguaDesenho > 0.0f && agora > 0.0f ? w * reguaDesenho / agora : w;
+}
+static int linhasTextoAviso(const Aviso *av) {
+  const int max = av->tipo == AV_CANAL ? AVL_LINHAS_CANAL : AVL_MAX_LINHAS;
+  const char *s = i18n(av->texto);
+  int l = 0;
+  // Casa (2026-12-22): a channel text may bring its own line breaks, so each stretch is counted on its own.
+  while (*s && l < max) {
+    char trecho[1024];
+    size_t t = strcspn(s, "\n");
+    float w;
+    snprintf(trecho, sizeof trecho, "%.*s", (int)t, s);
+    w = larguraNaLista(trecho);
+    l += w <= larguraTextoAviso ? 1 : 1 + (int)(w * 1.08f / larguraTextoAviso);   // 8%: words never fill a line to the end
+    s += t;
+    if (*s) s++;
+  }
+  return l < 1 ? 1 : l > max ? max : l;
+}
+static const char *acaoAviso(const Aviso *av) {
+  switch (av->tipo) {
+    case AV_REC:    return i18n("OK abre Salvos");
+    case AV_PEDIDO: return i18n("OK abre Amigos para aceitar");
+    case AV_AGENDA: return i18n("OK abre o título");
+    case AV_UPDATE: return i18n("OK abre a atualização");
+    case AV_CRASH:  return envioEstado == 1 ? i18n("Enviando…") : envioEstado == 2 ? i18n("Registro enviado. Obrigado.")
+                         : envioEstado == 3 ? i18n("Não foi possível enviar. OK tenta de novo.") : i18n("OK envia o registro");
+    default:        return NULL;
+  }
+}
+// The lines of the foot of a row: the action, and on focus how to dismiss. Side by side when they fit, one under the
+// other when not (the narrower Avisos tab of Saved): never cut, it used to lose its end. Returns how many.
+static int linhasAcao(const Aviso *av, int focado, char l1[200], char l2[200]) {
+  const char *acao = acaoAviso(av), *hint = i18n("Segure OK para dispensar");
+  l1[0] = l2[0] = 0;
+  if (!focado) { if (acao) snprintf(l1, 200, "%s", acao); return acao != NULL; }
+  if (!acao) { snprintf(l1, 200, "%s", hint); return 1; }
+  snprintf(l1, 200, "%s" NV_R_SEP "%s", acao, hint);
+  if (larguraNaLista(l1) <= larguraTextoAviso) return 1;
+  snprintf(l1, 200, "%s", acao);
+  snprintf(l2, 200, "%s", hint);
+  return 2;
 }
 // THE FOCUSED LINE ALWAYS HAS THE ACTION LINE (06/10): this is where "Segure OK para
 // dispensar" lives. Out of focus, only what has an action draws it.
-static float alturaAvisoF(int i, int focado) {
-  const Aviso *av = &itens[i];
-  float h = 18.0f + 29.0f + 18.0f;
-  if (av->texto[0])
-    h += 4.0f + ((float)txt_largura(TXT_ILHA_SUB, av->texto) > larguraTextoAviso ? 50.0f : 25.0f);
-  if (temAcaoAviso(av) || focado) h += 4.0f + 18.0f;
-  return h < 92.0f ? 92.0f : h;
+// Casa (2026-12-22): its room is reserved in every row, focused or not. The crash notice changes its sentence while the
+// log is being sent, so it reserves the longest of them.
+static int linhasPe(const Aviso *av) {
+  char l1[200], l2[200];
+  int k, m;
+  if (av->tipo != AV_CRASH) return linhasAcao(av, 1, l1, l2);
+  { const char *frases[4] = { "OK envia o registro", "Enviando…", "Registro enviado. Obrigado.",
+                              "Não foi possível enviar. OK tenta de novo." };
+    for (m = 1, k = 0; k < 4; k++) {
+      char junto[400];
+      snprintf(junto, sizeof junto, "%s" NV_R_SEP "%s", i18n(frases[k]), i18n("Segure OK para dispensar"));
+      if (larguraNaLista(junto) > larguraTextoAviso) m = 2;
+    } }
+  return m;
 }
-static float alturaAviso(int i) { return alturaAvisoF(i, 0); }
+static float alturaAviso(int i) {
+  const Aviso *av = &itens[i];
+  float h = AVL_PADY + AVL_TIT_H + AVL_PADY + 4.0f + (float)linhasPe(av) * AVP_LINHA;
+  if (av->texto[0]) h += 4.0f + (float)linhasTextoAviso(av) * AVP_LINHA;
+  return h;
+}
 // "DISPENSAR TODOS": the last line of the list, only when there is something to dismiss.
 #define AVL_TODOS_H 84.0f
 int avisos_lista_linhas(void) { int k; pthread_mutex_lock(&trava); k = n ? n + 1 : 0; pthread_mutex_unlock(&trava); return k; }
 float avisos_lista_altura_linha(int linha, int focoLinha) {
-  float h = AVL_ROW;
+  float h = 0.0f;
+  (void)focoLinha;   // Casa (2026-12-22): the focus no longer changes the height; the hosts keep the same call
   pthread_mutex_lock(&trava);
-  if (linha == focoLinha && ehCanalExpansivel(linha)) h = alturaCanalFoco;
-  else if (linha >= 0 && linha < n) h = alturaAvisoF(linha, linha == focoLinha);
+  if (linha >= 0 && linha < n) h = alturaAviso(linha);
   else if (linha == n && n > 0) h = AVL_TODOS_H;
   pthread_mutex_unlock(&trava);
   return h;
@@ -1554,20 +1639,8 @@ float avisos_lista_y(int linha, int focoLinha) {
   for (i = 0; i < linha; i++) y += avisos_lista_altura_linha(i, focoLinha);
   return y;
 }
-float avisos_lista_altura(void) {
-  pthread_mutex_lock(&trava);
-  { float h = 0.0f;
-    int i;
-    for (i = 0; i < n; i++) h += alturaAviso(i);
-    if (n == 0) h = 60.0f;
-    else h += AVL_TODOS_H;
-    pthread_mutex_unlock(&trava); return h; }
-}
 int avisos_lista_n(void) { int k; pthread_mutex_lock(&trava); k = n; pthread_mutex_unlock(&trava); return k; }
 
-void avisos_lista_desenhar(float x, float y0, float w, float a, int focoLinha) {
-  avisos_lista_desenhar_ptr(x, y0, w, a, focoLinha, NULL, 0.0f, 0.0f);
-}
 // POINTER (#99): with `focar`, each line (and "Dispensar todos", index n) becomes a
 // target clipped to [clipY0, clipY1). The focus belongs to the HOST of the list, so
 // the central or the Avisos tab of Saved decides it.
@@ -1579,30 +1652,27 @@ void avisos_lista_desenhar_ptr(float x, float y0, float w, float a, int focoLinh
   ajustes_acento(&ar, &ag, &ab);
   pthread_mutex_lock(&trava);
   if (n == 0) {
-    TxtLinha t = txt_linha(TXT_ILHA_SUB, i18n("Nada por enquanto."), 243, 242, 239, 255);
-    txt_desenhar_alpha(t, x + AVL_PADX, y0, a * 0.5f);
+    TxtLinha t = txt_linha(telefoneui_ativo() ? TXT_R_CORPO : TXT_R_PAINEL, i18n("Nada por enquanto."), 243, 242, 239, 255);
+    txt_desenhar_alpha(t, x + AVL_PADX, y0, a * NV_R_TXT_A2);
   }
   { float y = y0;
+  // Casa (2026-12-26): one liquid selection for the notices and "Dismiss all" (gfx_foco_grupo, gfx.c): "the drop
+  // movement though will have to be everywhere". (x, y0) scrolls with the lines, since the host scrolls the list.
+  gfx_foco_grupo(GFX_FOCO_AVISOS, x, y0);
   for (i = 0; i < n; i++) {
     const Aviso *av = &itens[i];
     int f = (i == focoLinha);
-    int expande = f && av->tipo == AV_CANAL;
     float tx = x + AVL_PADX + 52.0f + 18.0f, tw = w - (tx - x) - AVL_PADX;
-    float rowH;
+    float rowH, peY;
     larguraTextoAviso = tw;
-    rowH = expande ? alturaCanalFoco : alturaAvisoF(i, f);
+    reguaDesenho = (float)txt_largura(TXT_R_APOIO, i18n(AVL_REGUA));
+    rowH = alturaAviso(i);
+    peY = y + rowH - AVL_PADY - (float)linhasPe(av) * AVP_LINHA;   // the action stays at the same height with the focus
     GfxRect row = { x, y, w, rowH };
-    const char *acao = NULL;
+    char l1[200], l2[200];
+    int nAcao = linhasAcao(av, f, l1, l2);
     if (focar) ponteiro_alvo_faixa(x, y, w, rowH, clipY0, clipY1, focar, NULL, i, 0);
-    if (f) {
-      if (gfx_foco_placa(row, 22.0f / row.h, 1.0f, a)) { /* Shared accent plate. */ }
-      else if (ajustes_vidro()) gfx_cor(row, 22.0f / row.h, 1, 1, 1, .12f * a);
-      else {
-        gfx_rect((GfxRect){ row.x - 14.0f, row.y - 2.0f, row.w + 28.0f, row.h + 30.0f }, 0,
-                 GFX_SOMBRA, 1.0f, 0, 0, 0.5f, 0, 0, 0, .30f * a);
-        gfx_cor(row, 22.0f / row.h, .169f, .176f, .204f, a);
-      }
-    }
+    if (f) plrui_linha_foco(row, NV_R_RAIO_CARD, a);
     // The icon disc: white at 8% (the mockup's ".dsc"), the icon at 85%.
     if (ajustes_vidro()) gfx_cor((GfxRect){ x + AVL_PADX, y + 18.0f, 52.0f, 52.0f }, 0.5f, 1, 1, 1, .08f * a);
     else gfx_cor((GfxRect){ x + AVL_PADX, y + 18.0f, 52.0f, 52.0f }, 0.5f, .141f, .149f, .173f, a);
@@ -1613,36 +1683,15 @@ void avisos_lista_desenhar_ptr(float x, float y0, float w, float a, int focoLinh
     // for "which one is new". Now also on focus: the focus surface is no longer the
     // accent, so the dot does not vanish into it.
     if (!av->visto) gfx_cor((GfxRect){ x + AVL_PADX + 40.0f, y + 16.0f, 14.0f, 14.0f }, 0.5f, ar, ag, ab, a);
-    { TxtLinha t = txt_linha_corta(TXT_ILHA_NOME, av->titulo, f ? 255 : 243, f ? 255 : 242,
+    { TxtLinha t = txt_linha_corta(AVL_EST_TIT, av->titulo, f ? 255 : 243, f ? 255 : 242,
                                    f ? 255 : 239, 255, tw);
-      txt_desenhar_alpha(t, tx, y + 18.0f, a * (f ? 1.0f : 0.88f)); }
-    if (expande) {
-      float h = txt_bloco(TXT_ILHA_SUB, av->texto, 243, 242, 239, tx, y + 51.0f, tw, 25.0f, a * 0.62f,
-                          AVL_LINHAS_CANAL);
-      float nova = 51.0f + h + 4.0f + 18.0f + 18.0f;   // em foco: sempre a linha de acao
-      if (nova < alturaAviso(i)) nova = alturaAviso(i);
-      alturaCanalFoco = nova;
-    }
-    else txt_bloco(TXT_ILHA_SUB, av->texto, 243, 242, 239, tx, y + 51.0f, tw, 25.0f, a * 0.62f, 2);
-    switch (av->tipo) {
-      case AV_REC:    acao = i18n("OK abre Salvos"); break;
-      case AV_PEDIDO: acao = i18n("OK abre Amigos para aceitar"); break;
-      case AV_AGENDA: acao = i18n("OK abre o título"); break;
-      case AV_UPDATE: acao = i18n("OK abre a atualização"); break;
-      case AV_CRASH:  acao = envioEstado == 1 ? i18n("Enviando…") : envioEstado == 2 ? i18n("Registro enviado. Obrigado.")
-                           : envioEstado == 3 ? i18n("Não foi possível enviar. OK tenta de novo.") : i18n("OK envia o registro"); break;
-      default: break;
-    }
+      txt_desenhar_alpha(t, tx, y + AVL_PADY, a * (f ? 1.0f : 0.88f)); }
+    txt_bloco(TXT_R_APOIO, av->texto, 243, 242, 239, tx, y + AVL_TXT_Y, tw, AVP_LINHA, a * NV_R_TXT_A2, linhasTextoAviso(av));
     // On focus, the action gets the second gesture: holding OK dismisses (the menu on the
     // Avisos tab of Saved, directly in the central's own panel).
-    { char linhaAcao[200];
-      if (f) snprintf(linhaAcao, sizeof linhaAcao, acao ? "%s  ·  %s" : "%s%s",
-                      acao ? acao : "", i18n("Segure OK para dispensar"));
-      else snprintf(linhaAcao, sizeof linhaAcao, "%s", acao ? acao : "");
-      if (linhaAcao[0]) {
-        TxtLinha t = txt_linha_corta(TXT_ILHA_HORA, linhaAcao, 243, 242, 239, 255, tw);
-        txt_desenhar_alpha(t, tx, y + rowH - 18.0f - 18.0f, a * (f ? 0.62f : 0.38f));
-      } }
+    { float ay = peY, aa = a * (f ? NV_R_TXT_A2 : NV_R_TXT_A3);
+      if (nAcao > 0) txt_desenhar_alpha(txt_linha_corta(TXT_R_APOIO, l1, 243, 242, 239, 255, tw), tx, ay, aa);
+      if (nAcao > 1) txt_desenhar_alpha(txt_linha_corta(TXT_R_APOIO, l2, 243, 242, 239, 255, tw), tx, ay + AVP_LINHA, aa); }
     y += rowH;
   }
   // DISMISS ALL: the same line as the island, lower, with the X on the disc.
@@ -1650,19 +1699,16 @@ void avisos_lista_desenhar_ptr(float x, float y0, float w, float a, int focoLinh
     int f = focoLinha == n;
     GfxRect row = { x, y, w, AVL_TODOS_H };
     if (focar) ponteiro_alvo_faixa(x, y, w, AVL_TODOS_H, clipY0, clipY1, focar, NULL, n, 0);
-    if (f) {
-      if (gfx_foco_placa(row, 22.0f / row.h, 1.0f, a)) { /* Shared accent plate. */ }
-      else if (ajustes_vidro()) gfx_cor(row, 22.0f / row.h, 1, 1, 1, .12f * a);
-      else gfx_cor(row, 22.0f / row.h, .169f, .176f, .204f, a);
-    }
+    if (f) plrui_linha_foco(row, NV_R_RAIO_CARD, a);
     if (ajustes_vidro()) gfx_cor((GfxRect){ x + AVL_PADX, y + 16.0f, 52.0f, 52.0f }, 0.5f, 1, 1, 1, .08f * a);
     else gfx_cor((GfxRect){ x + AVL_PADX, y + 16.0f, 52.0f, 52.0f }, 0.5f, .141f, .149f, .173f, a);
     gfx_icone((GfxRect){ x + AVL_PADX + 13.0f, y + 29.0f, 26.0f, 26.0f }, "aj_x",
               fr * .85f, fg * .85f, fb * .85f, a);
-    { TxtLinha t = txt_linha_corta(TXT_ILHA_NOME, i18n("Dispensar todos"), 243, 242, 239, 255,
+    { TxtLinha t = txt_linha_corta(AVL_EST_TIT, i18n("Dispensar todos"), 243, 242, 239, 255,
                                    w - 2.0f * AVL_PADX - 70.0f);
       txt_desenhar_alpha(t, x + AVL_PADX + 70.0f, y + (AVL_TODOS_H - (float)t.h) * 0.5f, a * (f ? 1.0f : 0.72f)); }
-  } }
+  }
+  gfx_foco_grupo_fim(); }
   pthread_mutex_unlock(&trava);
 }
 
@@ -1813,7 +1859,10 @@ void avisos_desenhar(Uint32 agora) {
 }
 static void avisos_desenharCorpo_(Uint32 agora) {
   (void)agora;
-  float a = anim_clamp(entrada, 0.0f, 1.0f), dx;
+  // Casa (2026-12-22): the panel comes and goes as the glass library's popups do (gfx_submenu_ini), from the edge it
+  // is held by; it used to slide 80 px on a spring of ours.
+  static GfxJanela avJan;
+  float a, ji;
   if (toastPendente && !aberto && !cartao) {
     toastPendente = 0;
     anunciarNaIlha();
@@ -1821,27 +1870,28 @@ static void avisos_desenharCorpo_(Uint32 agora) {
   // THE OPEN CENTRAL IS A LAYER (app.c does not call layer for it): what is behind it does
   // not receive the pointer, not even during the entrance.
   if (aberto) ponteiro_camada();
-  if (a < 0.01f) { cartaoDesenhar(); return; }
-  dx = (1.0f - a) * 80.0f;
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, 0.45f * a);
+  ji = gfx_submenu_ini(&avJan, NV_TELA_W, NV_TELA_H * 0.5f, aberto, &a);
+  if (ji < 0.5f) { cartaoDesenhar(); return; }
+  // The veil is larger than the screen because it goes through the panel's scale.
+  gfx_cor((GfxRect){ -80.0f, -80.0f, NV_TELA_W + 160.0f, NV_TELA_H + 160.0f }, 0.0f, 0, 0, 0, (ajustes_vidro() ? 0.30f : 0.45f) * a);
   // The panel keeps the soft ambient light; the cards and controls adopt the new tonal
   // surface without removing the approved depth of the layer.
   { float ar, ag, ab; ajustes_acento(&ar, &ag, &ab);
-    GfxRect p = { AVP_X + dx, 24.0f, AVP_W, NV_TELA_H - 48.0f };
-    gfx_vidro_ou_solido(p, 28.0f / AVP_W, GFX_VIDRO_DENS_MODAL, a, 0.055f, 0.058f, 0.068f, 0.94f);
-    if (!ajustes_vidro()) gfx_luz_canto(p, 28.0f / AVP_W, AVP_W * 0.9f, -AVP_W * 0.1f, AVP_W * 0.65f, ar, ag, ab, 0.22f * a); }
-  { TxtLinha t = txt_linha(TXT_HEADLINE, i18n("Avisos"), 240, 242, 248, 255);
-    txt_desenhar_alpha(t, AVP_X + dx + AVP_MARG, 64.0f, a); }
-  txt_bloco(TXT_CAPTION, i18n("Recomendações, estreias, versões novas, avisos de quem faz o app e o que aconteceu com ele."),
-            150, 153, 162, AVP_X + dx + AVP_MARG, 118.0f, AVP_W - 2 * AVP_MARG, 28.0f, a, 2);
-  gfx_recorte(AVP_X + dx, AVP_TOPO - 8.0f, AVP_W, NV_TELA_H - 80.0f - AVP_TOPO + 8.0f);
-  { float areaH = NV_TELA_H - 80.0f - AVP_TOPO;
+    GfxRect p = { AVP_X, 24.0f, AVP_W, NV_TELA_H - 48.0f };
+    gfx_vidro_ou_solido(p, NV_R_RAIO_PAINEL / AVP_W, GFX_VIDRO_DENS_MODAL, a, 0.055f, 0.058f, 0.068f, 0.94f);
+    if (!ajustes_vidro()) gfx_luz_canto(p, NV_R_RAIO_PAINEL / AVP_W, AVP_W * 0.9f, -AVP_W * 0.1f, AVP_W * 0.65f, ar, ag, ab, 0.22f * a); }
+  { TxtLinha t = txt_linha(TXT_R_SECAO, i18n("Avisos"), 240, 242, 248, 255);
+    txt_desenhar_alpha(t, AVP_X + AVP_MARG, 60.0f, a); }
+  txt_bloco(TXT_R_APOIO, i18n("Recomendações, estreias, versões novas, avisos de quem faz o app e o que aconteceu com ele."),
+            150, 153, 162, AVP_X + AVP_MARG, 120.0f, AVP_W - 2 * AVP_MARG, AVP_LINHA, a, 2);
+  gfx_recorte(AVP_X, AVP_TOPO - 8.0f, AVP_W, NV_TELA_H - AVP_BASE - AVP_TOPO + 8.0f);
+  { float areaH = NV_TELA_H - AVP_BASE - AVP_TOPO;
     float fim = avisos_lista_y(foco, foco) + avisos_lista_altura_linha(foco, foco);
     float alvo = fim > areaH ? fim - areaH : 0.0f;
 #ifdef NV_TOUCH_UI
     int nl = avisos_lista_linhas();
     float total = nl > 0 ? avisos_lista_y(nl - 1, foco) + avisos_lista_altura_linha(nl - 1, foco) : 0;
-    toquerol_vincular(&toqueAvisos, (GfxRect){AVP_X + dx, AVP_TOPO, AVP_W, areaH}, gfx_escala(),
+    toquerol_vincular(&toqueAvisos, (GfxRect){AVP_X, AVP_TOPO, AVP_W, areaH}, gfx_escala(),
                      0, total - areaH, 1, &rol);
     if (aberto && !cartao && a > .99f) ponteiro_rolagem(toqueAvisosRolar);
     if (!toquerol_livre(&toqueAvisos))
@@ -1852,13 +1902,14 @@ static void avisos_desenharCorpo_(Uint32 agora) {
   // line with the panel title.
   // POINTER (#99): the lines only once the panel has settled, clipped to the list
   // window, with the central's focus.
-  avisos_lista_desenhar_ptr(AVP_X + dx + AVP_MARG - 22.0f, AVP_TOPO - rol, AVP_W - 2 * AVP_MARG + 44.0f, a, foco,
+  avisos_lista_desenhar_ptr(AVP_X + AVP_MARG - 22.0f, AVP_TOPO - rol, AVP_W - 2 * AVP_MARG + 44.0f, a, foco,
                             aberto && !cartao && a > 0.99f ? ponteiroLinha : NULL,
-                            AVP_TOPO - 8.0f, NV_TELA_H - 80.0f);
+                            AVP_TOPO - 8.0f, NV_TELA_H - AVP_BASE);
   gfx_sem_recorte();
-  { TxtLinha t = txt_linha_corta(TXT_CAPTION2, i18n("↑ ↓ escolher · OK agir · Voltar fecha e marca tudo como lido"),
-                                 140, 144, 154, 255, AVP_W - 2 * AVP_MARG);
-    txt_desenhar_alpha(t, AVP_X + dx + AVP_MARG, NV_TELA_H - 62.0f, a * 0.85f); }
+  // Two lines of room: at 24 px the longer translations do not fit on one.
+  txt_bloco(TXT_R_APOIO, i18n("↑ ↓ escolher · OK agir · Voltar fecha e marca tudo como lido"), 160, 164, 174,
+            AVP_X + AVP_MARG, NV_TELA_H - AVP_BASE + 8.0f, AVP_W - 2 * AVP_MARG, AVP_LINHA, a, 2);
+  gfx_janela_fim(ji);
   cartaoDesenhar();
 }
 

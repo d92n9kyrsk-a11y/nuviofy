@@ -25,6 +25,9 @@ static void settle(void) { for (int i = 0; i < 40; i++) dicascontrole_atualizar(
 static void settings(void) {
   int item = -1;
   ajustes_iniciar();
+  // Casa (2026-12-22): this walks the classic settings list. The Nuviofy column (default since 07/12)
+  // only shows items inside an opened topic, so its own keys would take this OK and open a topic instead.
+  valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_PADRAO;
   for (int i = 0; i < AJ_N_TELA; i++)
     if (TELA[i].tipo == IT_OPC && TELA[i].op == AJ_DICASCONTROLE) item = i;
   assert(item >= 0 && visivel(item) && focavel(item));

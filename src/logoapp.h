@@ -25,8 +25,6 @@ enum {
 void logoapp_iniciar(const char *dirArte);
 // O logo EM VIGOR (ajustes_logo_app()).
 int  logoapp_atual(void);
-// Name in the list of values ("Novo", "Clássico"); "" outside the range.
-const char *logoapp_nome(int logo);
 // Caminho absoluto da arte (buffer proprio por logo/forma).
 const char *logoapp_caminho(int logo, int forma);
 // Square thumbnail of the logo in `r` (the 64 px selector). `ladrilho` = 1 paints the

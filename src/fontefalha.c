@@ -376,9 +376,6 @@ FonteFalhaSessao *fontefalha_sessao_nova(const FonteFalhaConfig *cfg, unsigned d
   if (!s->cfg.provedores) s->fase = 4;
   return s;
 }
-void fontefalha_sessao_filtro(const FonteFalhaSessao *s, FonteFiltroConfig *saida) {
-  if (saida) { if (s) *saida = s->cfg.filtro; else memset(saida, 0, sizeof *saida); }
-}
 void fontefalha_sessao_liberar(FonteFalhaSessao *s) {
   if (!s) return;
   for (int i = 0; i < s->nTentada; i++) free(s->tentada[i].identidade);
@@ -449,12 +446,25 @@ int fontefalha_proxima(FonteFalhaSessao *s, const FonteFalhaCandidata *c, int n,
     if (!(s->disponiveis & (1u << p)) || s->usadas[p] >= s->cfg.limites[p]) { s->fase++; continue; }
     int i = escolher(s, c, n, p);
     if (i >= 0) { *r = (FonteFalhaRota){c[i].indice, p, i}; return FONTEFALHA_PROXIMA; }
+    // Casa (2026-12-23): past the wait, look at the later providers and the direct links WITHOUT moving the phase,
+    // so a cached torrent that a slow add-on brings later still gets its turn; with nothing usable, keep waiting.
+    if (completa == FONTEFALHA_LISTA_PRAZO) {
+      for (int f = s->fase + 1; f < 4; f++) {
+        int q = s->cfg.ordem[f];
+        if (!(s->disponiveis & (1u << q)) || s->usadas[q] >= s->cfg.limites[q]) continue;
+        int j = escolher(s, c, n, q);
+        if (j >= 0) { *r = (FonteFalhaRota){c[j].indice, q, j}; return FONTEFALHA_PROXIMA; }
+      }
+      int j = escolher(s, c, n, -1);
+      if (j >= 0) { *r = (FonteFalhaRota){c[j].indice, -1, j}; return FONTEFALHA_PROXIMA; }
+      return FONTEFALHA_ESPERAR;
+    }
     if (!completa) return FONTEFALHA_ESPERAR;
     s->fase++;
   }
   int i = escolher(s, c, n, -1);
   if (i >= 0) { *r = (FonteFalhaRota){c[i].indice, -1, i}; return FONTEFALHA_PROXIMA; }
-  if (!completa && (s->cfg.addons || (!s->aberta && !s->diretas))) return FONTEFALHA_ESPERAR;
+  if (completa != FONTEFALHA_LISTA_COMPLETA && (s->cfg.addons || (!s->aberta && !s->diretas))) return FONTEFALHA_ESPERAR;
   return FONTEFALHA_FIM;
 }
 int fontefalha_tentar(FonteFalhaSessao *s, const FonteFalhaCandidata *c, int servico) {

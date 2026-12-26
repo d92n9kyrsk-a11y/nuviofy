@@ -128,7 +128,9 @@ static const char *const SEG_DENTRO[] = {
   "[wetrakr", "[floppy", "[player", "[video", "[audio", "[trailer", "[home-trailer", "[fonte",
   "[voltafonte", "[stream", "[debrid", "[partes", "[host", "[range-", "[buffer", "[movie-buffer",
   "[queda", "[seek", "[abrir-diag", "[tocar-diag", "[atualizacao", "[login", "[p2p", "[extplayer",
-  "[logrede", NULL
+  "[logrede",
+  // Casa (2026-12-23): why Android says the previous process died (ANR, low memory, native crash) and its trace.
+  "[android] saida anterior", "[vigia", NULL
 };
 // "HTTP 404", "http=503", "status 500", "code 401": an HTTP error code next to one of those words.
 static int segHttpErro(const char *b) {
@@ -163,8 +165,10 @@ void logrede_configurar(int ligado, const char *arquivo) { (void)ligado; (void)a
 const char *logrede_url(void) { return ""; }
 void logrede_segnala_aprire(void) {}
 const char *logrede_segnala_url(void) { return ""; }
+char *logrede_segnala_texto(size_t *n) { if (n) *n = 0; return NULL; }
 #else
 
+#include "avisos.h"   // Casa (2026-12-23): avisos_sessao_anterior_caiu, for the report
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -415,6 +419,7 @@ static char *lerTrecho(const char *arq, long de, long max, int filtrar, long *fi
 #define LR_SEG_POUCAS 30
 #define LR_SEG_CRUAS  80
 #define LR_SEG_CRU_LER (256 * 1024)
+#define LR_SEG_ANT    150   // Casa (2026-12-23): filtered lines of the previous session
 #ifdef __ANDROID__
 #include <sys/system_properties.h>
 static void segProp(const char *nome, char *dst) {
@@ -435,23 +440,51 @@ static const char *segUltimas(const char *txt, size_t n, int max, int *quantas) 
   if (*quantas > max) *quantas = max;
   return p;
 }
-static void responderSegnala(int c, const char *arq) {
+// Casa (2026-12-19): the report is built here and used twice: served on the home network (responderSegnala)
+// and uploaded to a public paste for a GitHub issue (logpublica.c). Returns a malloc'd text, NULL without memory.
+static char *montarSegnala(const char *arq, size_t *tam, int *pnf, int *pnc, int *pna) {
   char cab[1024], quando[64];
   long fim = 0;
   int novo = 0, nf = 0, nc = 0, k;
   size_t n = 0, nCru = 0, total;
   char *filtrado = arq[0] ? lerTrecho(arq, -1, LR_FILTRO_LER, LR_MODO_SEGNALA, &fim, &novo, &n) : NULL;
-  char *cru = NULL, *corpo;
+  char *cru = NULL, *corpo, *ant = NULL;
   const char *ini = filtrado ? segUltimas(filtrado, n, LR_SEG_LINHAS, &nf) : "", *iniCru = "";
   size_t nIni = filtrado ? n - (size_t)(ini - filtrado) : 0, nIniCru = 0;
   time_t agora = time(NULL);
   struct tm tm;
-  static const char extra[] = "Content-Disposition: attachment; filename=\"nuviofy-report.txt\"\r\n";
+  *tam = 0;
   localtime_r(&agora, &tm);
   strftime(quando, sizeof quando, "%Y-%m-%d %H:%M:%S %z", &tm);
   if (nf < LR_SEG_POUCAS && arq[0] && (cru = lerTrecho(arq, -1, LR_SEG_CRU_LER, 0, &fim, &novo, &nCru)) != NULL) {
     iniCru = segUltimas(cru, nCru, LR_SEG_CRUAS, &nc);
     nIniCru = nCru - (size_t)(iniCru - cru);
+  }
+  // Casa (2026-12-19): the end of the PREVIOUS session when it came back from the background or the
+  // watchdog saw it stuck. After a black screen the user force-stops and reopens, and the report only
+  // had the new session (Reddit Confident_Area, Xiaomi TV S Pro). Cleaned like the rest (lerTrecho).
+  // Casa (2026-12-23): GitHub #20, "the application would crash and close; when I reopened it there wasn't a report":
+  // the crash was in the previous session and only the two cases above carried it. Now also a session that ended
+  // without saying goodbye (avisos_sessao_anterior_caiu) or that had played something, and with its filtered lines
+  // first: the last raw ones alone can be a minute of FPS lines.
+  const char *iniAnt = "", *iniAntF = "";
+  char *antF = NULL;
+  size_t nIniAnt = 0, nIniAntF = 0;
+  int na = 0, naF = 0;
+  {
+    const char *arqAnt = getenv("NUVIO_LOG_ANTERIOR");
+    long fimA = 0; int novoA = 0; size_t nA = 0;
+    if (arqAnt && arqAnt[0] && (ant = lerTrecho(arqAnt, -1, LR_SEG_CRU_LER, 0, &fimA, &novoA, &nA)) != NULL) {
+      if (avisos_sessao_anterior_caiu() || strstr(ant, "[vigia]") || strstr(ant, "[android] retomada") ||
+          strstr(ant, "[player]") || strstr(ant, "[video]")) {
+        iniAnt = segUltimas(ant, nA, LR_SEG_CRUAS, &na);
+        nIniAnt = nA - (size_t)(iniAnt - ant);
+        if ((antF = lerTrecho(arqAnt, -1, LR_FILTRO_LER, LR_MODO_SEGNALA, &fimA, &novoA, &nA)) != NULL) {
+          iniAntF = segUltimas(antF, nA, LR_SEG_ANT, &naF);
+          nIniAntF = nA - (size_t)(iniAntF - antF);
+        }
+      }
+    }
   }
   {
 #ifdef __ANDROID__
@@ -475,28 +508,67 @@ static void responderSegnala(int c, const char *arq) {
     if ((size_t)k >= sizeof cab) k = (int)sizeof cab - 1;
   }
   {
-    char sec[128];
+    char sec[128], secAnt[128], secAntF[128];
     int ks = nc ? snprintf(sec, sizeof sec, "\n===== Last %d log lines, unfiltered =====\n", nc) : 0;
+    int ka = nIniAnt ? snprintf(secAnt, sizeof secAnt, "\n===== Previous session, last %d lines =====\n", na) : 0;
+    int kf = nIniAntF ? snprintf(secAntF, sizeof secAntF, "\n===== Previous session%s, filtered (%d lines) =====\n",
+                                 avisos_sessao_anterior_caiu() ? " (it did not close normally)" : "", naF) : 0;
     if (ks < 0) ks = 0;
-    total = (size_t)k + nIni + (size_t)ks + nIniCru + (nf ? 0 : 20);
+    if (ka < 0) ka = 0;
+    if (kf < 0) kf = 0;
+    total = (size_t)k + nIni + (size_t)ks + nIniCru + (size_t)kf + nIniAntF + (size_t)ka + nIniAnt + (nf ? 0 : 20);
     corpo = malloc(total + 1);
-    if (!corpo) {
-      static const char sem[] = "Nuviofy problem report: out of memory, try again.\n";
-      responderTexto(c, 200, "text/plain; charset=utf-8", extra, sem, sizeof sem - 1);
-      free(filtrado); free(cru);
-      return;
-    }
+    if (!corpo) { free(filtrado); free(cru); free(ant); free(antF); return NULL; }
     n = 0;
     memcpy(corpo + n, cab, (size_t)k); n += (size_t)k;
     if (nIni) { memcpy(corpo + n, ini, nIni); n += nIni; }
     else if (!nf) { memcpy(corpo + n, "(no matching lines)\n", 20); n += 20; }
     if (ks) { memcpy(corpo + n, sec, (size_t)ks); n += (size_t)ks; }
     if (nIniCru) { memcpy(corpo + n, iniCru, nIniCru); n += nIniCru; }
+    if (kf) { memcpy(corpo + n, secAntF, (size_t)kf); n += (size_t)kf; }
+    if (nIniAntF) { memcpy(corpo + n, iniAntF, nIniAntF); n += nIniAntF; }
+    if (ka) { memcpy(corpo + n, secAnt, (size_t)ka); n += (size_t)ka; }
+    if (nIniAnt) { memcpy(corpo + n, iniAnt, nIniAnt); n += nIniAnt; }
+    corpo[n] = 0;
   }
-  printf("[logrede] report downloaded (%d filtered lines, %d unfiltered)\n", nf, nc);
+  free(filtrado); free(cru); free(ant); free(antF);
+  *tam = n;
+  if (pnf) *pnf = nf;
+  if (pnc) *pnc = nc;
+  if (pna) *pna = na;
+  return corpo;
+}
+static void responderSegnala(int c, const char *arq) {
+  static const char extra[] = "Content-Disposition: attachment; filename=\"nuviofy-report.txt\"\r\n";
+  size_t n = 0;
+  int nf = 0, nc = 0, na = 0;
+  char *corpo = montarSegnala(arq, &n, &nf, &nc, &na);
+  if (!corpo) {
+    static const char sem[] = "Nuviofy problem report: out of memory, try again.\n";
+    responderTexto(c, 200, "text/plain; charset=utf-8", extra, sem, sizeof sem - 1);
+    return;
+  }
+  printf("[logrede] report downloaded (%d filtered lines, %d unfiltered, %d of the previous session)\n", nf, nc, na);
   fflush(stdout);
   responderTexto(c, 200, "text/plain; charset=utf-8", extra, corpo, n);
-  free(corpo); free(filtrado); free(cru);
+  free(corpo);
+}
+// Casa (2026-12-19): the same report for the upload (logpublica.c), read from the current log file.
+char *logrede_segnala_texto(size_t *n) {
+  char arq[600];
+  size_t k = 0;
+  char *t;
+  pthread_mutex_lock(&trava);
+  snprintf(arq, sizeof arq, "%s", arqLog);
+  pthread_mutex_unlock(&trava);
+  // Stuck before the main loop ever called logrede_configurar (the watchdog dialog): the host's own path.
+  if (!arq[0] && getenv("NUVIO_LOG")) snprintf(arq, sizeof arq, "%s", getenv("NUVIO_LOG"));
+  // No log file: nothing to publish (the report would be its header alone and the issue would have no log).
+  if (n) *n = 0;
+  if (!arq[0] || access(arq, R_OK) != 0) return NULL;
+  t = montarSegnala(arq, &k, NULL, NULL, NULL);
+  if (n) *n = k;
+  return t;
 }
 
 static void atender(int c) {

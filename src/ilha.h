@@ -139,8 +139,27 @@ typedef struct {
   // 1 = the pill grows to the modal on its own, without waiting for the BLUE (the first-time question of the "+",
   // ilhasalvar.c). It needs `modal`.
   int abrir;
+  // Casa (2026-12-22): R38 goal alerts. A NOTICE DRAWN BY ITS OWNER, at a fixed size. With `desenho` the
+  // banner is exactly dw x dh (island units, like every other measure here) and, instead of icon and
+  // sentence, it calls desenho(chave, r, alpha) with the banner's rectangle on every frame. The island
+  // still draws the glass, the coloured bar on the left (the first 14 units belong to it), the way
+  // in and the way out. `texto` stays mandatory: it is what a reader of the queue sees.
+  float dw, dh;
+  void (*desenho)(const char *chave, GfxRect r, float a);
+  // 1 = this notice opens at the clock's place even with "Notices from the clock" (R62) off: the
+  // owner asked for the goal to come "from the clock".
+  int noRelogio;
+  unsigned corBarra;        // 0xRRGGBB of the bar on the left; 0 = the colour of `tipo`
 } IlhaAvisoEx;
 void ilha_avisar_ex(const IlhaAvisoEx *a);
+// Casa (2026-12-23): a notice in the clock's place grows out of the clock's pill (ilha.c, banVidro) and its content is
+// drawn at its final place from the first frame. A `desenho` multiplies the opacity of each of its parts by this, with the
+// part's rectangle: 0 until the growing glass has gone past the part, then it fades in, so nothing is ever cut by the
+// glass's edge. 1 whenever no notice is growing (and for any drawing outside the island's banner).
+float ilha_aviso_cabe(GfxRect parte);
+// Casa (2026-12-23): the rule itself, for a glass of the caller's that grows to the left and down (the player's
+// island, plrilha_cabe).
+float ilha_vidro_cabe(const GfxMenuVidro *v, GfxRect parte);
 // Wraps `s` in ILHA_FORTE in `dst` (returns dst), to pass as %s.
 const char *ilha_forte(char *dst, size_t tam, const char *s);
 // The inbox opened: its notices (group = 1) leave the screen and the queue.
@@ -195,6 +214,10 @@ int  ilha_saudando(void);
 // With it, BLUE/CH+ on the idle clock does not open the inbox: ilha_ponto_pediu()
 // returns 1 once for whoever turns it on to reopen the poll.
 void ilha_ponto_enquete(int aberto);
+// Casa (2026-12-20): the Home's load told inside the clock pill, as a thin line along its bottom edge (no text, no
+// banner over the rows). 0..1 = progress, ILHA_CARGA_INDET = going on with no count, any other negative = off.
+#define ILHA_CARGA_INDET (-2.0f)
+void ilha_relogio_carga(float progresso);
 int  ilha_ponto_pediu(void);
 
 // Where the clock may sit, decided per frame by app.c (the home has the top left free; Settings and Explore have a title there).
@@ -209,6 +232,8 @@ void ilha_ancorar(float x, float y, int daDireita);
 // Applies the Settings choice (Clock position) to the frame: call it before
 // ilha_desenhar. `guia` = 1 on the Guide screen (title on the left: goes to the right).
 void ilha_posicionar(int guia);
+// Casa (2026-12-22): the top of the clock's pill, in the island's own (scaled) units: whoever draws in its body starts here.
+float ilha_topo(void);
 
 void ilha_desenhar(Uint32 agora);
 // 1 when a notice or activity is open (the clock alone does not count).
@@ -303,6 +328,7 @@ int  ilha_minimizando(void);
 int  ilha_rect(float *x, float *y, float *w, float *h);
 // Largura do relogio em pixels reais, incluindo recuos e ponto de enquete.
 float ilha_relogio_largura(void);
+float ilha_relogio_largura_fixa(void);   // Casa (2026-12-18): see ilha.c
 // 1 = another surface was born from the pill and is in its place (the Saved panel): the island keeps measuring, but does not draw itself. It is valid for one frame.
 void ilha_coberta(int coberta);
 

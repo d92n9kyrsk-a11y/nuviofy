@@ -27,7 +27,9 @@
 static AmigosTitulo lista;
 static int aberta, foco, ultT, ultE;
 static char titulo[160];
-static float rolagem, rolagemVel, entrada;
+static float rolagem, rolagemVel;
+// Casa (2026-12-22): the sheet comes and goes as the glass library's popups do, from the right edge.
+static GfxJanela amtJan;
 static Uint32 ultimoQuadro;
 #ifdef NV_TOUCH_UI
 static ToqueRolagem toque;
@@ -43,16 +45,17 @@ void amtui_abrir(const AmigosTitulo *t, int t2, int e2, const char *tit) {
   lista = *t;
   ultT = t2; ultE = e2;
   snprintf(titulo, sizeof titulo, "%s", tit ? tit : "");
+  if (!aberta) memset(&amtJan, 0, sizeof amtJan);
   aberta = 1; foco = 0;
   rolagem = rolagemVel = 0.0f;
 #ifdef NV_TOUCH_UI
   toquerol_limpar(&toque);
 #endif
-  entrada = 0.0f; ultimoQuadro = 0;
+  ultimoQuadro = 0;
 }
 
 int  amtui_aberta(void) { return aberta; }
-void amtui_fechar(void) { aberta = 0; }
+void amtui_fechar(void) { aberta = 0; memset(&amtJan, 0, sizeof amtJan); }   // at once: another title is opening
 
 // POINTER (#99). The line under the cursor becomes the focus (the SAME variable as the
 // arrows). The click is OK, which here closes the sheet, as on the controller. The layer
@@ -88,21 +91,20 @@ void amtui_evento(const SDL_Event *e) {
 }
 
 void amtui_desenhar(Uint32 agora) {
-  float dt, a, x, y0, h, areaH, alvo, maxY;
+  float dt, a, ji, x, y0, h, areaH, alvo, maxY;
   long long agoraS = (long long)time(NULL);
   int i;
-  if (!aberta) return;
+  ji = gfx_submenu_ini(&amtJan, NV_TELA_W, NV_TELA_H * 0.5f, aberta, &a);
+  if (ji < 0.5f) return;
   dt = ultimoQuadro ? (float)(Uint32)(agora - ultimoQuadro) * 0.001f : 0.0f;
   if (dt > 0.08f) dt = 0.08f;
   ultimoQuadro = agora;
-  entrada = ajustes_animacoes_reduzidas() ? 1.0f : entrada + (1.0f - entrada) * (1.0f - expf(-dt * 14.0f));
-  if (entrada > 0.995f) entrada = 1.0f;
-  a = entrada;
 
   // O veu escurece a pagina: a folha e modal.
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0.0f, 0.0f, 0.0f, 0.45f * a);
+  // Larger than the screen because it goes through the sheet's scale.
+  gfx_cor((GfxRect){ -80.0f, -80.0f, NV_TELA_W + 160.0f, NV_TELA_H + 160.0f }, 0.0f, 0.0f, 0.0f, 0.0f, (ajustes_vidro() ? 0.30f : 0.45f) * a);
   h = NV_TELA_H - 2.0f * AMTUI_MARGEM;
-  x = NV_TELA_W - AMTUI_MARGEM - AMTUI_W + (1.0f - a) * 60.0f;
+  x = NV_TELA_W - AMTUI_MARGEM - AMTUI_W;
   y0 = AMTUI_MARGEM;
   plrui_material((GfxRect){ x, y0, AMTUI_W, h }, 36.0f, 1, a);
 
@@ -121,12 +123,15 @@ void amtui_desenhar(Uint32 agora) {
   if (alvo > maxY) alvo = maxY;
 #ifdef NV_TOUCH_UI
   toquerol_vincular(&toque, (GfxRect){ x, y0 + AMTUI_TOPO, AMTUI_W, areaH }, gfx_escala(), 0.0f, maxY, 1, &rolagem);
-  ponteiro_rolagem(toqueRolar);
+  if (aberta) ponteiro_rolagem(toqueRolar);
   if (!toquerol_livre(&toque))
 #endif
     rolagem = ajustes_animacoes_reduzidas() ? alvo : anim_mola2(&rolagemVel, rolagem, alvo, dt, NV_MOLA2_SCROLL);
 
   gfx_recorte(x, y0 + AMTUI_TOPO, AMTUI_W, areaH + 12.0f);
+  // Casa (2026-12-26): one liquid selection for the rows (gfx_foco_grupo, gfx.c): "the drop movement though will have
+  // to be everywhere". The point scrolls with the rows.
+  gfx_foco_grupo(GFX_FOCO_AMIGOS, x + 16.0f, y0 + AMTUI_TOPO - rolagem);
   for (i = 0; i < lista.n; i++) {
     const AmigoTit *am = &lista.a[i];
     float ly = y0 + AMTUI_TOPO + (float)i * AMTUI_LIN_H - rolagem;
@@ -135,7 +140,7 @@ void amtui_desenhar(Uint32 agora) {
     TxtLinha ln, ls, le;
     float bloco, ty;
     if (ly + AMTUI_LIN_H < y0 + AMTUI_TOPO - 4.0f || ly > y0 + h) continue;
-    if (a >= 1.0f)
+    if (aberta && a >= 0.999f)
       ponteiro_alvo_faixa(x + 16.0f, ly + 4.0f, AMTUI_W - 32.0f, AMTUI_LIN_H - 8.0f,
                           y0 + AMTUI_TOPO, y0 + AMTUI_TOPO + areaH + 12.0f, ponteiroLinha, NULL, i, 0);
     if (i == foco) plrui_linha_foco((GfxRect){ x + 16.0f, ly + 4.0f, AMTUI_W - 32.0f, AMTUI_LIN_H - 8.0f }, 24.0f, a);
@@ -157,6 +162,7 @@ void amtui_desenhar(Uint32 agora) {
     if (st[0]) { txt_desenhar_alpha(ls, tx, ty, a * (i == foco ? 0.9f : 0.72f)); ty += ls.h + 6.0f; }
     if (extra[0]) txt_desenhar_alpha(le, tx, ty, a * (i == foco ? 0.7f : 0.5f));
   }
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
   // How many there are beyond the saved ones (the real total may exceed AMT_MAX).
   if (lista.total > lista.n) {
@@ -166,5 +172,6 @@ void amtui_desenhar(Uint32 agora) {
     l = txt_linha(TXT_ILHA_HORA, b, 243, 242, 239, 255);
     txt_desenhar_alpha(l, x + AMTUI_W - AMTUI_PAD - l.w, y0 + 40.0f, a * 0.5f);
   }
+  gfx_janela_fim(ji);
 }
 

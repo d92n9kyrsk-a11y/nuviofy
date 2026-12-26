@@ -238,6 +238,12 @@ int rede_resto_recusado(void);
 // Casa (2026-12-15): 1 once any TMDB API request of this run was answered 401 (key missing or refused).
 // Drives the one "TMDB key" notice (app.c), which no longer guesses from a timer.
 int rede_tmdb_recusou(void);
+// Casa (2026-12-22): the services the app knows (Trakt, Simkl, debrids, updates...) are asked with the certificate
+// check on; addons and personal servers are not. rede_confiar adds the host of an https URL to the checked ones
+// (the account server, which comes from the build configuration): startup only.
+void rede_confiar(const char *url);
+// 1 while the last known service refused for its certificate has not answered again; writes its host into dst.
+int rede_certificado_recusado(char *dst, unsigned tam);
 
 // SIDE READ TO THE VIDEO (#385). The thread that calls rede_lateral(1) is a read
 // ALONGSIDE the player on the same file (mkvass prefetch and harvest, the MKV probe,
@@ -357,8 +363,6 @@ char *rede_baixar_st_retry(const char *url, int segundos, const char *const *cab
 // GET with measurement per request. It does not share the ceiling, state or accumulators
 // with other requests; the diagnostic probe may call this in series or on
 // different threads without mixing the numbers.
-char *rede_baixar_medido(const char *url, int segundos,
-                         const char *const *cabecalhos, RedeMedida *medida);
 char *rede_baixar_medido_controle(const char *url, int segundos,
                                   const char *const *cabecalhos,
                                   const RedeControle *controle,

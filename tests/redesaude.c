@@ -60,6 +60,50 @@ int main(void) {
   assert(!rede_saude_passo(&s, 1, 0, t += 10));
   assert(s.offline);
 
+  // 8. Casa (2026-12-18), GitHub #13: a weak Wi-Fi only TIMES OUT. Timeouts on two hosts over 3 s are no longer
+  //    "no internet"; it takes 6 of them over 15 s, with no success in between.
+  memset(&s, 0, sizeof s);
+  t = 200000;
+  assert(!rede_saude_passo_lento(&s, 11, t));
+  assert(!rede_saude_passo_lento(&s, 22, t += 2000));
+  assert(!rede_saude_passo_lento(&s, 11, t += 2000));
+  assert(!rede_saude_passo_lento(&s, 22, t += 2000));
+  assert(!rede_saude_passo_lento(&s, 11, t += 2000));
+  assert(!s.offline);                                  // 5 timeouts over 8 s: still online
+  assert(!rede_saude_passo_lento(&s, 22, t += 2000));  // 6 over 10 s: the window is not over yet
+  assert(!s.offline);
+  assert(rede_saude_passo_lento(&s, 11, t += 5000));   // 7 over 15 s
+  assert(s.offline);
+  //    A success in between still resets everything.
+  memset(&s, 0, sizeof s);
+  t = 300000;
+  for (int k = 0; k < 5; k++) assert(!rede_saude_passo_lento(&s, 11 + 11 * (k & 1), t += 3000));
+  assert(!rede_saude_passo(&s, 1, 33, t += 10));
+  for (int k = 0; k < 5; k++) assert(!rede_saude_passo_lento(&s, 11 + 11 * (k & 1), t += 3000));
+  assert(!s.offline);
+  //    One HARD failure in the sequence brings back the quick rule (3 failures over 3 s).
+  memset(&s, 0, sizeof s);
+  t = 400000;
+  assert(!rede_saude_passo_lento(&s, 11, t));
+  assert(!rede_saude_passo(&s, 0, 22, t += 1500));
+  assert(rede_saude_passo_lento(&s, 11, t += 1500));
+  assert(s.offline);
+  //    A success clears the hard failure too: the next sequence of timeouts is slow again.
+  assert(rede_saude_passo(&s, 1, 33, t += 5000));      // back
+  t += 20000;                                          // past the grace period
+  assert(!rede_saude_passo_lento(&s, 11, t));
+  assert(!rede_saude_passo_lento(&s, 22, t += 1500));
+  assert(!rede_saude_passo_lento(&s, 11, t += 1500));
+  assert(!s.offline && s.duras == 0);
+  //    The DNS timeout after start-up counts as a timeout, not as a hard failure.
+  memset(&s, 0, sizeof s);
+  t = 500000;
+  assert(!rede_saude_passo(&s, 1, 33, t));
+  assert(!rede_saude_passo_dns(&s, 11, t += 2000));
+  assert(!rede_saude_passo_dns(&s, 22, t += 2000));
+  assert(!rede_saude_passo_dns(&s, 11, t += 2000));
+  assert(!s.offline && s.duras == 0);
+
   // 7. THE DOOR OF rede.c: a transport CURLcode counts, cancellation and the ceiling do not,
   //    a local address does not. Starts online.
   assert(!rede_saude_offline());
@@ -69,6 +113,25 @@ int main(void) {
   rede_saude_nota(7, "http://192.168.1.20:11470/x");
   rede_saude_nota(6, "http://localhost/x");
   assert(!rede_saude_offline() && rede_saude_seq() == 0);
+  //    Casa (2026-12-18): three timeouts from two hosts (CURLcode 28) are not enough any more.
+  rede_saude_nota(28, "https://a.com/x");
+  rede_saude_nota(28, "https://b.com/x");
+  rede_saude_nota(28, "https://a.com/y");
+  assert(!rede_saude_offline() && rede_saude_seq() == 0);
+
+  // 8. Casa (2026-12-21): a host whose name does not resolve (curl 6) is "sem nome" for all its
+  //    links until it answers again; other hosts and other errors are not affected.
+  assert(!rede_host_sem_nome("https://proxy.morto.example/a.m3u8"));
+  rede_hosts_nota("https://proxy.morto.example/warm", 6, 0, 10);
+  assert(!rede_host_sem_nome("https://proxy.morto.example/outro/link.mp4"));  // nobody answered since
+  rede_hosts_nota("https://outro.example/ok", 0, 200, 10);
+  assert(rede_host_sem_nome("https://proxy.morto.example/outro/link.mp4"));
+  assert(!rede_host_sem_nome("https://vivo.example/a.mp4"));
+  rede_hosts_nota("https://vivo.example/a", 28, 0, 10);       // timeout: slow, not gone
+  assert(!rede_host_sem_nome("https://vivo.example/a.mp4"));
+  rede_hosts_nota("https://proxy.morto.example/x", 0, 200, 10);
+  assert(!rede_host_sem_nome("https://proxy.morto.example/a.m3u8"));
+  assert(!rede_host_sem_nome(NULL) && !rede_host_sem_nome("sem-esquema"));
   puts("PASS: saude da rede (histerese, carencia, codigos, hosts locais).");
   return 0;
 }

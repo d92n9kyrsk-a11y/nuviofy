@@ -18,6 +18,7 @@
 #include "salvos.h"
 #include "dados.h"
 #include "rede.h"
+#include "tmdbtit.h"
 #include "amigostitulo.h"
 #include <pthread.h>
 #endif
@@ -1097,70 +1098,12 @@ int mapa_clima_consulta(int id, int serie, const long *ids, int nIds, char *dst,
 // 3. ESTADO
 
 #define CACHE_NOME   "explorar-mapa.txt"
-#define CACHE_MAX    16
 #define CACHE_DIAS   7
-#define VISTOS_MAX   96
 
 static void vizEsquecer(void);
-static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
-// mapa_cruzar uses static vectors (they fit in the WebAssembly main thread,
-// which has a short stack); this lock guarantees one crossing at a time.
-static pthread_mutex_t travaMontagem = PTHREAD_MUTEX_INITIALIZER;
-static Mapa publicado;
-static unsigned revisaoPub = 1;
-static int fioVivo;
-static unsigned assinaturaFeita;   // seeds of the last crossing via TMDB
 
-// Thread input: a copy of the seeds, made on the main thread.
-static MapaSemente semTrab[MAPA_SEM_MAX];
-static int nSemTrab;
-static unsigned vistosTrab[VISTOS_MAX];
-static int nVistosTrab;
-static char chaveTmdb[96];
-static char idiomaTmdb[12];
-
-static void publicar(const MapaSemente *s, int n, const MapaCreditos *cred, int nCred,
-                     const unsigned *vistos, int nVistos, int carregando) {
-  static Mapa novo;          // built outside the lock: the drawing only waits for the copy
-  static MapaSemente vis[MAPA_SEM_MAX];
-  int i, k = 0;
-  pthread_mutex_lock(&travaMontagem);
-  // A seed that has only the id (TMDB has not answered yet) does not become a star
-  // with no name: it stays out of this portrait and enters the next one.
-  for (i = 0; i < n && k < MAPA_SEM_MAX; i++) if (s[i].obra.titulo[0]) vis[k++] = s[i];
-  novo.revisao = 0;
-  mapa_cruzar(vis, k, cred, nCred, vistos, nVistos, &novo);
-  novo.carregando = carregando;
-  pthread_mutex_lock(&trava);
-  novo.revisao = ++revisaoPub;
-  publicado = novo;
-  pthread_mutex_unlock(&trava);
-  pthread_mutex_unlock(&travaMontagem);
-}
-
-int mapa_copiar(Mapa *dst, unsigned *revisao) {
-  int copiou = 0;
-  if (!dst || !revisao) return 0;
-  pthread_mutex_lock(&trava);
-  if (publicado.revisao != *revisao) {
-    *dst = publicado;
-    *revisao = publicado.revisao;
-    copiou = 1;
-  }
-  pthread_mutex_unlock(&trava);
-  return copiou;
-}
-
-void mapa_publicar_teste(const MapaSemente *s, int n, const MapaCreditos *c, int nc) {
-  publicar(s, n, c, nc, NULL, 0, 0);
-}
-
+// Casa (2026-12-26): the "map" screen is gone; its cache file is still erased for whoever updates.
 void mapa_esquecer(void) {
-  pthread_mutex_lock(&trava);
-  memset(&publicado, 0, sizeof publicado);
-  publicado.revisao = ++revisaoPub;
-  assinaturaFeita = 0;
-  pthread_mutex_unlock(&trava);
   dados_apagar(CACHE_NOME);
   vizEsquecer();
 }
@@ -1208,6 +1151,9 @@ static void generosLocais(const char *g, MapaSemente *s) {
 
 static void obraDoItem(const CatItem *ci, int indice, MapaObra *o) {
   memset(o, 0, sizeof *o);
+  // Casa (2026-12-18): callers pass cat_item() straight in, and it is NULL for an instant during a catalog swap
+  // (same window that crashed the title page on the Mi Box). An empty work is what the callers already get for a miss.
+  if (!ci) return;
   snprintf(o->imdb, sizeof o->imdb, "%s", !strncmp(ci->imdb, "tt", 2) ? ci->imdb : "");
   if (!strncmp(ci->imdb, "tmdb:", 5)) o->tmdb = atol(ci->imdb + 5);
   snprintf(o->tipo, sizeof o->tipo, "%s", !strcmp(ci->tipo, "series") ? "series" : "movie");
@@ -1223,6 +1169,8 @@ static void obraDoItem(const CatItem *ci, int indice, MapaObra *o) {
 static void sementeDoItem(const CatItem *ci, int indice, int origem, MapaSemente *s) {
   int i;
   memset(s, 0, sizeof *s);
+  // Casa (2026-12-18): last guard against a NULL cat_item() passed straight in (catalog swap).
+  if (!ci) return;
   obraDoItem(ci, indice, &s->obra);
   s->origem = origem;
   generosLocais(ci->genero, s);
@@ -1256,139 +1204,6 @@ static int itemPorImdb(const char *imdb) {
     if (ci && !strcmp(ci->imdb, imdb)) return i;
   }
   return -1;
-}
-
-static int jaTem(const MapaSemente *s, int n, const char *imdb, const char *titulo) {
-  int i;
-  unsigned h = mapa_hash_titulo(titulo);
-  for (i = 0; i < n; i++) {
-    if (imdb && imdb[0] && !strcmp(s[i].obra.imdb, imdb)) return 1;
-    if (titulo && titulo[0] && mapa_hash_titulo(s[i].obra.titulo) == h) return 1;
-  }
-  return 0;
-}
-
-static int pontuacaoItem(const CatItem *ci) {
-  int p = 0;
-  if (!ci->poster[0]) return -1;
-  p += ci->nota;
-  if (ci->sinopse[0]) p += 10;
-  if (ci->genero[0]) p += 10;
-  return p;
-}
-
-static int coletar(MapaSemente *s, int max, unsigned *vistos, int *nVistos,
-                   int comTmdb) {
-  static ProgRegistro regs[PROG_MAX];
-  int n = 0, i, total, nr;
-  total = cat_n();
-  *nVistos = 0;
-
-  // 1) what the person watched last, in the order of the local progress
-  nr = prog_ler(regs, PROG_MAX);
-  for (i = 0; i < nr && n < max; i++) {
-    const char *id = regs[i].contentId;
-    int idx, origem;
-    if (strncmp(id, "tt", 2) && strncmp(id, "tmdb:", 5)) continue;
-    if (jaTem(s, n, id, NULL)) continue;
-    origem = (regs[i].durSeg > 0 && regs[i].posSeg / regs[i].durSeg >= 0.9)
-             ? MAPA_ORIGEM_VISTO : MAPA_ORIGEM_ANDAMENTO;
-    idx = itemPorImdb(id);
-    if (idx >= 0) {
-      const CatItem *ci = cat_item(idx);
-      if (!ci || jaTem(s, n, NULL, ci->titulo)) continue;
-      sementeDoItem(ci, idx, origem, &s[n++]);
-    } else if (comTmdb && !strncmp(id, "tt", 2)) {
-      // Outside the catalog: only the id. The TMDB thread resolves title and art; without
-      // it there is nothing to draw and the seed does not even enter (comTmdb = 0).
-      memset(&s[n], 0, sizeof s[n]);
-      snprintf(s[n].obra.imdb, sizeof s[n].obra.imdb, "%s", id);
-      snprintf(s[n].obra.tipo, sizeof s[n].obra.tipo, "%s",
-               !strcmp(regs[i].tipo, "series") ? "series" : "movie");
-      s[n].obra.catIndice = -1;
-      s[n].origem = origem;
-      n++;
-    }
-  }
-  // 2) catalog: what has progress or is on the list
-  for (i = 0; i < total && n < max; i++) {
-    const CatItem *ci = cat_item(i);
-    if (!ci || !ci->titulo[0] || !(ci->progresso > 0 || ci->naLista)) continue;
-    if (jaTem(s, n, ci->imdb, ci->titulo)) continue;
-    sementeDoItem(ci, i, ci->progresso >= 90 ? MAPA_ORIGEM_VISTO :
-                  ci->progresso > 0 ? MAPA_ORIGEM_ANDAMENTO : MAPA_ORIGEM_LISTA, &s[n++]);
-  }
-  // 3) salvos locais
-  for (i = 0; i < salvos_n() && n < max; i++) {
-    const SalvoItem *sv = salvos_item(i);
-    int idx;
-    if (!sv || jaTem(s, n, sv->id, sv->titulo)) continue;
-    idx = itemPorImdb(sv->id);
-    if (idx >= 0) { sementeDoItem(cat_item(idx), idx, MAPA_ORIGEM_LISTA, &s[n++]); continue; }
-    memset(&s[n], 0, sizeof s[n]);
-    snprintf(s[n].obra.imdb, sizeof s[n].obra.imdb, "%s", sv->id);
-    snprintf(s[n].obra.tipo, sizeof s[n].obra.tipo, "%s", sv->tipo);
-    copiaLimpa(s[n].obra.titulo, sizeof s[n].obra.titulo, sv->titulo);
-    snprintf(s[n].obra.poster, sizeof s[n].obra.poster, "%s", sv->poster);
-    s[n].obra.ano = anoDoMeta(sv->meta);
-    s[n].obra.nota = sv->nota;
-    s[n].obra.catIndice = -1;
-    s[n].origem = MAPA_ORIGEM_LISTA;
-    n++;
-  }
-  // 4) without enough history: what the catalog has that is strongest
-  while (n < 4 && n < max) {
-    int melhor = -1, mp = -1;
-    for (i = 0; i < total; i++) {
-      const CatItem *ci = cat_item(i);
-      int p;
-      if (!ci || !ci->titulo[0] || jaTem(s, n, ci->imdb, ci->titulo)) continue;
-      p = pontuacaoItem(ci);
-      if (p > mp) { mp = p; melhor = i; }
-    }
-    if (melhor < 0) break;
-    sementeDoItem(cat_item(melhor), melhor, MAPA_ORIGEM_ALTA, &s[n++]);
-  }
-  // What the person has already started never comes back as a suggestion.
-  for (i = 0; i < total && *nVistos < VISTOS_MAX; i++) {
-    const CatItem *ci = cat_item(i);
-    if (ci && ci->progresso > 0) vistos[(*nVistos)++] = mapa_hash_titulo(ci->titulo);
-  }
-  return n;
-}
-
-// Local fallback: each seed "recommends" what the catalog has with the same
-// genres. It is the same crossing, only with the catalog in the TMDB role.
-static void recomendarDoCatalogo(MapaSemente *s, int n) {
-  int i, k, total = cat_n();
-  for (i = 0; i < n; i++) {
-    s[i].nRec = 0;
-    for (k = 0; k < total && s[i].nRec < MAPA_REC_MAX; k++) {
-      const CatItem *ci = cat_item(k);
-      static MapaSemente tmp;
-      int g, h, comum = 0;
-      if (!ci || !ci->titulo[0] || !ci->poster[0] || ci->progresso > 0) continue;
-      if (jaTem(s, n, ci->imdb, ci->titulo)) continue;
-      generosLocais(ci->genero, &tmp);
-      for (g = 0; g < tmp.nGen; g++)
-        for (h = 0; h < s[i].nGen; h++) if (tmp.gen[g].id == s[i].gen[h].id) comum++;
-      if (!comum) continue;
-      obraDoItem(ci, k, &s[i].rec[s[i].nRec].o);
-      s[i].rec[s[i].nRec].nGen = tmp.nGen;
-      for (g = 0; g < tmp.nGen; g++) s[i].rec[s[i].nRec].generos[g] = tmp.gen[g].id;
-      s[i].nRec++;
-    }
-  }
-}
-
-static unsigned assinatura(const MapaSemente *s, int n) {
-  unsigned h = 2166136261u;
-  int i;
-  for (i = 0; i < n; i++) {
-    h ^= mapa_hash_titulo(s[i].obra.imdb[0] ? s[i].obra.imdb : s[i].obra.titulo);
-    h *= 16777619u;
-  }
-  return h ? h : 1;
 }
 
 // --- disk cache -----------------------------------------------------------
@@ -1619,7 +1434,7 @@ static int lerDoTmdb(MapaSemente *s, const char *chaveTmdb, const char *idiomaTm
            "https://api.themoviedb.org/3/%s/%ld?api_key=%s&language=%s"
            "&append_to_response=keywords,credits,recommendations,external_ids",
            serie ? "tv" : "movie", s->obra.tmdb, chaveTmdb, idiomaTmdb);
-  corpo = rede_baixar(url, 20);
+  corpo = tmdb_baixar(url, 20);
   if (!corpo) return 0;
   {
     // The reading replaces the local data (genres with TMDB id, people
@@ -1644,171 +1459,12 @@ static int lerCreditos(long pessoa, int direcao, MapaCreditos *c,
   snprintf(url, sizeof url,
            "https://api.themoviedb.org/3/person/%ld/combined_credits?api_key=%s&language=%s",
            pessoa, chaveTmdb, idiomaTmdb);
-  corpo = rede_baixar(url, 20);
+  corpo = tmdb_baixar(url, 20);
   if (!corpo) return 0;
   n = mapa_ler_creditos(corpo, direcao, c);
   c->pessoa = pessoa;
   free(corpo);
   return n;
-}
-
-static void *trabalhar(void *arg) {
-  static MapaSemente sem[MAPA_SEM_MAX];
-  static unsigned vistos[VISTOS_MAX];
-  static MapaCreditos cred[MAPA_FIO_MAX];
-  Cache cache;
-  int n, nv, i, k, nCred = 0;
-  long long agora = (long long)time(NULL);
-  (void)arg;
-
-  pthread_mutex_lock(&trava);
-  n = nSemTrab; nv = nVistosTrab;
-  memcpy(sem, semTrab, sizeof sem);
-  memcpy(vistos, vistosTrab, sizeof vistos);
-  pthread_mutex_unlock(&trava);
-
-  memset(&cache, 0, sizeof cache);
-  cache.maxS = cache.maxC = CACHE_MAX;
-  cache.s = calloc(CACHE_MAX, sizeof *cache.s);
-  cache.c = calloc(CACHE_MAX, sizeof *cache.c);
-  if (!cache.s || !cache.c) {
-    free(cache.s); free(cache.c);
-    pthread_mutex_lock(&trava); fioVivo = 0; pthread_mutex_unlock(&trava);
-    return NULL;
-  }
-  cacheLer(&cache, CACHE_NOME, idiomaTmdb);
-
-  for (i = 0; i < n; i++) {
-    int achou = 0;
-    for (k = 0; k < cache.n; k++) {
-      MapaSemente *c = &cache.s[k];
-      if (!c->quando || agora - c->quando > CACHE_DIAS * 86400LL) continue;
-      if ((sem[i].obra.imdb[0] && !strcmp(c->obra.imdb, sem[i].obra.imdb)) ||
-          (sem[i].obra.tmdb && c->obra.tmdb == sem[i].obra.tmdb)) {
-        int origem = sem[i].origem, idx = sem[i].obra.catIndice;
-        MapaObra local = sem[i].obra;
-        sem[i] = *c;
-        sem[i].origem = origem;
-        sem[i].obra.catIndice = idx;
-        if (local.imdb[0]) snprintf(sem[i].obra.imdb, sizeof sem[i].obra.imdb, "%s", local.imdb);
-        if (!sem[i].obra.poster[0]) snprintf(sem[i].obra.poster, sizeof sem[i].obra.poster, "%s", local.poster);
-        achou = 1;
-        break;
-      }
-    }
-    if (!achou) {
-      lerDoTmdb(&sem[i], chaveTmdb, idiomaTmdb);
-      // The map grows as it arrives: every two seeds the drawing gains
-      // new stars instead of waiting for all eight.
-      if (i % 2 == 1) publicar(sem, n, NULL, 0, vistos, nv, 1);
-    }
-  }
-  // Seeds that TMDB did not resolve either (no title) are dropped.
-  for (i = k = 0; i < n; i++) if (sem[i].obra.titulo[0]) sem[k++] = sem[i];
-  n = k;
-
-  // Threads: the credits of the people who cross the map.
-  { static Mapa prova;
-    prova.revisao = 0;
-    pthread_mutex_lock(&travaMontagem);
-    mapa_cruzar(sem, n, NULL, 0, vistos, nv, &prova);
-    pthread_mutex_unlock(&travaMontagem);
-    for (i = 0; i < prova.nFios && nCred < MAPA_FIO_MAX; i++) {
-      long pid = prova.fios[i].id;
-      int achou = 0;
-      if (pid <= 0) continue;
-      for (k = 0; k < cache.nc; k++)
-        if (cache.c[k].pessoa == pid && cache.c[k].n > 0) { cred[nCred++] = cache.c[k]; achou = 1; break; }
-      if (!achou && lerCreditos(pid, prova.fios[i].direcao, &cred[nCred], chaveTmdb, idiomaTmdb)) nCred++;
-    } }
-
-  publicar(sem, n, cred, nCred, vistos, nv, 0);
-
-  // Rewrites: today's seeds first, then what the cache already had and
-  // still holds (a seed dropped today can come back tomorrow).
-  { Cache novo;
-    memset(&novo, 0, sizeof novo);
-    novo.maxS = novo.maxC = CACHE_MAX;
-    novo.s = calloc(CACHE_MAX, sizeof *novo.s);
-    novo.c = calloc(CACHE_MAX, sizeof *novo.c);
-    if (novo.s && novo.c) {
-      novo.n = novo.nc = 0;
-      for (i = 0; i < n && novo.n < CACHE_MAX; i++) if (sem[i].quando) novo.s[novo.n++] = sem[i];
-      for (k = 0; k < cache.n && novo.n < CACHE_MAX; k++) {
-        if (agora - cache.s[k].quando > CACHE_DIAS * 86400LL) continue;
-        for (i = 0; i < novo.n; i++) if (novo.s[i].obra.tmdb == cache.s[k].obra.tmdb) break;
-        if (i == novo.n) novo.s[novo.n++] = cache.s[k];
-      }
-      for (i = 0; i < nCred && novo.nc < CACHE_MAX; i++) novo.c[novo.nc++] = cred[i];
-      for (k = 0; k < cache.nc && novo.nc < CACHE_MAX; k++) {
-        for (i = 0; i < novo.nc; i++) if (novo.c[i].pessoa == cache.c[k].pessoa) break;
-        if (i == novo.nc) novo.c[novo.nc++] = cache.c[k];
-      }
-      cacheGravar(&novo, CACHE_NOME, idiomaTmdb);
-    }
-    free(novo.s); free(novo.c); }
-
-  free(cache.s); free(cache.c);
-  printf("[mapa] %d sementes cruzadas, %d creditos (tmdb language=%s)\n", n, nCred, idiomaTmdb); fflush(stdout);
-  pthread_mutex_lock(&trava);
-  fioVivo = 0;
-  pthread_mutex_unlock(&trava);
-  return NULL;
-}
-
-void mapa_pedir(void) {
-  static MapaSemente sem[MAPA_SEM_MAX];
-  static unsigned vistos[VISTOS_MAX];
-  const char *chave = desc_chave_tmdb();
-  int n, nv, comTmdb;
-  unsigned ass;
-  if (!chave || !chave[0]) chave = desc_chave_tmdb_reserva();
-  comTmdb = chave && chave[0];
-
-  n = coletar(sem, MAPA_SEM_MAX, vistos, &nv, comTmdb);
-  ass = assinatura(sem, n);
-
-  pthread_mutex_lock(&trava);
-  if (fioVivo || (comTmdb && ass == assinaturaFeita && publicado.estado == MAPA_CRUZADO)) {
-    // Already crossed for these seeds (or crossing): nothing to redo.
-    pthread_mutex_unlock(&trava);
-    return;
-  }
-  pthread_mutex_unlock(&trava);
-
-  // Immediate local portrait. With TMDB, the seeds without a title (id only) stay
-  // out of it: they appear when the thread resolves.
-  { static MapaSemente vis[MAPA_SEM_MAX];
-    int i, k = 0;
-    for (i = 0; i < n; i++) if (sem[i].obra.titulo[0]) vis[k++] = sem[i];
-    recomendarDoCatalogo(vis, k);
-    publicar(vis, k, NULL, 0, vistos, nv, comTmdb && n > 0); }
-
-  if (!comTmdb || n == 0) return;
-  pthread_mutex_lock(&trava);
-  memcpy(semTrab, sem, sizeof semTrab);
-  nSemTrab = n;
-  memcpy(vistosTrab, vistos, sizeof vistosTrab);
-  nVistosTrab = nv;
-  snprintf(chaveTmdb, sizeof chaveTmdb, "%s", chave);
-  snprintf(idiomaTmdb, sizeof idiomaTmdb, "%s", desc_tmdb_idioma());
-  assinaturaFeita = ass;
-  fioVivo = 1;
-  pthread_mutex_unlock(&trava);
-  { pthread_t fio;
-    pthread_attr_t at;
-    pthread_attr_init(&at);
-    // Explicit stack: the WebAssembly default is small. The thread's large vectors
-    // are static; the stack only carries the parser and the URLs.
-    pthread_attr_setstacksize(&at, 256 * 1024);
-    if (pthread_create(&fio, &at, trabalhar, NULL) != 0) {
-      // Without a thread, the local portrait stays, but without the endless "crossing".
-      pthread_mutex_lock(&trava);
-      fioVivo = 0; assinaturaFeita = 0;
-      publicado.carregando = 0; publicado.revisao = ++revisaoPub;
-      pthread_mutex_unlock(&trava);
-    } else pthread_detach(fio);
-    pthread_attr_destroy(&at); }
 }
 
 // ---------------------------------------------------------------------------
@@ -1952,7 +1608,8 @@ static int vizColetarAmigos(MapaVizAmigo *a, int max) {
     if (k < n) continue;
     memset(&a[n], 0, sizeof a[n]);
     idx = itemPorImdb(ev->imdb);
-    if (idx >= 0) obraDoItem(cat_item(idx), idx, &a[n].obra);
+    // Casa (2026-12-18): a NULL cat_item() (catalog swap) falls back to the event's own data below.
+    if (idx >= 0 && cat_item(idx)) obraDoItem(cat_item(idx), idx, &a[n].obra);
     else {
       snprintf(a[n].obra.imdb, sizeof a[n].obra.imdb, "%s", ev->imdb);
       snprintf(a[n].obra.tipo, sizeof a[n].obra.tipo, "%s", !strcmp(ev->tipo, "series") ? "series" : "movie");
@@ -2009,7 +1666,7 @@ static int listaDoTmdb(const char *caminho, int serie, const char *chave, const 
   int n;
   snprintf(url, sizeof url, "https://api.themoviedb.org/3/%s%sapi_key=%s&language=%s",
            caminho, strchr(caminho, '?') ? "&" : "?", chave, idioma);
-  corpo = rede_baixar(url, 20);
+  corpo = tmdb_baixar(url, 20);
   if (!corpo) return -1;
   n = mapa_ler_lista(corpo, serie, o, max, total);
   free(corpo);

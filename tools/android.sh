@@ -58,6 +58,8 @@ done
 echo "[2/5] arte e fontes -> $EST/assets"
 rm -rf "$EST/assets"; mkdir -p "$EST/assets"
 NUVIO_ARTE_ESTAGIO="build/android/assets/art" bash tools/tizen-art.sh >/dev/null
+# Casa (2026-12-26): the Christmas opening only exists on Android (src/natal_android.c), so its 2 MB stay out of tizen-art.sh.
+cp -R deploy/app/art/natal "$EST/assets/art/"
 mkdir -p "$EST/assets/fonts"
 cp deploy/app/fonts/* "$EST/assets/fonts/"
 mkdir -p "$EST/assets/licencas"
@@ -105,7 +107,12 @@ LITE="${NUVIO_APK_LITE:-0}"
 NV_P2P_DIR=""
 if [ "$LITE" = 1 ]; then
   GR+=(-Pnuvio.apkLite=1)
-else
+fi
+# Casa (2026-12-19): Nuviofy ships the per-ABI Lite APKs (the updater looks for the -lite- names)
+# WITH the P2P engine, so torrents play on the TV itself once the user turns P2P on.
+# NUVIO_P2P_LITE=1 resolves the engine for a Lite build too; without it Lite stays engine-free.
+LITE_MOTOR="${NUVIO_P2P_LITE:-0}"
+if [ "$LITE" != 1 ] || [ "$LITE_MOTOR" = 1 ]; then
   nv_p2p_resolver android
 fi
 # Nucleo EBML/NAL do mkv.c em Rust, ligado por padrao (dono aprovou em 14/10/2026);
@@ -153,7 +160,8 @@ if [ "$DEBUG_ONLY" = 0 ] && [ -n "${NUVIO_KEYSTORE:-}" ]; then
     cp "$APP_BUILD/outputs/apk/release/app-release.apk" "$SAIDA/Nuvio-$VER-android.apk"
     APKS+=("$SAIDA/Nuvio-$VER-android.apk")
     rm -rf android/app/build-lite/outputs/apk
-    "${GR[@]}" -Pnuvio.apkLite=1 assembleRelease
+    if [ "$LITE_MOTOR" = 1 ]; then "${GR_FULL[@]}" -Pnuvio.apkLite=1 assembleRelease   # Casa (2026-12-19)
+    else "${GR[@]}" -Pnuvio.apkLite=1 assembleRelease; fi
   fi
   for pair in armeabi-v7a:armv7 arm64-v8a:arm64; do
     cp "android/app/build-lite/outputs/apk/release/app-${pair%:*}-release.apk" "$SAIDA/Nuvio-$VER-android-lite-${pair#*:}.apk"
@@ -179,18 +187,19 @@ for a in "${APKS[@]}"; do
   done
   printf '%s\n' "$L" | grep '^assets/art/' >/dev/null || { echo "android.sh: $a sem assets/art" >&2; exit 1; }
   printf '%s\n' "$L" | grep '^assets/fonts/' >/dev/null || { echo "android.sh: $a sem assets/fonts" >&2; exit 1; }
+  printf '%s\n' "$L" | grep '^assets/art/natal/natal.pack$' >/dev/null || { echo "android.sh: $a sem assets/art/natal" >&2; exit 1; }   # Casa (2026-12-26)
   printf '%s\n' "$L" | grep '^assets/licencas/p2p-avisos.txt$' >/dev/null || { echo "android.sh: $a sem assets/licencas" >&2; exit 1; }
-  if [[ "$a" = *-lite*.apk ]]; then
+  if [[ "$a" = *-lite*.apk ]] && [ "$LITE_MOTOR" != 1 ]; then
     for abi in "${ABIS[@]}"; do
       m=$(unzip -p "$a" "lib/$abi/libmain.so" | strings | grep -c 'Nuvio Engine/' || true)
       [ "$m" = 0 ] || { echo "android.sh: $a contains the P2P motor" >&2; exit 1; }
     done
   elif [ -n "$NV_P2P_DIR" ]; then   # motor pedido: o simbolo da API C tem de estar nas DUAS libmain.so
-    for abi in arm64-v8a armeabi-v7a; do
+    for abi in "${ABIS[@]}"; do   # Casa (2026-12-19): a Lite APK carries one ABI only
       m=$(unzip -p "$a" "lib/$abi/libmain.so" | strings | grep -c 'Nuvio Engine/' || true)
       [ "$m" -ge 1 ] || { echo "android.sh: $a lib/$abi/libmain.so SEM o motor P2P (marca "Nuvio Engine/")" >&2; exit 1; }
     done
-    echo "  motor P2P dentro das duas libmain.so"
+    echo "  motor P2P dentro de libmain.so (${ABIS[*]})"
   fi
   n=$(printf '%s\n' "$L" | grep -c -E "$SEGREDO" || true)
   [ "$n" = "0" ] || { echo "android.sh: $a leva $n arquivo(s) de pessoa:" >&2; printf '%s\n' "$L" | grep -E "$SEGREDO" >&2; exit 1; }

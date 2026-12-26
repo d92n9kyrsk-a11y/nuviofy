@@ -248,7 +248,7 @@ static int scoutCalcular(CatItem *saida, DescScoutMotivo *mot, int perfil, int *
     if (!descSessaoAtual()) goto fim;
     snprintf(url, sizeof url, "%s/%s/%ld?api_key=%s&language=%s&append_to_response=recommendations,keywords",
              TMDB, sem[i].serie ? "tv" : "movie", sem[i].tmdb, chave, lingua);
-    corpo = rede_baixar(url, 10);
+    corpo = tmdb_baixar(url, 10);   // Casa (2026-12-23): titles without a font, see tmdbtit.h
     if (!corpo) continue;
     lidos++;
     js_texto_raiz(corpo, sem[i].serie ? "name" : "title", sem[i].titulo, sizeof sem[i].titulo);
@@ -508,7 +508,7 @@ static void scoutBuscarSimili(ScoutTitulo *pd, const char *chave) {
   if (pd->tmdb <= 0) pd->tmdb = scoutTmdbDe(pd->imdb, pd->serie, chave);
   snprintf(url, sizeof url, "%s/%s/%ld/recommendations?api_key=%s&language=%s&page=1", TMDB,
            pd->serie ? "tv" : "movie", pd->tmdb, chave, desc_tmdb_idioma());
-  corpo = pd->tmdb > 0 ? rede_baixar(url, 10) : NULL;
+  corpo = pd->tmdb > 0 ? tmdb_baixar(url, 10) : NULL;
   for (p = corpo ? js_array(corpo, NULL, "results") : NULL; p && n < SCOUT_SIM && tentados < 12; p = js_prox(js_fim(p))) {
     CatItem *d = &v[n];
     char imdb[24];

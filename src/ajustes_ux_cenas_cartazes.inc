@@ -310,7 +310,7 @@ static int ajcNovaCartazes(int sec, int op) {
       return 1;
     }
     case AJ_POSTER_PROV: {   // o cartaz ganha notas, selos e faixa do servico escolhido
-      static const char *S[4] = { "", "SpatialPosters", "RPDB", "URL" };
+      static const char *S[5] = { "", "SpatialPosters", "RPDB", "URL", "Pictorium" };   // Casa (2026-12-22): + Pictorium (R13)
       int v = (int)(ajcValor(op) + 0.5f), i;
       float on = v > 0 ? 1.0f : 0.0f;
       ajc_cartaz(70, 36, 180, 270, 1, 1);
@@ -320,7 +320,7 @@ static int ajcNovaCartazes(int sec, int op) {
         czNumero("%.0f", 10, 154, 253, 16);
       }
       ajc_ladrilho("aj_x", 335, 70, 36, v == 0, 1);
-      for (i = 1; i < 4; i++) ajcSelo(S[i], 310, 70 + i * 52 - 12, 14, i == v ? 1.0f : 0.0f, 1);
+      for (i = 1; i < 5; i++) ajcSelo(S[i], 310, 70 + i * 46 - 12, 14, i == v ? 1.0f : 0.0f, 1);
       return 1;
     }
     case AJ_TMDB_CHAVE:

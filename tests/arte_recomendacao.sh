@@ -73,5 +73,5 @@ if [ "${SANITIZE:-0}" = 1 ]; then
   fi
   export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
 fi
-"${CC:-cc}" "${flags[@]}" tests/arte_recomendacao.c src/artehero.c src/js.c -o "$tmp/teste"
+"${CC:-cc}" "${flags[@]}" tests/arte_recomendacao.c src/artehero.c src/js.c src/generocat.c -o "$tmp/teste"
 "$tmp/teste"

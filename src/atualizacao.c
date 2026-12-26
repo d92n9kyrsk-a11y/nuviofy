@@ -180,12 +180,6 @@ static void at_sha256_hex(const unsigned char *buf, size_t n, char *hex65) {
 #define AT_PADX       52.0f
 #define AT_PADY       44.0f
 #define AT_VEU        0.45f
-// The shape's spring is the modal spring of the island (ilha.c, MODAL_MOLA_W/Z):
-// the same "jump" of the growing pill, ~0.7 s until it settles.
-#define AT_MOLA_W      7.5f
-#define AT_MOLA_Z     0.80f
-// O conteudo entra 80 ms depois de a pilula comecar a crescer.
-#define AT_CONTEUDO_MS 80u
 // Stored NOTES lines (section, paragraph or item). It was 14, and with the notes not
 // scrollable that did not matter: the card already cut off before. Now the notes
 // area scrolls, so the cap only protects the buffer.
@@ -232,13 +226,11 @@ static int geracao, geracaoVista = -1;
 // The Settings button (atualizacao_procurar_agora): what the last query answered,
 // and whether the person asked for the card to open when the answer arrives.
 static int busca = ATUALIZACAO_BUSCA_NADA, manualPendente, manualAchou;
-// The SHAPE (atualizacao_atualizar): cartaoT goes from 0 (the island pill) to 1
-// (the card) on an underdamped spring; `origem` is the pill it was born from and
-// returns to (ilha_rect). conteudoA is the text, which comes in AT_CONTEUDO_MS
-// later.
-static float cartaoT, cartaoV, conteudoA;
+// The SHAPE. Casa (2026-12-22): the island pill is the control and the card the menu it grows into, on Liquid Glass
+// UI's own motion (GlassMenu `grow`: gfx.h, GfxMenuVidro) instead of a spring of ours; `origem` is the pill it was born
+// from and returns to (ilha_rect).
+static GfxMenuVidro atVidro;
 static GfxRect origem;
-static Uint32 abriuEm;
 // "Atualizar o aplicativo" in Settings: the island shows the query and the answer
 // (mockup v2-upd-procurando / v2-upd-em-dia). Only the one the person asked for,
 // never the one from the schedule.
@@ -262,6 +254,7 @@ static char soVer[32];
 // card warns and lets the person try again.
 static char apkUrl[512];
 static char apkHash[80];
+static long long apkTam;   // Casa (18/12/2026): bytes of the APK asset, 0 = unknown
 static char apkVer[32];
 static int  apkPerm;
 #endif
@@ -578,8 +571,24 @@ static int acharAnexo(const char *corpo, char *dst, size_t tam, char *hash, size
 #else
 #define AT_APK_SUFIXO "-android.apk"
 #endif
+// Casa (18/12/2026): the asset's "size" (the last one before its download url, same object as
+// the digest), so the APK download can show a real percentage. GitHub #13: on a slow Wi-Fi the
+// card stayed at 0% for minutes and looked stuck. 0 when the JSON has no size.
+static long long apkTamNovo;
+static long long tamanhoAntesDe(const char *corpo, const char *url) {
+  const char *ini = url ? strstr(corpo, url) : NULL, *q = corpo, *d = NULL;
+  if (!ini) return 0;
+  while (q < ini) {
+    const char *r = strstr(q, "\"size\":");
+    if (!r || r > ini) break;
+    d = r; q = r + 7;
+  }
+  return d ? strtoll(d + 7, NULL, 10) : 0;
+}
 static int acharApk(const char *corpo, char *dst, size_t tam, char *hash, size_t tamHash) {
-  return acharAnexo(corpo, dst, tam, hash, tamHash, AT_APK_SUFIXO);
+  int ok = acharAnexo(corpo, dst, tam, hash, tamHash, AT_APK_SUFIXO);
+  apkTamNovo = ok ? tamanhoAntesDe(corpo, dst) : 0;
+  return ok;
 }
 #endif
 
@@ -602,7 +611,7 @@ static int acharSo(const char *corpo, char *dst, size_t tam, char *hash, size_t 
 }
 #endif
 
-// Casa (2026-12-14): THE NOTES IN THE PERSON'S LANGUAGE (Gianluca asked for it). The body of the release is
+// Casa (2026-12-14): THE NOTES IN THE PERSON'S LANGUAGE (the owner asked for it). The body of the release is
 // in English. A release may also carry one small text asset per language, "notes-<iso>.md" ("notes-it.md",
 // "notes-de.md"...), with the same Markdown as the top of the body. The url of the one for `iso` goes to `dst`;
 // 0 when the release has none, and then the English body stays. The match is on "/notes-<iso>.md" at the END
@@ -807,6 +816,7 @@ static int fioConsulta(void *arg) {
       snprintf(apkUrl, sizeof apkUrl, "%s", lApk);
       snprintf(apkHash, sizeof apkHash, "%s", lApkH);
       snprintf(apkVer, sizeof apkVer, "%s", v);
+      apkTam = apkTamNovo;
 #endif
     }
     printf("[atualizacao] instalada %s, no GitHub %s%s (consulta %d)\n", AT_VERSAO, v,
@@ -1034,6 +1044,67 @@ static void apkFalhou(void) {
   SDL_LockMutex(mtx); estado = AT_FALHOU; SDL_UnlockMutex(mtx);
 }
 
+// Casa (18/12/2026): the APK comes in pieces and the card's bar follows the bytes (GitHub #13: "stuck
+// at 0%" on a slow Wi-Fi, where the whole-body download gave no number until the very end).
+typedef struct { char *p; long n, cap; long long total; } ApkBalde;
+static int apkPedaco(const char *dados, size_t n, void *u) {
+  ApkBalde *b = u;
+  if (b->n + (long)n + 1 > b->cap) {
+    long cap = b->cap ? b->cap : (b->total > 0 && b->total < (400LL << 20) ? (long)b->total + 1 : (8L << 20));
+    char *q;
+    while (cap < b->n + (long)n + 1) cap *= 2;
+    q = realloc(b->p, (size_t)cap);
+    if (!q) return 0;
+    b->p = q; b->cap = cap;
+  }
+  memcpy(b->p + b->n, dados, n);
+  b->n += (long)n;
+  if (b->total > 0) {
+    float pct = (float)((double)b->n * 100.0 / (double)b->total);
+    if (pct > 99.0f) pct = 99.0f;
+    SDL_LockMutex(mtx); instPct = pct; SDL_UnlockMutex(mtx);
+  }
+  return 1;
+}
+// Casa (2026-12-18): review. An attempt that breaks halfway keeps what arrived and the next one asks only for the rest
+// (Range), so a Wi-Fi that drops every few minutes (GitHub #13) still finishes. A server that ignores Range answers
+// 200 with the whole file: the new body then replaces the old part. An error answer (504 page) is thrown away.
+// 1 = the whole file is in `b`.
+static int baixarApkComProgresso(const char *url, ApkBalde *b) {
+  int st = 0, ok;
+  long long bytes = 0;
+  long ini = b->n;
+  char faixa[64];
+  const char *cab[2] = { NULL, NULL };
+  SDL_LockMutex(mtx); b->total = apkTam; SDL_UnlockMutex(mtx);
+  // Casa (18/12/2026): a previous attempt may already hold every byte (curl failed only on the close). Asking for
+  // "bytes=<total>-" gets a 416 and all three attempts would fail; the sha256 check downstream still applies.
+  if (b->total > 0 && ini >= b->total) return 1;
+  if (ini > 0) {
+    snprintf(faixa, sizeof faixa, "Range: bytes=%ld-", ini);
+    cab[0] = faixa;
+    printf("[atualizacao] continuando do byte %ld\n", ini); fflush(stdout);
+  }
+  ok = rede_baixar_fluxo(url, 900, ini > 0 ? cab : NULL, apkPedaco, b, 400LL << 20, &st, &bytes);
+  if (st == 200 && ini > 0) {   // Range ignored: the whole file came after the old part
+    memmove(b->p, b->p + ini, (size_t)(b->n - ini));
+    b->n -= ini;
+  } else if (st != 200 && st != 206) {
+    b->n = ini;                 // error page or no answer: keep only what was good before
+  }
+  // Casa (2026-12-18): review. No answer at all (libcurl not ready on this box): the old whole-body path, which also
+  // has the Android HTTP fallback.
+  if (!ok && st == 0 && bytes == 0 && b->n == 0) {
+    long n = 0;
+    char *p = rede_baixar_bin(url, 900, &n);
+    if (p && n > 0) { free(b->p); b->p = p; b->n = n; b->cap = n; return 1; }
+    free(p);
+    return 0;
+  }
+  if (!ok) return 0;
+  return b->total <= 0 || b->n >= b->total;
+}
+
 static int fioInstalarApk(void *arg) {
   char dir[600] = "", nome[96], rel[128], arq[600] = "", hex[65] = "", ver[32], hash[80];
   char *buf = NULL;
@@ -1075,18 +1146,20 @@ static int fioInstalarApk(void *arg) {
     // on 01/10/2026 with 1.6.5: the old .ipk downloaded, the freshly uploaded .apk gave 504, and
     // the same URL worked 30 s later).
     { int tent;
+      ApkBalde balde;
+      memset(&balde, 0, sizeof balde);
+      SDL_LockMutex(mtx); instPct = 0.0f; SDL_UnlockMutex(mtx);
       for (tent = 0; tent < 3; tent++) {
         if (tent) { printf("[atualizacao] tentando de novo em %d s\n", 10 * tent); fflush(stdout); SDL_Delay(10000u * (unsigned)tent); }
-        n = 0;
-        buf = rede_baixar_bin(apkUrl, 600, &n);
-        if (buf && n > 0) break;
-        free(buf); buf = NULL;
-      } }
+        if (baixarApkComProgresso(apkUrl, &balde) && balde.n > 0) break;
+      }
+      if (tent < 3) { buf = balde.p; n = balde.n; }
+      else { free(balde.p); buf = NULL; n = 0; } }
     if (!buf || n <= 0) {
       printf("[atualizacao] download do APK falhou\n"); fflush(stdout);
       free(buf); apkFalhou(); return 0;
     }
-    SDL_LockMutex(mtx); snprintf(instPasso, sizeof instPasso, "Verificando"); SDL_UnlockMutex(mtx);
+    SDL_LockMutex(mtx); instPct = 100.0f; snprintf(instPasso, sizeof instPasso, "Verificando"); SDL_UnlockMutex(mtx);
     at_sha256_hex((const unsigned char *)buf, (size_t)n, hex);
     if (strcasecmp(hex, hash) != 0) {
       printf("[atualizacao] sha256 do APK NAO confere: baixado %.12s... esperado %.12s...\n", hex, hash);
@@ -1281,9 +1354,16 @@ static void origemDaIlha(void) {
   }
   else if (origem.w <= 0.0f) origem = (GfxRect){ ajustes_conteudo_x(), NV_ILHA_Y, 220.0f, NV_ILHA_H_ABERTA };
 }
-static void nascer(void) {
-  if (cartaoT < 0.02f) { origemDaIlha(); cartaoT = 0.0f; cartaoV = 0.0f; conteudoA = 0.0f; }
-  abriuEm = SDL_GetTicks();
+static void nascer(void) { if (!atVidro.viva) { origemDaIlha(); atVidro.deBarra = 1; } }
+
+// Casa (2026-12-22): a card opened AFTER a failure starts over. AT_FALHOU was never left, and every podeAtualizar*()
+// asks for AT_PARADO, so one lost download took "Atualizar agora" away until the app was restarted. The failure stays
+// on the card that saw it happen; opening it again offers the button. Call with mtx held.
+static void esquecerFalha(void) {
+  if (estado != AT_FALHOU) return;
+  estado = AT_PARADO;
+  instPct = 0.0f;
+  instPasso[0] = 0;
 }
 
 void atualizacao_mostrar_se_houver(void) {
@@ -1302,6 +1382,7 @@ void atualizacao_mostrar_se_houver(void) {
     free(visto);
     if (igual) return;
   }
+  SDL_LockMutex(mtx); esquecerFalha(); SDL_UnlockMutex(mtx);
   aberto = 1;
   nascer();
   reiniciarVista();
@@ -1318,7 +1399,7 @@ static void fechar(void) {
 void atualizacao_abrir(void) {
   if (!mtx) return;
   SDL_LockMutex(mtx);
-  if (tagNova[0]) { aberto = 1; geracaoVista = geracao; nascer(); reiniciarVista(); }
+  if (tagNova[0]) { if (!aberto) esquecerFalha(); aberto = 1; geracaoVista = geracao; nascer(); reiniciarVista(); }
   SDL_UnlockMutex(mtx);
 }
 
@@ -1420,9 +1501,10 @@ static float pctDaEtapa(int etapa, float pct) {
   return pct;
 }
 
-int atualizacao_cobre_ilha(void) { return aberto || cartaoT > 0.02f; }
+int atualizacao_cobre_ilha(void) { return aberto || atVidro.viva; }
 
 void atualizacao_atualizar(float dt, Uint32 agora) {
+  (void)agora;
   // BACK CLOSES THE CARD IN THE MIDDLE OF THE DOWNLOAD (see atualizacao_evento) and the thread goes
   // on: without this the person would not know whether it was still downloading. The bar moves to the
   // clock island while the card is closed (mockup v2-upd-ilha: icon, the step phrase, the track and
@@ -1439,6 +1521,9 @@ void atualizacao_atualizar(float dt, Uint32 agora) {
     }
     if (!aberto && estAnt == AT_INSTALANDO && est == AT_PRONTO)
       ilha_avisar("atualizacao", ILHA_OK, NULL, i18n("Atualizado. Feche e abra o app para usar."), 7000u, 0);
+    // Casa (2026-12-22): a failure with the card closed was silent, and reopening it now starts over (esquecerFalha).
+    if (!aberto && estAnt == AT_INSTALANDO && est == AT_FALHOU)
+      ilha_avisar("atualizacao", ILHA_ERRO, NULL, i18n("Não foi possível atualizar por aqui."), 7000u, 0);
     estAnt = est; }
   // THE QUERY REQUESTED IN SETTINGS speaks through the island: the activity while GitHub does not
   // answer and, at the end, "Em dia" (or the neutral one with no answer). With a new version it is
@@ -1470,28 +1555,8 @@ void atualizacao_atualizar(float dt, Uint32 agora) {
   // CLOSING, the shape goes back to the pill WHERE IT IS NOW (with the download in progress, it is
   // already the activity one).
   if (!aberto) origemDaIlha();
-  if (!aberto && cartaoT < 0.02f && conteudoA < 0.01f) {
-    cartaoT = cartaoV = conteudoA = 0.0f;
-    return;
-  }
+  if (!aberto && !atVidro.viva) return;
   if (dt > 0.05f) dt = 0.05f;
-  if (anim_politica_reduzida || ajustes_animacoes_reduzidas()) {
-    cartaoT = aberto ? 1.0f : 0.0f; cartaoV = 0.0f; conteudoA = aberto ? 1.0f : 0.0f;
-  } else {
-    int k;
-    float alvo = aberto ? 1.0f : 0.0f;
-    for (k = 0; k < 4; k++) {
-      float h = dt * 0.25f, ac = AT_MOLA_W * AT_MOLA_W * (alvo - cartaoT) - 2.0f * AT_MOLA_Z * AT_MOLA_W * cartaoV;
-      cartaoV += ac * h;
-      cartaoT += cartaoV * h;
-    }
-    // Opening, the text comes in 80 ms after the shape; closing, it leaves before it (the pill never
-    // shrinks with the card's text inside).
-    conteudoA = anim_mola(conteudoA,
-                          aberto && (Sint32)(agora - abriuEm) >= (Sint32)AT_CONTEUDO_MS ? 1.0f : 0.0f,
-                          dt, aberto ? 12.0f : 30.0f);
-  }
-  if (!aberto && cartaoT < 0.0f) { cartaoT = 0.0f; cartaoV = 0.0f; }
   // Smooth but short scrolling (~120 ms to arrive): whoever holds the arrow wants to see the text
   // move, not wait.
 #ifdef NV_TOUCH_UI
@@ -1736,46 +1801,27 @@ static size_t resumoDasNotas(char *dst, size_t tam) {
 
 void atualizacao_desenhar(Uint32 agora) {
   GfxRect C, R;
-  float t, tr, rpx, raio, a, ca, x, y, w, cr, cg, cb;
-  int est, etapa, falhaEm = -1;
+  float ca, x, y, w, cr, cg, cb;
+  int est, etapa, dentro, falhaEm = -1;
   float pct;
   char passo[48], buf[200], resumo[512];
   size_t pulo;
   (void)agora;
-  if (cartaoT <= 0.0f && conteudoA < 0.01f && !aberto) return;
-  if (!aberto && cartaoT < 0.02f) return;
-
-  // THE SHAPE: from the pill (origin) to the card (C), with a half-height radius at 40 px.
   C = cartaoAlvo();
-  t = cartaoT > 1.06f ? 1.06f : cartaoT < 0.0f ? 0.0f : cartaoT;
-  tr = t > 1.0f ? 1.0f : t;
-  R.x = origem.x + (C.x - origem.x) * t; R.y = origem.y + (C.y - origem.y) * t;
-  R.w = origem.w + (C.w - origem.w) * t; R.h = origem.h + (C.h - origem.h) * t;
-  rpx = origem.h * 0.5f + (AT_RAIO - origem.h * 0.5f) * tr;
-  raio = rpx / (R.h > 1.0f ? R.h : 1.0f);
-  if (raio > 0.5f) raio = 0.5f;
-  a = 1.0f;
-  ca = conteudoA;
+  if (!gfx_menu_vidro(&atVidro, origem, origem.h * 0.5f, C, AT_RAIO, aberto)) return;
+  // The veil keeps the pace of the shape. The rows behind showed through the release notes (2026-12-13, a dark base
+  // under the glass): their menu's glass is a black tint over a deep frost, so it no longer needs that base.
+  { float t = atVidro.p[0] < 0.0f ? 0.0f : atVidro.p[0] > 1.0f ? 1.0f : atVidro.p[0];
+    gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, AT_VEU * t); }
+  gfx_menu_vidro_corpo(&atVidro, 1.0f);
+  ca = atVidro.conteudo;
+  if (ca < 0.01f || !(dentro = gfx_menu_vidro_dentro(&atVidro))) return;
 
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, AT_VEU * tr);
-  // MATERIAL: the island's (core at 80%) moving to the card's (90%, mockup) on glass; on solid, the
-  // island's core moving to the opaque #15161A. Short shadow, no ring.
-  if (ajustes_vidro()) {
-    gfx_rect((GfxRect){ R.x - 20.0f, R.y - 6.0f, R.w + 40.0f, R.h + 40.0f }, 0, GFX_SOMBRA,
-             1.0f, 0, 0, 0.5f, 0, 0, 0, 0.36f * a);
-    // Casa (2026-12-13): a dark base under the glass, as in the island: release notes are long text and
-    // the rows behind showed through them.
-    gfx_cor(R, raio, 0.055f, 0.057f, 0.068f, 0.96f * tr * a);
-    gfx_vidro_material(R, raio, GFX_VIDRO_DENS + 0.10f * tr, a);   // + gfx_vidro_luz
-  } else {
-    gfx_rect((GfxRect){ R.x - 16.0f, R.y - 4.0f, R.w + 32.0f, R.h + 30.0f }, 0, GFX_SOMBRA,
-             1.0f, 0, 0, 0.5f, 0, 0, 0, 0.45f * a);
-    gfx_cor(R, raio, 0.055f + 0.027f * tr, 0.058f + 0.028f * tr, 0.068f + 0.034f * tr,
-            (0.86f + 0.14f * tr) * a);
-  }
-  if (ca < 0.01f) return;
-
-  // THE CONTENT lives in the FINAL rectangle and is revealed by the shape that grows.
+  // THE CONTENT lives in the FINAL rectangle and is revealed by the shape that grows. R is the glass as the content's
+  // scale sees it: what is cut to it goes through that scale again.
+  { const float z = atVidro.zoom;
+    R = (GfxRect){ atVidro.ox + (atVidro.r.x - atVidro.ox) / z, atVidro.oy + (atVidro.r.y - atVidro.oy) / z,
+                   atVidro.r.w / z, atVidro.r.h / z }; }
   gfx_recorte(R.x, R.y, R.w, R.h);
   SDL_LockMutex(mtx);
   est = estado;
@@ -1988,7 +2034,7 @@ void atualizacao_desenhar(Uint32 agora) {
       }
 #endif
       // Only once settled: shape in place (the spring goes past 1) and the whole text.
-      if (aberto && ca > 0.99f && cartaoT > 0.99f && cartaoT < 1.01f) {
+      if (aberto && ca > 0.99f && atVidro.p[0] > 0.99f && atVidro.p[0] < 1.01f) {
         float w0 = botaoAt(-10000.0f, yc, 1, i18n("Atualizar agora"), "aj_download", 26.0f, foco == 0 ? 1.0f : 0.0f, ca);
         float w1 = botaoAt(-10000.0f, yc, 0, i18n("Depois"), NULL, 0.0f, foco == 1 ? 1.0f : 0.0f, ca);
         ponteiro_alvo(bx, yc - 36.0f, w0, 72.0f, ponteiroBotao, NULL, 0, 0);
@@ -2020,6 +2066,6 @@ void atualizacao_desenhar(Uint32 agora) {
         } else kbd(xd - kbd(-10000.0f, 0, "OK", i18n("Fechar"), 0.0f), yc, "OK", i18n("Fechar"), ca); }
     } }
   }
-  gfx_sem_recorte();
+  gfx_menu_vidro_fora(&atVidro, dentro);
 }
 

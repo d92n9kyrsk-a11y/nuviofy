@@ -14,6 +14,17 @@ int main(void) {
   assert(metaep_buscar(split, 2, 1, &ep));
   assert(!strcmp(ep.tvdb, "2001") && !strcmp(ep.trakt, "3001"));
 
+  // Casa (2026-12-23): plot of the episode, for Continue watching when TMDB has none.
+  { char sin[64];
+    const char *cine = "{\"meta\":{\"description\":\"The series\",\"videos\":["
+      "{\"season\":1,\"episode\":1,\"overview\":\"\",\"description\":\"First\"},"
+      "{\"season\":1,\"episode\":2,\"overview\":\"Second\",\"description\":\"x\"},"
+      "{\"season\":1,\"episode\":3}]}}";
+    assert(metaep_sinopse(cine, 1, 1, sin, sizeof sin) && !strcmp(sin, "First"));
+    assert(metaep_sinopse(cine, 1, 2, sin, sizeof sin) && !strcmp(sin, "Second"));
+    assert(!metaep_sinopse(cine, 1, 3, sin, sizeof sin) && !sin[0]);
+    assert(!metaep_sinopse(cine, 2, 1, sin, sizeof sin)); }
+
   // Three duplicate rows for the same pair disagree, agree with the first
   // again. Once ambiguity is found, the third row must not revive the ID.
   const char *triplo = "{\"videos\":["

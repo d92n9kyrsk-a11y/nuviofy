@@ -46,8 +46,12 @@ static const char *testeAudioPref = "";
 const char *ling_conta_audio_valor(void) { return testeAudioPref; }
 void extras_teste_audio_pref(const char *v) { testeAudioPref = v ? v : ""; }
 #endif
+#include "tmdbtit.h"   // Casa (2026-12-23): after the macros above, it calls rede_baixar
 
 static int  notaTrakt, votosTrakt;
+// Casa (2026-12-18): which rating trips of the open title are over (1 = Trakt rating, 2 = MDBList), so the green thumb
+// (polegar.h) can freeze its average as soon as every source is in, instead of waiting for the whole extras thread.
+static int  notasFeitas;
 static int  notas[EX_NFONTES];
 static char mdbChave[80];
 static char mdbChavePacote[80];
@@ -72,12 +76,6 @@ static int emDecimos(double v) {
   if (n < 0) n = 0;
   if (n > 1000) n = 1000;
   return n;
-}
-
-// 1 when the source's rating is a PERCENTAGE; 0 when it is a rating from 0 to 10.
-int extras_fonte_percentual(int fonte) {
-  return fonte != EX_IMDB && fonte != EX_LETTERBOXD && fonte != EX_METAUSER &&
-         fonte != EX_MAL && fonte != EX_EBERT;
 }
 
 // Casa (2026-12-14): a key typed on this TV (ajustes.c, mdblist-chave.txt). It wins over the account's and
@@ -126,9 +124,6 @@ int extras_nota(int fonte) {
   if (fonte < 0 || fonte >= EX_NFONTES) return 0;
   if (!ajustes_mdblist_fonte(fonte)) return 0;
   return notas[fonte];
-}
-const char *extras_fonte_marca(int fonte) {
-  return (fonte >= 0 && fonte < EX_NFONTES) ? FONTE[fonte] : "";
 }
 
 const char *extras_caminho_marca(int fonte) {
@@ -242,6 +237,21 @@ static int  agTemp, agEp;
 static struct { char yt[16], nome[80], mini[80]; int idiomaPreferido; } trailer[EX_TRAILER_MAX];
 static int  nTrailer;
 // The hero needs a trailer before the person opens the detail page, but loading all of `extras_pedir` at that point would make credits, sheet, related items and images compete with the artwork. We keep a separate queue that only queries /videos. The thread is single; new requests replace the pending generation, and a stale response is discarded.
+// Casa (2026-12-18): owner, Mi Box: "Report" (Rai 3 investigative show) played the trailer of something unrelated. TMDB has
+// no Italian video for it, so the YouTube search by NAME ran, and a one-word common name ("Report") matches other works.
+// Documentaries, news, reality and talk shows (TMDB genres 99, 10763, 10764, 10767; for films 99) are mostly local
+// programmes with no trailer of their own: for them only the videos tied to the TMDB id are used, never the name search.
+// `corpo` is the TMDB details sheet of the title (its root "genres" array).
+static int semBuscaPorNome(const char *corpo, int serie) {
+  const char *g;
+  if (!corpo) return 0;
+  for (g = js_array(corpo, NULL, "genres"); g; g = js_prox(js_fim(g))) {
+    int id = (int)js_num(g, js_fim(g), "id", 0);
+    if (id == 99 || (serie && (id == 10763 || id == 10764 || id == 10767))) return 1;
+  }
+  return 0;
+}
+
 typedef struct { char yt[16]; int idiomaPreferido, dub; } HeroTrailer;  // Casa (2026-12-11): dub = trailerbusca_marca of the title
 static HeroTrailer heroTrailer[EX_TRAILER_MAX];
 static int nHeroTrailer;
@@ -427,6 +437,8 @@ static void urlFicha(char *dst, size_t cap, int serie, long idT,
   if (mais) snprintf(append + strlen(append), sizeof append - strlen(append), "%srecommendations", append[0] ? "," : "");
   // keywords alongside the sheet: the post-credits scene signal comes in the SAME body (TMDB 179430/179431), with no new trip.
   if (!serie) snprintf(append + strlen(append), sizeof append - strlen(append), "%skeywords", append[0] ? "," : "");
+  // Casa (2026-12-18): the aliases feed the exact-word title check of the sources (fontetitulo.h).
+  snprintf(append + strlen(append), sizeof append - strlen(append), "%salternative_titles", append[0] ? "," : "");
   snprintf(dst, cap, "%s/%s/%ld?api_key=%s&language=%s%s%s%s",
            "https://api.themoviedb.org/3", serie ? "tv" : "movie", idT,
            chave, idioma, append[0] ? "&append_to_response=" : "", append, extra);
@@ -684,6 +696,14 @@ static int aplicarMdblist(const char *id, const char *corpo, long tmdbId,
   return comNota;
 }
 
+// Casa (2026-12-26): the TMDB id in a /find answer. The expected type first; if only the other list has the title,
+// `serie` becomes the real type. 0 when TMDB does not know it.
+static long idDoFind(const char *corpo, int *serie) {
+  const char *v = js_array(corpo, NULL, *serie ? "tv_results" : "movie_results");
+  if (!v && (v = js_array(corpo, NULL, *serie ? "movie_results" : "tv_results")) != NULL) *serie = !*serie;
+  return v ? (long)js_num(v, js_fim(v), "id", 0.0) : 0;
+}
+
 static void *buscar(void *arg) {
   const char *cab[4];
   char aut[200], chave[140], url[200], id[24];
@@ -847,6 +867,10 @@ static void *buscar(void *arg) {
     pthread_mutex_unlock(&trava);
   }
   }
+  // Casa (2026-12-18): the Trakt rating step is over for this title (answered, failed or skipped).
+  if (parte != 1) { pthread_mutex_lock(&trava);
+                    if (!strcmp(id, idPedido) && serie == seriePedido && sessaoDoFioAtual()) notasFeitas |= 1;
+                    pthread_mutex_unlock(&trava); }
 
   // --- series status (Trakt; TMDB already brought its own in the sheet) ---
   if (parte != 1 && serie && temTrakt && pedidoAindaAtual(id)) {
@@ -896,6 +920,10 @@ static void *buscar(void *arg) {
     printf("[extras] %s: mdblist nao consultado (%s)\n", id,
            !mdbChave[0] ? "sem chave" : "ajuste desligado");
   }
+  // Casa (2026-12-18): the MDBList step is over for this title (see notasFeitas).
+  if (parte != 0) { pthread_mutex_lock(&trava);
+                    if (!strcmp(id, idPedido) && serie == seriePedido && sessaoDoFioAtual()) notasFeitas |= 2;
+                    pthread_mutex_unlock(&trava); }
 
   // --- comentarios, os mais curtidos primeiro ---
   // Public like the episode reviews: the comments row must not need a linked account.
@@ -976,10 +1004,12 @@ static void *buscar(void *arg) {
   if (parte != 0) {
     const char *chave = desc_chave_tmdb();
     long idCol = 0, idT = tmdbId;
+    int trocado = 0;   // Casa (2026-12-26): the catalog's type was wrong; the page keeps its type, so no episode or schedule data
     char nome[80] = "";
     int tNums[EX_TEMP_MAX], nTNum = 0;
     int ultTemp = 0;   // > 0: fallback to the trailer for this season
     char tbNome[120] = "", tbOrig[120] = "";   // busca no YouTube (trailerbusca.h)
+    int tbSemNome = 0;   // Casa (2026-12-18): documentary/news/reality/talk, see semBuscaPorNome
     int tbAno = 0;
     // The TMDB id only stays in the catalog AFTER the cast enrichment; on the FIRST opening of a title it is still 0, and the tab would not appear exactly on the visit in which the owner is looking. /find resolves it at once.
     if (chave[0] && idT <= 0) {
@@ -988,8 +1018,15 @@ static void *buscar(void *arg) {
                "&external_source=imdb_id", id, chave);
       corpo = rede_baixar(url, 15);
       if (corpo) {
-        const char *v = js_array(corpo, NULL, serie ? "tv_results" : "movie_results");
-        if (v) idT = (long)js_num(v, js_fim(v), "id", 0.0);
+        // Casa (2026-12-26): a catalog can hand over a title with the wrong type (Piedone, a series sent as a film). The
+        // Home already looked in the other list, this page did not and stayed without sheet and without trailer.
+        int eraSerie = serie;
+        idT = idDoFind(corpo, &serie);
+        trocado = serie != eraSerie;
+        if (trocado) {
+          printf("[trailer] pagina %s: no catalogo com o tipo errado, e %s\n", id, serie ? "serie" : "filme");
+          fflush(stdout);
+        }
         free(corpo);
       }
     }
@@ -1003,6 +1040,7 @@ static void *buscar(void *arg) {
         (serie ||
          (ajustes_tmdb_ficha() || ajustes_tmdb_datas() ||
           ajustes_tmdb_trailers() || ajustes_tmdb_col() ||
+          ajustes_tmdb_mais() ||   // Casa (2026-12-26): "More like this" is read from this same body
           ajustes_tmdb_prod()))) {
       // `append_to_response` makes TMDB return extras INSIDE this same body. The set follows the account's toggles: release_dates answers to tmdb_use_release_dates, videos to tmdb_use_trailers, recommendations to tmdb_use_more_like_this. The body always brings status, runtime and the companies/networks: reading them costs no trip at all.
       urlFicha(url, sizeof url, serie, idT, chave, desc_tmdb_idioma(),
@@ -1020,6 +1058,8 @@ static void *buscar(void *arg) {
           if (comOriginal) { free(corpo); corpo = comOriginal; }
         }
       }
+      // Casa (2026-12-23): the recommendations may have a title without a font (tmdbtit.h).
+      corpo = tmdb_titulos(corpo, url, 15, NULL);
       if (corpo) {
         // The sheet below writes several global fields. It holds the same lock used by extras_pedir, so that a title change does not clear the fields in the middle of the parse and receive, right after, half of the old sheet.
         pthread_mutex_lock(&trava);
@@ -1035,6 +1075,23 @@ static void *buscar(void *arg) {
         // One line, in the body already in hand. See the note at fichaIdiomaOrig.
         js_texto(corpo, fimC, "original_language",
                  fichaIdiomaOrig, sizeof fichaIdiomaOrig);
+        // Casa (2026-12-18): TMDB's local and original names, and a few aliases (US, GB, IT and the
+        // app's region), for the exact-word title check of the sources list (streams.c suspeitaDe).
+        { char t[160], iso[8], reg[8] = "";
+          const char *lg = desc_tmdb_idioma(), *hif = lg ? strchr(lg, '-') : NULL;
+          if (hif) snprintf(reg, sizeof reg, "%s", hif + 1);
+          t[0] = 0; js_texto_raiz(corpo, serie ? "name" : "title", t, sizeof t); stream_titulos_acrescentar(id, t);
+          t[0] = 0; js_texto_raiz(corpo, serie ? "original_name" : "original_title", t, sizeof t); stream_titulos_acrescentar(id, t);
+          const char *alt = strstr(corpo, "\"alternative_titles\"");
+          const char *p2 = alt ? js_array(alt, fimC, serie ? "results" : "titles") : NULL;
+          for (int na = 0; p2 && na < 5; p2 = js_prox(js_fim(p2))) {
+            const char *pf = js_fim(p2);
+            iso[0] = t[0] = 0;
+            js_texto(p2, pf, "iso_3166_1", iso, sizeof iso);
+            if (strcmp(iso, "US") && strcmp(iso, "GB") && strcmp(iso, "IT") && (!reg[0] || strcmp(iso, reg))) continue;
+            js_texto(p2, pf, "title", t, sizeof t);
+            if (t[0]) { stream_titulos_acrescentar(id, t); na++; }
+          } }
         // --- SERIES SCHEDULE (no extra trip) ----------------------
         //
         // `status`, `next_episode_to_air` and `last_episode_to_air` already came in this body and were being discarded. They are the three fields the title screen and the calendar need to say WHEN the next episode airs, or to say that the series has ended instead of inventing a date. See agenda.h.
@@ -1175,6 +1232,7 @@ static void *buscar(void *arg) {
           int nv = trailersDaFicha(corpo, fimC, serie, desc_tmdb_idioma(),
                                       vt, EX_TRAILER_MAX);
           publicarTrailers(vt, nv);
+          tbSemNome = semBuscaPorNome(corpo, serie);
           js_texto_raiz(corpo, serie ? "name" : "title", tbNome, sizeof tbNome);
           js_texto_raiz(corpo, serie ? "original_name" : "original_title", tbOrig, sizeof tbOrig);
           { char data[16] = "";
@@ -1213,7 +1271,18 @@ static void *buscar(void *arg) {
                   lp[0] == '/' && !strstr(lp, ".svg"))
                 snprintf(lg, sizeof lg,
                          "https://image.tmdb.org/t/p/w185%s", lp);
-              if (nm[0] || tid > 0) {
+              // Casa (2026-12-23): TMDB lists Netflix (and other streamers) both as a production company and as a network,
+              // with two ids: the row showed the same logo twice. A network named like a company already listed takes
+              // that card over (the network's titles are the useful list for a series) instead of adding a second one.
+              int dup = -1;
+              if (rede && nm[0])
+                for (int k = 0; k < ne; k++)
+                  if (!estudio[k].rede && !strcasecmp(estudio[k].nome, nm)) { dup = k; break; }
+              if (dup >= 0) {
+                if (lg[0]) snprintf(estudio[dup].logo, sizeof estudio[dup].logo, "%s", lg);
+                estudio[dup].tmdb = tid;
+                estudio[dup].rede = 1;
+              } else if (nm[0] || tid > 0) {
                 snprintf(estudio[ne].nome, sizeof estudio[ne].nome, "%s", nm);
                 snprintf(estudio[ne].logo, sizeof estudio[ne].logo, "%s", lg);
                 estudio[ne].tmdb = tid;
@@ -1259,7 +1328,7 @@ static void *buscar(void *arg) {
         }
 
         // Declared seasons: the list of numbers that the episode enrichment (below, outside the body) will request one by one.
-        if (serie && ajustes_tmdb_eps())
+        if (serie && !trocado && ajustes_tmdb_eps())
         { const char *p2 = js_array(corpo, fimC, "seasons");
           while (p2 && nTNum < EX_TEMP_MAX) {
             const char *pf = js_fim(p2);
@@ -1271,7 +1340,7 @@ static void *buscar(void *arg) {
         pthread_mutex_unlock(&trava);
         free(corpo);
         // OUTSIDE THE LOCK on purpose: agenda_registrar writes to disk and has its own lock. Holding this module's lock during a file write would make the drawing wait for the disk on the main thread.
-        if (serie && (agStatus[0] || agDataProx[0]))
+        if (serie && !trocado && (agStatus[0] || agDataProx[0]))
           agenda_registrar(id, NULL, NULL, agStatus, agTemp, agEp, agNomeEp,
                            agDataProx, agDataUlt);
         // MOST RECENT SEASON TRAILER, when the work has none (#123). One extra GET only in that case; the season trailer belongs to the series, not to an episode.
@@ -1293,7 +1362,7 @@ static void *buscar(void *arg) {
         }
 #if defined(__ANDROID__) && !defined(NUVIO_TRAILER_TEST)
         // NO TRAILER IN THE CHOSEN LANGUAGE on TMDB (at home, 01/12/2026): The Diplomat only has the "Official Trailer" in English, and From not even that in Italian. The dubbed one is on the Italian YouTube channel; the search goes IN FRONT of the list, marked as language, and the rest stays as fallback. See trailerbusca.h.
-        if (tbNome[0] && pedidoAindaAtual(id)) {
+        if (tbNome[0] && !tbSemNome && pedidoAindaAtual(id)) {
           char iso[4], yt[16], tit[120];
           // Casa (2026-12-11): dubbed first. TMDB's trailer in the language can be the
           // original audio with subtitles; unless its title says dubbed, YouTube is
@@ -1332,7 +1401,7 @@ static void *buscar(void *arg) {
     }
 
     // TMDB EPISODE RATINGS: one request per season, like fetchEpisodeEnrichment on the web. The votes go into temps[] completing what Trakt does not have (rating 0 or missing episode); the per-episode ratings row does not need to know where they came from.
-    if (serie && ajustes_tmdb_eps() && idT > 0) {
+    if (serie && !trocado && ajustes_tmdb_eps() && idT > 0) {
       int sn[EX_TEMP_MAX], nsn = 0, t2;
       // Union of the seasons that Trakt already gave with the ones TMDB declared.
       for (t2 = 0; t2 < nTemps && nsn < EX_TEMP_MAX; t2++)
@@ -1412,7 +1481,7 @@ static void *buscar(void *arg) {
     if (!serie && ajustes_tmdb_col() && idCol > 0) {
       snprintf(url, sizeof url, "%s/collection/%ld?api_key=%s&language=%s",
                "https://api.themoviedb.org/3", idCol, chave, desc_tmdb_idioma());
-      corpo = rede_baixar(url, 15);
+      corpo = tmdb_baixar(url, 15);
       if (corpo) {
         struct ColAch { char t[120], a[8], d[16], po[160], sin[420]; long id; int nota; }
             ach[EX_COL_MAX];
@@ -1608,6 +1677,7 @@ static void zerarPublicado(void) {
   progressoPronto = proximoT = proximoE = 0;
   epsExibidos = epsVistos = epsBase = 0;
   memset(notas, 0, sizeof notas);
+  notasFeitas = 0;   // Casa (2026-12-18)
 }
 
 // A title without an id these sources know: nothing to fetch, and NOTHING TO SHOW.
@@ -1912,6 +1982,14 @@ int extras_carregando(void) {
   pthread_mutex_unlock(&trava);
   return v;
 }
+// Casa (2026-12-18): 1 once both rating trips of the open title are over, or the extras thread is no longer running.
+int extras_notas_prontas(void) {
+  int v;
+  pthread_mutex_lock(&trava);
+  v = notasFeitas == 3 || !fioVivo;
+  pthread_mutex_unlock(&trava);
+  return v;
+}
 const char *extras_comentario_ep_usuario(int i) {
   return epCampo(i,0);
 }
@@ -1948,8 +2026,6 @@ int extras_comentario_nota(int i) {
 const char *extras_ficha_status(void)        { return fichaStatus; }
 const char *extras_agenda_status(void)       { return agStatus; }
 const char *extras_agenda_data(void)         { return agDataProx; }
-const char *extras_agenda_data_ultimo(void)  { return agDataUlt; }
-const char *extras_agenda_nome_ep(void)      { return agNomeEp; }
 int         extras_agenda_temporada(void)    { return agTemp; }
 int         extras_agenda_episodio(void)     { return agEp; }
 int         extras_ficha_duracao(void)       { return fichaDur; }
@@ -2029,6 +2105,7 @@ int extras_teste_hero_serie(const char *corpo, const char *idioma, char *dst, un
   if (n > 0) snprintf(dst, cap, "%s", encontrados[0].yt);
   return n;
 }
+long extras_teste_find(const char *corpo, int *serie) { return idDoFind(corpo, serie); }
 void extras_teste_url_hero(char *dst, unsigned cap, int serie, long id, const char *idioma) {
   urlVideos(dst, cap, serie, id, 0, "K", idioma, "");
 }
@@ -2044,6 +2121,7 @@ static void *lacoHeroTrailer(void *ignorado) {
     HeroTrailer encontrados[EX_TRAILER_MAX];
     int n = 0, tbAno = 0;
     char tbNome[120] = "", tbOrig[120] = "";
+    int tbSemNome = 0;   // Casa (2026-12-18): documentary/news/reality/talk, see semBuscaPorNome
     pthread_mutex_lock(&heroTrailerTrava);
     while (heroTrailerExecutada == heroTrailerGer)
       pthread_cond_wait(&heroTrailerCv, &heroTrailerTrava);
@@ -2074,19 +2152,17 @@ static void *lacoHeroTrailer(void *ignorado) {
           if (!strncmp(id, "tt", 2)) idT = 0;
         }
         if (idT <= 0) {
-          const char *v;
+          int eraSerie = serie;
           snprintf(url, sizeof url,
                    "https://api.themoviedb.org/3/find/%s?api_key=%s&external_source=imdb_id",
                    id, chave);
           corpo = rede_baixar(url, 4);
           if (!corpo) continue;
-          v = js_array(corpo, NULL, serie ? "tv_results" : "movie_results");
-          if (!v && (v = js_array(corpo, NULL, serie ? "movie_results" : "tv_results")) != NULL) {
-            serie = !serie;
+          idT = idDoFind(corpo, &serie);
+          if (serie != eraSerie) {
             printf("[trailer] hero %s: no catalogo com o tipo errado, e %s\n", id, serie ? "serie" : "filme");
             fflush(stdout);
           }
-          if (v) idT = (long)js_num(v, js_fim(v), "id", 0.0);
           free(corpo);
           if (idT <= 0) break;   // TMDB answered: it does not know this title
         }
@@ -2109,6 +2185,7 @@ static void *lacoHeroTrailer(void *ignorado) {
             comOriginal = rede_baixar(url, 4);
             if (comOriginal) { free(corpo); corpo = comOriginal; }
           }
+          tbSemNome = semBuscaPorNome(corpo, serie);
           js_texto_raiz(corpo, serie ? "name" : "title", tbNome, sizeof tbNome);
           js_texto_raiz(corpo, serie ? "original_name" : "original_title", tbOrig, sizeof tbOrig);
           { char data[16] = "";
@@ -2118,7 +2195,8 @@ static void *lacoHeroTrailer(void *ignorado) {
           free(corpo);
         }
       }
-      printf("[trailer] hero %s: tmdb %s/%ld '%s' videos=%d\n", id, serie ? "tv" : "movie", idT, tbNome, n);
+      printf("[trailer] hero %s: tmdb %s/%ld '%s' videos=%d%s\n", id, serie ? "tv" : "movie", idT, tbNome, n,
+             tbSemNome ? " (no name search: documentary/news/reality/talk)" : "");
       fflush(stdout);
     }
 
@@ -2133,7 +2211,7 @@ static void *lacoHeroTrailer(void *ignorado) {
       for (k = 0; k < n; k++)
         if (encontrados[k].idiomaPreferido && encontrados[k].dub > pref) pref = encontrados[k].dub;
       extras_trailer_audio_iso(iso);
-      if (pref < 1 && tbNome[0] && iso[0] && strcmp(iso, "en")) {
+      if (pref < 1 && tbNome[0] && !tbSemNome && iso[0] && strcmp(iso, "en")) {
         SDL_Delay(350);
         pthread_mutex_lock(&heroTrailerTrava);
         velho = ger != heroTrailerGer || strcmp(id, heroTrailerPedido);
@@ -2423,7 +2501,7 @@ void extras_shot_relacionados_ids(const char *const *titulo, const char *const *
 // So there is a separate path, like the hero's trailer one: a thread, one request slot (the last one wins: whoever scrolls holding OK over several posters only needs the current one), and a small cache per IMDb, so that reopening the menu on the same title costs no trip. What is requested is the minimum:
 //   1. Trakt /<type>/<id>?extended=full with the package's public key: Trakt rating, runtime, certification, synopsis (English) and status: ONE trip;
 //   2. TMDB /find only when the title did not bring a synopsis (the TMDB one comes in the interface language): and the TMDB rating comes along;
-//   3. MDBList only for the sources the title's line shows (ajustes_nota_titulo), one POST per source, as extras.c does.
+//   3. MDBList for the same sources as the title page (Casa 2026-12-18: they feed the green thumb, polegar.h), one GET, as extras.c does.
 // Each step publishes when it finishes; whoever draws shows what has already arrived.
 #define EXR_CACHE 16
 typedef struct { char id[24]; int serie; ExResumo r; } ExrVaga;
@@ -2528,7 +2606,7 @@ static void *lacoResumo(void *ignorado) {
     }
     if (!nv_perfil_sessao_atual(sessao)) continue;
 
-    // 3. MDBList, only what the title's line shows.
+    // 3. MDBList, the same sources as the title page (Casa 2026-12-18, see the filter below).
     if (mdbChave[0] && ajustes_mdblist_ligado()) {
       int status = 0, comNota = 0;
       snprintf(url, sizeof url, "https://api.mdblist.com/imdb/%s/%s?apikey=%s",
@@ -2545,7 +2623,9 @@ static void *lacoResumo(void *ignorado) {
             fim = js_fim(p);
             if (!js_texto(p, fim, "source", fonte, sizeof fonte)) continue;
             f = fonteDe(fonte);
-            if (f < 0 || !ajustes_nota_titulo(f) || !ajustes_mdblist_fonte(f)) continue;
+            // Casa (2026-12-18): the same sources as the title page (extras.c aplicarMdblist), not only the marks of the
+            // title line: they feed the green thumb's average (polegar.h), which must be the same number on the home hero.
+            if (f < 0 || (f >= EX_METAUSER && !ajustes_nota_titulo(f)) || !ajustes_mdblist_fonte(f)) continue;
             pthread_mutex_lock(&exrTrava);
             { ExrVaga *g = exrVaga(id, 0);
               if (exrGer != exrFeita || !nv_perfil_sessao_atual(sessao)) { cortado = 1; pthread_mutex_unlock(&exrTrava); break; }

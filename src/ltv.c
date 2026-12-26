@@ -365,6 +365,15 @@ static void sufixoCab(char *url, char *ua, size_t nua, char *ref, size_t nref) {
   }
 }
 
+// Casa (2026-12-23): for how many days the provider keeps a programme: catchup-days, or the older tvg-rec and timeshift
+// (as Kodi's pvr.iptvsimple and Nuvio One read them). "" when the line says none.
+static void m3uDiasArquivo(const char *l, char *d, size_t n) {
+  if (ltv_m3u_atributo(l, "catchup-days", d, n) && atoi(d) > 0) return;
+  if (ltv_m3u_atributo(l, "tvg-rec", d, n) && atoi(d) > 0) return;
+  if (ltv_m3u_atributo(l, "timeshift", d, n) && atoi(d) > 0) return;
+  if (n) d[0] = 0;
+}
+
 static int linhaM3u(LtvM3u *p, char *l) {
   while (*l == ' ' || *l == '\t' || *l == '\xef' || *l == '\xbb' || *l == '\xbf') l++;
   aparar(l);
@@ -379,6 +388,14 @@ static int linhaM3u(LtvM3u *p, char *l) {
       u[strcspn(u, ", ")] = 0;   // varias URLs separadas por virgula: a primeira
       snprintf(p->urlTvg, sizeof p->urlTvg, "%s", u);
     }
+    // Casa (2026-12-23): the provider's archive, said once for the whole playlist (first #EXTM3U line that says it).
+    if (!p->cabTipo[0]) {
+      ltv_m3u_atributo(l, "catchup", p->cabTipo, sizeof p->cabTipo);
+      if (!p->cabTipo[0]) ltv_m3u_atributo(l, "catchup-type", p->cabTipo, sizeof p->cabTipo);   // also after catchup=""
+    }
+    if (!p->cabFonte[0]) ltv_m3u_atributo(l, "catchup-source", p->cabFonte, sizeof p->cabFonte);
+    if (!p->cabDias[0]) m3uDiasArquivo(l, p->cabDias, sizeof p->cabDias);
+    if (!p->cabCorr[0]) ltv_m3u_atributo(l, "catchup-correction", p->cabCorr, sizeof p->cabCorr);
     return 1;
   }
   if (!strncasecmp(l, "#EXTINF", 7)) {
@@ -411,7 +428,8 @@ static int linhaM3u(LtvM3u *p, char *l) {
   }
   if (strlen(l) >= LTV_M3U_URL) { p->temExt = 0; p->opUa[0] = p->opRef[0] = 0; return 1; }   // absurd URL: skip the entry
   { LtvM3uCanal c;
-    char id[160], nm[200], logo[600], grp[200], chno[16], cu[32], cus[600], cud[16];
+    // Casa (2026-12-23): cus 1024 (was 600): a whole catchup-source template, which iptvarq.h now uses; cuc new.
+    char id[160], nm[200], logo[600], grp[200], chno[16], cu[32], cus[1024], cud[16], cuc[16];
     char ua[256], ref[256], url[LTV_M3U_URL], sint[200];
     snprintf(url, sizeof url, "%s", l);
     snprintf(ua, sizeof ua, "%s", p->opUa);
@@ -426,9 +444,14 @@ static int linhaM3u(LtvM3u *p, char *l) {
     ltv_m3u_atributo(p->ext, "group-title", grp, sizeof grp);
     if (!ltv_m3u_atributo(p->ext, "tvg-chno", chno, sizeof chno))
       ltv_m3u_atributo(p->ext, "channel-number", chno, sizeof chno);
+    // Casa (2026-12-23): each archive attribute is the channel's own or, without it, the playlist's.
     ltv_m3u_atributo(p->ext, "catchup", cu, sizeof cu);
-    ltv_m3u_atributo(p->ext, "catchup-source", cus, sizeof cus);
-    ltv_m3u_atributo(p->ext, "catchup-days", cud, sizeof cud);
+    if (!cu[0]) ltv_m3u_atributo(p->ext, "catchup-type", cu, sizeof cu);   // also after an empty catchup=""
+    if (!cu[0]) snprintf(cu, sizeof cu, "%s", p->cabTipo);
+    if (!ltv_m3u_atributo(p->ext, "catchup-source", cus, sizeof cus)) snprintf(cus, sizeof cus, "%s", p->cabFonte);
+    m3uDiasArquivo(p->ext, cud, sizeof cud);
+    if (!cud[0]) snprintf(cud, sizeof cud, "%s", p->cabDias);
+    if (!ltv_m3u_atributo(p->ext, "catchup-correction", cuc, sizeof cuc)) snprintf(cuc, sizeof cuc, "%s", p->cabCorr);
     c.nome = nomeExtinf(p->ext);
     if (!c.nome[0]) c.nome = nm[0] ? nm : id;
     if (!c.nome[0]) {
@@ -446,7 +469,7 @@ static int linhaM3u(LtvM3u *p, char *l) {
       c.nome = sint;
     }
     c.url = url; c.tvgId = id; c.tvgNome = nm; c.logo = logo; c.grupo = grp;
-    c.ua = ua; c.referer = ref; c.catchup = cu; c.catchupSrc = cus;
+    c.ua = ua; c.referer = ref; c.catchup = cu; c.catchupSrc = cus; c.catchupCorr = cuc;
     c.chno = atoi(chno); c.catchupDias = atoi(cud);
     p->temExt = 0;
     if (!c.nome[0] || !url[0]) return 1;

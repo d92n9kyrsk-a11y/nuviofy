@@ -1675,9 +1675,3 @@ void partes_ponto_esquecer(const char *alvo, const char *conta, int perfil) {
   if ((i = pontoAchar(pre)) >= 0) { pontoTirar(i); pontosGravar(); }
   pthread_mutex_unlock(&pontoTrava);
 }
-
-void partes_ponto_zerar(void) {
-  pthread_mutex_lock(&pontoTrava);
-  nPontos = 0; pontosLidos = 0;
-  pthread_mutex_unlock(&pontoTrava);
-}

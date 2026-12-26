@@ -168,6 +168,13 @@ static const char *perfilHistoryBody = "{\"movies\":[],\"shows\":[],\"anime\":[]
 char *rede_baixar_st(const char *url, int s, const char *const *cab, int *st) {
   char r[64];
   (void)s;
+  // Casa (2026-12-26): the watched history (since 15/12) is read on its own thread after each activities change. It gets
+  // an empty account and is not counted, or it would race with ultimaRota and the counters of the calls tested here.
+  rota(url, r, sizeof r);
+  if (!strcmp(r, "/sync/all-items/movies/completed") || !strcmp(r, "/sync/all-items/shows")) {
+    *st = 200;
+    return strdup("{}");
+  }
   conferirCabecalhos(url, cab);
   rota(url, r, sizeof r);
   snprintf(ultimaRota, sizeof ultimaRota, "%s", r);

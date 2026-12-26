@@ -2295,13 +2295,27 @@ static int coberturaPercentual(void) {
 // (the fixed rail is drawn over it afterwards). The one from the first opening comes
 // from diagnostico_intro_desenhar, which covers everything including the rail: that one centers on the
 // whole screen.
+// Casa (2026-12-19): the introduction card opens with Liquid Glass UI's GlassDialog motion (scale 0.92 to 1 on
+// their spring, 30% backdrop). One GfxJanela per place it is shown (0 inside the screen, 1 first opening); it is
+// drawn only while open, so dgApresentacaoRepouso keeps its "closed" state fresh on the frames it is not drawn.
+static GfxJanela dgApJan[2];
+static void dgApresentacaoRepouso(int primeiraAbertura, int aberta) {
+  float a, ji;
+  if (aberta) return;
+  ji = gfx_janela_ini(&dgApJan[primeiraAbertura ? 1 : 0], (GfxRect){ 0, 0, 1, 1 }, 0, &a);
+  gfx_janela_fim(ji);
+}
 static void desenharApresentacao(int primeiraAbertura) {
   GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
   float rail = primeiraAbertura ? 0.0f : ajustes_rail_largura_fixa();
   GfxRect cartao = { rail + (NV_TELA_W - rail - 1620.0f) * 0.5f, 136.0f, 1620.0f, 808.0f };
-  float ar, ag, ab;
+  float ar, ag, ab, a, ji, grupo = gfx_opacidade_grupo;
+  (void)tela;
   ajustes_acento(&ar, &ag, &ab);
-  gfx_cor(tela, 0.0f, 0, 0, 0, 0.78f);
+  gfx_janela_veu(&dgApJan[primeiraAbertura ? 1 : 0], 1);
+  ji = gfx_janela_ini(&dgApJan[primeiraAbertura ? 1 : 0], cartao, 1, &a);
+  if (!ji) return;
+  gfx_opacidade_grupo = grupo * a;   // the text helpers here have no alpha argument
   gfx_vidro_ou_solido(cartao, 30.0f / cartao.h, GFX_VIDRO_DENS_MODAL, 1.0f, 0.055f, 0.058f, 0.068f, 0.98f);
   gfx_luz_canto(cartao, 30.0f / cartao.h, 160.0f, -80.0f, 620.0f, ar, ag, ab, 0.20f);
   txt_desenhar(txt_linha(TXT_TITULO2, i18n("Antes de começar"), 255, 255, 255, 255),
@@ -2321,6 +2335,8 @@ static void desenharApresentacao(int primeiraAbertura) {
                          i18n(primeiraAbertura ? "OK continua · Voltar fecha" : "OK começa · Voltar cancela"),
                          172, 176, 184, 255),
                cartao.x + 64.0f, cartao.y + cartao.h - 48.0f);
+  gfx_opacidade_grupo = grupo;
+  gfx_janela_fim(ji);
 }
 
 void diagnostico_intro_primeira_vez(void) {
@@ -2333,12 +2349,6 @@ int diagnostico_intro_aberto(void) { return introGlobal; }
 #ifdef NV_TOUCH_UI
 int diagnostico_apresentacao_aberta(void) { return introGlobal || d.intro; }
 #endif
-
-void diagnostico_intro_dispensar(int marcarVista) {
-  introDecidido = 1;
-  introGlobal = 0;
-  if (marcarVista) marcarApresentacaoVista();
-}
 
 void diagnostico_intro_evento(const SDL_Event *e) {
   SDL_Keycode k;
@@ -2361,6 +2371,7 @@ void diagnostico_intro_atualizar(float dt, Uint32 agora) {
 static void dgApresentacao(int primeiraAbertura);
 void diagnostico_intro_desenhar(Uint32 agora) {
   (void)agora;
+  dgApresentacaoRepouso(1, introGlobal);
   if (introGlobal) dgApresentacao(1);
 }
 
@@ -2980,6 +2991,7 @@ static void diagnosticoAntigo(Uint32 agora);
 #include "diagnostico_ilha.inc"
 
 void diagnostico_desenhar(Uint32 agora) {
+  dgApresentacaoRepouso(0, d.intro);
 #ifdef NV_TOUCH_UI
   toqueRanking.offset = NULL;
   if (telefoneui_ativo()) {

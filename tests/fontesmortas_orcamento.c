@@ -16,6 +16,7 @@ void prepararOrcamento(int falhas);
 int totalSondas(void);
 int ajustes_fonte_repor(void) { return 2; }
 int ajustes_dolby_atmos(void) { return 0; }
+int ajustes_imax(void) { return 0; }   // Casa (2026-12-21): R48 stub
 int ajustes_dolby_vision(void) { return 0; }
 int ajustes_dv_mkv(void) { return 0; }
 int ajustes_fonte_hdr(void) { return 0; }

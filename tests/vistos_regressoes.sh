@@ -27,6 +27,7 @@ code='''
 #define VT_VISTOS_PAGINAS_MAX 3
 typedef struct { char imdb[64],tipo[8],origem[96]; int watched,ranking; } CatItem;
 #define FILEIRA_SOCIAL 9
+#define FILEIRA_CANAIS 10
 typedef struct { int n,ini,usaItens,itens[33],verTudo,stackN,tipo; } Fileira;
 typedef struct { int n,ini; char base[8],catId[8]; } CatFileira;
 static CatItem items[48];
@@ -57,6 +58,11 @@ int deMeta(const char*p,const char*f,const char*t,CatItem*out){memset(out,0,size
 int descOcultaNaoLancado(const CatItem*i){return 0;}
 int desc_filme_visto(const CatItem*i){return i->watched;}
 static int prefix;
+// Casa (2026-12-26): the address goes through catalogoUrl since the extras fix; the real one, with its two helpers faked.
+int nv_addon_id(char*out,int n,const char*id){snprintf(out,n,"%s",id);return 1;}
+void catalogoExtras(const char*b,const char*t,const char*i,const char*extra,char*out,int n){snprintf(out,n,"%s",extra);}
+void tituloComFonte(CatItem*d,int*espera){}
+'''+fn(desc,'int catalogoUrl')+'''
 int primeira(const CatItem*i,int n,void*u){prefix=n;return 1;}
 '''+fn(desc,'lerCatalogoHomeParcial')+'''
 int main(void){

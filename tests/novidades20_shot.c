@@ -1,4 +1,4 @@
-// Guide of 2.0 with no visible window (FBO, as in tests/novidades180_shot.c).
+// Guide of 2.0 with no visible window (FBO).
 // First the rules per key (list, essential mode, scene states, BLUE, Back and the dialog,
 // the "seen" mark, the device); then the captures:
 //   NUVIO_SHOT_VIDRO=1 (default) glass, =0 solid.

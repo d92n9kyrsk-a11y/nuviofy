@@ -1,4 +1,8 @@
 #include "deeplink.h"
+#ifdef NV_ANDROID
+#include <SDL2/SDL.h>
+#include <sys/system_properties.h>
+#endif
 #include <pthread.h>
 #include <string.h>
 
@@ -157,6 +161,22 @@ static DeepLink pendente;
 
 void deeplink_postar(const char *url) {
   DeepLink d;
+#ifdef NV_ANDROID
+  // Casa (18/12/2026): test hook for GitHub #13 (adb am start -d nuviofy://debug/glreset):
+  // fakes the "EGL context lost" event so the reopen path can be checked on a real box. At
+  // worst it restarts the app, which is all it does.
+  // Casa (2026-12-18): review, the scheme is BROWSABLE, so a web page could restart the app mid-film. The hook only
+  // answers on a box where `adb shell setprop debug.nuviofy.testes 1` was run; elsewhere the link is ignored.
+  if (url && !strcmp(url, "nuviofy://debug/glreset")) {
+    char pv[PROP_VALUE_MAX] = "";
+    if (__system_property_get("debug.nuviofy.testes", pv) <= 0 || pv[0] != '1') return;
+    SDL_Event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = SDL_RENDER_DEVICE_RESET;
+    SDL_PushEvent(&ev);
+    return;
+  }
+#endif
   if (!deeplink_parse(url, &d)) return;
   pthread_mutex_lock(&trava); pendente = d; pthread_mutex_unlock(&trava);
 }
@@ -172,6 +192,62 @@ int deeplink_pegar(DeepLink *out) {
 
 #ifdef NV_ANDROID
 #include <jni.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "mediaurl.h"
+#include "player.h"
+#include "video.h"
+#include "xtream.h"
+
+// Casa (2026-12-26): measuring tool for the thumbnails made by the TV (G508), see MiniProva.kt. Same lock as
+// debug/glreset: without `adb shell setprop debug.nuviofy.testes 1` the link does nothing. Returns 1 if it was ours.
+static int miniProva(JNIEnv *env, const char *url) {
+  static const char PRE[] = "nuviofy://debug/miniature";
+  char pv[PROP_VALUE_MAX] = "";
+  const char *resto;
+  jclass cls;
+  jmethodID m;
+  jstring s;
+  if (strncmp(url, PRE, sizeof PRE - 1)) return 0;
+  resto = url + sizeof PRE - 1;
+  if (*resto && *resto != '/') return 0;
+  if (__system_property_get("debug.nuviofy.testes", pv) <= 0 || pv[0] != '1') return 1;
+  // Called from a method of the activity, so FindClass sees the app's own classes.
+  cls = (*env)->FindClass(env, "casa/nuviofy/tv/MiniProva");
+  m = cls ? (*env)->GetStaticMethodID(env, cls, "armar", "(Ljava/lang/String;)V") : NULL;
+  s = m ? (*env)->NewStringUTF(env, resto) : NULL;
+  if (s) (*env)->CallStaticVoidMethod(env, cls, m, s);
+  if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+  if (s) (*env)->DeleteLocalRef(env, s);
+  if (cls) (*env)->DeleteLocalRef(env, cls);
+  return 1;
+}
+
+// What the test needs to know of the film on screen; the format is described in MiniProva.kt. Bytes and not a string:
+// headers may hold characters that NewStringUTF refuses. Read from another thread without a lock: this is a test
+// tool, and a half-written address only makes one reading fail.
+JNIEXPORT jbyteArray JNICALL
+Java_casa_nuviofy_tv_MiniProva_nativeFilme(JNIEnv *env, jclass cls) {
+  const char *url = video_url_atual(), *cab = video_cabecalhos();
+  size_t tam;
+  char *b;
+  int n, serve;
+  jbyteArray r;
+  (void)cls;
+  if (!video_ativo() || !url || !url[0]) return NULL;
+  serve = !strncmp(url, "http", 4) && !player_eh_canal() && !xtream_url_limitada(url) &&
+          !strstr(url, "://127.0.0.1") && !strstr(url, "://localhost") && !strstr(url, ".m3u8") && !strstr(url, ".mpd");
+  tam = NV_MEDIA_URL_MAX + 4096;
+  b = malloc(tam);
+  if (!b) return NULL;
+  n = snprintf(b, tam, "%d\n%lld\n%d\n%u\n%s\n%s", serve, (long long)(video_duracao() * 1000.0), video_tocando() ? 1 : 0,
+               video_bufferando_ms(), nv_media_url(url), cab ? cab : "");
+  r = n > 0 && (size_t)n < tam ? (*env)->NewByteArray(env, n) : NULL;
+  if (r) (*env)->SetByteArrayRegion(env, r, 0, n, (const jbyte *)b);
+  free(b);
+  return r;
+}
+
 JNIEXPORT void JNICALL
 Java_casa_nuviofy_tv_NuvioActivity_nativeDeepLink(JNIEnv *env, jobject act, jstring url) {
   const char *s;
@@ -179,7 +255,7 @@ Java_casa_nuviofy_tv_NuvioActivity_nativeDeepLink(JNIEnv *env, jobject act, jstr
   if (!url) return;
   s = (*env)->GetStringUTFChars(env, url, NULL);
   if (!s) return;
-  deeplink_postar(s);
+  if (!miniProva(env, s)) deeplink_postar(s);
   (*env)->ReleaseStringUTFChars(env, url, s);
 }
 #endif

@@ -486,6 +486,9 @@ void rede_avisar_saude(void (*f)(int codigo, const char *url, unsigned primeiraM
 // Ouvinte do pedido por host (o painel de registro, aba Rede) — ver rede.h.
 static void (*avisoHost)(const char *url, int codigo, int http, unsigned ms);
 void rede_avisar_host(void (*f)(const char *url, int codigo, int http, unsigned ms)) { avisoHost = f; }
+// Casa (2026-12-22): here the browser checks every certificate by itself.
+void rede_confiar(const char *url) { (void)url; }
+int rede_certificado_recusado(char *dst, unsigned tam) { if (dst && tam) dst[0] = 0; return 0; }
 
 #ifdef NV_VIDAA
 // EMPTY IS THE DEFAULT, as in every other file that uses NV_REC_URL (see
@@ -1466,6 +1469,80 @@ static void hostDaUrl(const char *u, char *h, size_t n) {
     h[e + k] = 0;
   }
 }
+
+// Casa (2026-12-22): KNOWN SERVICES ARE VERIFIED. Every request used to go out with certificate checks off (see
+// opcoesComuns): right for addons and personal servers, wrong for the services that receive the person's sign-in
+// and for the app's own updates, where whoever sits on the network could read the tokens or swap the answer.
+// Exact hosts only, on purpose: the download nodes of the debrids (xx.download.real-debrid.com) and the image
+// CDNs carry no account and stay as they were. Addons, Plex/Jellyfin/Emby, Xtream and a self-hosted Floppy are
+// never in this list. The whole request is verified, redirects included.
+static const char *const hostsConhecidos[] = {
+  "api.trakt.tv", "auth.trakt.tv", "api.simkl.com", "api.mdblist.com", "api.wetrakr.com", "api.seekr.tv",
+  "api.real-debrid.com", "api.torbox.app", "www.premiumize.me", "api.alldebrid.com", "plex.tv",
+  "api.themoviedb.org", "api.tmdb.org",
+  "api.github.com", "github.com", "raw.githubusercontent.com",
+};
+// The account server comes from the build configuration (nuvem.c), so main.c adds it at startup.
+#define REDE_CONFIAR_MAX 4
+static char hostsConta[REDE_CONFIAR_MAX][256];
+static int nHostsConta;
+static int hostHttps(const char *url, char *h, size_t n) {
+  char o[320], *p;
+  if (!url || strncasecmp(url, "https://", 8)) return 0;
+  hostDaUrl(url, o, sizeof o);
+  p = o + 8;
+  if (*p != '[') p[strcspn(p, ":")] = 0;
+  if (!*p || strlen(p) >= n) return 0;
+  memcpy(h, p, strlen(p) + 1);
+  return 1;
+}
+static int hostVerificado(const char *url) {
+  char h[256];
+  size_t i;
+  int k, n = __atomic_load_n(&nHostsConta, __ATOMIC_ACQUIRE);
+  if (!hostHttps(url, h, sizeof h)) return 0;
+  for (i = 0; i < sizeof hostsConhecidos / sizeof hostsConhecidos[0]; i++)
+    if (!strcasecmp(h, hostsConhecidos[i])) return 1;
+  for (k = 0; k < n; k++) if (!strcasecmp(h, hostsConta[k])) return 1;
+  return 0;
+}
+void rede_confiar(const char *url) {
+  char h[256];
+  if (hostVerificado(url) || !hostHttps(url, h, sizeof h) || nHostsConta >= REDE_CONFIAR_MAX) return;
+  snprintf(hostsConta[nHostsConta], sizeof hostsConta[0], "%s", h);
+  __atomic_store_n(&nHostsConta, nHostsConta + 1, __ATOMIC_RELEASE);
+}
+
+// The curl codes of a refused certificate: 60 (51 in old versions) and 77 (CA bundle missing or unreadable).
+static int certRecusado(int r) { return r == 60 || r == 51 || r == 77; }
+// Last known service whose certificate was refused and that has not answered since. Drives the notice in app.c.
+static pthread_mutex_t certTrava = PTHREAD_MUTEX_INITIALIZER;
+static char certHost[256];
+static void certNota(const char *url, int r) {
+  char h[256];
+  time_t t = time(NULL);
+  struct tm d;
+  if (!hostHttps(url, h, sizeof h)) return;
+  pthread_mutex_lock(&certTrava);
+  if (!r) { if (certHost[0] && !strcasecmp(certHost, h)) certHost[0] = 0; }
+  else snprintf(certHost, sizeof certHost, "%s", h);
+  pthread_mutex_unlock(&certTrava);
+  if (!r) return;
+  // The date is the usual cause: a TV just plugged in, with no network time yet, sees every certificate as invalid.
+  memset(&d, 0, sizeof d);
+  localtime_r(&t, &d);
+  printf("[rede] certificado recusado (curl %d) em %s; data da TV %04d-%02d-%02d\n", r, h,
+         d.tm_year + 1900, d.tm_mon + 1, d.tm_mday);
+  fflush(stdout);
+}
+int rede_certificado_recusado(char *dst, unsigned tam) {
+  int ha;
+  pthread_mutex_lock(&certTrava);
+  ha = certHost[0] != 0;
+  if (dst && tam) snprintf(dst, tam, "%s", certHost);
+  pthread_mutex_unlock(&certTrava);
+  return ha;
+}
 static void hostsEsquecer(void) { memset(usoHost, 0, sizeof usoHost); }
 static void hostUsado(const char *url, unsigned long agora) {
   char h[96];
@@ -1525,7 +1602,7 @@ static void estacionar(void *c, char h[][96], int nh) {
   }
   if (livre < 0) { livre = velho; if (curl_cleanup) curl_cleanup(estac[livre].c); }
   estac[livre].c = c; estac[livre].ms = agora; estac[livre].nh = nh;
-  for (i = 0; i < nh && i < REDE_ESTAC_HOSTS; i++) snprintf(estac[livre].h[i], 96, "%s", h[i]);
+  for (i = 0; i < nh && i < REDE_ESTAC_HOSTS; i++) snprintf(estac[livre].h[i], 96, "%.95s", h[i]);
   pthread_mutex_unlock(&estacTrava);
 }
 static void *estacTomar(const char *url) {
@@ -1616,6 +1693,7 @@ static void soltarHandleDesde(void *c, int r, const char *url, unsigned primeira
       fflush(stdout);
     }
   }
+  if (!r && hostVerificado(url)) certNota(url, 0);   // Casa (2026-12-22): answered again, nothing left to announce
   if (!curl_reset || r != 0) { descartarHandle(c); return; }
   { unsigned long agora = redeAgoraMs();
     char *fim = NULL;
@@ -1642,7 +1720,8 @@ static unsigned long conexaoMs(unsigned long prazoMs) {
   if (m > 10000) m = 10000;
   return m < prazoMs ? m : prazoMs;
 }
-static void opcoesComuns(void *c, unsigned long prazoMs) {
+static void opcoesComuns(void *c, const char *url, unsigned long prazoMs) {
+  int verificar = hostVerificado(url);
 #ifdef NV_TPK
   if (dnsShare) curl_setopt(c, 10100 /* CURLOPT_SHARE */, dnsShare);
 #endif
@@ -1656,12 +1735,11 @@ static void opcoesComuns(void *c, unsigned long prazoMs) {
   curl_setopt(c, OPT_TCP_KEEPINTVL, (long)5);
   // The addons are served by hosts with chains this 2019 device does not know; its CA bundle is factory-made and
   // is not updated. Verifying would refuse legitimate sources of the owner. The content is public media and the
-  // choice is written here on purpose.
-  curl_setopt(c, OPT_SSL_VERIFYPEER, (long)0);
-  curl_setopt(c, OPT_SSL_VERIFYHOST, (long)0);
+  // choice is written here on purpose. Casa (2026-12-22): the known services are the exception (hostVerificado).
+  curl_setopt(c, OPT_SSL_VERIFYPEER, (long)(verificar ? 1 : 0));
+  curl_setopt(c, OPT_SSL_VERIFYHOST, (long)(verificar ? 2 : 0));
   curl_setopt(c, OPT_USERAGENT, "Nuvio/1.0 (webOS)");
-  // Bundle embedded as a fallback: verification is off above, but if it is ever turned on (or the lib ignores
-  // VERIFYPEER) there is no "no CA" on Android.
+  // Mozilla bundle embedded in the package: Android's libcurl has no system CA store to fall back on.
   if (discordCa[0]) curl_setopt(c, OPT_CAINFO, discordCa);
   redeErroBuf[0] = 0;
   redeErroTxt[0] = 0;
@@ -2183,6 +2261,9 @@ static char *androidDepois(const char *verbo, const char *url, int segundos,
   unsigned i;
   if (redeCancelouLocal || (redeCancelLocal && *redeCancelLocal)) return NULL;
   r = viaAndroid(verbo, url, segundos, cab, corpo, status, NULL, retryAfter, "curl falhou");
+  // Casa (2026-12-22): both refused. The curl code goes back in place, so the sign-in screen says "TLS" and not a
+  // generic transport failure.
+  if (!r && certRecusado(codigo) && hostVerificado(url)) { certNota(url, codigo); anotarErro(codigo); }
   // Only transport errors count; malformed URLs, unsupported protocols,
   // allocation failures and deliberate aborts say nothing about curl health.
   if (!r || !(codigo == 5 || codigo == 6 || codigo == 7 || codigo == 28 ||
@@ -2211,6 +2292,25 @@ void rede_preparar(void) { iniciarFioCurl(); }
 static int abrir(void) { return abrirReal(); }
 void rede_preparar(void) { abrir(); }
 #endif
+
+// Casa (2026-12-22): a known service whose certificate libcurl refused, on the paths without a fallback of their own.
+// Android checks it again with ITS certificate store, so a bundle that has grown old does not cut the service off;
+// never a retry without the check, which would undo it.
+static char *certDepois(const char *verbo, const char *url, int segundos, const char *const *cab,
+                        int *status, long *tam, int *retryAfter) {
+  int codigo = redeCurlLocal, st = 0;
+  char *r = NULL;
+  if (!certRecusado(codigo) || !hostVerificado(url) || redeCancelouLocal) return NULL;
+#ifdef NV_ANDROID
+  r = viaAndroid(verbo, url, segundos, cab, NULL, &st, tam, retryAfter, "certificado");
+  if (status) *status = st;
+  else if (r && (st < 200 || st > 299)) { free(r); r = NULL; }   // like rede_baixar without status
+#else
+  (void)verbo; (void)segundos; (void)cab; (void)status; (void)tam; (void)retryAfter;
+#endif
+  if (!r && !st) { certNota(url, codigo); anotarErro(codigo); }
+  return r;
+}
 
 /* New request isolated from the per-thread handle/controls of the wrappers. */
 // Trusted Mozilla bundle configured once at startup. Android's libcurl has
@@ -2294,7 +2394,10 @@ char *rede_baixar_st(const char *url, int segundos, const char *const *cab,
 }
 char *rede_baixar_st_retry(const char *url, int segundos, const char *const *cab,
                            int *status, int *retryAfter) {
-  return rede_baixar_interno3(url, segundos, NULL, cab, status, NULL, 0, retryAfter);
+  char *r;
+  redeCurlLocal = 0;
+  r = rede_baixar_interno3(url, segundos, NULL, cab, status, NULL, 0, retryAfter);
+  return r ? r : certDepois("GET", url, segundos, cab, status, NULL, retryAfter);
 }
 
 char *rede_baixar_etag(const char *url, int segundos, const char *const *cab,
@@ -2304,7 +2407,10 @@ char *rede_baixar_etag(const char *url, int segundos, const char *const *cab,
 
 static char *rede_baixar_interno(const char *url, int segundos, long *tam,
                                  const char *const *cab) {
-  return rede_baixar_interno2(url, segundos, tam, cab, NULL, NULL, 0);
+  char *r;
+  redeCurlLocal = 0;
+  r = rede_baixar_interno2(url, segundos, tam, cab, NULL, NULL, 0);
+  return r ? r : certDepois("GET", url, segundos, cab, NULL, tam, NULL);
 }
 
 // SECOND ATTEMPT ON A NEW CONNECTION (24/09/2026), only for a TRANSPORT failure that brought nothing back, and only if there is deadline
@@ -2371,7 +2477,7 @@ static char *rede_baixar_interno3(const char *url, int segundos, long *tam,
     curl_setopt(c, OPT_WRITEFUNCTION, receber);
     curl_setopt(c, OPT_WRITEDATA, &b);
     curl_setopt(c, OPT_FOLLOWLOCATION, (long)1);
-    opcoesComuns(c, resta);
+    opcoesComuns(c, url, resta);
     ligarVigia(c, &vigia, prazoMs);
     // Casa (2026-12-15): first attempt only, and only when a retry still fits (see Vigia).
     // Half the budget: a live server that is slow to build its answer still gets that long, and the retry on a fresh
@@ -2445,7 +2551,9 @@ static char *rede_baixar_interno3(const char *url, int segundos, long *tam,
     if (curl_getinfo) curl_getinfo(c, INFO_RESPONSE_CODE, &http);
     if (status) *status = (int)http;
     if (http == 401 && aviso401) aviso401(url);
-    negcache_nota(url, r, (int)http, (long)time(NULL));
+    // Casa (2026-12-22): a refused certificate is not an unreachable host. Counting it would pause TMDB and the next
+    // requests would never reach the Android fallback (certDepois), which notes the real outcome itself.
+    if (!certRecusado(r) || !hostVerificado(url)) negcache_nota(url, r, (int)http, (long)time(NULL));
     if (!r && http >= 400 && !status) {
       if (lista) { curl_setopt(c, OPT_HTTPHEADER, (void *)0); if (slist_free) slist_free(lista); }
       soltarHandleDesde(c, r, url, primeiraMs);
@@ -2535,7 +2643,7 @@ int rede_url_final_tipo(const char *url, int segundos, const char *const *cab,
   curl_setopt(c, OPT_WRITEDATA, &s);
   curl_setopt(c, OPT_FOLLOWLOCATION, (long)1);
   prazoMs = (unsigned long)(segundos > 0 ? segundos : 20) * 1000UL;
-  opcoesComuns(c, prazoMs);
+  opcoesComuns(c, url, prazoMs);
   ligarVigia(c, &vigia, prazoMs);
   // A tiny piece instead of HEAD: several debrid servers answer HEAD with 405 or lie in the redirect, but they honor Range.
   curl_setopt(c, OPT_RANGE, "0-63");
@@ -2609,7 +2717,7 @@ int rede_aquecer_job(const char *const *origens, int n, unsigned *ms, RedeJob *j
     curl_setopt(c, OPT_NOBODY, (long)1);
     curl_setopt(c, OPT_WRITEFUNCTION, descartarCorpo);
     curl_setopt(c, OPT_FOLLOWLOCATION, (long)0);
-    opcoesComuns(c, 4000UL);
+    opcoesComuns(c, u, 4000UL);
     if (rede_job_estado(job) != REDE_OK) { soltarHandleR(c, 42, u); break; }
     if (job) {
       curl_setopt(c, OPT_XFERINFOFUNCTION, vigiarMorno);
@@ -2660,7 +2768,7 @@ char *rede_apagar(const char *url, int segundos, const char *const *cab,
   curl_setopt(c, OPT_URL, url);
   curl_setopt(c, OPT_WRITEFUNCTION, receber);
   curl_setopt(c, OPT_WRITEDATA, &b);
-  opcoesComuns(c, (unsigned long)(segundos > 0 ? segundos : 20) * 1000UL);
+  opcoesComuns(c, url, (unsigned long)(segundos > 0 ? segundos : 20) * 1000UL);
   curl_setopt(c, OPT_CUSTOMREQUEST, "DELETE");
   if (slist_append) {
     int k;
@@ -2674,7 +2782,8 @@ char *rede_apagar(const char *url, int segundos, const char *const *cab,
     if (h == 401 && aviso401) aviso401(url); }
   if (lista) { curl_setopt(c, OPT_HTTPHEADER, (void *)0); if (slist_free) slist_free(lista); }
   soltarHandleR(c, r, url);
-  if (r != 0) { free(b.p); return NULL; }
+  redeCurlLocal = r;
+  if (r != 0) { free(b.p); return certDepois("DELETE", url, segundos, cab, status, NULL, NULL); }
   // 204 with no body is the NORMAL response to an accepted DELETE: returning NULL there would make the caller read success as a transport failure.
   if (!b.p) return strdup("");
   return baldeFinal(&b);
@@ -2721,7 +2830,7 @@ int rede_baixar_fluxo(const char *url, int segundos, const char *const *cab,
   curl_setopt(c, OPT_WRITEDATA, &f);
   curl_setopt(c, OPT_FOLLOWLOCATION, (long)1);
   prazoMs = (unsigned long)(segundos > 0 ? segundos : 60) * 1000UL;
-  opcoesComuns(c, prazoMs);
+  opcoesComuns(c, url, prazoMs);
   ligarVigia(c, &vigia, prazoMs);
   curl_setopt(c, OPT_ACCEPT_ENCODING, "");
   if (cab && slist_append) {
@@ -2773,7 +2882,7 @@ static char *postarNativo(const char *url, int segundos, const char *const *cab,
   curl_setopt(c, OPT_URL, url);
   curl_setopt(c, OPT_WRITEFUNCTION, receber);
   curl_setopt(c, OPT_WRITEDATA, &b);
-  opcoesComuns(c, (unsigned long)(segundos > 0 ? segundos : 20) * 1000UL);
+  opcoesComuns(c, url, (unsigned long)(segundos > 0 ? segundos : 20) * 1000UL);
   if (seguro) {
     // OAuth credentials require authenticated TLS and never follow redirects.
     curl_setopt(c, OPT_SSL_VERIFYPEER, (long)1);
@@ -3008,7 +3117,7 @@ int rede_medir_vazao(const char *url, const char *const *cab, int segundos,
   curl_setopt(c, OPT_FOLLOWLOCATION, (long)1);
   // Deadline: the window plus the deadline of the 1st byte (8 s, or the one from rede_vazao_espera) for DNS, TLS, redirects and the first byte. The
   // conexaoMs of opcoesComuns stays at the 10 s ceiling.
-  opcoesComuns(c, ct.janelaMs + vazEsperaMs);
+  opcoesComuns(c, url, ct.janelaMs + vazEsperaMs);
   curl_setopt(c, OPT_XFERINFOFUNCTION, contadorVigia);
   curl_setopt(c, OPT_XFERINFODATA, &ct);
   curl_setopt(c, OPT_NOPROGRESS, (long)0);
@@ -3348,7 +3457,7 @@ char *rede_baixar_trecho64_vigiado(const char *url, const char *headers,
     r.urgent=urgent; r.idle_ms=idle_ms; r.stalled=stalled; r.progress_ms=pedidoAgoraMs();
     c = pegarHandle(current);
     if (!c) return NULL;
-    opcoesComuns(c, 15000);
+    opcoesComuns(c, current, 15000);
     /* DTS requests may carry provider credentials: always authenticate TLS,
      * independent of the legacy generic download defaults. */
     curl_setopt(c, OPT_SSL_VERIFYPEER, (long)1);
@@ -3512,7 +3621,7 @@ int rede_fluxo64(const char *url, const char *headers, int64_t start,
     f.sink = sink; f.opaque = opaque; f.stallMs = stall_ms; f.lastByteMs = fluxoAgoraMs();
     c = pegarHandle(current);
     if (!c) return -1;
-    opcoesComuns(c, 15000);                 /* connect deadline from here...      */
+    opcoesComuns(c, current, 15000);                 /* connect deadline from here...      */
     curl_setopt(c, OPT_TIMEOUT_MS, (long)0); /* ...but no limit on the whole body */
     curl_setopt(c, OPT_SSL_VERIFYPEER, (long)1);
     curl_setopt(c, OPT_SSL_VERIFYHOST, (long)2);
@@ -3894,11 +4003,6 @@ falhou:
 char *rede_baixar_trecho(const char *url, int segundos, long ini, long fim,
                          long *tam) {
   return rede_baixar_trecho_st(url, segundos, ini, fim, tam, NULL, NULL, NULL, 0);
-}
-
-char *rede_baixar_medido(const char *url, int segundos,
-                         const char *const *cabecalhos, RedeMedida *medida) {
-  return rede_baixar_medido_controle(url, segundos, cabecalhos, NULL, medida);
 }
 
 char *rede_baixar_medido_controle(const char *url, int segundos,

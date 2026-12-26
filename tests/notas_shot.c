@@ -561,7 +561,13 @@ int main(int argc, char **argv) {
   //      down to the block.
   assert(secaoN(SEC_NUMEROS) == N_T2);
   assert(topoSec[SEC_NUMEROS] >= conteudoSec[SEC_NOTAS] + alturaSecao(SEC_NOTAS));
+  // Casa (2026-12-22): R29, with DET_ELENCO_ANTES the block sits below the cast and pushes the next row.
+#if DET_ELENCO_ANTES
+  assert(topoSec[SEC_NOTAS] >= baseDaAbaAtiva());
+  assert(topoSec[SEC_RELACIONADOS] >= topoSec[SEC_NUMEROS] + alturaSecao(SEC_NUMEROS));
+#else
   assert(topoSec[SEC_ABAS_INFO] >= topoSec[SEC_NUMEROS] + alturaSecao(SEC_NUMEROS));
+#endif
   parado = 1; scrollY = topoSec[SEC_NUMEROS] - 120.0f; quadros(40); parado = 0;
   snprintf(nome, sizeof nome, "%s-10b-serie-numeros-chamada.png", saida); gravar(nome);
   // 10c. Inside the block, with the S2 /stats in the cache: the three cards, E1.
@@ -584,7 +590,13 @@ int main(int argc, char **argv) {
     ev.key.keysym.sym = SDLK_DOWN; detail_evento(&ev);
     assert(foco.fileira == SEC_NUMEROS);
     detail_evento(&ev);
-    assert(foco.fileira == SEC_ABAS_INFO || foco.fileira == SEC_ELENCO); }
+#if DET_ELENCO_ANTES
+    // Casa (2026-12-22): R29, the tabs and the cast are ABOVE the block now; below it comes whatever row has columns.
+    assert(foco.fileira != SEC_ABAS_INFO && foco.fileira != SEC_ELENCO && foco.fileira != SEC_NOTAS);
+#else
+    assert(foco.fileira == SEC_ABAS_INFO || foco.fileira == SEC_ELENCO);
+#endif
+  }
 
   // --- 11. SERIES with 27 seasons: the map shrinks, labels every 5; S2
   //         (S2 keeps the /stats the module already has in memory).

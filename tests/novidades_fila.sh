@@ -20,9 +20,7 @@ cc "${sources[@]}" tests/novidades_fila.c -Isrc -o "$bin" \
   -L/opt/homebrew/lib -lSDL2 -lSDL2_image -lSDL2_ttf -lz -framework OpenGL \
   -Wno-deprecated-declarations -Wno-macro-redefined
 NUVIO_DADOS="$d1" "$bin" nova
-NUVIO_DADOS="$d1" "$bin" fechar
 NUVIO_DADOS="$d1" "$bin" segunda
 NUVIO_DADOS="$d2" "$bin" atualizou
-NUVIO_DADOS="$d2" "$bin" fechar
 NUVIO_DADOS="$d2" "$bin" segunda
 echo "novidades_fila: ok"

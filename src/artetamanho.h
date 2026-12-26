@@ -49,4 +49,8 @@ void arte_tamanho_qualidade(int nivel);
 // TMDB poster width when there is no request ceiling (fallback): 342, or 780 in Alta.
 int arte_tamanho_poster_w(void);
 
+// Casa (2026-12-20): "Fast images" (settings, off by default): card-size metahub backgrounds use the 480x270 small
+// variant up to a 960 px request instead of the 1920x1080 one. See fundoMetahub in artetamanho.c.
+void arte_tamanho_rapidas(int ligado);
+
 #endif

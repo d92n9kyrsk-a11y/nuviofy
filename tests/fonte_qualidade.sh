@@ -10,4 +10,5 @@ cc "${sources[@]}" tests/fonte_qualidade.c -Isrc -o "$dir/teste" \
   -O1 -g -I/opt/homebrew/include -I/opt/homebrew/include/SDL2 \
   -L/opt/homebrew/lib -lSDL2 -lSDL2_image -lSDL2_ttf -lz -framework OpenGL \
   -Wno-deprecated-declarations -Wno-macro-redefined
+"$dir/teste" canais   # Casa (2026-12-22): B42, on its own: it marks sources and would change the cases below
 "$dir/teste"

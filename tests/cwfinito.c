@@ -13,6 +13,9 @@
 #define floppy_e_a_seguir          fp_a_seguir
 #define floppy_continuar_falhou    fp_falhou
 #define sessao_logada              conta_ligada
+#define trakt_ativo                tk_ativo
+#define trakt_continuar            tk_continuar
+#define trakt_e_a_seguir           tk_a_seguir
 #include "../src/descoberta.c"
 #include "perfis.h"
 
@@ -30,6 +33,10 @@ static void fp(const char *id, int t, int e, int pct, long long ms) {
   f->temporada = t; f->episodio = e; f->progresso = pct; f->retomadoMs = ms;
 }
 int fp_falhou(void) { return 0; }
+static int comTrakt; static CatItem tkItem[4]; static int tkN;
+int tk_ativo(void) { return comTrakt; }
+int tk_continuar(CatItem *s, int max) { (void)max; memcpy(s, tkItem, sizeof *s * (size_t)tkN); return tkN; }
+int tk_a_seguir(const char *id) { int i; for (i = 0; i < tkN; i++) if (!tkItem[i].progresso && !strcmp(tkItem[i].imdb, id)) return 1; return 0; }
 
 // The guide: last existing episode, and the release date of the suggested one (0 = no date).
 static struct { const char *id; int t, e; long long ms; } GUIA[16];
@@ -168,6 +175,22 @@ int main(void) {
   logada = 0; contalib_esquecer(); fpN = 0; comFloppy = 0; montarFila();
   quer("no account: next one from this TV", "tt9000007", "tt9000007:3:3");
   quer("no account: finished series", "tt9000009", "");
+
+  // Trakt linked but with nothing to suggest (2026-12-24): the account fills in, up to 60 days back.
+  logada = 1; comTrakt = 1; json[0] = 0;
+  conta("tt9000002", 1, 7, AGORA - 4 * DIA);
+  conta("tt9000004", 1, 8, AGORA - 300 * DIA);
+  montarFila();
+  quer("Trakt suggests nothing: next one from the account", "tt9000002", "tt9000002:1:8");
+  quer("Trakt suggests nothing: a year ago stays out", "tt9000004", "");
+  if (!desc_continuar_da_conta()) { falhas++; printf("FALHOU the sync must rebuild this row\n"); }
+  { CatItem *k = &tkItem[tkN++];
+    snprintf(k->imdb, sizeof k->imdb, "tt9000013:2:4"); snprintf(k->tipo, sizeof k->tipo, "series");
+    k->temporada = 2; k->episodio = 4; k->retomadoMs = AGORA - 3 * DIA; }
+  montarFila();
+  quer("Trakt suggests: its next one", "tt9000013", "tt9000013:2:4");
+  quer("Trakt suggests: the account stays out", "tt9000002", "");
+  if (desc_continuar_da_conta()) { falhas++; printf("FALHOU no rebuild when Trakt gives the row\n"); }
   printf(falhas ? "cwfinito: %d FALHA(S)\n" : "cwfinito: ok\n", falhas);
   return falhas != 0;
 }

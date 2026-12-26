@@ -22,7 +22,6 @@
 #include "perfil.h"
 #include "salvospainel.h"
 #include "salvos.h"
-#include "social.h"
 #include <SDL2/SDL_image.h>
 #include <assert.h>
 #include <stdio.h>

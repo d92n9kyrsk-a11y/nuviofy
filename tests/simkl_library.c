@@ -48,7 +48,8 @@ int main(int argc, char **argv) {
     fioSimkl(task);
     int expected = tv ? 1008 : 1003;
     printf("%s %s: shown=%d fixture=%d\n", tab, tv ? "TV+anime" : "movies", lst_itens_n(), expected);
-    if (lst_itens_n() != expected || requests != (tv ? 2 : 1)) failures++;
+    // Casa (2026-12-26): both tabs also ask for the anime list since 22/10 (anime_type splits films from series).
+    if (lst_itens_n() != expected || requests != 2) failures++;
     if (lst_itens_n() == expected) check_library_grid(expected);
     for (int i = 0; i < lst_itens_n(); i++) {
       CatItem item;

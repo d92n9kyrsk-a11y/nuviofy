@@ -21,8 +21,8 @@ static void prazoDosAddonsIntegrado(void) {
   int idiomaAntes = valor[AJ_IDIOMA], vezes = 0, n, indice;
   const char *categoria = "", *grupo = "";
   char texto[80];
-  assert(valor[AJ_FONTE_PRAZO] == 2 && valorPadrao[AJ_FONTE_PRAZO] == 2);
-  assert(ajustes_fonte_prazo_ms() == 5000);
+  assert(valor[AJ_FONTE_PRAZO] == 1 && valorPadrao[AJ_FONTE_PRAZO] == 1);
+  assert(ajustes_fonte_prazo_ms() == 3000);   // Casa (2026-12-23): default 3 s
   assert(!dePerfil(AJ_FONTE_PRAZO));
   assert(!strcmp(uxEscopo(AJ_FONTE_PRAZO), "Todos os perfis desta TV"));
   assert(uxTemPadrao(AJ_FONTE_PRAZO) && !uxDiferente(AJ_FONTE_PRAZO));
@@ -45,7 +45,7 @@ static void prazoDosAddonsIntegrado(void) {
   indice = indiceResultado(AJ_FONTE_PRAZO, n);
   assert(indice >= 0 && !resultados[indice].bloqueado);
   assert(strstr(resultados[indice].caminho, "Reprodução"));
-  assert(!strcmp(resultados[indice].valor, "5 s"));
+  assert(!strcmp(resultados[indice].valorTxt, "5 s"));
   vezes = 0;
   for (int i = 0; i < n; i++) if (resultados[i].op == AJ_FONTE_PRAZO) vezes++;
   assert(vezes == 1);
@@ -254,12 +254,12 @@ static void bloqueadosESegredos(void) {
   assert(ajustes_buscar(marcador, resultados, AJ_N) == 0);
   n = ajustes_buscar("usuário Xtream", resultados, AJ_N);
   i = indiceResultado(AJ_XTREAM_USUARIO, n);
-  assert(i >= 0 && !strcmp(resultados[i].valor, "Abrir"));
+  assert(i >= 0 && !strcmp(resultados[i].valorTxt, "Abrir"));
   n = ajustes_buscar("chave", resultados, AJ_N);
   assert(indiceResultado(AJ_FANART_CHAVE, n) >= 0);
   assert(indiceResultado(AJ_SEEKR_CHAVE, n) >= 0);
   for (i = 0; i < n; i++) {
-    assert(!strstr(resultados[i].valor, marcador));
+    assert(!strstr(resultados[i].valorTxt, marcador));
     assert(!strstr(resultados[i].titulo, marcador));
     assert(!strstr(resultados[i].caminho, marcador));
   }
@@ -394,31 +394,31 @@ static const char *secaoDe(int op, const char **grupo) {
   return NULL;
 }
 static void reorganizacao202(void) {
-  // Casa (07/12/2026): five sections (docs/anteprime/impostazioni.jpg).
-  static const char *const ORDEM[5] = {
-    "Você", "Tela inicial e aparência", "Reprodução", "Fontes e addons", "Sistema" };
+  // Casa (26/12/2026): eight sections, the order approved by the owner.
+  static const char *const ORDEM[8] = {
+    "Você", "Início", "Página do título", "Aparência", "Ao assistir", "Fontes", "TV ao vivo", "Sistema" };
   static const struct { int op; const char *sec; } COMUNS[] = {
-    { AJ_HOME_LAYOUT, "Tela inicial e aparência" }, { AJ_FIL_ORDEM, "Tela inicial e aparência" },
-    { AJ_HERO_TRAILER, "Reprodução" }, { AJ_TEMA, "Tela inicial e aparência" }, { AJ_TAMANHO_UI, "Tela inicial e aparência" },
-    { AJ_QUALIDADE, "Reprodução" }, { AJ_DV, "Reprodução" }, { AJ_PAUSA_OVERLAY, "Reprodução" },
-    { AJ_ADDONS, "Fontes e addons" }, { AJ_FONTE_MANUAL, "Fontes e addons" }, { AJ_FONTE_PRIORIDADE, "Fontes e addons" },
-    { AJ_IDIOMA, "Reprodução" }, { AJ_AUD_LINGUA, "Reprodução" }, { AJ_LEG_LINGUA, "Reprodução" },
+    { AJ_HOME_LAYOUT, "Início" }, { AJ_FIL_ORDEM, "Início" },
+    { AJ_HERO_TRAILER, "Ao assistir" }, { AJ_TEMA, "Aparência" }, { AJ_TAMANHO_UI, "Aparência" },
+    { AJ_QUALIDADE, "Ao assistir" }, { AJ_DV, "Ao assistir" }, { AJ_PAUSA_OVERLAY, "Ao assistir" },
+    { AJ_ADDONS, "Fontes" }, { AJ_FONTE_MANUAL, "Fontes" }, { AJ_FONTE_PRIORIDADE, "Fontes" },
+    { AJ_IDIOMA, "Ao assistir" }, { AJ_AUD_LINGUA, "Ao assistir" }, { AJ_LEG_LINGUA, "Ao assistir" },
     { AJ_TRAKT, "Você" }, { AJ_PERFIL_ATIVO, "Você" }, { AJ_SYNC, "Você" },
     { AJ_ATUALIZAR, "Sistema" },
   };
   static const struct { int op; const char *sec, *grp; } MUDARAM[] = {
-    { AJ_PLUGINS, "Fontes e addons", "Addons" }, { AJ_ADDONS_PRINCIPAL, "Fontes e addons", "Addons" },
-    { AJ_BUSCA_CINEMETA, "Fontes e addons", "Addons" }, { AJ_TAM_MAX, "Fontes e addons", "Escolha da fonte" },
-    { AJ_DEBRID_RD, "Fontes e addons", "Debrid" }, { AJ_P2P_LIGADO, "Sistema", "P2P" },
-    { AJ_JF_LIGADO, "Fontes e addons", "Servidores pessoais" },
-    { AJ_MDB_CHAVE, "Tela inicial e aparência", "Notas" }, { AJ_FANART_CHAVE, "Fontes e addons", "De onde vem a arte" },
-    { AJ_LEG_LINGUA2, "Reprodução", "Segunda legenda" },
+    { AJ_PLUGINS, "Fontes", "Conectar as fontes" }, { AJ_ADDONS_PRINCIPAL, "Fontes", "Conectar as fontes" },
+    { AJ_BUSCA_CINEMETA, "Fontes", "Busca de títulos" }, { AJ_TAM_MAX, "Fontes", "Como a fonte é escolhida" },
+    { AJ_DEBRID_RD, "Fontes", "Conectar as fontes" }, { AJ_P2P_LIGADO, "Sistema", "P2P" },
+    { AJ_JF_LIGADO, "Fontes", "Servidores pessoais" },
+    { AJ_MDB_CHAVE, "Página do título", "Notas" }, { AJ_FANART_CHAVE, "Fontes", "Imagens e cartazes" },
+    { AJ_LEG_LINGUA2, "Ao assistir", "Idiomas" },
   };
   int i, s = 0, n, idiomaAntes = valor[AJ_IDIOMA];
   const char *g;
   montarTela();
   for (i = 0; i < AJ_N_TELA; i++) if (TELA[i].tipo == IT_SEC) assert(!strcmp(TELA[i].titulo, ORDEM[s++]));
-  assert(s == 5);
+  assert(s == 8);
   for (i = 0; i < (int)(sizeof COMUNS / sizeof *COMUNS); i++) {
     const char *sec = secaoDe(COMUNS[i].op, NULL);
     assert(sec && !strcmp(sec, COMUNS[i].sec));
@@ -437,8 +437,8 @@ static void reorganizacao202(void) {
   n = ajustes_buscar("addons", resultados, AJ_N);
   assert(indiceResultado(AJ_ADDONS, n) >= 0);
   // Casa (07/12/2026): the source choice lives in Fontes e addons.
-  i = indiceResultado(AJ_FONTE_MANUAL, ajustes_buscar("fontes e addons", resultados, AJ_N));
-  assert(i >= 0 && strstr(resultados[i].caminho, "Fontes e addons"));
+  i = indiceResultado(AJ_FONTE_MANUAL, ajustes_buscar("fontes", resultados, AJ_N));
+  assert(i >= 0 && strstr(resultados[i].caminho, "Fontes"));
   assert(indiceResultado(AJ_HERO_TRAILER, ajustes_buscar("cartazes e arte trailer", resultados, AJ_N)) < 0 ||
          indiceResultado(AJ_TRAILER_QUAL, ajustes_buscar("trailers qualidade", resultados, AJ_N)) >= 0);
   assert(indiceResultado(AJ_RESOLUCAO, ajustes_buscar("desempenho desta tv", resultados, AJ_N)) >= 0);
@@ -529,7 +529,7 @@ int main(void) {
   assert(!strcmp(CHAVE[AJ_ENQUETES], "enquetesLocal") && OPCOES[AJ_ENQUETES].n == 2 && valorPadrao[AJ_ENQUETES] == 0);
   assert(somenteDesteAparelho(AJ_ENQUETES) && ajustes_escopo(AJ_ENQUETES) == 3);
   { int vezesE = 0, k; for (k = 0; k < AJ_N_TELA; k++) if (TELA[k].tipo == IT_OPC && TELA[k].op == AJ_ENQUETES) vezesE++; assert(vezesE == 1); }
-  assert(indiceResultado(AJ_ENQUETES, ajustes_buscar("enquete", resultados, AJ_N)) >= 0);
+  assert(indiceResultado(AJ_ENQUETES, ajustes_buscar("enquete", resultados, AJ_N)) < 0 && !ajOpcaoDisponivel(AJ_ENQUETES));   // Casa (2026-12-22): no poll server in this build
   /* #231: Cinemeta out of search. Last option, local, On by default (behavior from before). */
   assert(AJ_BUSCA_CINEMETA == AJ_ENQUETES + 1 && AJ_BUSCA_CINEMETA == AJ_FONTE_ESCOPO - 13);
   assert(!strcmp(CHAVE[AJ_BUSCA_CINEMETA], "buscaCinemetaLocal") && OPCOES[AJ_BUSCA_CINEMETA].n == 2);
@@ -561,7 +561,7 @@ int main(void) {
   assert(AJ_NOVIDADES20 == AJ_BRILHO_PLAYER + 1 && AJ_NOVIDADES20 == AJ_FONTE_ESCOPO - 10);
   assert(!strcmp(CHAVE[AJ_NOVIDADES20], "-novidades20") && valorPadrao[AJ_NOVIDADES20] == 0);
   { int vz = 0, k; for (k = 0; k < AJ_N_TELA; k++) if (TELA[k].tipo == IT_OPC && TELA[k].op == AJ_NOVIDADES20) vz++; assert(vz == 1); }
-  assert(indiceResultado(AJ_NOVIDADES20, ajustes_buscar("novidades", resultados, AJ_N)) >= 0);
+  assert(indiceResultado(AJ_NOVIDADES20, ajustes_buscar("novidades", resultados, AJ_N)) < 0);   /* Casa (2026-12-26): the 2.0 page belongs to the base project, the row is always hidden */
   /* Resume (05/10): "Manter o video pronto ao sair" is the LAST option. Advanced, local,
      OFF by default (old install without the key = does not retain), never in
      the safe profile, and only with the exit to home applying. */
@@ -638,8 +638,8 @@ int main(void) {
   assert(!strcmp(CHAVE[AJ_FONTE_AQUECER], "fonteAquecerLocal") && OPCOES[AJ_FONTE_AQUECER].n == 2);
   assert(valorPadrao[AJ_FONTE_AQUECER] == 0 && ajustes_fonte_aquecer());
   assert(somenteDesteAparelho(AJ_FONTE_AQUECER) && !dePerfil(AJ_FONTE_AQUECER));
-  { int vz = 0, k; for (k = 0; k < AJ_N_TELA; k++) if (TELA[k].tipo == IT_OPC && TELA[k].op == AJ_FONTE_AQUECER) vz++; assert(vz == 1); }
-  assert(indiceResultado(AJ_FONTE_AQUECER, ajustes_buscar("aquecer conexoes", resultados, AJ_N)) >= 0);
+  { int vz = 0, k; for (k = 0; k < AJ_N_TELA; k++) if (TELA[k].tipo == IT_OPC && TELA[k].op == AJ_FONTE_AQUECER) vz++; assert(vz == 0); }   // Casa (26/12/2026): a step of AJ_FONTE_ANTECIPAR
+  assert(indiceResultado(AJ_FONTE_ANTECIPAR, ajustes_buscar("aquecer conexoes", resultados, AJ_N)) >= 0);
   // Check several sources at once: default ON (only sources already cached on the debrid run together).
   assert(AJ_FONTE_CONFERIR_VARIAS == AJ_FONTE_ESCOPO + 20 && AJ_FONTE_CONFERIR_VARIAS == AJ_FONTE_AQUECER + 1);
   assert(!strcmp(CHAVE[AJ_FONTE_CONFERIR_VARIAS], "fonteConferirVariasLocal") && OPCOES[AJ_FONTE_CONFERIR_VARIAS].n == 2);
@@ -652,8 +652,8 @@ int main(void) {
   assert(!strcmp(CHAVE[AJ_FONTE_PREPARAR], "fontePrepararLocal") && OPCOES[AJ_FONTE_PREPARAR].n == 2);
   assert(valorPadrao[AJ_FONTE_PREPARAR] == 1 && !ajustes_fonte_preparar());
   assert(somenteDesteAparelho(AJ_FONTE_PREPARAR) && !dePerfil(AJ_FONTE_PREPARAR));
-  { int vz = 0, k; for (k = 0; k < AJ_N_TELA; k++) if (TELA[k].tipo == IT_OPC && TELA[k].op == AJ_FONTE_PREPARAR) vz++; assert(vz == 1); }
-  assert(indiceResultado(AJ_FONTE_PREPARAR, ajustes_buscar("preparar fonte", resultados, AJ_N)) >= 0);
+  { int vz = 0, k; for (k = 0; k < AJ_N_TELA; k++) if (TELA[k].tipo == IT_OPC && TELA[k].op == AJ_FONTE_PREPARAR) vz++; assert(vz == 0); }   // Casa (26/12/2026): a step of AJ_FONTE_ANTECIPAR
+  assert(indiceResultado(AJ_FONTE_ANTECIPAR, ajustes_buscar("preparar fonte", resultados, AJ_N)) >= 0);
   // #339: Settings layout. Local, last, default Painel (today's grid), once on screen, findable.
   assert(AJ_LAYOUT_AJUSTES == AJ_BUSCA_ORIGEM + 1 && AJ_LAYOUT_AJUSTES == AJ_P2P_LIMITE - 1);
   assert(!strcmp(CHAVE[AJ_LAYOUT_AJUSTES], "ajustesLayoutLocal") && OPCOES[AJ_LAYOUT_AJUSTES].n == 2);
@@ -693,7 +693,7 @@ int main(void) {
       assert(!strcmp(CHAVE[u], u == AJ_HERO_SINOPSE ? "heroSinopseLocal" : u == AJ_HERO_NOTAS ? "heroNotasLocal"
                    : u == AJ_HERO_ANO ? "heroAnoLocal" : "heroDuracaoLocal"));
       int vz = 0, k; for (k = 0; k < AJ_N_TELA; k++) if (TELA[k].tipo == IT_OPC && TELA[k].op == u) vz++;
-      assert(vz == 1); }
+      assert(vz == (u == AJ_HERO_SINOPSE)); }   // Casa (26/12/2026): the others are items of AJ_HERO_DADOS
     assert(ajCenaSecao(AJ_HERO_SINOPSE) == AJC_HOME_ESTILO && familiaPreviaOpcao(AJ_HERO_ANO) == AJPV_HOME); }
   assert(indiceResultado(AJ_HERO_SINOPSE, ajustes_buscar("sinopse destaque", resultados, AJ_N)) >= 0);
   // #205: the size of the Moderna episode cards: Medium by default, local.
@@ -788,7 +788,7 @@ int main(void) {
   assert(!strcmp(CHAVE[AJ_LEG2_POS], "legenda2PosLocal") && OPCOES[AJ_LEG2_POS].n == 2 && valorPadrao[AJ_LEG2_POS] == 0);
   assert(AJ_LEG2_TAMANHO == AJ_LEG2_POS + 1 && AJ_LEG2_COR == AJ_LEG2_POS + 2 && AJ_LEG2_FUNDO == AJ_LEG2_POS + 3 && AJ_LEG2_BORDA == AJ_LEG2_POS + 4);
   assert(somenteDesteAparelho(AJ_LEG2_POS) && ajustes_escopo(AJ_LEG2_BORDA) == 3);
-  for (int i = AJ_LEG2_POS; i <= AJ_LEG2_BORDA; i++) { int vezes2 = 0, k; for (k = 0; k < AJ_N_TELA; k++) if (TELA[k].tipo == IT_OPC && TELA[k].op == i) vezes2++; assert(vezes2 == 1 && valorPadrao[i] == 0); }
+  for (int i = AJ_LEG2_POS; i <= AJ_LEG2_BORDA; i++) { int vezes2 = 0, k; for (k = 0; k < AJ_N_TELA; k++) if (TELA[k].tipo == IT_OPC && TELA[k].op == i) vezes2++; assert(vezes2 == (i != AJ_LEG2_POS) && valorPadrao[i] == 0); }   // Casa (26/12/2026): the place is in AJ_LEG2_LUGAR
   { int a0 = valor[AJ_LEG2_POS], t0 = valor[AJ_LEG2_TAMANHO];
     assert(!ajustes_leg2_junto() && ajustes_leg2_tamanho() == 0 && ajustes_leg2_cor() == -1 && ajustes_leg2_fundo() == -1 && ajustes_leg2_borda() == -1);
     valor[AJ_LEG2_POS] = 1; valor[AJ_LEG2_TAMANHO] = 6; valor[AJ_LEG2_COR] = 2; valor[AJ_LEG2_FUNDO] = 5; valor[AJ_LEG2_BORDA] = 3;  // size: 50% + 10 per step (c2e07fe41)
@@ -798,7 +798,8 @@ int main(void) {
   assert(!uxTemPadrao(AJ_DISCORD));
   assert(familiaPreviaOpcao(AJ_DISCORD) == AJPV_RASTREIO);
   int nDiscord = ajustes_buscar("Discord", resultados, AJ_N);
-  assert(indiceResultado(AJ_DISCORD, nDiscord) >= 0);
+  assert(indiceResultado(AJ_DISCORD, nDiscord) < 0 && !ajOpcaoDisponivel(AJ_DISCORD));   // Casa (2026-12-22): no Discord id in this build
+  assert(ajOpcaoDisponivel(AJ_SOCIAL));   // still rules the Trakt friends row and the pause comments
   int discordCount=0;
   for (int i=0;i<AJ_N_TELA;i++) if(TELA[i].tipo==IT_OPC && TELA[i].op==AJ_DISCORD) discordCount++;
   assert(discordCount==1);

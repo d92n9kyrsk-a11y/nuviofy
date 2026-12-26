@@ -45,6 +45,36 @@ void gfx_anel(GfxRect r, float raio, float esp, float cr, float cg, float cb, fl
 }
 void gfx_sombra_sob(GfxRect s, float foco, float parx, float raio, float cr, float cg, float cb,
                     float ca, GfxRect clip, float raioClip, float a) {}
+// The controls' engine is not here: the bar falls back to its flat drawing and the segments keep their pill.
+int gfx_lg_cursor(int id, GfxRect trilho, float frac, float origem, float buf, int seguro, const float cor[3], float a, GfxRect *polegar) { return 0; }
+void gfx_lg_aquecer_controles(void) {}
+int gfx_lg_lente_passo(int id, GfxRect alvo, GfxRect *agora) { *agora = alvo; return 0; }
+float gfx_lg_lente_desenha(int id, GfxRect raiz, float cr, float cg, float cb, float a) { return -1.0f; }
+int gfx_lg_lente_ok(void) { return 0; }
+int gfx_lg_ok(void) { return 0; }
+int gfx_lg_glisse(void) { return 0; }   // Casa (2026-12-22): the iOS look off: the buttons as they were
+int gfx_lg_grupo(int id, GfxRect r, GfxRect corpo, float raio, float luzX, float a) { return 0; }
+void gfx_recorte_dentro(GfxRect r, int antes[5]) {}
+void gfx_recorte_volta(const int antes[5]) {}
+// Casa (2026-12-22): what plrui.c gained since this test was written (the glass of the focused pill keeps the accent).
+void gfx_vidro_botao_lente(GfxRect r, float raio, float foco, float a) { fill[0] = .8f; fill[1] = .3f; fill[2] = .1f; alfa = a; }
+void gfx_vidro_sombra(GfxRect r, float raio, float a) {}
+void gfx_vidro_material_cartao(GfxRect r, float raio, float a) {}
+void gfx_vidro_material_popup(GfxRect r, float raio, float gatilhoH, float a) {}
+void gfx_vidro_chip(GfxRect r, float raio, float fundo, float a) {}
+void gfx_anel_luz(GfxRect r, float raio, float esp, float ca) {}
+void gfx_brilho_topo(GfxRect r, float raio, float alcance, float cr, float cg, float cb, float ca) {}
+void gfx_luz_canto(GfxRect r, float raio, float cx, float cy, float alcance, float cr, float cg, float cb, float ca) {}
+void gfx_arco(GfxRect r, float raio, float a0, float a1, float cr, float cg, float cb, float ca) {}
+unsigned gfx_quadro_n;
+int gfx_efeitos_minimos(void) { return 0; }
+int gfx_foco_placa(GfxRect r, float raio, float foco, float a) { return 0; }
+int gfx_lg_cartao(GfxRect r, float raio, float a) { return 0; }
+void pausavidro_desenhar(GfxRect r, float raio, float a) {}
+int ajustes_plr_estilo(void) { return 0; }
+int ajustes_idioma(void) { return 0; }
+int ajustes_animacoes_reduzidas(void) { return 0; }
+float txt_tracking(TxtEstilo e, const char *s, int r, int g, int b, float x, float y, float a, float t) { return 80; }
 static void check(int ok, const char *message) {
   if (!ok) { printf("FAIL: %s (alfa=%.4f fill %.3f %.3f %.3f)\n", message, alfa, fill[0], fill[1], fill[2]); exit(1); }
 }

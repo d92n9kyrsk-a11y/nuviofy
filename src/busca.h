@@ -15,6 +15,7 @@ int  busca_iniciar(void);
 void busca_evento(const SDL_Event *e);
 void busca_atualizar(float dt, Uint32 agora);
 void busca_desenhar(Uint32 agora);
+void busca_aquecer(void);   // Casa (2026-12-22): asks for the posters the page opens with; drawing thread, while the menu has the D-pad
 // 1 when Back should close the screen. Back only gets here after exhausting what it
 // can undo INSIDE the search (leaving the results back to the keyboard); closing
 // straight from the middle of the results would lose the typed text without the

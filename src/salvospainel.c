@@ -1486,7 +1486,8 @@ typedef struct {
 } PopLinha;
 static PopLinha popL[POP_MAX];
 static int   pop, popN, popFoco, popCat;
-static float popEntrada, popRol, popAnim[POP_MAX];
+static float popRol, popAnim[POP_MAX];
+static GfxJanela popJan;   // its opening (desenhaPop)
 static char  popTitulo[200], popSub[200], popItem[24];
 
 // THE APP KEYBOARD (teclado.h) for a category name: letters, numbers, space and hyphen. The first
@@ -1516,6 +1517,7 @@ static int contaNaCategoria(int id) {
 static void popAbrir(int tipo) {
   int i, k;
   char b[SORG_NOME_MAX + 40];
+  if (!pop) memset(&popJan, 0, sizeof popJan);
   pop = tipo;
   popN = 0;
   popTitulo[0] = popSub[0] = 0;
@@ -1587,7 +1589,6 @@ static void popAbrir(int tipo) {
 #ifdef NV_TOUCH_UI
   toquerol_limpar(&toquePop);
 #endif
-  popEntrada = 0.0f;
   memset(popAnim, 0, sizeof popAnim);
 }
 
@@ -1744,11 +1745,18 @@ static void popAbrirMover(const char *imdb) {
 // renewed per frame, because the pill may have changed width (the card alternated) while the panel was open.
 static int deIlha, destinoOk;
 static GfxRect origem, destino;
+// Casa (2026-12-22): born from the clock, the panel is the glass library's menu growing out of its button: their springs, one
+// glass from the pill to the panel, the content inside it a little larger until it lands (gfx_menu_vidro, gfx.h). It was a
+// rectangle on a spring of ours. spDentro is what gfx_menu_vidro_dentro gave, 0 with the clip off.
+static GfxMenuVidro spVidro;
+static int spDentro;
+static float spFecha;   // s since it began to close
 
 void spainel_abrir_de(float x, float y, float w, float h) {
   if (aberto) return;
   spainel_abrir();
   deIlha = 1;
+  if (entrada < 0.002f) memset(&spVidro, 0, sizeof spVidro);
   origem = (GfxRect){ x, y, w, h };
 }
 
@@ -2561,6 +2569,9 @@ void spainel_atualizar(float dt, Uint32 agora) {
   // The opening and closing on the spring of the island modal (~0.7 s, short bounce).
   entradaP = mov_mola_assenta(&entradaV, entradaP, aberto ? 1.0f : 0.0f, dt, MOV_MODAL_W, MOV_MODAL_Z);
   entrada = anim_clamp(entradaP, 0.0f, 1.0f);
+  // The glass may land back on the pill after this ramp: the panel stays until it has. The ceiling is for a drawing that stopped.
+  spFecha = aberto ? 0.0f : spFecha + dt;
+  if (!aberto && deIlha && spVidro.viva && spFecha < 1.5f && entrada < 0.004f) entrada = 0.004f;
   trocaT = mov_mola_assenta(&trocaV, trocaT, 1.0f, dt, MOV_CORPO_W, MOV_CORPO_Z);
   if (pilIni) {
     pilX = mov_mola_assenta(&pilXv, pilX, pilAlvoX, dt, MOV_PILULA_W, MOV_PILULA_Z);
@@ -2589,12 +2600,11 @@ void spainel_atualizar(float dt, Uint32 agora) {
     animBarra[i] = ajustes_animacoes_reduzidas() ? a
       : anim_mola(animBarra[i], a, dt, a > animBarra[i] ? NV_MOLA_FOCO : SP_MOLA_DESFOCO);
   }
-  // THE CHOICE: it enters in 140 ms, with the focus on the usual spring, and its list scrolls the minimum for the
+  // THE CHOICE: its focus on the usual spring, and its list scrolls the minimum for the
   // focused option to fit (seven categories already go past the window).
   if (pop) {
     float alvoR = popRol, topoR = (float)popFoco * (POP_LINHA_H + POP_LINHA_VAO);
     float janela = (float)POP_VISIVEIS * (POP_LINHA_H + POP_LINHA_VAO);
-    popEntrada = anim_rampa(popEntrada, 1.0f, dt, 140.0f);
     for (i = 0; i < popN && i < POP_MAX; i++) {
       float a = i == popFoco ? 1.0f : 0.0f;
       popAnim[i] = ajustes_animacoes_reduzidas() ? a
@@ -2731,8 +2741,12 @@ static float focoVisual(float f) {
 // are BUTTON FOCUS, and those do invert.
 static float focoTexto(float f) { (void)f; return 0.0f; }
 
-static void superficieItem(GfxRect r, float raio, float f, float a) {
-  float v = focoVisual(f);
+// Casa (2026-12-26): the drawing itself is superficieItemCru (corner in px, `v` already the visual focus);
+// superficieItem first asks the list's liquid selection (gfx_foco_grupo, gfx.c). The owner: "the drop movement though
+// will have to be everywhere". Inside a tab's list the row only says where it is and how strong its focus is; outside
+// one (the edit screen, a frame with no selection) it draws where it is, as before.
+static void superficieItemCru(GfxRect r, float raioPx, float v, float a) {
+  const float raio = raioPx / (r.h > 1.0f ? r.h : 1.0f);   // of the height, as every caller gave it
   if (v <= .001f || a <= .001f) return;
   if (gfx_foco_placa(r, raio, v, a)) return;
   if (ajustes_vidro()) {
@@ -2747,6 +2761,11 @@ static void superficieItem(GfxRect r, float raio, float f, float a) {
   gfx_cor(r, raio, .169f, .176f, .204f, v * a);
   { float rp = raio * (r.h < r.w ? r.h : r.w);
     gfx_cor((GfxRect){ r.x + rp, r.y, r.w - 2.0f * rp, 1.0f }, 0.0f, 1, 1, 1, .06f * v * a); }
+}
+static void superficieItem(GfxRect r, float raio, float f, float a) {
+  const float v = focoVisual(f), raioPx = raio * r.h;
+  if (v <= .001f || a <= .001f) return;
+  if (!gfx_foco_viaja(r, raioPx, v, a, superficieItemCru)) superficieItemCru(r, raioPx, v, a);
 }
 
 // ADJUSTMENT BOX (the appear switch, level and name): it needs a resting background, otherwise the switch floats
@@ -2993,7 +3012,8 @@ static void desenhaBlocoAberto(int i, float dx, float y, float a) {
   float e = ctx_inline_t(), hc = ctx_inline_altura(SP_LINHA_W, SP_FAIXA_H);
   float lx = SP_X + dx + SP_LINHA_X, ca = e < 0.6f ? 0.0f : (e - 0.6f) / 0.4f;
   GfxRect row = { lx, y, SP_LINHA_W, hc * e }, faixa = { lx + 18.0f, y + 18.0f, SP_LINHA_W - 36.0f, SP_FAIXA_H };
-  superficieItem(row, SP_LINHA_RAIO / row.h, 1.0f, a * (e < 0.3f ? e / 0.3f : 1.0f));
+  // Casa (2026-12-26): not through the list's selection: the focus stays on the card above, this is its panel.
+  superficieItemCru(row, SP_LINHA_RAIO, focoVisual(1.0f), a * (e < 0.3f ? e / 0.3f : 1.0f));
   if (ca > 0.0f) {
     capaArte(faixa, l->fundo[0] ? l->fundo : l->poster, 22.0f, a * ca);
     gfx_veu_base(faixa, 22.0f / faixa.h, 0.62f, 0.7f * a * ca);
@@ -3468,7 +3488,7 @@ static void desenhaAbas(float dx, float a, float larguraDisp) {
     int i = lapis ? -1 : abaOrdem[pos];
     int ativa = !lapis && i == aba;
     int focada = foco == SP_FOCO_ABAS && (lapis ? editLapis : (ativa && !editLapis));
-    int cor = focada ? ajustes_tinta_foco() : 255;
+    int cor = focada ? gfx_vidro_tinta_sobre(ajustes_tinta_foco()) : 255;   // Casa (2026-12-22): white under the iOS lens
     float alfaTxt = focada || ativa ? 1.0f : 0.55f;
     TxtLinha num;
     float w, ic;
@@ -3561,8 +3581,9 @@ static float barraAltura(void) {
 // (botaoSup), like the chips of the Fontes sheet.
 static void desenhaBarra(float dx, float a) {
   float x = SP_X + dx + SP_ABAS_X;
-  int k, n = nChips(), tf = ajustes_tinta_foco();
-  float tinta = ajustes_acento_tinta(NULL, NULL, NULL);
+  // Casa (2026-12-22): gfx_vidro_tinta_sobre: botaoSup's focus is a lens in the iOS look, white ink over it.
+  int k, n = nChips(), tf = gfx_vidro_tinta_sobre(ajustes_tinta_foco());
+  float tinta = gfx_vidro_tinta_sobre_f(ajustes_acento_tinta(NULL, NULL, NULL));
 #ifdef NV_TOUCH_UI
   GfxRect phoneChips[SPB_N];
   if (telefoneui_ativo()) barraTelefone(phoneChips);
@@ -3632,19 +3653,25 @@ static void desenhaBarra(float dx, float a) {
 // THE CHOICE above the panel: a veil over the list, the sheet in the center of the panel with the title, the support sentence
 // and the options. The current one gets the "check".
 static void desenhaPop(float a) {
-  float e, h, w, x, y, topoL, janela;
+  float e, h, w, x, y, topoL, janela, ji;
   int i, vis, algumIcone;
-  if (!pop) return;
-  ponteiro_camada();   // the open choice has the keyboard: the list behind it does not count
-  e = anim_suave(popEntrada) * a;
+  if (!pop && !popJan.viva) return;
+  if (pop) ponteiro_camada();   // the open choice has the keyboard: the list behind it does not count
   vis = popN < POP_VISIVEIS ? popN : POP_VISIVEIS;
   janela = (float)vis * (POP_LINHA_H + POP_LINHA_VAO) - POP_LINHA_VAO;
   topoL = popSub[0] ? 118.0f : 84.0f;
   w = SP_W - 80.0f;
   h = topoL + janela + 28.0f;
   x = SP_X + 40.0f;
-  y = SP_Y + (SP_H - h) * 0.42f + (1.0f - e) * 18.0f;
-  gfx_cor((GfxRect){ SP_X, SP_Y, SP_W, SP_H }, SP_RAIO / SP_W, 0.0f, 0.0f, 0.0f, 0.50f * e);
+  y = SP_Y + (SP_H - h) * 0.42f;
+  // Casa (2026-12-22): Liquid Glass UI's GlassDialog motion, coming and going, its backdrop over the panel alone.
+  ji = gfx_janela_ini(&popJan, (GfxRect){ x, y, w, h }, pop != 0, &e);
+  if (!ji) return;
+  e *= a;
+  gfx_janela_fim(ji);
+  gfx_cor((GfxRect){ SP_X, SP_Y, SP_W, SP_H }, SP_RAIO / SP_W, 0.0f, 0.0f, 0.0f, (ajustes_vidro() ? 0.30f : 0.50f) * e);
+  ji = gfx_janela_ini(&popJan, (GfxRect){ x, y, w, h }, pop != 0, NULL);
+  if (!ji) return;
   // THE CHOICE IS AN ISLAND above the panel's island: the same material, one step lighter on the solid to
   // separate from it without a ring.
   { GfxRect r = { x, y, w, h };
@@ -3671,6 +3698,8 @@ static void desenhaPop(float a) {
                    0, popN * (POP_LINHA_H + POP_LINHA_VAO) - POP_LINHA_VAO - janela, 1, &popRol);
   if (e > .99f) ponteiro_rolagem(toquePopRolar);
 #endif
+  // Casa (2026-12-26): one liquid selection, scrolls with the options (opened after the touch scroll has moved popRol).
+  gfx_foco_grupo(GFX_FOCO_SP_POP, x, y + topoL - popRol);
   for (i = 0; i < popN; i++) {
     float ry = y + topoL + (float)i * (POP_LINHA_H + POP_LINHA_VAO) - popRol;
     float f = popAnim[i], v = focoTexto(f), tx = x + 44.0f;
@@ -3702,7 +3731,9 @@ static void desenhaPop(float a) {
                 "check", ar, ag, ab, e);
     }
   }
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
+  gfx_janela_fim(ji);
 }
 
 // THE EMPTY STATE SAYS WHY IT IS EMPTY, and not just that it is.
@@ -3829,8 +3860,9 @@ static void desenhaBotaoLinha(int i, float dx, float y, float alt, float a,
                               const char *titulo, const char *sub,
                               const char *icone, int primario) {
   float f = (i >= 0 && i < SP_MAX) ? animFoco[i] : 0.0f;
-  float v = focoVisual(f), tinta = ajustes_acento_tinta(NULL, NULL, NULL);
-  int tintaFoco = ajustes_tinta_foco();
+  // Casa (2026-12-22): gfx_vidro_tinta_sobre: botaoSup's focus is a lens in the iOS look, white ink over it.
+  float v = focoVisual(f), tinta = gfx_vidro_tinta_sobre_f(ajustes_acento_tinta(NULL, NULL, NULL));
+  int tintaFoco = gfx_vidro_tinta_sobre(ajustes_tinta_foco());
   float h = NV_CTRL_H;
   TxtLinha repouso, foco;
   float grupo, x0, w;
@@ -4080,7 +4112,7 @@ static void desenhaPrevia(int i, float dx, float y, float alt, float a, Uint32 a
 static void desenhaAlcanceSeg(int i, float dx, float y, float alt, float a) {
   float f = (i >= 0 && i < SP_MAX) ? animFoco[i] : 0.0f, v = focoVisual(f);
   float ar, ag, ab;
-  int tf = ajustes_tinta_foco(), cur = recomenda_alcance(), sel, k;
+  int tf = gfx_vidro_tinta_sobre(ajustes_tinta_foco()), cur = recomenda_alcance(), sel, k;   // Casa (2026-12-22): over botaoSup
   // No box of its own: the card above (desenhaPrevia) already covers this row. Only if the row above left the window is the
   // background painted here.
   GfxRect r = { SP_X + dx + SP_LINHA_X, y + 6.0f, SP_LINHA_W, alt - 12.0f };
@@ -4316,7 +4348,7 @@ static void desenhaSugLinha(int i, int idx, float dx, float y, float a, Uint32 a
   float px = SP_X + dx + SP_PAD, tx = px + SPI_AV + SPI_AV_GAP;
   float fimLinha = SP_X + dx + SP_LINHA_X + SP_LINHA_W - SP_LINHA_PADX;
   char origem[128];
-  int tf = ajustes_tinta_foco();
+  int tf = gfx_vidro_tinta_sobre(ajustes_tinta_foco());   // Casa (2026-12-22): over botaoSup, white under the iOS lens
   { GfxRect r = linhaIlhaRet(dx, y, SPS_H_SUG);
     superficieItem(r, SP_LINHA_RAIO / r.h, f, a); }
   rostoIlha((GfxRect){ px, y + (SPS_H_SUG - SPI_AV) * 0.5f, SPI_AV, SPI_AV },
@@ -4344,7 +4376,7 @@ static void desenhaPedidoLinha(int i, int idx, float dx, float y, float a, Uint3
   float fimLinha = SP_X + dx + SP_LINHA_X + SP_LINHA_W - SP_LINHA_PADX;
   const char *nome = p->apelido[0] ? p->apelido : (p->nome[0] ? p->nome : "?");
   const char *rot[2] = { i18n("Aceitar"), i18n("Recusar") };
-  int tf = ajustes_tinta_foco(), k;
+  int tf = gfx_vidro_tinta_sobre(ajustes_tinta_foco()), k;   // Casa (2026-12-22): over botaoSup
   float xp = fimLinha;
   GfxRect pr[2];
   TxtLinha rr[2], rf[2];
@@ -4501,7 +4533,7 @@ static void toqueEditarOk(int i, int b) { toqueEditarFocar(i, b); editarAtivar()
 #endif
 static void desenhaEditar(float dx, float a) {
   int ids[SP_ABA_N], n = editIds(ids), i, c;
-  float y = SP_LISTA_Y + SP_FOCO_AR + 6.0f, tinta = ajustes_acento_tinta(NULL, NULL, NULL);
+  float y = SP_LISTA_Y + SP_FOCO_AR + 6.0f;
 #ifdef NV_TOUCH_UI
   float topo = SP_LISTA_Y + SP_FOCO_AR + 6.0f, base = SP_LISTA_BASE;
   float maximo = fmaxf(0, n * SPE_LIN_H + 18 + NV_CTRL_H - (base - topo));
@@ -4515,7 +4547,7 @@ static void desenhaEditar(float dx, float a) {
   gfx_recorte(SP_X + dx, topo, SP_W, base - topo);
   y -= toqueEditarOffset;
 #endif
-  int tf = ajustes_tinta_foco();
+  int tf = gfx_vidro_tinta_sobre(ajustes_tinta_foco());   // Casa (2026-12-22): over botaoSup, white under the iOS lens
   for (i = 0; i < n; i++) {
     int id = ids[i], lig = abaLiga[id];
     float x0 = SP_X + dx + SP_PAD, xb = SP_X + dx + SP_W - SP_PAD - SPE_BTN * 3.0f - 16.0f;
@@ -4530,7 +4562,9 @@ static void desenhaEditar(float dx, float a) {
       if (aberto && entrada > .999f && trocaT > .999f) ponteiro_alvo_faixa(r.x, r.y, r.w, r.h, topo, base, toqueEditarFocar, toqueEditarOk, i, c);
 #endif
       int foc = (i == editLin && c == editCol);
-      float ic = foc ? (float)tf / 255.0f : tinta;
+      // Casa (2026-12-26): at rest the light ink of the row's label and of the sibling buttons (chips, above). It was
+      // the accent's contrast ink, which is dark with a light accent: a dark icon on the dark button, next to a light label.
+      float ic = foc ? (float)tf / 255.0f : .85f * 243.0f / 255.0f;
       int sem = (c == 1 && i == 0) || (c == 2 && i == n - 1) || (c == 0 && lig && nLigadas() <= 1);
       botaoSup(r, 0.5f, foc ? 1.0f : 0.0f, a);
       gfx_icone((GfxRect){ r.x + 14.0f, r.y + 14.0f, 28.0f, 28.0f },
@@ -4696,23 +4730,6 @@ void spainel_fundo(int podeParar, unsigned rev, void (*fundo)(void *), void *ctx
   }
 }
 
-// THE MORPH CLIP. Born from the island, the panel is a rectangle that grows from the pill to SP_X/SP_W; the content sits in its
-// FINAL place and appears inside the rectangle, without being scaled (no new texture, no FBO: the same drawing as always, with
-// a clip). Every clip inside the panel goes through here, so nothing leaks out of the rectangle while it grows.
-static int morfOn;
-static GfxRect morfR;
-static void spRecorte(float x, float y, float w, float h) {
-  if (morfOn) {
-    float x1 = x + w, y1 = y + h, mx1 = morfR.x + morfR.w, my1 = morfR.y + morfR.h;
-    if (x < morfR.x) x = morfR.x;
-    if (y < morfR.y) y = morfR.y;
-    if (x1 > mx1) x1 = mx1;
-    if (y1 > my1) y1 = my1;
-    w = x1 - x; h = y1 - y;
-  }
-  gfx_recorte(x, y, w, h);
-}
-#define gfx_recorte spRecorte
 
 static void desenharPainel(Uint32 agora);
 static void spainel_desenharCorpo_(Uint32 agora);
@@ -4724,7 +4741,9 @@ void spainel_desenhar(Uint32 agora) {
   reacao_painel_desenhar(agora);   // 'Ja assisti' -> 'O que achou?' (reacao.h)
 }
 static void spainel_desenharCorpo_(Uint32 agora) {
+  spDentro = 0;
   desenharPainel(agora);
+  if (spDentro) gfx_menu_vidro_fora(&spVidro, spDentro);
   if (entrada < 0.002f) return;
   // ON TOP OF EVERYTHING IN THE PANEL: the open choice and the name keyboard.
   desenhaPop(entrada);
@@ -4745,27 +4764,19 @@ static void desenharPainel(Uint32 agora) {
   char buf[160];
   GfxRect forma = { SP_X, SP_Y, SP_W, SP_H };
   float raioForma = SP_RAIO / SP_W;
-  morfOn = 0;
   spPont = 0;
   if (entrada < 0.002f) return;
   spPont = entrada > 0.999f && trocaT >= 0.999f && spPontVale();
 
   // It enters sliding from the RIGHT EDGE. `x` is the offset: at a=0 the panel is entirely off screen.
   x = (1.0f - a) * (NV_TELA_W - SP_X);
-  // ...or IS BORN FROM THE ISLAND: the rectangle goes from the pill (origin) to the panel, the radius in pixels from half the pill's
-  // height to that of the panel, and the content enters in the second half. Reduced animations: the entrance is already 0 or 1 (anim.h).
+  // ...or IS BORN FROM THE ISLAND: the glass grows from the pill (origin) to the panel and goes back to it.
   if (deIlha) {
     GfxRect o = (aberto || !destinoOk) ? origem : destino;
-    float e = entradaP < 0.0f ? 0.0f : entradaP;   // the spring already has the bounce (movimento.h)
-    float rFim = raioForma * SP_H, rIni = o.h * 0.5f, ec = e > 1.0f ? 1.0f : e;
-    forma.x = o.x + (SP_X - o.x) * e;  forma.y = o.y + (SP_Y - o.y) * e;
-    forma.w = o.w + (SP_W - o.w) * e;  forma.h = o.h + (SP_H - o.h) * e;
-    raioForma = (rIni + (rFim - rIni) * ec) / (forma.h > 1.0f ? forma.h : 1.0f);
+    spVidro.deBarra = 1;
+    gfx_menu_vidro(&spVidro, o, o.h * 0.5f, forma, raioForma * SP_H, aberto);
     x = 0.0f;
-    a = (entrada - 0.45f) / 0.55f;
-    a = a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a;
-    morfOn = entrada < 0.999f;
-    morfR = forma;
+    a = spVidro.conteudo;
   }
   // With the still background, the veil is already in the copy (spainel_fundo).
   //
@@ -4780,7 +4791,12 @@ static void desenharPainel(Uint32 agora) {
   { GfxRect p = { SP_X + x, SP_Y, SP_W, SP_H };
     float as = a;
     const int vid = ajustes_vidro();
-    if (deIlha) { p = forma; as = entrada > 0.08f ? 1.0f : entrada / 0.08f; }
+    if (deIlha) {
+      if (!spVidro.viva) return;
+      gfx_menu_vidro_corpo(&spVidro, 1.0f);
+      spDentro = gfx_menu_vidro_dentro(&spVidro);
+      if (!spDentro) return;
+    } else {
     // THE PANEL IS AN ISLAND (Glass UI, mockup screen 3), in the material of the Fontes sheet: short shadow, glass core
     // (gfx_vidro_folha) or solid, and a wide, faint light in the top corner. No ring. Born from the clock pill, the shape is the
     // same, only the rectangle changes.
@@ -4789,6 +4805,7 @@ static void desenharPainel(Uint32 agora) {
     if (vid) gfx_vidro_folha(p, raioForma, as);
     else gfx_cor(p, raioForma, .071f, .075f, .086f, .98f * as);
     if (!vid) gfx_luz_canto(p, raioForma, p.w * .25f, -p.h * .25f, p.w * .9f, 1, 1, 1, .04f * as);
+    }
   }
 
   // Everything from here down is held by the panel: without the clip, the scrolled list would draw over the header and below the
@@ -4876,6 +4893,7 @@ static void desenharPainel(Uint32 agora) {
   if (aba == SP_ABA_ATIVIDADE) {
     gfx_recorte(SP_X + xp, listaTopo(), SP_W, SP_LISTA_BASE - listaTopo());
     y = listaTopo() + SP_FOCO_AR - scrollY;
+    gfx_foco_grupo(GFX_FOCO_SP_ATIVIDADE, SP_X + x, y);   // Casa (2026-12-26): one liquid selection, scrolls with the rows
     if (nAtv == 0) desenhaAtividadeVazia(x, y, a);
     for (i = 0; i < nAtv; i++) {
       float cab = atvAntes(i);
@@ -4891,12 +4909,14 @@ static void desenharPainel(Uint32 agora) {
       }
       y += SPA_H + SPS_GAP;
     }
+    gfx_foco_grupo_fim();
     gfx_sem_recorte();
     return;
   }
   if (aba == SP_ABA_AGENDA) {
     gfx_recorte(SP_X + xp, listaTopo(), SP_W, SP_LISTA_BASE - listaTopo());
     y = listaTopo() + SP_FOCO_AR - scrollY;
+    gfx_foco_grupo(GFX_FOCO_SP_AGENDA, SP_X + x, y);   // Casa (2026-12-26): one liquid selection (the rows are agendaui.c's)
     if (nAg == 0) desenhaAgendaVazia(x, y, a);
     // THE PARTS OF THE AGENDA SCREEN (agendaui.c): timeline with a dot per episode, group header (Hoje / Esta semana / Mais tarde), row
     // with art, name, "Qui 17 · T2 E4 · rede" and the bell. Same code, one list.
@@ -4925,6 +4945,7 @@ static void desenharPainel(Uint32 agora) {
                                       ponteiroLinhaAba, NULL, nAg, 0);
       desenhaBotaoLinha(nAg, x, y, SPS_H_ACAO, a, i18n("Abrir a agenda completa"), NULL, "aj_calendar", 1);
     }
+    gfx_foco_grupo_fim();
     gfx_sem_recorte();
     return;
   }
@@ -4939,6 +4960,7 @@ static void desenharPainel(Uint32 agora) {
   if (aba == SP_ABA_SOCIAL) {
     gfx_recorte(SP_X + xp, listaTopo(), SP_W, SP_LISTA_BASE - listaTopo());
     y = listaTopo() + SP_FOCO_AR - scrollY;
+    gfx_foco_grupo(GFX_FOCO_SP_SOCIAL, SP_X + x, y);   // Casa (2026-12-26): one liquid selection, scrolls with the rows
     // THE TEXT BLOCK SCROLLS WITH THE LIST, and does not stay stuck at the top: it explains the list right below it, and a fixed text with
     // rows passing under it would read as two stacked screens.
     if (consentindo())    desenhaConsentimento(x, y, a);
@@ -5026,6 +5048,7 @@ static void desenharPainel(Uint32 agora) {
       }
       y += alt + SPS_GAP;
     }
+    gfx_foco_grupo_fim();
     gfx_sem_recorte();
     return;
   }
@@ -5035,6 +5058,7 @@ static void desenharPainel(Uint32 agora) {
   // The list scrolls inside its own window, with a second clip: the header stays outside it and so is never covered by a card rising.
   gfx_recorte(SP_X + xp, listaTopo(), SP_W, SP_LISTA_BASE - listaTopo());
   y = listaTopo() + SP_FOCO_AR - scrollY;
+  gfx_foco_grupo(GFX_FOCO_SP_TITULOS, SP_X + x, y);   // Casa (2026-12-26): one liquid selection, scrolls with the rows
 
   // THE SECTION LABELS, where montarLayout put the pos. The empty category carries the hint on how to put something in it, in place of
   // the cells it does not have yet. With an open title, the sections BELOW it move down together with the rows (the same `extra` of the
@@ -5079,6 +5103,7 @@ static void desenharPainel(Uint32 agora) {
       desenhaBlocoAberto(ex, x, y + linhas[ex].ly + passo - 12.0f, a);
     } }
 
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
 }
 

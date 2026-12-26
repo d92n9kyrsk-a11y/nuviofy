@@ -16,15 +16,29 @@ static void tecla(SDL_Keycode k) {
   menu_evento(&e);
 }
 
-// Abre a barra, desce `n` vezes e confirma: devolve o destino escolhido.
-static int descer(int n) {
-  int i;
-  menu_fechar();
-  menu_definir_destino(MENU_INICIO);
-  menu_abrir();
-  for (i = 0; i < n; i++) tecla(SDLK_DOWN);
-  tecla(SDLK_RIGHT);
+// Casa (2026-12-24): rewritten for the Nuviofy side panel. The old rail this test walked left the app on 18/12 (a stored
+// homeLayoutLocal 0/1/3 reads as Nuviofy). Panel order: Discover, TV guide, Sport, Home, Movies, Shows, Search, Library, Settings.
+static void assenta(void) { for (int i = 0; i < 200; i++) menu_atualizar(0.016f, 0); }
+
+// Opens the panel on `de`, moves `n` rows (negative = up) and confirms: the destination chosen.
+static int anda(int de, int n) {
+  menu_fechar(); assenta();
+  menu_definir_destino(de);
+  menu_abrir_lateral();
+  assert(menu_lateral_aberto());
+  for (; n > 0; n--) tecla(SDLK_DOWN);
+  for (; n < 0; n++) tecla(SDLK_UP);
+  tecla(SDLK_RETURN);
+  { SDL_Event e; SDL_memset(&e, 0, sizeof e);      // Search only chooses when OK is released (held = Spotlight)
+    e.type = SDL_KEYUP; e.key.keysym.sym = SDLK_RETURN; menu_evento(&e); }
+  assert(!menu_aberto());
   return menu_destino();
+}
+
+static void escreve(const char *dir, const char *caminho, const char *linhas) {
+  FILE *f = fopen(caminho, "w"); assert(f);
+  fputs(linhas, f); fclose(f);
+  ajustes_dir(dir);
 }
 
 int main(void) {
@@ -32,54 +46,46 @@ int main(void) {
   FILE *f;
   assert(mkdtemp(dir));
   snprintf(caminho, sizeof caminho, "%s/ajustes.txt", dir);
-  f = fopen(caminho, "w"); assert(f);
-  fputs("menuGuiaLocal 1\nmenuAgendaLocal 1\n", f);
-  fclose(f);
-  ajustes_dir(dir);
+  escreve(dir, caminho, "homeLayoutLocal 4\nmenuGuiaLocal 1\nmenuAgendaLocal 1\n");
+  assert(ajustes_home_nuviofy());
   assert(ajustes_menu_explorar() && !ajustes_menu_guia());
   assert(!ajustes_menu_agenda() && ajustes_menu_perfil());
+  assert(ajustes_menu_filmes() && ajustes_menu_series() && ajustes_menu_biblioteca());
 
   menu_iniciar();
-  assert(descer(1) == MENU_EXPLORAR);
-  assert(descer(2) == MENU_BUSCAR);       // pulou o Guia
-  assert(descer(3) == MENU_BIBLIOTECA);
-  assert(descer(4) == MENU_PERFIL);       // pulou a Agenda
-  assert(descer(5) == MENU_AJUSTES);
-  // Subindo a partir dos Ajustes tambem pula.
-  menu_fechar(); menu_definir_destino(MENU_AJUSTES); menu_abrir();
-  tecla(SDLK_UP); tecla(SDLK_UP); tecla(SDLK_RIGHT);
-  assert(menu_destino() == MENU_BIBLIOTECA);
-  // Com o destino em vigor escondido, abrir a barra cai no Inicio.
-  menu_fechar(); menu_definir_destino(MENU_GUIA); menu_abrir();
-  tecla(SDLK_RIGHT);
-  assert(menu_destino() == MENU_INICIO);
-
-  // MENU OVER A LAYER (the title page, owner 03/10): Right/Back only hand the
-  // focus back (no choice, the layer stays); OK on any row is a choice the
-  // app uses to close the layer, even on the current destination.
-  menu_escolheu(); menu_mudou_destino();
-  menu_fechar(); menu_definir_destino(MENU_INICIO);
-  for (int i = 0; i < 200; i++) menu_atualizar(0.016f, 0);
-  menu_abrir_sobre(1);
-  assert(menu_aberto() && menu_sobre());
-  for (int i = 0; i < 30; i++) menu_atualizar(0.016f, 0);
-  tecla(SDLK_DOWN); tecla(SDLK_RIGHT);
+  assert(anda(MENU_INICIO, 0) == MENU_INICIO);
+  assert(anda(MENU_INICIO, -1) == MENU_EXPLORAR);     // skips Sport and the TV guide
+  assert(anda(MENU_INICIO, 1) == MENU_FILMES);
+  assert(anda(MENU_INICIO, 2) == MENU_SERIES);
+  assert(anda(MENU_INICIO, 3) == MENU_BUSCAR);
+  assert(anda(MENU_INICIO, 4) == MENU_BIBLIOTECA);
+  assert(anda(MENU_INICIO, 5) == MENU_AJUSTES);
+  // Opened from a page that is hidden, or that the panel never shows, the highlight falls on Home.
+  assert(anda(MENU_GUIA, 0) == MENU_INICIO);
+  assert(anda(MENU_AGENDA, 0) == MENU_INICIO);
+  // Right only gives the focus back: nothing is chosen.
+  menu_escolheu(); assenta(); menu_definir_destino(MENU_INICIO);
+  menu_abrir_lateral(); tecla(SDLK_DOWN); tecla(SDLK_RIGHT);
   assert(!menu_aberto() && menu_destino() == MENU_INICIO && !menu_escolheu());
-  assert(menu_sobre());                       // still drawn while collapsing
-  for (int i = 0; i < 200; i++) menu_atualizar(0.016f, 0);
-  assert(!menu_sobre());
-  menu_abrir_sobre(1); tecla(SDLK_ESCAPE);
-  assert(!menu_aberto() && !menu_escolheu());
-  for (int i = 0; i < 200; i++) menu_atualizar(0.016f, 0);
-  menu_abrir_sobre(1); tecla(SDLK_RETURN);   // current destination
-  assert(!menu_aberto() && menu_escolheu() && !menu_mudou_destino());
-  for (int i = 0; i < 200; i++) menu_atualizar(0.016f, 0);
-  menu_abrir_sobre(0); tecla(SDLK_DOWN); tecla(SDLK_RETURN);
-  assert(menu_escolheu() && menu_mudou_destino() && menu_destino() == MENU_EXPLORAR);
-  // A plain open keeps Right = choose.
-  for (int i = 0; i < 200; i++) menu_atualizar(0.016f, 0);
-  menu_abrir(); assert(!menu_sobre()); tecla(SDLK_RIGHT);
-  assert(menu_escolheu());
+
+  // Casa (2026-12-24): Reddit RedVladimir, Movies, TV Shows and Library have their own switches too.
+  escreve(dir, caminho, "homeLayoutLocal 4\nmenuGuiaLocal 1\nmenuAgendaLocal 1\nmenuFilmesLocal 1\nmenuSeriesLocal 1\nmenuBibliotecaLocal 1\n"
+        "playerBotoesLocal 5 8 0\n");
+  assert(!ajustes_menu_filmes() && !ajustes_menu_series() && !ajustes_menu_biblioteca());
+  assert(anda(MENU_INICIO, 1) == MENU_BUSCAR);
+  assert(anda(MENU_INICIO, 2) == MENU_AJUSTES);
+  assert(anda(MENU_BIBLIOTECA, 0) == MENU_INICIO);
+
+  // Casa (2026-12-24): R76, the player's buttons: cast first, Next episode second, the ones an older line does not know
+  // at the end; Next episode (bit 0) and Subtitles (bit 2) hidden. A broken line leaves the factory order.
+  assert(ajustes_plr_botao(0) == PLRB_ELENCO && ajustes_plr_botao(1) == PLRB_PROXIMO && ajustes_plr_botao(2) == PLRB_INICIO);
+  assert(ajustes_plr_botao(PLRB_N - 1) == PLRB_EPISODIOS && ajustes_plr_botao(PLRB_N) == -1 && ajustes_plr_botao(-1) == -1);
+  assert(!ajustes_plr_botao_visivel(PLRB_PROXIMO) && !ajustes_plr_botao_visivel(PLRB_LEGENDAS) && ajustes_plr_botao_visivel(PLRB_ELENCO));
+  f = fopen(caminho, "w"); assert(f);
+  fputs("homeLayoutLocal 4\nplayerBotoesLocal 1 3 3 1\n", f);
+  fclose(f);
+  ajustes_dir(dir);
+  for (int i = 0; i < PLRB_N; i++) assert(ajustes_plr_botao(i) == i && ajustes_plr_botao_visivel(i));
 
   unlink(caminho);
   { char t[700]; snprintf(t, sizeof t, "%s/ajustes.tmp", dir); unlink(t);

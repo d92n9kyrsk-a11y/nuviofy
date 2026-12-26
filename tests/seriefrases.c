@@ -246,6 +246,8 @@ int main(void) {
           seriefrases_pagina());
   CONFERE(seriefrases_em_portugues() == 0, "marcou pt numa pagina en");
   CONFERE(seriefrases_n_fatos() >= 4, "fatos %d", seriefrases_n_fatos());
+  // Casa (2026-12-22): R28, a title with content is never "empty".
+  CONFERE(!seriefrases_vazio("tt0903747"), "titulo com frases dado como vazio");
 
   // --- 6. O CACHE SOBREVIVE AO ARRANQUE -------------------------------------
   simularArranque();
@@ -276,11 +278,15 @@ int main(void) {
   CONFERE(seriefrases_n() == 0 && seriefrases_n_fatos() == 0,
           "titulo sem nada trouxe %d frases e %d fatos",
           seriefrases_n(), seriefrases_n_fatos());
+  // Casa (2026-12-22): R28, an ANSWERED empty is what lets the page drop the section; only for that title.
+  CONFERE(seriefrases_vazio("tt7777777:1:2"), "resposta vazia nao marcou o titulo como vazio");
+  CONFERE(!seriefrases_vazio("tt0903747"), "vazio vale para outro titulo");
   simularArranque();
   nPedidos = 0;
   seriefrases_abrir("tt7777777");
   esperar();
   CONFERE(nPedidos == 0, "o cache negativo nao pegou (%d pedidos)", nPedidos);
+  CONFERE(seriefrases_vazio("tt7777777"), "o cache negativo nao marcou o titulo como vazio");
 
   // --- 8. A TRANSPORT FAILURE IS NOT NEGATIVE CACHE -----------------------
   // IT REALLY HAPPENED in the live check: query.wikidata.org timed out (libcurl error 28) and the
@@ -293,6 +299,8 @@ int main(void) {
   seriefrases_abrir("tt5555555");
   esperar();
   CONFERE(nSparql == 1, "%d pedidos na falha, esperava 1", nSparql);
+  // Casa (2026-12-22): R28, a timeout is not an answer: the section must stay.
+  CONFERE(!seriefrases_vazio("tt5555555"), "falha de rede dada como titulo vazio");
   simularArranque();
   nPedidos = nSparql = 0;
   respSparql = SPARQL_VAZIO;

@@ -21,17 +21,27 @@
 #define PAR_LARG_TEX  250.0f
 #define PAR_TROCA_S     0.9f
 #define PAR_ALFA        0.50f   // Casa 11/12/2026: quieter wall, the avatars stand out
+// Casa (2026-12-26): a poster whose texture arrives late fades in over its dark card instead of
+// popping in (same 0.30 s as the old mural, muralFade in perfilsel.c).
+#define PAR_SURGE_S     0.30f
 
 typedef struct {
   int  n;
   char url[PSEST_PAREDE_MAX][PSPAREDE_URL];
   GLuint tex[PSEST_PAREDE_MAX];
+  float surge[PSEST_PAREDE_MAX];   // Casa (2026-12-26): 0..1, how much of the poster is over its card
+  int  novo;                       // Casa (2026-12-26): 1 until the first texture request of this set
   int  perfil;
 } ParSet;
 
 static ParSet parAtual, parAnt;
 static int    parTemAnt;
 static float  parTroca = 1.0f;     // 0..1 from the previous wall to the current one
+static int    parPrimeira;         // Casa (2026-12-26): 1 until the first update after opening
+// Casa (2026-12-26): the clock is kept in double. In float, after a few hours on this screen one
+// frame of 16 ms no longer fits the precision of the sum and the drift moves in uneven steps.
+// `tempo` is the same clock in float, for the flickers and waves of the other styles.
+static double relogio;
 static float  tempo;
 
 // --- LUZ ---------------------------------------------------------------------
@@ -56,8 +66,9 @@ static float suave(float t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3.0
 
 void psestilos_iniciar(void) {
   int i;
-  tempo = 0.0f;
+  relogio = 0.0; tempo = 0.0f;
   parAtual.n = 0; parAtual.perfil = -1; parTemAnt = 0; parTroca = 1.0f;
+  parPrimeira = 1;
   luzX = -1.0f;
   for (i = 0; i < PJ_POEIRA; i++) {
     poeira[i].x = aleat(); poeira[i].y = aleat(); poeira[i].z = aleat(); poeira[i].f = aleat() * 6.0f;
@@ -109,37 +120,63 @@ static void parMontar(ParSet *s, const PSCena *c) {
   }
   for (i = 0; i < s->n; i++) {
     s->tex[i] = 0;
+    s->surge[i] = 0.0f;
     tex_cache_marcar_larg(NV_CACHE_ARTE_GRUPO_PERFIL, s->url[i], PAR_LARG_TEX, 1, 0);
   }
+  s->novo = 1;
 }
 
-static void parPedir(ParSet *s) {
+// Casa (2026-12-26): besides asking for the textures, this advances the fade of each poster. A
+// texture that is already in memory at the first request of the set shows at once (the wall as a
+// whole already cross-fades, and opening the screen must not fade every poster again); one that arrives
+// later rises in PAR_SURGE_S over its dark card. Reduced animations: no fade.
+static void parPedir(ParSet *s, float dt, int reduzida) {
   int i;
-  for (i = 0; i < s->n; i++) s->tex[i] = tex_obter_larg_qualquer(s->url[i], PAR_LARG_TEX);
+  for (i = 0; i < s->n; i++) {
+    s->tex[i] = tex_obter_larg_qualquer(s->url[i], PAR_LARG_TEX);
+    if (!s->tex[i]) s->surge[i] = 0.0f;
+    else if (s->novo || reduzida) s->surge[i] = 1.0f;
+    else if (s->surge[i] < 1.0f) {
+      s->surge[i] += dt / PAR_SURGE_S;
+      if (s->surge[i] > 1.0f) s->surge[i] = 1.0f;
+    }
+  }
+  s->novo = 0;
 }
 
 void psestilos_atualizar(float dt, const PSCena *c, int modo) {
   int anda = !c->reduzida && !c->parado;
-  if (anda) tempo += dt;
-  if (c->reduzida) tempo = 0.0f;
+  if (anda) relogio += (double)dt;
+  if (c->reduzida) relogio = 0.0;
+  tempo = (float)relogio;
   graoDx = anda ? aleat() * 120.0f : 0.0f;
   graoDy = anda ? aleat() * 68.0f : 0.0f;
   if (modo == PS_FUNDO_FILMES) {
     // Foco mudou de pessoa (ou o mural chegou e a parede estava vazia): a
     // parede atual vira a anterior e sai num cross-fade.
-    if (c->perfil != parAtual.perfil || parAtual.n == 0) {
+    // Casa (2026-12-26): a change of profile in the middle of a cross-fade waits for it to end
+    // (under PAR_TROCA_S). Before, the wall that was leaving vanished in one frame and the one
+    // that was rising jumped to full brightness. The check runs every frame, so the wall of the
+    // profile in focus when the fade ends is the one that comes in.
+    if (!parTemAnt && (c->perfil != parAtual.perfil || parAtual.n == 0)) {
       ParSet novo;
       parMontar(&novo, c);
       if (novo.n > 0 && (c->perfil != parAtual.perfil || novo.n != parAtual.n)) {
         if (parAtual.n > 0 && c->perfil != parAtual.perfil) {
           parAnt = parAtual; parTemAnt = 1; parTroca = c->reduzida ? 1.0f : 0.0f;
+        } else if (parAtual.n == 0 && !parPrimeira && !c->reduzida) {
+          // Casa (2026-12-26): the list reached an empty wall with the screen already open (the
+          // catalogue's mural still loading at a cold start): the wall rises from black with the
+          // same cross-fade, instead of all its cards appearing in one frame.
+          parAnt.n = 0; parAnt.perfil = -1; parTemAnt = 1; parTroca = 0.0f;
         }
         parAtual = novo;
       }
     }
-    parPedir(&parAtual);
+    parPrimeira = 0;
+    parPedir(&parAtual, dt, c->reduzida);
     if (parTemAnt) {
-      parPedir(&parAnt);
+      parPedir(&parAnt, dt, c->reduzida);
       parTroca += dt / PAR_TROCA_S;
       if (parTroca >= 1.0f) { parTroca = 1.0f; parTemAnt = 0; }
     }
@@ -184,34 +221,59 @@ static void parDesenhar(const ParSet *s, float alfa) {
   for (col = 0; col < PAR_COLS; col++) {
     int dir = col % 2 ? 1 : -1;
     float vel = 11.0f + (float)(col % 3) * 4.0f;   // Casa 11/12/2026: slower drift, calmer and more elegant
-    float off = fmodf(tempo * vel * (float)dir, passoY);
+    // Casa (2026-12-26): the drift is an endless ring. Before, `off` wrapped from one card step
+    // back to zero while the poster of each slot stayed the same, so every 21 to 37 seconds
+    // (410 px at 19, 15 or 11 px/s) the whole column jumped one card back and "started again".
+    // Now the number of whole steps already travelled (`voltas`) shifts the poster of each slot
+    // by the same amount: slot k shows the card that was in the slot next to it one step ago,
+    // and the wrap cannot be seen. The posters go round in a ring.
+    //
+    // Each column has its OWN ring. With one ring of all the posters for every column, as soon
+    // as the columns really travel (neighbours go in opposite directions) the same poster ends
+    // up side by side in two neighbouring columns most of the time (58 to 97% of the time,
+    // counted over ten minutes); the old wrap hid that by snapping back to the first layout.
+    // So the posters are dealt into groups, poster i to group i % grupos, and column `col`
+    // only shows group col % grupos: with 4 posters or more two neighbouring columns never
+    // share a poster, and with 9 or more neither do columns two apart. Rings of 2 to 4 posters
+    // are enough: the veils leave little more than one bright card per column.
+    double pos = relogio * (double)vel * (double)dir;
+    double voltas = floor(pos / (double)passoY);
+    float off = (float)(pos - voltas * (double)passoY);   // 0 <= off <= passoY
+    int grupos = s->n >= 9 ? 3 : s->n >= 4 ? 2 : 1;
+    int grupo = col % grupos;
+    int anel = (s->n - grupo + grupos - 1) / grupos;       // posters grupo, grupo + grupos, ...
+    int giros = (int)fmod(voltas, (double)anel);           // -(anel-1)..(anel-1)
+    int fase = grupos == 1 ? col * 3 : col / grupos;       // columns of one group start one card apart
     float x = NV_TELA_W * 0.5f + ((float)col - PAR_COLS * 0.5f) * (PAR_CW + PAR_GAP);
     float dist = fabsf((float)col - (PAR_COLS - 1) * 0.5f) / ((PAR_COLS - 1) * 0.5f);
     // The columns at the ends fade HERE (0.95 in the middle, 0.30 at the edge), and no longer
     // through two radial veils of 1400x2200 on top: on the C9 the screen ran at 34 fps and, without
     // those two quads, at 60 (measured piece by piece, 05/10/2026).
     float a = (0.95f - dist * dist * 0.65f) * alfa;
-    if (off < 0.0f) off += passoY;
     for (k = -3; k < 3; k++) {
       float y = NV_TELA_H * 0.5f + (float)k * passoY + off - passoY * 0.5f;
-      int idx = ((col * 3 + k + 30) % s->n + s->n) % s->n;
+      int idx = grupo + (((fase + k + 30 - giros) % anel + anel) % anel) * grupos;
       GLuint t = s->tex[idx];
+      float surge = t ? suave(s->surge[idx]) : 0.0f;
       // Coarse cut: the rotated card that does not touch the screen does not go to the GPU.
       float cx = x + PAR_CW * 0.5f - NV_TELA_W * 0.5f, cy = y + PAR_CH * 0.5f - NV_TELA_H * 0.5f;
       float rx = cx * cosf(PAR_GIRO) - cy * sinf(PAR_GIRO) + NV_TELA_W * 0.5f;
       float ry = cx * sinf(PAR_GIRO) + cy * cosf(PAR_GIRO) + NV_TELA_H * 0.5f;
       if (rx < -260.0f || rx > NV_TELA_W + 260.0f || ry < -260.0f || ry > NV_TELA_H + 260.0f) continue;
-      if (!t) {
+      if (surge < 1.0f) {
         // With no texture the quad does not go through GFX_CARD: with the veils in the fragment (light)
         // the edge veil comes in here through the centre of the card (veuTela).
+        // Casa (2026-12-26): the dark card stays under the poster while it fades in and leaves
+        // as the poster rises, so nothing appears or disappears in one frame.
         float v = leve ? veuTela(ry) : 1.0f;
-        gfx_cor((GfxRect){ x, y, PAR_CW, PAR_CH }, 0.06f, 0.10f * v, 0.10f * v, 0.12f * v, a * 0.6f);
-        continue;
+        gfx_cor((GfxRect){ x, y, PAR_CW, PAR_CH }, 0.06f, 0.10f * v, 0.10f * v, 0.12f * v,
+                a * 0.6f * (1.0f - surge));
+        if (surge <= 0.001f) continue;
       }
       gfx_tex_aspect_atual = tex_aspecto(s->url[idx]);
       gfx_card_forcar_cover_atual = 1.0f;
       gfx_card_veu_tela_atual = leve ? 1.0f : 0.0f;   // os veus de borda, no fragmento (gfx.h)
-      gfx_rect((GfxRect){ x, y, PAR_CW, PAR_CH }, t, GFX_CARD, 0, 0, 0, 0.06f, 1, 1, 1, a);
+      gfx_rect((GfxRect){ x, y, PAR_CW, PAR_CH }, t, GFX_CARD, 0, 0, 0, 0.06f, 1, 1, 1, a * surge);
       gfx_card_veu_tela_atual = 0.0f;
       gfx_card_forcar_cover_atual = 0.0f;
       gfx_tex_aspect_atual = 0.0f;

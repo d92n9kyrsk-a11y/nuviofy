@@ -831,10 +831,6 @@ void cachearte_limite_bytes(long bytes) { (void)bytes; }
 void cachearte_nativo_hit(void) { atomic_fetch_add(&s_hits, 1); }
 void cachearte_nativo_miss(void) { atomic_fetch_add(&s_misses, 1); }
 void cachearte_nativo_gravacao(int ok) { if (ok) atomic_fetch_add(&s_writes, 1); else atomic_fetch_add(&s_errors, 1); }
-void cachearte_nativo_inventario(long itens, long bytes, long essenciais_presentes) {
-  atomic_store(&s_items, itens); atomic_store(&s_bytes, bytes);
-  atomic_store(&s_essential_present, essenciais_presentes);
-}
 int cachearte_nativo_protegido(const char *path) {
   NativePin *p; const char *base; int protected = 0;
   if (!path) return 0; base = base_name(path);

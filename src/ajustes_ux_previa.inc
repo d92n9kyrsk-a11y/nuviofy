@@ -261,15 +261,22 @@ static AjMini ajMiniPadrao(void) {
 }
 static float ajPreviaLayout(float x, float y, float w) {
   AjMini m = ajMiniPadrao(), o[HOME_LAYOUT_N];
-  static const char *const N[HOME_LAYOUT_N] = { "Moderna", "Padrão", "Dinâmica", "Cinema", "Nuviofy" };
-  static const char *const N2[HOME_LAYOUT_N] = { "Moderna", "Padrão", "Dinâmica", "Cinema", "Nuviofy" };   // v2: o nome inteiro esta no titulo
+  static const char *const N[HOME_LAYOUT_N] = { "Moderna", "Padrão", "Essencial", "Cinema", "Nuviofy", "Opera" };   // Casa (2026-12-18): + Opera; Dinamica shown as Essencial
+  static const char *const N2[HOME_LAYOUT_N] = { "Moderna", "Padrão", "Essencial", "Cinema", "Nuviofy", "Opera" };   // v2: o nome inteiro esta no titulo
   int i, sel = valor[AJ_HOME_LAYOUT];
   if (ajEditandoLinha(AJ_HOME_LAYOUT)) sel = uxPendente;
   // Casa: a miniatura do Cinema usa a geometria da Moderna.
-  m.lay = sel == HOME_LAYOUT_CINEMA || sel == HOME_LAYOUT_NUVIOFY ? HOME_LAYOUT_MODERNA : sel;
+  m.lay = sel == HOME_LAYOUT_CINEMA || sel == HOME_LAYOUT_NUVIOFY || sel == HOME_LAYOUT_OPERA ? HOME_LAYOUT_MODERNA : sel;
   ajMiniHome(m, x, y, w);
-  for (i = 0; i < HOME_LAYOUT_N; i++) { o[i] = m; o[i].lay = i == HOME_LAYOUT_CINEMA || i == HOME_LAYOUT_NUVIOFY ? HOME_LAYOUT_MODERNA : i; }
-  return w * 9.0f / 16.0f + 16.0f + ajOpcoesMini(o, ajMiniRotuloV2 ? N2 : N, HOME_LAYOUT_N, sel, x, y + w * 9.0f / 16.0f + 16.0f, w);
+  // Casa (2026-12-18): the minis follow the list's screen order (ajOrdemValor: Nuviofy, Opera, then the others).
+  const char *Nord[HOME_LAYOUT_N];
+  const int nVis = nValores(AJ_HOME_LAYOUT);   // Casa (2026-12-18): the three listed layouts only
+  for (int pos = 0; pos < nVis; pos++) {
+    i = ajOrdemValor(AJ_HOME_LAYOUT, pos);
+    o[pos] = m; o[pos].lay = i == HOME_LAYOUT_CINEMA || i == HOME_LAYOUT_NUVIOFY || i == HOME_LAYOUT_OPERA ? HOME_LAYOUT_MODERNA : i;
+    Nord[pos] = (ajMiniRotuloV2 ? N2 : N)[i];
+  }
+  return w * 9.0f / 16.0f + 16.0f + ajOpcoesMini(o, Nord, nVis, ajOrdemPos(AJ_HOME_LAYOUT, sel), x, y + w * 9.0f / 16.0f + 16.0f, w);
 }
 static float ajPreviaHome(float x, float y, float w) {
   ajMiniHome(ajMiniPadrao(), x, y, w);
@@ -560,7 +567,7 @@ static float ajPreviaServico(int op, float x, float y, float w) {
 // --- PREVIAS POR FAMILIA (o lugar dos diagramas de caixas e da foto fixa) ----
 // CONTINUAR ASSISTINDO: tres titulos na forma escolhida, com o progresso.
 static float ajPreviaContinuar(float x, float y, float w) {
-  int est = ajustes_cw_estilo(), lig2 = ajustes_cw_ligado(), i;
+  int est = ajustes_cw_estilo() == 2 ? 2 : 1 /* Casa (2026-12-26): Card and Wide are drawn alike */, lig2 = ajustes_cw_ligado(), i;
   static const int A[3] = { 15, 0, 21 };
   static const float P[3] = { 0.38f, 0.72f, 0.15f };
   float a = lig2 ? 1.0f : 0.35f, cw, ch, gap = 16, ar, ag, ab;
@@ -800,7 +807,7 @@ static float ajPreviaCarta(int op, float x, float y, float w) {
     case AJ_ENVIAR_LOG: case AJ_VER_REGISTRO: case AJ_ENVIO_AUTO: case AJ_LOG_REDE:
       registro_pacote(x, y, w, 300, 9, i18n("últimos 200 KB"), 1); return 300;
     case AJ_CW_LIGADO: case AJ_CW_OK: case AJ_CW_ESTILO: case AJ_CW_THUMB: case AJ_CW_BLUR_PROX:
-    case AJ_CW_ORDEM: case AJ_CW_NAO_EXIBIDOS: case AJ_CW_FURTHEST: case AJ_CW_CONCLUIDO: case AJ_CW_MINIMO: case AJ_CW_RETIDO_TAMBEM: case AJ_RETOMAR_AGORA: case AJ_CW_VISUAL:   // Casa (2026-12-14)
+    case AJ_CW_ORDEM: case AJ_CW_NAO_EXIBIDOS: case AJ_CW_FURTHEST: case AJ_CW_CONCLUIDO: case AJ_CW_MINIMO: case AJ_CW_RETIDO_TAMBEM: case AJ_RETOMAR_AGORA: case AJ_CW_VISUAL: case AJ_CW_FORMA_OPERA:   // Casa (2026-12-14)
       return ajPreviaContinuar(x, y, w);
     case AJ_ESPACO: case AJ_TEX_MB: return ajPainelMemoria(x, y, w);
     default: return -1;

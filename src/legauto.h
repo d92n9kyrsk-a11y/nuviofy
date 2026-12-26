@@ -18,8 +18,6 @@
 // worked (0 = none).
 int legauto_escolher(const Legenda *v, int n, const char *pref, const char *midia,
                      const uint64_t *excl, int nExcl, uint64_t lembrada);
-// Words in common between the subtitle name and the media name (for test/log only).
-int legauto_afinidade_release(const char *arquivo, const char *midia);
 
 // What to compare against the subtitle names: the file name of the source being played
 // (Stream.arquivo, given by legauto_fonte) when there is one, otherwise `url`.

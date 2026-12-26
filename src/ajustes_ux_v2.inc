@@ -203,7 +203,8 @@ static int aj2MenuFocado(void) { return focoIndice ? uxIndice : -1; }
 // Casa: colunas Conta e telas | Assistir | Sistema (ordem nova de ajustes_ux_tela.inc).
 // Casa (07/12/2026): five sections: Voce and Tela inicial e aparencia | Reproducao
 // and Fontes e addons | Sistema.
-static int aj2Grupo(int s) { return s < 2 ? 0 : s < 4 ? 1 : 2; }
+// Casa (2026-12-26): eight sections: You, Home, Title page and Appearance | Watching, Sources and Live TV | System.
+static int aj2Grupo(int s) { return s < 4 ? 0 : s < 7 ? 1 : 2; }
 static int aj2GrupoDe(int s) { return aj2Grupo(s); }
 static int aj2GrupoIni(int s) { return s == 0 || aj2Grupo(s) != aj2Grupo(s - 1); }
 static const char *aj2GrupoNome(int g) { return g == 0 ? "Conta e telas" : g == 1 ? "Assistir" : "Sistema"; }
@@ -231,7 +232,7 @@ static void aj2CatValor(int cat, char *b, size_t n) {
       }
       return; }
     case AJS_CARTAZES: {   // onde o trailer toca (mockup: "Trailer: so na pagina")
-      int home = lig(AJ_HERO_TRAILER) || lig(AJ_FOCO_TRAILER), pag = lig(AJ_DET_TRAILER_AUTO);
+      int home = (lig(AJ_HERO_TRAILER) && ajustes_hero_ligado()) || valor[AJ_FOCO_TRAILER] != AJ_TRAILER_CARTAZ_DESLIGADO, pag = lig(AJ_DET_TRAILER_AUTO);
       snprintf(b, n, "%s", i18n(home && pag ? "Trailer na home e na página" : pag ? "Trailer: só na página"
                                 : home ? "Trailer: só na home" : "Trailer automático desligado"));
       return; }
@@ -373,6 +374,10 @@ static void aj2DesenharMenu(const Aj2Pose *p) {
   // A superficie de foco (vidro 14%, solido #2B2D34 com sombra).
   if (f >= 2) {
     GfxRect r = { m.x + AJ2_MENU_PAD, topo + aj2SupY - aj2MRol, m.w - 2 * AJ2_MENU_PAD, aj2SupH };
+    // Casa (2026-12-25): with the Bubble's liquid movement this surface goes to its row as the liquid selection of the
+    // lists does (gfx_foco_gota), in place of the plain spring above; elsewhere that spring stays.
+    { GfxRect c;
+      if (gfx_foco_gota(GFX_FOCO_AJ_MENU, 1, (GfxRect){ r.x, topo + aj2MenuY(f) - aj2MRol, r.w, aj2MH[f] }, m.x, topo - aj2MRol, &c)) r = c; }
     if (!gfx_foco_placa(r, 38.0f / r.h, 1, 1)) {
       if (ajVid()) gfx_cor(r, 38.0f / r.h, 1, 1, 1, 0.14f);
       else {

@@ -689,8 +689,11 @@ void arte_fonte_definir_apple(int (*buscar)(const char *imdb, const char *titulo
 // API url goes through rede_url_publica, and nothing here prints the key.
 static char arfFanart[80];
 static pthread_mutex_t arfFanartTrava = PTHREAD_MUTEX_INITIALIZER;
+static int arfFanartNao;   // under arfFanartTrava: the current key was refused (401 "invalid API key")
+static time_t arfFanartAte;   // same lock: the host did not answer, no new request until then
 void arte_fonte_chave_fanart(const char *chave) {
   pthread_mutex_lock(&arfFanartTrava);
+  if (strcmp(arfFanart, chave ? chave : "")) arfFanartNao = 0;
   snprintf(arfFanart, sizeof arfFanart, "%s", chave ? chave : "");
   pthread_mutex_unlock(&arfFanartTrava);
 }
@@ -699,6 +702,32 @@ static int fanartChave(char *dst, size_t n) {
   snprintf(dst, n, "%s", arfFanart);
   pthread_mutex_unlock(&arfFanartTrava);
   return dst[0] != 0;
+}
+// Casa (2026-12-26): a wrong key gave no sign at all, the background just stayed the usual one.
+static void fanartResposta(const char *chave, int st) {
+  pthread_mutex_lock(&arfFanartTrava);
+  // rede_baixar_st does not go through the per-host pause of rede_baixar (negcache.h): without this one, a
+  // host that is down would cost 8 s at every title.
+  arfFanartAte = st ? 0 : time(NULL) + 60;
+  if (!strcmp(chave, arfFanart)) {   // the key may have changed during the request
+    if (st == 401) arfFanartNao = 1;
+    else if (st >= 200 && st < 300) arfFanartNao = 0;
+  }
+  pthread_mutex_unlock(&arfFanartTrava);
+}
+static int fanartParado(void) {
+  int r;
+  pthread_mutex_lock(&arfFanartTrava);
+  r = time(NULL) < arfFanartAte;
+  pthread_mutex_unlock(&arfFanartTrava);
+  return r;
+}
+int arte_fonte_fanart_recusada(void) {
+  int r;
+  pthread_mutex_lock(&arfFanartTrava);
+  r = arfFanart[0] && arfFanartNao;
+  pthread_mutex_unlock(&arfFanartTrava);
+  return r;
 }
 
 static int idValido(const char *fonte, const char *id) {
@@ -889,7 +918,7 @@ static int consultarTrakt(ArfPedido *p, char *valor, size_t n) {
 static int consultarFanart(ArfPedido *p, char *valor, size_t n) {
   char chave[80], api[400];
   char *resp;
-  int ok;
+  int ok, st = 0;
   if (!fanartChave(chave, sizeof chave)) return -2;
   if (!p->serie) {
     snprintf(api, sizeof api, "https://webservice.fanart.tv/v3/movies/%s?api_key=%s", p->id, chave);
@@ -921,10 +950,12 @@ static int consultarFanart(ArfPedido *p, char *valor, size_t n) {
     if (tvdb <= 0) return -1;
     snprintf(api, sizeof api, "https://webservice.fanart.tv/v3/tv/%ld?api_key=%s", tvdb, chave);
   }
-  resp = rede_baixar(api, 8);
-  // 404 = fanart.tv does not have the title: rede_baixar returns NULL without saying why.
-  // Treating it as "none" (5 min negative) beats asking on every frame; a wrong key also lands here, and it is changed in Settings.
-  if (!resp) return -1;
+  // 404 = fanart.tv does not have the title. Treating every failure as "none" (5 min negative) beats asking on
+  // every frame; a wrong key also lands here, and the row in Settings says it was refused.
+  if (fanartParado()) return -1;
+  resp = rede_baixar_st(api, 8, NULL, &st);
+  fanartResposta(chave, st);
+  if (!resp || st < 200 || st >= 300) { free(resp); return -1; }
   ok = af_fanart_fundo(resp, p->serie, valor, n);
   free(resp);
   return ok ? 1 : -1;

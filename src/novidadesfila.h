@@ -14,7 +14,7 @@ enum {
   NF_NOVA = 2        // nenhuma marca: instalacao nova, "Boas-vindas ao Nuvio"
 };
 
-// The mark of the 1.8.0 card (recorded by novidades180.c on close).
+// The mark of the 1.8.0 card (recorded today by novidades20.c).
 #define NF_ARQ_180 "novidades-180-ui.txt"
 
 // Decides and records the old marks. Call ONCE, before the queue.

@@ -12,6 +12,7 @@
 #include "layout.h"
 #include "marco.h"
 #include "bidi.h"
+#include "legivel.h"
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
 #include <string.h>
@@ -32,7 +33,8 @@ typedef struct {
   float larg;           // txt_tracking: a largura com o espacamento
   unsigned long uso;
   unsigned long quadroUso;
-  int ocupado;
+  int ocupado;          // 0 empty, 1 live, 2 tombstone (Casa, 2026-12-23: see soltarEntrada)
+  long bytes;           // Casa (2026-12-23): w*h*4 of the texture, see txtBytes
 } Entrada;
 
 // Factor between the BUFFER pixel and the layout pixel. The fonts are opened at `corpo * escala`, and the cached line stores the measure DIVIDED by it, so the rest of the app keeps measuring at 1920x1080 while the glyph has the real resolution of the screen.
@@ -109,15 +111,63 @@ const char *const TXT_FAMILIAS_PT[TXT_FAMILIA_N] = {
 };
 
 static Entrada cache[MAX_LINHAS];
+// Casa (2026-12-22): THE PROBE READS THIS, NOT THE ENTRIES. An Entrada is about 340 bytes, so each step of the probe in
+// txt_linha landed on another cache line of the processor; once the table is full (the steady state after a few screens)
+// the LRU puts lines far from their hash point and a hit can take dozens of steps, for EACH line of EACH frame. These
+// 2 KB hold what the probe needs: 0 = free slot, MARCA_LAPIDE = tombstone, otherwise the entry's hash with bit 0 set
+// (always odd, so it never equals MARCA_LAPIDE). The entry itself is only read on a mark that matches. Kept in step
+// with `ocupado` in soltarEntrada and at the insertion (same idea as hashDe in tex_cache.c).
+// Casa (2026-12-23): tombstones added when the byte ceiling (below) was merged in.
+#define MARCA_LAPIDE 2u
+static unsigned marcaDe[MAX_LINHAS];
 
-static void limparCacheTexto(void) {
-  for (int i = 0; i < MAX_LINHAS; i++) {
-    if (cache[i].ocupado && cache[i].linha.tex) {
+// Casa (2026-12-23): THE TEXT CACHE IS COUNTED IN BYTES AND HAS A CEILING.
+// It was counted in lines only (512), and a line is whatever the caller drew: a 350x40 label is 55 KB, a 1200x125
+// title is 600 KB, so the same 512 lines can be 20 MB or far more, and none of it showed in any report. On the
+// Mi Box (2 GB) graphics memory went from 211 MB to 412 MB in five minutes of navigation while the art cache
+// declared only 54 MB of that growth: this cache is one of the things that grow with use outside the account.
+// Now each line carries its bytes, the 3 s report prints lines and MB (txt_cache_estado), and past the ceiling the
+// least recently used lines go, NEVER one drawn in the current frame: a screen that needs more than the ceiling
+// simply stays above it while it is on screen, so the ceiling cannot bring back the flicker MAX_LINHAS describes.
+// 24 MB at buffer scale 1 is about 400 ordinary lines, so everyday navigation keeps what it kept before; what the
+// ceiling removes is the tail of big lines left by screens that are no longer shown. The buffer scale enters
+// squared, like the pixels (a 4K buffer draws the same line with four times the bytes).
+#define TXT_TETO_MB 24
+static long txtBytes;
+static int  txtLinhas;
+static long txtTetoBytes(void) {
+  float e = escalaTxt > 0.5f ? escalaTxt : 1.0f;
+  return (long)(TXT_TETO_MB * e * e) * 1024L * 1024L;
+}
+// The only place a cached line dies: texture, account and slot together.
+// `lapide`: the slot becomes a TOMBSTONE, not an empty one. The lookup probes from the hash and stops at the first
+// EMPTY slot, so emptying a slot in the middle of a chain hides every line stored after it: each would be rasterized
+// again, as a duplicate, on its next draw. That was tolerable for the rare cases that existed (a layer closing, a
+// line that failed to rasterize); the byte ceiling evicts far more often, and with the table nearly full one hole
+// can hide dozens of lines that are on screen. A tombstone is skipped by the lookup and reused by the next insertion
+// that passes over it. Only the full clear (limparCacheTexto) makes empty slots again.
+static void soltarEntrada(int i, int lapide) {
+  if (cache[i].ocupado == 1) {
+    if (cache[i].linha.tex) {
+      // tells gfx: the name may be reused by the next glGenTextures
       gfx_tex_esquecer(cache[i].linha.tex);
       glDeleteTextures(1, &cache[i].linha.tex);
     }
-    memset(&cache[i], 0, sizeof cache[i]);
+    txtBytes -= cache[i].bytes;
+    txtLinhas--;
   }
+  memset(&cache[i], 0, sizeof cache[i]);
+  if (lapide) cache[i].ocupado = 2;
+  marcaDe[i] = lapide ? MARCA_LAPIDE : 0u;   // Casa (2026-12-23): see marcaDe
+}
+void txt_cache_estado(int *linhas, long *bytes) {
+  if (linhas) *linhas = txtLinhas;
+  if (bytes) *bytes = txtBytes;
+}
+
+static void limparCacheTexto(void) {
+  for (int i = 0; i < MAX_LINHAS; i++) soltarEntrada(i, 0);
+  txtBytes = 0; txtLinhas = 0;
 }
 
 void txt_definir_fonte_interface(TxtFamilia familia) {
@@ -359,6 +409,16 @@ static const struct { int corpo, peso; } ESTILOS[TXT_NFONTES] = {
   { 24, PESO_MEDIUM },  // TXT_HERO_META_G
   { 27, PESO_MEDIUM },  // TXT_HERO_META_GG
   { NV_FT_NUV_ROW_TITULO, PESO_BOLD },  // TXT_NUV_ROW_TITULO
+  { NV_FT_GF_TIT, PESO_BOLD }, { NV_FT_GF_36, PESO_MEDIUM },  // TXT_GF_TIT, TXT_GF_36M
+  // Casa (2026-12-22): the four sizes of regras_ui.h, in the order of the enum.
+  { NV_R_TXT_PAGINA, PESO_BOLD    },  // TXT_R_PAGINA
+  { NV_R_TXT_SECAO,  PESO_BOLD    },  // TXT_R_SECAO
+  { NV_R_TXT_CORPO,  PESO_MEDIUM  },  // TXT_R_CORPO
+  { NV_R_TXT_CORPO,  PESO_BOLD    },  // TXT_R_CORPO_B
+  { NV_R_TXT_APOIO,  PESO_REGULAR },  // TXT_R_APOIO
+  { NV_R_TXT_APOIO,  PESO_BOLD    },  // TXT_R_APOIO_B
+  { NV_R_TXT_PAINEL_COD, PESO_MEDIUM },  // TXT_R_PAINEL
+  { NV_R_TXT_PAINEL_COD, PESO_BOLD   },  // TXT_R_PAINEL_B
 };
 
 // BODY AND WEIGHT of a style, for testing and diagnostics (drawing does not use it: it goes straight to the per-style cache).
@@ -371,6 +431,13 @@ void txt_estilo_medidas(TxtEstilo estilo, int *corpo, int *peso) {
 
 // One base per style, shared by measuring and rasterizing. Legacy 100% stays exact.
 static float corpoAtual(int style) {
+  // Casa (2026-12-22): the TXT_R_* bodies are real px (regras_ui.h), so a shrinking layer asks for a bigger one.
+  if (style >= TXT_R_PAGINA && style <= TXT_R_APOIO_B && escCam > 0.0f && escCam < 1.0f)
+    return (float)nv_r_corpo_nominal(ESTILOS[style].corpo, escCam);
+  if ((style == TXT_R_PAINEL || style == TXT_R_PAINEL_B) && escCam > 0.0f && escCam < 1.0f) {
+    int nominal = nv_r_corpo_nominal(NV_R_TXT_PAINEL, escCam);
+    return (float)(nominal > NV_R_TXT_PAINEL_COD ? nominal : NV_R_TXT_PAINEL_COD);
+  }
   return pisoCam[camada] ? ui_size_text(ESTILOS[style].corpo, escCam) : ESTILOS[style].corpo;
 }
 
@@ -384,7 +451,7 @@ static float corpoAtual(int style) {
 // CJK HAS THREE VARIANTS, and the one that counts is the one of the INTERFACE LANGUAGE: the same hanzi (骨, 直, 値) has a Japanese, a simplified Chinese and a traditional form, and the wrong system font does not give tofu, it gives the drawing of another language. ESC_CJK is the default (Japanese first, which was the only one), and ESC_CJK_SC and ESC_CJK_TC come in when the interface is in simplified/traditional Chinese.
 //
 // EACH SCRIPT HAS A LIST of fonts (RES_CAND), in order of preference, and the line goes to the first one that draws it WHOLE, or, if none does, to the one that leaves the fewest characters out. The single list used before picked "the first file that exists": LG_Display_JP exists on every LG and does not have 303 of the simplified hanzi, so a Chinese title came out in squares next to DroidSansFallback (which has them).
-typedef enum { ESC_CJK, ESC_CJK_SC, ESC_CJK_TC, ESC_ARABE, ESC_TAILANDES, ESC_CIRILICO_ETC, ESC_N } Escrita;
+typedef enum { ESC_CJK, ESC_CJK_SC, ESC_CJK_TC, ESC_ARABE, ESC_TAILANDES, ESC_HEBRAICO, ESC_CIRILICO_ETC, ESC_N } Escrita;
 #define RES_CAND 9
 static TTF_Font *reservasCam[TXT_NCAM][ESC_N][RES_CAND][TXT_NFONTES];
 static unsigned char reservaFalhouCam[TXT_NCAM][ESC_N][RES_CAND][TXT_NFONTES];
@@ -431,15 +498,17 @@ static Uint32 decodifica(const unsigned char *p, int *n) {
 // What the font HAS stays: the en dash, the ellipsis, curly quotes and the "·" itself are in Inter and pass intact. The decision is by available glyph, not by range. Emoji outside the BMP always go: TTF_GlyphIsProvided takes a Uint16 and cannot reach those codepoints, and none of this app's fonts has them.
 //
 // COST: one pass per line, and it only happens when the line has a byte outside ASCII. The common path exits at the first comparison. The rasterized line is cached by text.c, but the cache KEY is built from the already cleaned text, so this pass runs every frame; that is why the fast exit matters.
+static int temRtl(const char *s);
 static const char *semDecorativoSemGlifo(TTF_Font *fonte, TTF_Font *alt, TTF_Font *alt2,
                                          const char *s, char *dst, size_t tam) {
   const unsigned char *p = (const unsigned char *)s;
   size_t k = 0;
-  int algum = 0;
+  int algum = 0, rtl;
   for (; *p; p++) if (*p >= 0x80) { algum = 1; break; }
   if (!algum) return s;
   // A line longer than the buffer stays as it is. Cutting visible text to fit a buffer of mine would trade a visual defect for lost information.
   if (strlen(s) + 1 > tam) return s;
+  rtl = temRtl(s);
   p = (const unsigned char *)s;
   while (*p) {
     int n = 1;
@@ -453,7 +522,13 @@ static const char *semDecorativoSemGlifo(TTF_Font *fonte, TTF_Font *alt, TTF_Fon
     // A STYLIZED LETTER WITHOUT A GLYPH BECOMES THE PLAIN LETTER (#144): "RᴇLᴇAꜱᴇ" comes out as "RELEASE", not as "R▯L▯AS▯" nor as the whole line in the fallback font.
     if (falta) comum = nv_dobra_estilizada(cp);
     if (comum) { dst[k++] = comum; p += n; continue; }
-    if (decorativo(cp)) tirar = falta;
+    // Casa (2026-12-23): in a right-to-left line the direction marks and ZWJ/ZWNJ go on to bidi even when no
+    // font has a glyph for them: visualDe needs the RLM that txt_bidi_legenda puts in front of a Hebrew subtitle
+    // line, and strips them after. In a Latin line visualDe does nothing, so there they still go here.
+    if (decorativo(cp) && !(rtl && cp >= 0x200C && cp <= 0x200F)) tirar = falta;
+    // Casa (2026-12-23): a letter of an alphabet the app does not carry, and that no font of the TV has either: better
+    // gone than a square. Titles do not get here (tmdbtit.h swaps them for the English one); a plot or a subtitle may.
+    else if (falta && nv_letra_sem_fonte(cp)) tirar = 1;
     if (!tirar) { int i; for (i = 0; i < n; i++) dst[k++] = (char)p[i]; }
     p += n;
   }
@@ -470,9 +545,13 @@ static const char *semDecorativoSemGlifo(TTF_Font *fonte, TTF_Font *alt, TTF_Fon
   return dst;
 }
 
-// Which fallback covers this codepoint. The ranges are the usual Unicode ones; anything that is not Arabic/Hebrew or CJK falls to the third, which is DroidSansFallback (it covers Cyrillic, Greek, Thai and more).
+// Which fallback covers this codepoint. The ranges are the usual Unicode ones; anything that is not Arabic, Hebrew, Thai or CJK falls to the last one, which is DroidSansFallback (it covers Cyrillic, Greek, Thai and more).
 static Escrita escritaDe(Uint32 cp) {
-  if (cp >= 0x0590 && cp <= 0x07FF) return ESC_ARABE;       // hebraico + arabe
+  // Casa (2026-12-22): Hebrew has its own fallback (#27). It shared the Arabic one, whose first font is the embedded
+  // Arabic subset: no Hebrew letter in it, so on a TV without another font of that list Hebrew came out in squares.
+  if (cp >= 0x0590 && cp <= 0x05FF) return ESC_HEBRAICO;
+  if (cp >= 0xFB1D && cp <= 0xFB4F) return ESC_HEBRAICO;    // Hebrew presentation forms
+  if (cp >= 0x0600 && cp <= 0x07FF) return ESC_ARABE;
   if (cp >= 0xFB50 && cp <= 0xFEFF) return ESC_ARABE;       // formas de apresentacao
   if (cp >= 0x0E00 && cp <= 0x0E7F) return ESC_TAILANDES;   // #369: tailandes (tofu antes)
   if (cp >= 0x2E80 && cp <= 0x9FFF) return ESC_CJK;
@@ -783,24 +862,47 @@ static const char *visualDe(TTF_Font *f, const char *s, char *dst, size_t tam) {
 }
 
 // Subtitle line, already wrapped. This is where the subtitle used to get its visual order. Since linhaFamilia does this for EVERY line (visualDe), applying it again would reverse the text a second time. The copy stays so that callers (player.c, legendasui.c) do not change.
+// Casa (2026-12-23): B45 (Sapir28). A subtitle line with Hebrew/Arabic letters is right-to-left even when it
+// starts with a Latin word ("OK, ...", "- Hi, ...?"): with the plain first-strong rule the line became
+// left-to-right and the final ? . , ! ended up on the RIGHT, the complaint native speakers have about many
+// players. A leading RLM makes the line's base direction right-to-left; visualDe keeps it as a strong R and
+// strips it after reordering, so nothing extra is drawn. Lines with no RTL letter stay byte-identical, and
+// lines whose first strong letter is already RTL need nothing.
+static int primeiraForteLatina(const char *s) {
+  const unsigned char *p = (const unsigned char *)s;
+  while (*p) {
+    int n = 1;
+    Uint32 cp = *p < 0x80 ? *p : decodifica(p, &n);
+    p += n;
+    if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')) return 1;
+    if (cp == 0x200E) return 1;
+    if (cp == 0x200F || cp == 0x061C || (cp >= 0x0590 && cp <= 0x08FF) || (cp >= 0xFB1D && cp <= 0xFDFF) ||
+        (cp >= 0xFE70 && cp <= 0xFEFF)) return 0;
+    if (cp >= 0xC0 && cp < 0x0590 && cp != 0xD7 && cp != 0xF7) return 1;   // accented Latin, Greek, Cyrillic
+  }
+  return 0;
+}
+
 int txt_bidi_legenda(TxtFamilia familia, TxtEstilo estilo, const char *in, char *out, size_t tam) {
-  size_t n;
+  size_t n, pre = 0;
   (void)familia; (void)estilo;
   if (!tam) return 0;
   n = in ? strlen(in) : 0;
-  if (n >= tam) {
-    n = tam - 1;
+  if (n && temRtl(in) && primeiraForteLatina(in) && tam > 4) pre = 3;
+  if (n + pre >= tam) {
+    n = tam - 1 - pre;
     while (n && ((unsigned char)in[n] & 0xC0) == 0x80) n--;
   }
-  if (n) memcpy(out, in, n);
-  out[n] = 0;
-  return 0;
+  if (pre) memcpy(out, "\xe2\x80\x8f", 3);   // U+200F RIGHT-TO-LEFT MARK
+  if (n) memcpy(out + pre, in, n);
+  out[pre + n] = 0;
+  return pre ? 1 : 0;
 }
 
 // Which font would draw the line, as text: "principal", "inter" (the embedded Inter in place of the chosen family) or "reserva:<script>:<file>". NULL if no font loaded. It exists for the test and the diagnostics: the result of fonteDe only shows up on screen, and a .notdef square cannot be measured.
 const char *txt_fonte_da_linha(TxtFamilia familia, TxtEstilo estilo, const char *s) {
   static char buf[640];
-  static const char *NOME[ESC_N] = { "CJK", "CJK-sc", "CJK-tc", "arabe", "tailandes", "resto" };
+  static const char *NOME[ESC_N] = { "CJK", "CJK-sc", "CJK-tc", "arabe", "tailandes", "hebraico", "resto" };
   camadaAtualizar();
   TTF_Font *f = (s && estilo >= 0 && estilo < TXT_NFONTES) ? fonteDe(familia, estilo, s) : NULL;
   if (!f) return NULL;
@@ -1050,13 +1152,8 @@ static void fecharCamadaAmpliada(int k) {
   snprintf(pre, sizeof pre, "E%dF%d:", (int)(escCamSlot[k] * 100.0f + 0.5f), pisoCam[k]);
   np = strlen(pre);
   for (int i = 0; i < MAX_LINHAS; i++)
-    if (cache[i].ocupado && escCamSlot[k] > 0.0f && !strncmp(cache[i].chave, pre, np)) {
-      if (cache[i].linha.tex) {
-        gfx_tex_esquecer(cache[i].linha.tex);
-        glDeleteTextures(1, &cache[i].linha.tex);
-      }
-      memset(&cache[i], 0, sizeof cache[i]);
-    }
+    if (cache[i].ocupado == 1 && escCamSlot[k] > 0.0f && !strncmp(cache[i].chave, pre, np))
+      soltarEntrada(i, 1);   // Casa (2026-12-23): through the one exit that keeps the byte account and the chains
   escCamSlot[k] = 0.0f;
   fdEsquecer();
 }
@@ -1140,6 +1237,9 @@ int txt_iniciar(const char *dirRecursos, float escala) {
   // Thai (#369): no other embedded font has the glyphs U+0E01-0E5B, and DroidSansFallback-Subset and Roboto/Inter do not either. Noto Sans Thai v2.002 Regular (OFL), whole, 21 KB.
   char tailandesEmbarcada[600];
   snprintf(tailandesEmbarcada, sizeof tailandesEmbarcada, "%sfonts/NotoSansThai-Regular.ttf", base);
+  // Casa (2026-12-22): Hebrew (#27). Noto Sans Hebrew Regular (OFL), whole, 26 KB: letters, points and presentation forms.
+  char hebraicoEmbarcada[600];
+  snprintf(hebraicoEmbarcada, sizeof hebraicoEmbarcada, "%sfonts/NotoSansHebrew-Regular.ttf", base);
   snprintf(arabeBoldCaminho, sizeof arabeBoldCaminho, "%sfonts/NotoSansArabic-Bold-Subset.ttf", base);
   snprintf(naskhBoldCaminho, sizeof naskhBoldCaminho, "%sfonts/NotoNaskhArabic-Bold.ttf", base);
   { const char *cand[ESC_N][RES_CAND + 1] = {
@@ -1179,13 +1279,16 @@ int txt_iniciar(const char *dirRecursos, float escala) {
                                  "/system/fonts/NotoSansThai-Regular.ttf",
                                  "/system/fonts/NotoSansThaiUI-Regular.ttf",
                                  "/System/Library/Fonts/Supplemental/Thonburi.ttc", NULL },
+      /* ESC_HEBRAICO       */ { hebraicoEmbarcada,
+                                 "/system/fonts/NotoSansHebrew-Regular.ttf",
+                                 "/System/Library/Fonts/Supplemental/Arial Unicode.ttf", NULL },
       /* ESC_CIRILICO_ETC   */ { "/usr/share/fonts/DroidSansFallback.ttf",
                                  "/usr/share/fonts/DroidSans.ttf",
                                  "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
                                  "/system/fonts/NotoSansCJK-Regular.ttc",
                                  "/system/fonts/Roboto-Regular.ttf", NULL },
     };
-    const char *nomeEsc[ESC_N] = { "CJK", "CJK-sc", "CJK-tc", "arabe", "tailandes", "resto" };
+    const char *nomeEsc[ESC_N] = { "CJK", "CJK-sc", "CJK-tc", "arabe", "tailandes", "hebraico", "resto" };
     // NUVIO_SEM_RESERVA_DE_SISTEMA=1 pretends to be the Samsung WASM, where only what goes into deploy/app/fonts exists: the system fonts drop out of the list. It serves to see, on the Mac, what that platform draws (and for the test).
     const int soEmbarcada = getenv("NUVIO_SEM_RESERVA_DE_SISTEMA") != NULL;
     for (int e = 0; e < ESC_N; e++) {
@@ -1193,7 +1296,8 @@ int txt_iniciar(const char *dirRecursos, float escala) {
       for (int i = 0; cand[e][i] && n < RES_CAND; i++) {
         FILE *fr;
         if (soEmbarcada && cand[e][i] != cjkEmbarcada && cand[e][i] != arabeEmbarcada &&
-            cand[e][i] != naskhEmbarcada && cand[e][i] != tailandesEmbarcada) continue;
+            cand[e][i] != naskhEmbarcada && cand[e][i] != tailandesEmbarcada &&
+            cand[e][i] != hebraicoEmbarcada) continue;
         fr = fopen(cand[e][i], "rb");
         if (fr) { fclose(fr);
                   snprintf(caminhoReserva[e][n], sizeof caminhoReserva[e][n], "%s", cand[e][i]);
@@ -1494,10 +1598,13 @@ static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
   //
   // LRU eviction can open a gap in the middle of an old chain; the effect is at most one re-rasterization of that line (which goes back in closer to its hash), never a wrong result, because the key is checked with strcmp anyway.
   int livre = -1;
+  const unsigned marca = (unsigned)h | 1u;   // Casa (2026-12-22): see marcaDe
   for (int k = 0; k < MAX_LINHAS; k++) {
     int i = (int)((h + (unsigned long)k) % MAX_LINHAS);
-    if (!cache[i].ocupado) { livre = i; break; }
-    if (cache[i].hash == h && strcmp(cache[i].chave, chave) == 0) {
+    // Casa (2026-12-23): the first tombstone on the way is where a new line goes; the search itself goes on past it.
+    if (!marcaDe[i]) { if (livre < 0) livre = i; break; }
+    if (marcaDe[i] == MARCA_LAPIDE) { if (livre < 0) livre = i; continue; }
+    if (marcaDe[i] == marca && cache[i].hash == h && strcmp(cache[i].chave, chave) == 0) {
       cache[i].uso = ++relogio;
       cache[i].quadroUso = quadroTxt;
       if (larg) *larg = cache[i].larg;
@@ -1517,27 +1624,24 @@ static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
     // Table full: only now does the full scan behind the LRU apply. This happens at most TXT_POR_QUADRO times per frame, not once per line.
     unsigned long menor = ~0UL;
     for (int i = 0; i < MAX_LINHAS; i++)
-      if (cache[i].ocupado && cache[i].quadroUso != quadroTxt &&
+      if (cache[i].ocupado == 1 && cache[i].quadroUso != quadroTxt &&
           cache[i].uso < menor) {
         menor = cache[i].uso;
         slot = i;
       }
   }
   if (slot < 0) { txt_pendentes++; return vazia; }
-  if (cache[slot].ocupado) txt_despejos++;
-  if (cache[slot].ocupado && cache[slot].linha.tex) {
-    // tells gfx: the name may be reused by the glGenTextures right below
-    gfx_tex_esquecer(cache[slot].linha.tex);
-    glDeleteTextures(1, &cache[slot].linha.tex);
-  }
+  // Casa (2026-12-23): the evicted line leaves here, with its bytes, and the slot is filled again below only if the
+  // new line rasterizes. (It used to keep `ocupado` and the old key until then, which the byte account cannot follow.)
+  if (cache[slot].ocupado == 1) { txt_despejos++; soltarEntrada(slot, 1); }
 
   Uint64 t0 = SDL_GetPerformanceCounter();
   SDL_Color cor = { (Uint8)r, (Uint8)g, (Uint8)b, (Uint8)a };
   float w = 0.0f;
   SDL_Surface *cv = trk ? rasterTracking(estilo, s, cor, familia, *trk, &w)
                         : rasterLinha(estilo, s, cor, familia, enfase);
-  // The slot has already lost its texture: without a new line it leaves the table.
-  if (!cv) { cache[slot].ocupado = 0; return vazia; }
+  // The slot has already lost its texture: without a new line it stays out of the table.
+  if (!cv) return vazia;
 
   GLuint t; glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, cv->w, cv->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, cv->pixels);
@@ -1548,6 +1652,7 @@ static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
   gfx_tex_esquecer(0);  // the upload's bind went past gfx_rect
 
   cache[slot].ocupado = 1;
+  marcaDe[slot] = marca;   // Casa (2026-12-22): see marcaDe
   cache[slot].hash = h;
   strncpy(cache[slot].chave, chave, sizeof cache[slot].chave - 1);
   // Measured in LAYOUT units, not in pixels of the buffer.
@@ -1562,8 +1667,30 @@ static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
   txt_ms += (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
   cache[slot].uso = ++relogio;
   cache[slot].quadroUso = quadroTxt;
+  cache[slot].bytes = (long)cv->w * cv->h * 4;
+  txtBytes += cache[slot].bytes;
+  txtLinhas++;
   SDL_FreeSurface(cv);
-  return cache[slot].linha;
+  // Casa (2026-12-23): byte ceiling (see TXT_TETO_MB). Only after an insertion, so at most TXT_MAX_QUADRO times in
+  // a frame and never in the steady state; each pass is one scan of the table, the same one the full-table LRU
+  // above already does. A line drawn in this frame OR IN THE PREVIOUS ONE is never a candidate: early in a frame the
+  // lines the screen is about to draw again have only the previous frame's mark, and evicting those would have them
+  // rasterized again a moment later, each one pushing out the next.
+  { TxtLinha nova = cache[slot].linha;
+    long teto = txtTetoBytes();
+    while (txtBytes > teto) {
+      unsigned long menor = ~0UL;
+      int v = -1;
+      for (int i = 0; i < MAX_LINHAS; i++)
+        if (cache[i].ocupado == 1 && quadroTxt - cache[i].quadroUso >= 2 && cache[i].uso < menor) {
+          menor = cache[i].uso;
+          v = i;
+        }
+      if (v < 0) break;   // everything left is on screen now: stay above the ceiling
+      soltarEntrada(v, 1);
+      txt_despejos++;
+    }
+    return nova; }
 }
 
 static TxtLinha linhaFamilia(TxtEstilo estilo, const char *s, int r, int g,
@@ -1771,9 +1898,11 @@ void txt_desenhar_peso(TxtLinha l, float x, float y, float alpha, float peso) {
   if (camada && l.pw > 0) { r.w = (float)l.pw / ESC_T; r.h = (float)l.ph / ESC_T; }
   float width = r.w;
   r.w += d2 >= 0 ? d2 : (d1 >= 0 ? d1 : 0);
+  gfx_tinta_sob_lente = 1;   // Casa (2026-12-24): what is written is dark under the Pearl's selection (gfx.c FS_TINTA)
   gfx_rect(r, l.tex, GFX_TEXTO, 0, -width / r.w,
            d1 >= 0 ? d1 / width : -1, d2 >= 0 ? d2 / width : -1,
            1, 1, 1, alpha);
+  gfx_tinta_sob_lente = 0;
 }
 
 // COMPOSED OUTLINE, not stacked. The 8 stamps of the border overlap on the straight edges of the glyph (a 2 px column is seen by 3 of them, a corner by all of them). Stamping each one with the user's `alpha` compounds the overlapping coverage N times: with the subtitle at 25% the middle of the ring comes out at ~58% and the corner at ~90%, much darker than requested, at any fade. So the outline is composed OPAQUE on its own target (a GfxMini 1:1 at screen pixel) and only then drawn ONCE with `alpha`: the final coverage is that of a single draw. Without an FBO (target unavailable) it goes back to the stacked version as before.
@@ -1785,7 +1914,8 @@ void txt_desenhar_borda(TxtLinha b, float x, float y, int borda, float alpha) {
   const float m = 4.f;  // margem para a estampa de +-2 e o canto AA
   float esc = gfx_px_por_unidade();
   int mw = (int)((b.w + 2.f * m) * esc + 0.5f), mh = (int)((b.h + 2.f * m) * esc + 0.5f);
-  if (esc <= 0.0f || mw < 4 || mh < 4 || !gfx_mini_alvo(&bordaMini, mw, mh)) {
+  // Casa (2026-12-18): inside another thumbnail target (home_aquecer) the nested one would end the outer one early.
+  if (esc <= 0.0f || mw < 4 || mh < 4 || gfx_mini_ativo() || !gfx_mini_alvo(&bordaMini, mw, mh)) {
     for (i = 0; i < 8; i++) txt_desenhar_alpha(b, x + dir[i][0] * 2.f, y + dir[i][1] * 2.f, alpha);
     return;
   }
@@ -1805,7 +1935,9 @@ void txt_desenhar_tom(TxtLinha l, float x, float y, float cr, float cg, float cb
   extern void estatvivo_teste_texto(GfxRect r);
   if (alpha > 0.5f) estatvivo_teste_texto(r);
 #endif
+  gfx_tinta_sob_lente = 1;   // Casa (2026-12-24): see above
   gfx_rect(r, l.tex, GFX_TEXTO, 0, cr != 1 || cg != 1 || cb != 1, 0, 0.0f, cr, cg, cb, alpha);
+  gfx_tinta_sob_lente = 0;
 }
 
 float txt_tracking(TxtEstilo estilo, const char *s, int r, int g, int b,

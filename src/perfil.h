@@ -53,7 +53,6 @@ void perfil_definir_dados(const PerfilDados *dados);
 // asks for a new attempt. The caller does the network and consumes the flag below.
 void perfil_definir_erro(const char *mensagem);
 void perfil_definir_estado(PerfilEstado estado, const char *mensagem);
-PerfilEstado perfil_estado(void);
 int  perfil_pediu_atualizar(void);
 
 void perfil_evento(const SDL_Event *e);

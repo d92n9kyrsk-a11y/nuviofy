@@ -6,7 +6,8 @@
 #ifndef NV_PESSOA_H
 #define NV_PESSOA_H
 
-#define PES_MAX 24
+// Casa (2026-12-22): 24 -> 60, now that the whole list is read and only the best known works are kept.
+#define PES_MAX 60
 
 // Requests the record for `tmdbId`. Does not block. Reuses a completed matching id.
 // With `tmdbId` 0, call pessoa_contexto_titulo first: it resolves through TMDB (this title's
@@ -19,6 +20,7 @@ int  pessoa_pronta(void);
 // Latest request failed; selecting the person again retries it.
 int pessoa_falhou(void);
 const char *pessoa_nome(void);
+long pessoa_tmdb_atual(void);   // Casa (2026-12-21): TMDB id of the person on screen (0 = unknown), for the detail Back stack
 const char *pessoa_foto(void);
 const char *pessoa_bio(void);
 // "Atuacao", "Direcao"... o known_for_department do TMDB, traduzido.

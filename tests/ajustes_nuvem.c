@@ -14,7 +14,8 @@ static char *fileRead(const char *path) {
 }
 static int recoveryStage(const char *dir, const char *stage) {
   char path[1024]; int expected[AJ_N];
-  setenv("NUVIO_DEVICE_ID", !strcmp(stage, "device-other") ? "tv-B" : "tv-A", 1);
+  // Casa (2026-12-21): R44, "device-copy" is a third TV that copies TV A's backup with "Copy settings from another TV".
+  setenv("NUVIO_DEVICE_ID", !strcmp(stage, "device-other") ? "tv-B" : !strcmp(stage, "device-copy") ? "tv-C" : "tv-A", 1);
   setenv("NUVIO_DADOS", dir, 1); dados_iniciar(NULL); player_dir(dir);
   ajustes_dir(dir); fil_definir_perfil(1);
   if (!strcmp(stage, "device-reopen")) {
@@ -45,6 +46,7 @@ static int recoveryStage(const char *dir, const char *stage) {
     valor[AJ_PLAYER_EXTERNO] = 2; valor[AJ_PLAYER_ANIME] = 3; // Uninstalled package asks on reopening.
     // Save every scalar plus the extra records written by gravar().
     for (int i = 0; i < EX_NFONTES; i++) notaFontes[i] = EX_NFONTES - 1 - i;
+    assert(plrBotLer("5 8 0 1 2 3 4 5 6 7"));   // Casa (2026-12-24): R76
     bibliotecaFonteEscolhida = memoriaEscolhida = 1;
     gravar(); memcpy(expected, valor, sizeof expected);
     expected[AJ_DV7] = valorPadrao[AJ_DV7]; // Experimental conversion is excluded from device backup.
@@ -103,6 +105,45 @@ static int recoveryStage(const char *dir, const char *stage) {
     snprintf(path, sizeof path, "%s/../expected.bin", dir); char *raw = fileRead(path);
     memcpy(expected, raw, sizeof expected); free(raw);
     cycle();
+    if (!strcmp(stage, "device-copy")) {
+      // Casa (2026-12-21): R44. Both other TVs are offered, this one is not; A's backup comes over without its hardware
+      // values, its secret files or the session.
+      ajCopiarTvLer(1);
+      check(ajTvsN == 2, "the two other TVs are listed");
+      // dados_aparelho_id() keeps only a hash of NUVIO_DEVICE_ID (FNV-1a): the same for "tv-A".
+      char idA[64]; { unsigned long long h = 1469598103934665603ULL;
+        for (const char *q = "tv-A"; *q; q++) { h ^= (unsigned char)*q; h *= 1099511628211ULL; }
+        snprintf(idA, sizeof idA, "device-%016llx", h); }
+      int a = -1;
+      for (int i = 0; i < ajTvsN; i++) {
+        check(strcmp(ajTvs[i].id, dados_aparelho_id()) != 0, "this TV is not offered");
+        if (!strcmp(ajTvs[i].id, idA)) a = i;
+      }
+      check(a >= 0 && strstr(ajTvs[a].nome, "TV") != NULL, "TV A listed with its name");
+      ajTvSel = a; sairArmado = 0;
+      ajCopiarTvOk();
+      check(sairArmado == AJ_COPIAR_TV && valor[AJ_RESOLUCAO] == valorPadrao[AJ_RESOLUCAO], "first OK only arms");
+      ajCopiarTvOk();
+      check(sairArmado == 0, "second OK copies");
+      for (int i = 0; i < AJ_N; i++) {
+        if (!ajusteAparelho(i) || !CHAVE[i] || CHAVE[i][0] == '-' ||
+            (OPCOES[i].tipo != OP_ESCOLHA && OPCOES[i].tipo != OP_NUMERO)) continue;
+        if (ajusteDoHardware(i)) check(valor[i] == valorPadrao[i], CHAVE[i]);
+        else check(valor[i] == expected[i], CHAVE[i]);
+      }
+      check(!memoriaEscolhida, "memory choice stays this TV's");
+      check(ajustes_nota_fonte(0) == EX_NFONTES - 1, "rating order copied");
+      check(ajustes_plr_botao(0) == PLRB_ELENCO && !ajustes_plr_botao_visivel(PLRB_LEGENDAS) && ajustes_plr_botao_visivel(PLRB_AUDIO), "player buttons copied");
+      check(!strcmp(curadoria_url(), "https://curated.invalid/feed"), "curation copied");
+      { static const char *const SEGREDO[] = { "fanart.txt", "seekr.txt", "ltv-urls-p1.txt", "xtream-p1.txt", "sessao-private.txt" };
+        for (int i = 0; i < 5; i++) { char *t = dados_ler(SEGREDO[i]); check(!t, SEGREDO[i]); free(t); } }
+      // The copy goes up as TV C's own backup, and TV A's entry stays as it was.
+      cycle();
+      const char *devices, *de, *dv, *dve;
+      assert(ajJsonGet(cloud, cloud + strlen(cloud), "c_devices_v1", &devices, &de));
+      check(ajJsonGet(devices, de, dados_aparelho_id(), &dv, &dve) && ajJsonGet(devices, de, idA, &dv, &dve), "C pushed its own entry, A kept");
+      printf("PASS: %s\n", stage); free(cloud); return 0;
+    }
     int other = !strcmp(stage, "device-other");
     for (int i = 0; i < AJ_N; i++) {
       if (!CHAVE[i] || CHAVE[i][0] == '-' ||
@@ -142,6 +183,7 @@ static int recoveryStage(const char *dir, const char *stage) {
       check(!fontefalha_provedores() && filter.maxGB == 25, "A receives B's shared filters in A's provider scope");
       check(player_aspecto() == PLR_ASP_ESTICAR && player_leg_estilo()->tamanho == 160, "player and subtitle prefs restored");
       check(ajustes_nota_fonte(0) == EX_NFONTES - 1, "rating order restored");
+      check(ajustes_plr_botao(0) == PLRB_ELENCO && !ajustes_plr_botao_visivel(PLRB_LEGENDAS) && ajustes_plr_botao_visivel(PLRB_AUDIO), "player buttons restored");
       check(bibliotecaFonteEscolhida && memoriaEscolhida, "explicit choice markers restored");
       // Partial blobs never reset missing shared/device keys or stores.
       ajustes_aplicar_blob("{\"features\":{\"hero_section_enabled\":true}}");
@@ -167,10 +209,10 @@ static int recoveryStage(const char *dir, const char *stage) {
   printf("PASS: %s\n", stage); free(cloud); return 0;
 }
 static int recovery(const char *exe, const char *root) {
-  const char *stages[] = {"device-save", "device-other", "device-restore", "device-reinstall", "device-reopen"};
-  for (int i = 0; i < 5; i++) {
-    char dir[1024]; snprintf(dir, sizeof dir, "%s/%s", root, i == 4 ? "device-reinstall" : stages[i]);
-    if (i != 4) assert(!mkdir(dir, 0700));
+  const char *stages[] = {"device-save", "device-other", "device-copy", "device-restore", "device-reinstall", "device-reopen"};
+  for (int i = 0; i < 6; i++) {
+    char dir[1024]; snprintf(dir, sizeof dir, "%s/%s", root, i == 5 ? "device-reinstall" : stages[i]);
+    if (i != 5) assert(!mkdir(dir, 0700));
     pid_t pid = fork(); assert(pid >= 0);
     if (!pid) { execl(exe, exe, dir, stages[i], (char *)NULL); _exit(127); }
     int status; assert(waitpid(pid, &status, 0) == pid);

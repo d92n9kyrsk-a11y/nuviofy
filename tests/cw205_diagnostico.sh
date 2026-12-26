@@ -22,7 +22,7 @@ case "${1:-trakt}" in
       -o "$dir/teste" -O1 -g -Wall -Wextra -Wl,-dead_strip -lpthread ;;
   montagem)
     cc -DCW205_MONTAGEM src/catalogo.c src/progresso.c src/cwordem.c src/cwretido.c \
-      tests/cw205_diagnostico.c src/cotacat.c src/js.c src/metaprov.c src/colecoes.c \
+      tests/cw205_diagnostico.c src/cotacat.c src/js.c src/generocat.c src/metaprov.c src/colecoes.c \
       src/redeurl.c src/catordem.c -Isrc -I/opt/homebrew/include -I/opt/homebrew/include/SDL2 \
       -o "$dir/teste" -O1 -g -Wall -Wno-deprecated-declarations \
       -Wno-macro-redefined -Wno-unused-function ;;

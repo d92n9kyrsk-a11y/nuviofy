@@ -38,8 +38,17 @@
 
 #define SP_MAX        MAPA_CLIMA_ITENS
 #define SP_X          ajustes_conteudo_x()
-#define SP_ABAS_Y     64.0f
-#define SP_CHIP_Y     134.0f
+// Casa (2026-12-20): with the top bar the All/Movies/Series tabs sat at y 64, inside the bar (Opera's runs from
+// ~25 to ~99): Reddit ProcedureSoggy5193. They now start right under it with the same 28 px gap Search uses
+// (busca.c buTopoEsq), and the mood chips keep their 70 px below the tabs. Without the bar nothing moves.
+// menu_pilula_rect gives real px, and this page draws in real px (no gfx_escala_entrar on the TV path).
+static float spAbasY(void) {
+  float px, py, pw, ph;
+  if (ajustes_menu_topo() && menu_pilula_rect(&px, &py, &pw, &ph)) return fmaxf(64.0f, py + ph + 28.0f);
+  return 64.0f;
+}
+#define SP_ABAS_Y     spAbasY()
+#define SP_CHIP_Y     (SP_ABAS_Y + 70.0f)
 #define SP_CHIP_H     58.0f   // Casa (2026-12-11): taller chips for the bigger text
 #define SP_CHIP_GAP   12.0f
 #define SP_KICK_Y     300.0f
@@ -63,7 +72,7 @@
 #define SP_TR_JANELA  (NV_TRAILER_HERO_JANELA_MS + 14000u)
 #define SP_CARD_W     400.0f   // Casa (2026-12-12): the card thrown left or right
 #define SP_CARD_H     600.0f
-#define SP_CARD_Y     222.0f
+#define SP_CARD_Y     (222.0f + SP_ABAS_Y - 64.0f)   // Casa (2026-12-20): moves with the tabs, so the chips never run over it
 #define SP_CARD_X     (EX_DIR - SP_CARD_W - 60.0f)
 #define SP_VOO_SELO   0.24f    // the stamp stays readable, then the card leaves
 #define SP_VOO_FIM    0.66f
@@ -79,7 +88,7 @@ static MapaObra spItens[SP_MAX];
 static int spN;
 static int spLinha = SP_L_BOTOES, spAba, spCol, spBotao;
 static int spChipFoco, spChipSel;        // 0 = For you, k = climas.c[k-1]
-static float spLarg[1 + MAPA_CLIMA_N];   // chip widths, see spChipLarg
+static float spLarg[2 + MAPA_CLIMA_N];   // chip widths, see spChipLarg (Casa 2026-12-21: + the Surprise chip)
 static int spLargOk, spLargLg = -1;
 static float spChipRolar, spBotT[SP_BOTOES], spTrocaT = 1.0f;
 static int spPediuTrailer;   // Casa (2026-12-11): "Trailer" answer, read by explorar_pediu_trailer
@@ -131,7 +140,10 @@ static DescScoutMotivo spMotivo[SCOUT_PAG_MAX];
 static int spGostoN, spNovas;            // spNovas = answers the list does not know yet
 static unsigned spGostoV;
 
-static int spChips(void) { return 1 + climas.n; }
+// Casa (2026-12-21): Reddit ProcedureSoggy5193 (R25) asked for a "Random Mood". A last chip, Surprise, that is never
+// selected itself: OK on it picks one of the moods at random (not the one already open) and selects that.
+static int spChipSurpresa(void) { return climas.n > 1 ? 1 + climas.n : -1; }
+static int spChips(void) { return 1 + climas.n + (climas.n > 1); }
 
 static int spTipoOk(const MapaObra *o) {
   if (spAba == 1) return strcmp(o->tipo, "series") != 0;
@@ -374,6 +386,7 @@ static const char *spPorque(const MapaObra *o) {
 
 static const char *spChipNome(int k) {
   if (k <= 0) return i18n("Para você");
+  if (k == spChipSurpresa()) return i18n("Surpresa");   // Casa (2026-12-21): R25
   return i18n(mapa_clima_nome(climas.c[k - 1].id));
 }
 
@@ -385,6 +398,12 @@ static float spChipLarg(int k) {
 }
 
 static void spEscolherChip(int k) {
+  if (k == spChipSurpresa()) {   // Casa (2026-12-21): R25, a random mood other than the open one
+    int n = climas.n, j = 1 + (int)((SDL_GetTicks() / 13u) % (Uint32)n);
+    if (j == spChipSel) j = j % n + 1;
+    k = j;
+    spChipFoco = k;
+  }
   spChipSel = k;
   spCol = 0; spN = 0;   // Casa (2026-12-12): another mood starts from its own first title
   spPerg = 0;

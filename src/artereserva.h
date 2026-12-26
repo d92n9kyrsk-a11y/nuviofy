@@ -75,6 +75,8 @@ void arte_fonte_definir_apple(int (*buscar)(const char *imdb, const char *titulo
 
 // The PERSONAL key of fanart.tv (Settings). "" = no key: the source does not exist. Copied; never goes to the log.
 void arte_fonte_chave_fanart(const char *chave);
+// Casa (2026-12-26): 1 = fanart.tv answered 401 to this key; the row in Settings says so. Cleared by a new key.
+int arte_fonte_fanart_recusada(void);
 
 // SAME IMAGE? `tex_cache` records the signature (FNV-1a 64 + size) of every image body it downloads; arte_mesma_imagem answers 1 when the
 // two URLs (virtuals resolved to the real one) are the same URL or have the same bytes. 0 = different OR not known yet. It does not see

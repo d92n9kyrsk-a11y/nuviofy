@@ -1,5 +1,5 @@
 // Captures the what's new card of the current version (novidades_cartao.h) with NO
-// visible window (GL window hidden, FBO, glReadPixels), like tests/novidades202_shot.c:
+// visible window (GL window hidden, FBO, glReadPixels), like tests/novidades20_shot.c:
 // each page, the preview at several moments of the scenes, all platforms, English and
 // other languages, reduced animations. At the end, the list fits above the footer in
 // ALL languages and, with the TV font (NUVIO_SHOT_FONTE=3), no sentence needs an ellipsis.

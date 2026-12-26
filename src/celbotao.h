@@ -30,7 +30,10 @@
 #include "gfx.h"
 #include "ponteiro.h"
 
-enum { CELB_NENHUM = 0, CELB_SPOT, CELB_BUSCA, CELB_TECLADO, CELB_AMIGO, CELB_XTREAM, CELB_WETRAKR, CELB_N };
+enum { CELB_NENHUM = 0, CELB_SPOT, CELB_BUSCA, CELB_TECLADO, CELB_AMIGO, CELB_XTREAM, CELB_WETRAKR,
+       CELB_GUIA,   // Casa (2026-12-22): the sources guide (guiafontes.c), always hosted
+       CELB_M3U,    // Casa (2026-12-26): an M3U list sent as a file (ajustes.c)
+       CELB_N };
 
 int  celb_disponivel(void);
 // Draws the button in `r` (square) and registers the pointer target: hovering calls focar(a, b) of the owner;
@@ -47,6 +50,9 @@ int  celb_abrir_campos(int dono, const char *titulo, const char *const *rotulos,
 // `rotuloLink` (celular_ligacao): a sign-in made on another site that ends with a code to paste.
 int  celb_abrir_ligacao(int dono, const char *titulo, const char *const *rotulos, int n,
                         const char *url, const char *rotuloLink);
+// Casa (2026-12-26): the same, but the phone page sends a FILE (celular_arquivo): it lands in `destino` and
+// celb_pegar delivers its name. `t` is also the title of the card.
+int  celb_abrir_arquivo(int dono, const char *titulo, const char *destino, long long max);
 void celb_fechar(void);
 // Closes only if the card belongs to this owner (their screen closed).
 void celb_fechar_dono(int dono);
@@ -72,6 +78,10 @@ void celb_desenhar(void);
 // celb_evento only consumes Back (it closes the QR, not the owner's screen) and the rest goes on to the owner,
 // which stays navigable.
 int   celb_abrir_embutido(int dono, const char *titulo);
+// Casa (2026-12-22): hosted, with one-line fields and the help of celular_ajuda. Back is NOT its own
+// for CELB_GUIA: the guide uses it to go to the previous step.
+int   celb_abrir_guia(int dono, const char *titulo, const char *const *rotulos, int n,
+                      const char *texto, const char *url, const char *rotuloUrl);
 // 1 = aberto E hospedado por esse dono.
 int   celb_embutido(int dono);
 // Height the block asks for in a column of width `w`, with at most `hMax` available: picks the arrangement that

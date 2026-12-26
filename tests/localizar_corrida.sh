@@ -18,7 +18,7 @@ esac
 bin="${TMPDIR:-/tmp}/nuvio-localizar-corrida"
 cc ${flags[@]+"${flags[@]}"} -DNV_CAT_TEST_ANTES_TRAVA=nv_cat_teste_antes_trava \
   src/catalogo.c src/cwordem.c tests/localizar_corrida.c src/cotacat.c \
-  src/js.c src/metaprov.c src/colecoes.c src/redeurl.c src/catordem.c src/artefontes.c \
+  src/js.c src/equipe.c src/generocat.c src/metaprov.c src/colecoes.c src/redeurl.c src/catordem.c src/artefontes.c \
   -Isrc -I/opt/homebrew/include -I/opt/homebrew/include/SDL2 \
   -o "$bin" -O1 -g -pthread -lm \
   -Wall -Wno-deprecated-declarations -Wno-macro-redefined

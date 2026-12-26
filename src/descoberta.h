@@ -75,6 +75,7 @@ int desc_tirar_fileiras_de_addons_ausentes(void);
 // the row does network. A repeated request while a thread is already running becomes ONE extra round at the
 // end, not a queue.
 void desc_refazer_continuar(void);
+int  desc_continuar_da_conta(void);   // Casa (2026-12-24): the last "next up" came from the account's watched items
 // 1 while the home is still being built: a round of catalogs in the air (or one requested for its end) or
 // "Continuar assistindo" being redone. This is what the profile switch waits for before showing the home (app.c).
 int  desc_montando(void);
@@ -185,6 +186,13 @@ int  desc_busca_alvo_item(int alvo, int i, CatItem *dst);
 int  desc_busca_geracao(void);
 int  desc_busca_chegou(const char *termo);   // 1 = some target has already answered for `termo`
 
+// Casa (2026-12-22): R38, one search outside the search screen, over the movie and series search
+// catalogs of the INSTALLED add-ons only (no Nuvio catalog, no Cinemeta, no channels). `_n` says how
+// many such catalogs there are; `desc_busca_avulsa` BLOCKS (call it from a worker), asks the k-th one
+// and returns how many items it copied, or -1 when there is no k-th catalog. Used by sportrep.c.
+int  desc_busca_avulsa_n(void);
+int  desc_busca_avulsa(int k, const char *termo, CatItem *saida, int max);
+
 // Registration of the targets, called by the manifest loading. `zerar` resets only Cinemeta.
 void desc_alvos_busca_zerar(void);
 // 1 when "Buscar no Cinemeta" is off and `base` is that of a Cinemeta addon: the search must not show anything from it
@@ -195,6 +203,9 @@ int  desc_busca_base_oculta(const char *base);
 void desc_espera_addons_definir(int (*f)(void));
 // Profile switch: the next round waits for the account cycle again before reading the list.
 void desc_esperar_conta(void);
+// Casa (2026-12-19): 1 when `s` is a type label that formatarTitulo built from an addon's own type (not
+// movie/series/channels), such as "All" or "Shows": home.c strips it like Filme/Série when the type suffix is off.
+int desc_rotulo_tipo_cru(const char *s);
 void desc_alvo_busca(const char *base, const char *tipo, const char *id,
                      const char *titulo, const char *addon);
 
@@ -239,6 +250,9 @@ int desc_colecao_inicial(const ColSource *fonte, const char *base,
                          DescColecaoResultado *resultado);
 
 int desc_vertudo_erro(void);
+// Casa (2026-12-22): is this what the reader holds now? There is one reader for the whole app: the Search page, which
+// browses a genre with it, asks before trusting the titles, because "See all" may have taken it in the meantime.
+int desc_vertudo_e(const char *base, const char *tipo, const char *catId, const char *genre);
 // Requests the next page, if there is one. Nothing happens if the last one came back short: that is the end-of-list
 // signal in the protocol.
 void desc_vertudo_mais(void);
@@ -254,7 +268,6 @@ unsigned desc_vertudo_revisao(void);
 int  desc_vertudo_carregando(void);
 // 1 when the last page came back short: there is nothing more to request.
 int  desc_vertudo_fim(void);
-void desc_vertudo_fechar(void);
 
 void desc_episodios(int indiceItem, int temporada);
 // Releases the episodes request that arrived while another was loading. Call once per frame; without this, a season change made
@@ -263,6 +276,7 @@ void desc_episodios_pendente(void);
 void desc_episodios_garantir(int indiceItem);
 int desc_episodios_precarregar(int indiceItem);   // -1 ocupado, 0 nada a pedir, 1 pediu
 int desc_episodios_carregando(int indiceItem);
+double desc_espera_ep_ms(void);   // Casa (2026-12-23): the page's waits on the episode lock since the last call
 // Fills `nota` (x10) and the `sinopse` in the requested language (#150) of the eps of the given season from the TMDB JSON of
 // /tv/<id>/season/<n>. Pure; returns how many episodes changed.
 int  desc_tmdb_notas_temporada(const char *json, CatEp *eps, int n,

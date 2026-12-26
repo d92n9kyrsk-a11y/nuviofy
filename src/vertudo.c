@@ -1,6 +1,7 @@
 #include "imdbnota.h"
 #include "vertudo_pag.h"
 #include "vertudo.h"
+#include "prontas.h"
 #include "marcastream.h"
 #include "posterprov.h"
 #include "idioma.h"
@@ -16,6 +17,8 @@
 #include "anim.h"
 #include "revela.h"
 #include "ajustes.h"
+#include "menu.h"
+#include "plrui.h"
 #include "diretor.h"
 #include "addons.h"
 #include "nuvem.h"
@@ -164,16 +167,16 @@ static char catalogId[96];
 // COST ON THE TV: no blur pass, no new texture per frame. The art comes out of the same tex_cache per width; Mural asks for the landscape art, which the cache already has from the home rows.
 static const char *LAY_NOME[VT_LAY_N] = {
   "Padrão", "Grade", "Linha do tempo", "Ranking", "Saga", "Décadas", "Mural", "Vitrine",
-  "Fluxo de capas"
+  "Fluxo de capas", "Fileiras"   // Casa (2026-12-18): appended last, like the stored ID
 };
 static const char *LAY_ICONE[VT_LAY_N] = {
   "aj_sliders-horizontal", "aj_layout-dashboard", "aj_rows-3", "aj_list-ordered", "aj_layers", "aj_calendar", "aj_images",
-  "aj_monitor-play", "aj_film"
+  "aj_monitor-play", "aj_film", "aj_list-video"
 };
 // The order of the "Exibição" button: horizontal right after vertical.
 static const unsigned char LAY_CICLO[] = {
   VT_LAY_GRADE, VT_LAY_LINHA, VT_LAY_FLUXO, VT_LAY_RANKING, VT_LAY_SAGA,
-  VT_LAY_DECADAS, VT_LAY_MURAL, VT_LAY_VITRINE,
+  VT_LAY_DECADAS, VT_LAY_MURAL, VT_LAY_FILEIRAS, VT_LAY_VITRINE,   // Casa (2026-12-18): Fileiras before the Showcase
   VT_LAY_AUTO   // "Padrão": the folder goes back to following the profile setting (#535)
 };
 static int layEscolha;            // gravada (VT_LAY_AUTO = nunca escolheu)
@@ -204,8 +207,19 @@ static float celX[VT_MAX], celY[VT_MAX], celW[VT_MAX], celH[VT_MAX];
 static short celLin[VT_MAX], celCol[VT_MAX];
 static int   celN = -1, celLay = -1;
 static int celTelefone = -1;
+static int celDensa = -1;   // Casa (2026-12-21): R26, rebuild the table when the dense grid option changes
 static float celAreaW, celTelaH;
 static float celFim;              // altura do conteudo inteiro
+// ROWS (Fileiras, Casa 2026-12-18): the catalog split into Home-like horizontal rows, one per group (genre, decade or block of titles). celLin is the row; each row keeps its own horizontal scroll (filOff follows filAlvo on a spring) so the poster cells stay in the same table as every other display.
+#define VT_FIL_MAX    64
+#define VT_FIL_CAB    72.0f     // height of a row header (name + count)
+#define VT_FIL_RODAPE 56.0f     // title line under the posters
+#define VT_FIL_BLOCO  20        // titles per row when nothing else groups them
+static int   filN, filQtd[VT_FIL_MAX];
+static char  filNome[VT_FIL_MAX][64];
+static float filY[VT_FIL_MAX], filOff[VT_FIL_MAX], filAlvo[VT_FIL_MAX], filLarg[VT_FIL_MAX];
+static void filZerar(void) { memset(filOff, 0, sizeof filOff); memset(filAlvo, 0, sizeof filAlvo); }
+static float filDesl(int i) { int l = celLin[i]; return l >= 0 && l < VT_FIL_MAX ? filOff[l] : 0.0f; }
 // DECADES: the header of each section (the decade year, how many titles, y).
 #define VT_DEC_MAX 40
 #define VT_DEC_H   96.0f
@@ -258,7 +272,9 @@ static GfxRect fluxoRect(int i, float x0, float *sombra) {
 }
 
 static int ordenaPorAno(void) {
-  return lay == VT_LAY_LINHA || lay == VT_LAY_FLUXO || lay == VT_LAY_SAGA || lay == VT_LAY_DECADAS;
+  // Casa (2026-12-18): Fileiras also reorders (it regroups the catalog by genre/decade/block), so it shares the order[] mapping and the "load every page" rule.
+  return lay == VT_LAY_LINHA || lay == VT_LAY_FLUXO || lay == VT_LAY_SAGA || lay == VT_LAY_DECADAS ||
+         lay == VT_LAY_FILEIRAS;
 }
 // MICRO-ANIMATIONS (revela.h): the art arriving per poster and the grid wave. The wave is ARMED when a new grid is requested (opening, changing source) and fires on the first frame that has items; scrolling or returning from the detail does not repeat it.
 static RevelaArte revArte[VT_MAX];
@@ -271,6 +287,8 @@ static void armarOnda(void) {
 // The chosen source does NOT HAVE AN ADDRESS yet: its addon is not installed on this TV, or the manifest probe has not answered yet. See openSource.
 static int semFonte;
 static int grupo(const char *nome) {
+  // Casa (2026-12-22): the ready-made folders are services too: wordmark and brand colour like "Streaming".
+  if (prontas_pasta(collection)) return !strcmp(nome, "Streaming");
   return collection && !strcmp(collection->group, nome);
 }
 static void corColecao(float *r,float *g,float *b) {
@@ -338,9 +356,12 @@ static const char *rotuloGrupo(void) {
   if (grupo("Themes")) return "TEMA";
   if (grupo("Streaming")) return "STREAMING";
   if (ranked) return "RANKING";
+  // Casa (2026-12-22): the "Ver tudo" of an add-on catalog row has no folder: calling it a collection was wrong.
+  if (!collection) return "CATÁLOGO";
   return "COLEÇÃO";
 }
 static const char *legendaGrupo(void) {
+  if (prontas_pasta(collection)) return "Fonte: TMDB / JustWatch";   // Casa (2026-12-22): required by TMDB
   if (lay == VT_LAY_LINHA || lay == VT_LAY_FLUXO) return grupo("Directors") ? "Filmografia em ordem cronológica"
                                                     : "Em ordem cronológica";
   if (lay == VT_LAY_SAGA) return "Saga em ordem de lançamento";
@@ -508,7 +529,8 @@ static const char *baseDaFonte(const ColSource *s) {
   return base;
 }
 static const char *mensagemSemFonte(const ColSource *s) {
-  if (s && !strcmp(s->prov, "tmdb")) return i18n("O TMDB não está configurado nesta TV.");
+  // Casa (2026-12-23): B52. The public build ships no TMDB key and a collection cannot bring one: the sentence says what is missing and where it goes.
+  if (s && !strcmp(s->prov, "tmdb")) return i18n("Falta a chave do TMDB: procure TMDB nos Ajustes e adicione a sua.");
   if (s && !strcmp(s->prov, "trakt")) return i18n("O Trakt não está configurado nesta TV.");
   AddonIdentidadeEstado estado = addons_identidade_estado(s ? s->addonId : "");
   if (estado == ADD_IDENTIDADE_PENDENTE || estado == ADD_IDENTIDADE_PRONTA)
@@ -528,7 +550,7 @@ static void openSource(void) {
   const ColSource *s=&collection->sources[source];
   snprintf(catalogId,sizeof catalogId,"%s",s->catId);
   ranked=strstr(s->catId,"top100")||strstr(s->catId,"top250")||strstr(s->catId,"top10");
-  foco=0;scrollY=velY=0;orderN=-1;celLay=-1;armarOnda();
+  foco=0;scrollY=velY=0;orderN=-1;celLay=-1;filZerar();armarOnda();
   limparFocoCatalogo();
   resolverLayout();
   // SHOWCASE: each tab becomes a row, with independent and bounded requests.
@@ -546,7 +568,7 @@ static void carregarFonte(void) {
 #endif
   // NON-ADDON SOURCE (issue #44): "tmdb"/"trakt" coming from the site. It has no catalog base: the content is requested straight from the service through desc_vertudo_fonte. "No source" here means the service is not configured on this TV (no TMDB key / no Trakt client id), not a missing addon.
   if (s->prov[0]) {
-    semFonte = !strcmp(s->prov,"tmdb") ? !desc_chave_tmdb()[0]
+    semFonte = !strcmp(s->prov,"tmdb") ? !desc_chave_tmdb_reserva()[0]   // Casa (2026-12-23): B52, see tmdbMontarUrl
                                       : !nuvem_trakt_cliente()[0];
     snprintf(catalogId,sizeof catalogId,"%s",s->title);
     if (semFonte) {
@@ -572,10 +594,12 @@ static void carregarFonte(void) {
 }
 
 static int cursorInicial(void);
+static float menuCobre;   // Casa (2026-12-26): 1 = the app menu is open over the folder header
 void vertudo_colecao(const ColFolder *folder) {
   int i;
   if(!folder||!folder->nSources)return;
   vitTudo = 0; vitTudoTecla = 0;
+  menuCobre = 0.0f;   // Casa (2026-12-26): a folder never opens with its header faded
   vitCancelar();
   memset(tabAnim, 0, sizeof tabAnim);
   tabRol = 0.0f;   // the strip is reborn at the logo, without inheriting the scroll of the previous folder
@@ -594,6 +618,7 @@ void vertudo_colecao(const ColFolder *folder) {
 void vertudo_abrir(const char *base, const char *tipo, const char *catId,
                    const char *tit) {
   vitTudo = 0; vitTudoTecla = 0;
+  menuCobre = 0.0f;   // Casa (2026-12-26): see vertudo_colecao
   vitCancelar();
   aberta = 1; foco = 0; scrollY = 0.0f; velY = 0.0f; pedAbrir = -1;
 #ifdef NV_TOUCH_UI
@@ -691,6 +716,7 @@ static void abrirFocado(void) {
 static GfxRect celulaRect(int i, const CatItem *it, const char **arte) {
   float x0 = vtInicio();
   float cx = x0 + celX[i], cy = VT_TOPO + celY[i] - scrollY;
+  if (lay == VT_LAY_FILEIRAS) cx -= filDesl(i);   // Casa (2026-12-18): the row's own horizontal scroll
   if (lay == VT_LAY_LINHA) {
     *arte = posterprov_card_formato(it->origem, it->imdb, it->tmdb, it->tipo,
                                    it->backdrop[0] ? it->backdrop : it->poster, 1);
@@ -753,6 +779,105 @@ static void cel(int i, float x, float y, float w, float h, int lin, int col) {
   celLin[i] = (short)lin; celCol[i] = (short)col;
   if (y + h > celFim) celFim = y + h;
 }
+// ROWS (Casa 2026-12-18): first genre of an item. `genero` is "Filme  ·  Drama  ·  Crime": the first piece is the type label, the genre is the second one.
+static int primeiroGenero(const CatItem *it, char *out, size_t cap) {
+  const char *p = strstr(it->genero, "\xc2\xb7"), *q;
+  size_t n;
+  out[0] = 0;
+  if (!p) return 0;
+  p += 2;
+  while (*p == ' ') p++;
+  q = strstr(p, "\xc2\xb7");
+  n = q ? (size_t)(q - p) : strlen(p);
+  while (n && p[n - 1] == ' ') n--;
+  if (!n) return 0;
+  if (n >= cap) n = cap - 1;
+  memcpy(out, p, n); out[n] = 0;
+  return 1;
+}
+// Writes order[] (stable counting sort by group) and the row table (name, count) from gid[0..n) in [0,G). Empty groups disappear.
+static void agruparEmitir(int n, int G, const int *gid, char nomes[][64]) {
+  int cnt[VT_FIL_MAX] = {0}, ini[VT_FIL_MAX], g, i, pos = 0;
+  for (i = 0; i < n; i++) cnt[gid[i]]++;
+  filN = 0;
+  for (g = 0; g < G; g++) {
+    ini[g] = pos;
+    if (!cnt[g]) continue;
+    pos += cnt[g];
+    filQtd[filN] = cnt[g];
+    snprintf(filNome[filN], sizeof filNome[0], "%s", nomes[g]);
+    filN++;
+  }
+  for (i = 0; i < n; i++) order[ini[gid[i]]++] = i;
+}
+// Groups the catalog for the rows: by first genre when most titles have one (biggest genres first, small ones into "Outros"), else by decade, else blocks of VT_FIL_BLOCO titles in the catalog's order. Inside a row the catalog's order is kept.
+static void agrupar(int n) {
+  static int gid[VT_MAX], ano[VT_MAX];
+  static char gen[VT_MAX][48], nomes[VT_FIL_MAX][64];
+  char dn[VT_FIL_MAX][48];
+  int dc[VT_FIL_MAX] = {0}, rank[VT_FIL_MAX], dN = 0, nGen = 0, nAno = 0, i, G = 0, ok = 0;
+  for (i = 0; i < n; i++) {
+    CatItem it;
+    int viu = itemDaLista(i, &it);
+    gen[i][0] = 0; ano[i] = 9999;
+    if (!viu) continue;
+    if (primeiroGenero(&it, gen[i], sizeof gen[i])) nGen++;
+    ano[i] = yearOf(&it);
+    if (ano[i] != 9999) nAno++;
+  }
+  if (n > 0 && nGen * 10 >= n * 6) {
+    int tmp[VT_MAX], k, topo = 0, outros = 0;
+    for (i = 0; i < n; i++) {
+      tmp[i] = -1;
+      if (!gen[i][0]) continue;
+      for (k = 0; k < dN; k++) if (!strcmp(dn[k], gen[i])) break;
+      if (k == dN && dN < VT_FIL_MAX) { snprintf(dn[dN], sizeof dn[0], "%s", gen[i]); dN++; }
+      if (k < dN) { tmp[i] = k; dc[k]++; }
+    }
+    for (k = 0; k < dN; k++) rank[k] = -1;
+    // The biggest genres (at least 3 titles, at most 12 rows) get their own row, the rest goes to "Outros".
+    while (topo < 12) {
+      int b = -1;
+      for (k = 0; k < dN; k++) if (rank[k] < 0 && dc[k] >= 3 && (b < 0 || dc[k] > dc[b])) b = k;
+      if (b < 0) break;
+      rank[b] = topo; snprintf(nomes[topo], sizeof nomes[0], "%s", dn[b]); topo++;
+    }
+    for (i = 0; i < n; i++) {
+      gid[i] = tmp[i] >= 0 && rank[tmp[i]] >= 0 ? rank[tmp[i]] : topo;
+      if (gid[i] == topo) outros++;
+    }
+    if (outros) snprintf(nomes[topo], sizeof nomes[0], "%s", i18n("Outros"));
+    G = topo + (outros ? 1 : 0);
+    ok = G >= 2;
+  }
+  if (!ok && n > 0 && nAno * 10 >= n * 6) {
+    int minD = 9999, maxD = 0, d;
+    for (i = 0; i < n; i++) if (ano[i] != 9999) {
+      d = ano[i] / 10 * 10;
+      if (d < minD) minD = d;
+      if (d > maxD) maxD = d;
+    }
+    G = (maxD - minD) / 10 + 2;                    // the decades and "Sem data" at the end
+    if (G <= VT_FIL_MAX && maxD > minD) {
+      for (d = 0; d < G - 1; d++) snprintf(nomes[d], sizeof nomes[0], i18n("Anos %d"), minD + d * 10);
+      snprintf(nomes[G - 1], sizeof nomes[0], "%s", i18n("Sem data"));
+      for (i = 0; i < n; i++) gid[i] = ano[i] == 9999 ? G - 1 : (ano[i] / 10 * 10 - minD) / 10;
+      ok = 1;
+    }
+  }
+  if (!ok) {
+    G = (n + VT_FIL_BLOCO - 1) / VT_FIL_BLOCO;
+    if (G > VT_FIL_MAX) G = VT_FIL_MAX;
+    for (int g = 0; g < G; g++) {
+      int ate = (g + 1) * VT_FIL_BLOCO;
+      snprintf(nomes[g], sizeof nomes[0], i18n("Títulos %d a %d"), g * VT_FIL_BLOCO + 1, ate < n ? ate : n);
+    }
+    // More than VT_FIL_MAX blocks only happens past VT_MAX/VT_FIL_BLOCO: the tail joins the last row.
+    for (i = 0; i < n; i++) gid[i] = i / VT_FIL_BLOCO < G ? i / VT_FIL_BLOCO : G - 1;
+  }
+  if (n <= 0) { filN = 0; return; }
+  agruparEmitir(n, G, gid, nomes);
+}
 // The chronological order (Timeline, Saga, Decades). Stable insertion: two titles from the same year stay in the order the catalog gave them.
 static void ordenar(int n) {
   static int years[VT_MAX];
@@ -767,13 +892,20 @@ static void ordenar(int n) {
     }
     fluxoPendente = 1;
   } else if (lay == VT_LAY_FLUXO) fluxoPendente = 0;
-  for (int i = 0; i < n; i++) { CatItem it; order[i] = i;
-    years[i] = itemDaLista(i, &it) ? yearOf(&it) : 9999; }
-  for (int i = 1; i < n; i++) { int v = order[i], j = i;
-    while (j > 0 && years[order[j - 1]] > years[v]) { order[j] = order[j - 1]; j--; }
-    order[j] = v; }
+  if (lay == VT_LAY_FILEIRAS) agrupar(n);
+  else {
+    for (int i = 0; i < n; i++) { CatItem it; order[i] = i;
+      years[i] = itemDaLista(i, &it) ? yearOf(&it) : 9999; }
+    for (int i = 1; i < n; i++) { int v = order[i], j = i;
+      while (j > 0 && years[order[j - 1]] > years[v]) { order[j] = order[j - 1]; j--; }
+      order[j] = v; }
+  }
   orderN = n;
-  if (old >= 0) for (int i = 0; i < n; i++) if (order[i] == old) { foco = i; break; }
+  // Casa (2026-12-26): with the focus still on the header (view picker, tabs) no card was chosen yet, so the side panel
+  // follows the FIRST card of the new order. Keeping the grid's first title made Timeline show Ray Gunn beside a list
+  // that starts with another film (Mi Box, Popular now folder).
+  if (tabFocus) foco = 0;
+  else if (old >= 0) for (int i = 0; i < n; i++) if (order[i] == old) { foco = i; break; }
 }
 static int decadaDe(int i) {
   CatItem it;
@@ -796,6 +928,24 @@ static void montar(int n) {
       GfxRect card = vtTimelineCard(0);
       tlProg = -1.0f;
       for (i = 0; i < n; i++) cel(i, card.x - vtInicio(), i * (VT_LINHA_H + VT_TL_GAP), card.w, VT_LINHA_H, i, 0);
+      break; }
+    case VT_LAY_FILEIRAS: {
+      // Casa (2026-12-18): one row per group, whole 2:3 posters at the Grid size. x is relative to the row start (filOff scrolls it), y stacks header + posters + title line.
+      float w = VT_CARD_W, h = vtCardAltura(), passo = VT_FIL_CAB + h + VT_FIL_RODAPE;
+      int lin = 0, col = 0;
+      for (i = 0; i < filN && i < VT_FIL_MAX; i++) { filY[i] = i * passo; filLarg[i] = filQtd[i] * (w + VT_GAP_X) - VT_GAP_X; }
+      // Casa (2026-12-18): regrouping (catalog growing by pages) can shorten a row; keep every row's scroll inside its new width.
+      for (i = 0; i < VT_FIL_MAX; i++) {
+        float mx = i < filN ? fmaxf(0.0f, filLarg[i] - (vtFim() - vtInicio())) : 0.0f;
+        if (filOff[i] > mx) filOff[i] = mx;
+        if (filAlvo[i] > mx) filAlvo[i] = mx;
+      }
+      for (i = 0; i < n; i++) {
+        while (lin + 1 < filN && lin + 1 < VT_FIL_MAX && col >= filQtd[lin]) { lin++; col = 0; }
+        cel(i, col * (w + VT_GAP_X), VT_FIL_CAB + (lin < VT_FIL_MAX ? lin : VT_FIL_MAX - 1) * passo, w, h, lin, col);
+        col++;
+      }
+      if (n > 0) celFim += VT_FIL_RODAPE;   // Casa (2026-12-18): the title line under the last row counts as content, so it scrolls above the bottom veil
       break; }
     case VT_LAY_RANKING: {
       // Four per row: the numeral sits in the gap on the LEFT of the poster, like the Dinamica's Top 10, and the poster covers its right tip.
@@ -878,13 +1028,22 @@ static void montar(int n) {
       int channel = n > 0 && viewItem(0, &first) &&
         (!strcmp(first.tipo, "tv") || !strcmp(first.tipo, "channel") ||
          !strcmp(first.tipo, "channels") || !strcmp(first.tipo, "live") || !strcmp(first.tipo, "iptv"));
-      float h = channel ? VT_CARD_W * 9.0f / 16.0f : VT_CARD_H;
+      float w = VT_CARD_W;
+      // Casa (2026-12-21): Reddit R26, "more titles per row": two more columns in the SAME width the usual ones take
+      // (never under the detail panel), so the posters shrink. Off by default; posters only, not channel cards or phones.
+      if (ajustes_grade_densa() && !channel && !vtTelefone() && !timeline) {
+        float larg = cols * w + (cols - 1) * VT_GAP_X;
+        cols += 2;
+        w = (larg - (cols - 1) * VT_GAP_X) / cols;
+      }
+      float h = channel ? w * 9.0f / 16.0f : (timeline ? VT_CARD_H : w * 1.5f);
       for (i = 0; i < n; i++)
-        cel(i, (i % cols) * (VT_CARD_W + VT_GAP_X), (i / cols) * (h + VT_GRADE_GAP_Y),
-            VT_CARD_W, h, i / cols, i % cols);
+        cel(i, (i % cols) * (w + VT_GAP_X), (i / cols) * (h + VT_GRADE_GAP_Y),
+            w, h, i / cols, i % cols);
       break; }
   }
   celN = n; celLay = lay;
+  celDensa = ajustes_grade_densa();
   celTelefone = vtTelefone(); celAreaW = vtFim() - vtInicio(); celTelaH = NV_TELA_H;
   if (foco >= n) foco = n ? n - 1 : 0;
   if (lay == VT_LAY_SAGA || listaDePessoa()) { contarVistos(n); vistosEm = SDL_GetTicks(); }
@@ -910,7 +1069,8 @@ static int atualizarGrade(void) {
     ordenar(n); celLay = -1;
   }
   if (precisaMontar(n)) { montar(n); focoLembrado = -1; }
-  if (mudou && (focoChave.id[0] || focoChave.tmdb > 0)) {
+  // Casa (2026-12-26): not while the focus is on the header: there the panel follows the first card (see ordenar).
+  if (mudou && !tabFocus && (focoChave.id[0] || focoChave.tmdb > 0)) {
     for (int i = 0; i < n; i++) {
       CatItem it;
       if (viewItem(i, &it) && mesmaChave(&focoChave, &it)) { foco = i; break; }
@@ -929,8 +1089,8 @@ static int atualizarGrade(void) {
 }
 // The neighbour in row `lin` (above or below) with the centre nearest the centre of the focused item. The rows are contiguous in index in every display.
 static int precisaMontar(int n) {
-  return celLay != lay || celN != n || celTelefone != vtTelefone() ||
-    ((vtTelefone() || lay == VT_LAY_MURAL || lay == VT_LAY_FLUXO || lay == VT_LAY_LINHA) &&
+  return celLay != lay || celN != n || celTelefone != vtTelefone() || celDensa != ajustes_grade_densa() ||
+    ((vtTelefone() || lay == VT_LAY_MURAL || lay == VT_LAY_FLUXO || lay == VT_LAY_LINHA || lay == VT_LAY_FILEIRAS) &&
      (celAreaW != vtFim() - vtInicio() || celTelaH != NV_TELA_H));
 }
 static int vizinhoNaLinha(int n, int lin) {
@@ -940,6 +1100,20 @@ static int vizinhoNaLinha(int n, int lin) {
     float d;
     if (celLin[i] != lin) { if (celLin[i] > lin) break; continue; }
     d = fabsf(celX[i] + celW[i] * 0.5f - cx);
+    if (d < melhor) { melhor = d; achou = i; }
+  }
+  return achou;
+}
+// Casa (2026-12-18): Fileiras up/down: the card of row `lin` that lands nearest to the focused one ON SCREEN (each row has its own scroll).
+static int filVizinho(int n, int lin) {
+  float cx, melhor = 1e9f;
+  int achou = -1;
+  if (lin < 0 || lin >= VT_FIL_MAX) return -1;
+  cx = celX[foco] + celW[foco] * 0.5f - filAlvo[celLin[foco] < VT_FIL_MAX ? celLin[foco] : 0];
+  for (int i = 0; i < n; i++) {
+    float d;
+    if (celLin[i] != lin) { if (celLin[i] > lin) break; continue; }
+    d = fabsf(celX[i] + celW[i] * 0.5f - filAlvo[lin] - cx);
     if (d < melhor) { melhor = d; achou = i; }
   }
   return achou;
@@ -1692,7 +1866,7 @@ static void vitCarregar(Uint32 agora) {
     if (vitRetentarEm[r] && (Sint32)(agora - vitRetentarEm[r]) < 0) continue;
     vitRetentarEm[r] = 0;
     int disponivel = s->prov[0]
-        ? (!strcmp(s->prov, "tmdb") ? desc_chave_tmdb()[0] != 0 : nuvem_trakt_cliente()[0] != 0)
+        ? (!strcmp(s->prov, "tmdb") ? desc_chave_tmdb_reserva()[0] != 0 : nuvem_trakt_cliente()[0] != 0)
         : base[0] != 0;
     if (!disponivel) {
       l->estado = VIT_VAZIA; l->semFonte = 1; continue;
@@ -1815,7 +1989,7 @@ static void escolherExibicao(int prox) {
   int antes = lay;
   exibAberta = 0;
   layEscolha = prox; if (!vitTudo && !perftv_enabled) gravarEscolha(collection, prox);
-  resolverLayout(); foco = 0; scrollY = velY = 0; armarOnda();
+  resolverLayout(); foco = 0; scrollY = velY = 0; filZerar(); armarOnda();
   if (lay != antes && (lay == VT_LAY_VITRINE || antes == VT_LAY_VITRINE)) {
     // The Showcase has no open tab and the other displays need one: the source goes back to the first one that has an address, and the cursor goes to the button.
     source = primeiraFonte(); openSource();
@@ -1841,7 +2015,7 @@ const char *vertudo_perf_tag(void) {
   static const char *const tags[] = {
     "collection-auto", "collection-grid", "collection-timeline", "collection-ranking",
     "collection-saga", "collection-decades", "collection-wall", "collection-showcase",
-    "collection-cover-flow"
+    "collection-cover-flow", "collection-rows"
   };
   return lay >= 0 && lay < VT_LAY_N ? tags[lay] : "collection-unknown";
 }
@@ -2196,9 +2370,14 @@ void vertudo_evento(const SDL_Event *e) {
   // LEFT on the first item of a row: the side bar (see pedMenu).
   if (k == SDLK_LEFT && (n < 1 || foco == 0 || celLin[foco - 1] != celLin[foco])) { pedMenu = 1; return; }
   if (n < 1) { return; }
-  if (k == SDLK_RIGHT && foco + 1 < n) foco++;
+  // Casa (2026-12-18): in Fileiras a row ends where it ends; RIGHT never jumps to the next row's first poster.
+  if (k == SDLK_RIGHT && foco + 1 < n && (lay != VT_LAY_FILEIRAS || celLin[foco + 1] == celLin[foco])) foco++;
   else if (k == SDLK_LEFT) foco--;
   else if (k == SDLK_DOWN && lay == VT_LAY_FLUXO) return;
+  else if (lay == VT_LAY_FILEIRAS && (k == SDLK_DOWN || k == SDLK_UP)) {
+    int v = filVizinho(n, celLin[foco] + (k == SDLK_DOWN ? 1 : -1));
+    if (v >= 0) foco = v; else if (k == SDLK_UP && ajustes_menu_topo()) pedMenu = 1;   // the last row stays put
+  }
   else if (k == SDLK_DOWN) { int v = vizinhoNaLinha(n, celLin[foco] + 1);
                              foco = v >= 0 ? v : n - 1; }
   else if (k == SDLK_UP) { int v = vizinhoNaLinha(n, celLin[foco] - 1);
@@ -2245,6 +2424,12 @@ void vertudo_atualizar(float dt, Uint32 agora) {
     tabAnim[i] = anim_mola(tabAnim[i], alvoTab, dt,
                            alvoTab > tabAnim[i] ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
   }
+  // Casa (2026-12-26): the app menu opened over the folder (UP from the tabs) lands on the header band: the service
+  // wordmark sits at y 56, under the 32-92 bar, and the avatar covered the Netflix "N". What lies under the bar
+  // fades out while the menu is open and comes back when it closes; nothing moves or changes size.
+  // Only the top bar covers the header: the side menu (bar hidden) and the classic rail open beside it.
+  { float alvoM = ajustes_menu_topo() && menu_aberto() && !menu_lateral_aberto() ? 1.0f : 0.0f;
+    menuCobre = anim_mola(menuCobre, alvoM, dt, alvoM > menuCobre ? NV_MOLA_FOCO : NV_MOLA_DESFOCO); }
   { float alvoP = collection && tabFocus && tabCursor == cabN() ? 1.0f : 0.0f;
     pillAnim = anim_mola(pillAnim, alvoP, dt, alvoP > pillAnim ? NV_MOLA_FOCO : NV_MOLA_DESFOCO); }
   abasCapsulaAtualizar(dt);
@@ -2268,8 +2453,22 @@ void vertudo_atualizar(float dt, Uint32 agora) {
     fluxoPos = fluxoPos < 0.0f ? (float)foco : anim_mola(fluxoPos, (float)foco, dt, NV_MOLA_FOCO);
   if ((lay == VT_LAY_SAGA || listaDePessoa()) && n <= 200 && (Sint32)(agora - vistosEm) > 1500)
     { contarVistos(n); vistosEm = agora; }
+  // Casa (2026-12-18): Fileiras. Each row scrolls sideways just enough to keep the focused poster in view (one poster per press, with a peek of the next one), all rows follow their target on a spring.
+  if (lay == VT_LAY_FILEIRAS && celN > 0) {
+    int l = celLin[foco < celN ? foco : celN - 1];
+    float x0v = vtInicio(), larg = vtFim() - x0v, x = celX[foco], w = celW[foco], peek = w * 0.35f + VT_GAP_X;
+    if (l >= 0 && l < VT_FIL_MAX && !tabFocus) {
+      float a = filAlvo[l], maxOff = fmaxf(0.0f, filLarg[l] - larg);
+      if (x < a) a = x - (x > 0.0f ? peek : 0.0f);
+      else if (x + w > a + larg) a = x + w + peek - larg;
+      filAlvo[l] = a < 0.0f ? 0.0f : a > maxOff ? maxOff : a;
+    }
+    for (int r = 0; r < filN && r < VT_FIL_MAX; r++) filOff[r] = anim_mola(filOff[r], filAlvo[r], dt, NV_MOLA_FOCO);
+  }
   // Aims the focused row at 30% of the usable height, as the rest of the app does.
   alvo = n ? VT_TOPO + celY[foco] - NV_TELA_H * 0.30f : 0.0f;
+  // Fileiras: the row header goes right under the header clip, so the next row peeks from below as on the Home.
+  if (lay == VT_LAY_FILEIRAS && n) alvo = celY[foco] - VT_FIL_CAB;
   // Decades: the first poster of a section carries the header with it. Saga: the chapter trail sits above the line and comes in with it.
   if (lay == VT_LAY_SAGA) alvo -= VT_SAGA_TRILHA;
   if (lay == VT_LAY_DECADAS && n)
@@ -2297,7 +2496,7 @@ void vertudo_atualizar(float dt, Uint32 agora) {
 // With the poster in the sheet, the LOGO does not go in either: only the name written out (owner, 14/10: "when there is a poster in the info do not put the logo"). Order: logo/title, year and duration with the rating, genres, ratings, synopsis and, when the catalog already brought them, director and cast. Nothing here requires network: it is only what the CatItem has.
 static int painelComCartaz(void) {
   return lay != VT_LAY_GRADE && lay != VT_LAY_FLUXO && lay != VT_LAY_RANKING &&
-         lay != VT_LAY_DECADAS;
+         lay != VT_LAY_DECADAS && lay != VT_LAY_FILEIRAS;   // Casa (2026-12-18): the whole poster is already in the row
 }
 static float painelCredito(const char *rot, const char *val, float y, float a) {
   TxtLinha r = txt_linha(TXT_MINI, rot, 160, 168, 182, 255);
@@ -2361,8 +2560,10 @@ static void painel(float a) {
       txt_desenhar_alpha(t, x, y + (BADGE_H - t.h) * 0.5f, a);
       x += t.w + 14.0f;
     }
-    if (it.classificacao[0]) badge_desenhar(x, y, it.classificacao, BADGE_NEUTRO, a);
-    if (it.meta[0] || it.classificacao[0]) y += BADGE_H + 12.0f; }
+    // Casa (2026-12-17): R9, "Age badge" off hides it here too.
+    int comIdade = it.classificacao[0] && ajustes_selo_idade();
+    if (comIdade) badge_desenhar(x, y, it.classificacao, BADGE_NEUTRO, a);
+    if (it.meta[0] || comIdade) y += BADGE_H + 12.0f; }
   if (it.genero[0])
     y += txt_bloco_corta(TXT_CAPTION, it.genero, 196, 205, 219, VT_PAN_X, y, VT_PAN_W, 28.0f, a * 0.9f, 2) + 14.0f;
 
@@ -2456,7 +2657,8 @@ static void ponteiroCartaz(int i, int b) {
 
 // Streaming with the list ready: the count "organised by service" only cluttered the header under the wordmark. Loading/error/no source still say their piece.
 static int legendaOculta(void) {
-  return grupo("Streaming")&&nItens()>0&&!semFonte&&!desc_vertudo_erro();
+  // Casa (2026-12-22): the ready-made folders keep the line, it names the source of the data.
+  return grupo("Streaming")&&!prontas_pasta(collection)&&nItens()>0&&!semFonte&&!desc_vertudo_erro();
 }
 #define VT_ABA_FADE 72.0f
 // TAB LABELS, IN THE CATALOG'S ORDER (sources[0..n]). TAB NAME (01/10, the Netflix folder showed "streaming_netflix_movies · Movies"): the readable name of the source (the account's title, otherwise the manifest's, #76) and NEVER the raw id. With no name, or with the same name as the folder ("Netflix" in the Netflix folder), only the type: "Filmes" / "Séries". The type only comes along when two tabs would have the same text.
@@ -2551,17 +2753,26 @@ static void abasMenu(float x0, float W, char rot[][180], float a) {
     }
     x += w + GAP;
   }
-  if (ddAnim < .01f) return;
+  // Casa (2026-12-22): the list opens and closes as Liquid Glass UI's popups do (GlassMenuSubContent: from 0.97 about the
+  // edge that meets its pill, 150 ms in, 100 ms out), on their menu glass; it slid 10 px down on our own spring.
+  static GfxJanela ddJan;
+  static Uint32 ddUltimo;
+  float op, ji;
   int idx[COL_SOURCE_MAX], n = abasDoTipo(abaSerie(source), idx);
   if (!n) return;
+  // The page can leave with the list open: a list not drawn for a while starts over.
+  if (SDL_GetTicks() - ddUltimo > 400) memset(&ddJan, 0, sizeof ddJan);
+  ddUltimo = SDL_GetTicks();
   const float RH = VT_DD_RH, RPAD = 18.0f;
   float pw = catW;
   for (int k = 0; k < n; k++) pw = fmaxf(pw, abaTexto(rot[idx[k]], 420.0f) + RPAD * 2);
-  float px = catX, py = Y + H + 8.0f - (1.0f - ddAnim) * 10.0f;
+  float px = catX, py = Y + H + 8.0f;
   int vis, base = ddJanela(n, ddCursor, py, &vis);   // limitada, segue o foco
-  float ph = vis * RH + 12.0f, aa = a * ddAnim;
+  float ph = vis * RH + 12.0f, aa;
   if (px + pw > x0 + W) px = fmaxf(x0, x0 + W - pw);
-  gfx_vidro_material((GfxRect){px, py, pw, ph}, 22.0f, GFX_VIDRO_DENS, aa);
+  if (!(ji = gfx_submenu_ini(&ddJan, catX + catW * .5f, py, ddAberto, &op))) return;
+  aa = a * op;
+  plrui_popup((GfxRect){px, py, pw, ph}, 24.0f, H, aa);
   for (int k = base; k < base + vis; k++) {
     GfxRect row = {px + 6.0f, py + 6.0f + (k - base) * RH, pw - 12.0f, RH};
     int f = ddAberto && ddCursor == k, atual = idx[k] == source;
@@ -2574,6 +2785,7 @@ static void abasMenu(float x0, float W, char rot[][180], float a) {
     TxtLinha t = txt_linha_corta(TXT_HERO_META, rot[idx[k]], cor, cor, cor, 255, pw - RPAD * 2);
     txt_desenhar_alpha(t, row.x + RPAD, row.y + (RH - t.h) * .5f, aa);
   }
+  gfx_janela_fim(ji);
 }
 
 // CENTRAL BAR: all the tabs in one glass pill in the middle; the highlight slides. Returns 0 when it does not fit (the caller falls back to the scrollable pills).
@@ -2597,25 +2809,50 @@ static int abasBarra(float x0, float W, char rot[][180], int n, float a) {
   }
   barraAlvoX = ax; barraAlvoW = aw;
   if (barraW < 0.0f) { barraX = ax; barraW = aw; }
-  gfx_vidro_painel((GfxRect){cx, Y, cw, VT_AB_H}, VT_AB_H * .5f, .55f, a);
   float fo = 0;
   for (int i = 0; i < n; i++) fo = fmaxf(fo, tabAnim[i]);
   float sr, sg, sb; corFocoFonte(&sr, &sg, &sb);
   GfxRect hl = {barraX, Y + IN, barraW, H};
-  gfx_cor(hl, NV_RAIO_PILL, sr, sg, sb, a * (0.62f + 0.38f * fo));
-  if (fo > .001f) focoAbaFonte(hl, fo, a);
+  // Casa (2026-12-19): with glass on this is Liquid Glass UI's GlassTabs: the track is their plain white 8 % pill
+  // (bg-white/[0.08] p-1), the highlight rests flat on the chosen tab and GlassLens carries it to the next one
+  // (gfx_lg_lente_*), clear while it travels. The highlight keeps the theme colour (their `color` comes from it).
+  int vidro = ajustes_vidro(), lente = 0;
+  if (vidro) {
+    GfxRect hlL;
+    lente = gfx_lg_lente_passo(0x7ab0, (GfxRect){ax, Y + IN, aw, H}, &hlL);
+    if (gfx_lg_lente_ok()) hl = hlL;   // Casa (2026-12-19): without the lens our own spring keeps sliding the pill
+    gfx_cor((GfxRect){cx, Y, cw, VT_AB_H}, NV_RAIO_PILL, 1, 1, 1, .08f * a);
+  } else gfx_vidro_painel((GfxRect){cx, Y, cw, VT_AB_H}, VT_AB_H * .5f, .55f, a);
+  if (!lente) gfx_cor(hl, NV_RAIO_PILL, sr, sg, sb, a * (0.62f + 0.38f * fo));
+  if (fo > .001f && !lente) focoAbaFonte(hl, fo, a);
   for (int i = 0; i < n; i++) {
     GfxRect p = {pos[i], Y + IN, larg[i], H};
     ponteiro_alvo(p.x, p.y, p.w, p.h, ponteiroAba, NULL, i, 0);
     // The highlight is only over the tab under the cursor once it arrives; until then the ink follows the highlight by its distance to the highlight's centre.
-    float cobre = 1.0f - fminf(1.0f, fabsf((p.x + p.w * .5f) - (barraX + barraW * .5f)) / (p.w * .5f + barraW * .5f));
+    float cobre = 1.0f - fminf(1.0f, fabsf((p.x + p.w * .5f) - (hl.x + hl.w * .5f)) / (p.w * .5f + hl.w * .5f));
     int sobre = cobre > .5f;
     int cor = sobre ? (tabFocus ? ajustes_tinta_foco() : ajustes_tinta_foco2()) : 176;
+    if (lente && sobre && cor < 128) cor = 176;   // Casa (2026-12-19): their `through` under the clear lens
+
     TxtLinha t = txt_linha_corta(TXT_HERO_META, rot[i], cor, cor, cor, 255, larg[i] - PAD * 2);
     txt_desenhar_alpha(t, p.x + (p.w - t.w) * .5f, p.y + (H - t.h) * .5f, a);
     // The open one, when the cursor is on another: a dot under the name.
     if (i == source && alvo != source)
       gfx_cor((GfxRect){p.x + p.w * .5f - 2.0f, Y + VT_AB_H - 7.0f, 4, 4}, .5f, sr, sg, sb, a);
+  }
+  // The lens over the drawn row; while it is still frosted, the labels in the chosen ink over it (their uFront).
+  if (lente) {
+    float fr = gfx_lg_lente_desenha(0x7ab0, (GfxRect){cx, Y, cw, VT_AB_H}, sr, sg, sb, a);
+    if (fr < 0.0f) gfx_cor(hl, NV_RAIO_PILL, sr, sg, sb, a * (0.62f + 0.38f * fo));
+    if (fr < 0.0f || fr > .001f) {
+      int cor = tabFocus ? ajustes_tinta_foco() : ajustes_tinta_foco2();
+      gfx_recorte(hl.x, hl.y, hl.w, hl.h);
+      for (int i = 0; i < n; i++) {
+        TxtLinha t = txt_linha_corta(TXT_HERO_META, rot[i], cor, cor, cor, 255, larg[i] - PAD * 2);
+        txt_desenhar_alpha(t, pos[i] + (larg[i] - t.w) * .5f, Y + IN + (H - t.h) * .5f, a * (fr < 0.0f ? 1.0f : fr));
+      }
+      gfx_sem_recorte();
+    }
   }
   return 1;
 }
@@ -2721,7 +2958,8 @@ static void themeHeader(float a,float x0) {
     ?txt_linha_corta(TXT_HERO_META,rotuloGrupo(),197,202,211,255,vtCabecalhoLargura(x0,960))
     :txt_linha(TXT_HERO_META,rotuloGrupo(),197,202,211,255);
   float ey=NV_ILHA_Y+(NV_ILHA_H-eyebrow.h)*.5f,fim;
-  if(!grupo("Streaming"))txt_desenhar_alpha(eyebrow,x0,ey,a);
+  float aSob=a*(1.0f-menuCobre);   // Casa (2026-12-26): what sits under the menu bar fades while it is open
+  if(!grupo("Streaming"))txt_desenhar_alpha(eyebrow,x0,ey,aSob);
   cabEb=(GfxRect){x0,ey,eyebrow.w,eyebrow.h};
   int ehDiretor=collection&&!strcasecmp(collection->group,"Directors");
   // The wordmark of a directors' collection may contain a head or a composed lettering. In the filmography header, the textual name and the clean portrait keep the identity readable without duplicating the same visual information.
@@ -2732,7 +2970,8 @@ static void themeHeader(float a,float x0) {
   if(logo&&aspect>0) {
     // Official wordmark, large enough to read at a distance. The transparent PNG is imported at up to 800px, so 560px does not upscale or lose the brand's original silhouette.
     float w=vtCabecalhoLargura(x0,560),h=w/aspect,y=grupo("Streaming")?56:83;if(h>108){h=108;w=h*aspect;}
-    gfx_rect((GfxRect){x0,y,w,h},logo,tex_marca_escura(wm)?GFX_MARCA:GFX_TEXTO,0,0,0,0,.96f,.97f,.98f,a);
+    gfx_rect((GfxRect){x0,y,w,h},logo,tex_marca_escura(wm)?GFX_MARCA:GFX_TEXTO,0,0,0,0,.96f,.97f,.98f,
+             y<NV_ILHA_Y+NV_ILHA_H?aSob:a);
     fim=y+h;
   } else {
     // Name at 76; what does not fit drops to 56, in up to two lines (only one with tabs: their row sits right below).
@@ -2763,7 +3002,7 @@ static void themeHeader(float a,float x0) {
     snprintf(caption+k,sizeof caption-k,"  ·  %s",vis);
   }
   if(listaDePessoa()&&vcTotal>0&&!semFonte&&!desc_vertudo_erro()&&!vtTelefone()) linhaVistos(x0,cabCy,a);
-  else if(!legendaOculta()){TxtLinha sub=txt_linha_corta(TXT_DET_META2,caption,196,202,213,255,vtTelefone()?fminf(960.0f,NV_TELA_W-x0-48.0f):760.0f);txt_desenhar_alpha(sub,x0,cabCy-sub.h*.5f,a);}
+  else if(!legendaOculta()){TxtLinha sub=txt_linha_corta(TXT_DET_META2,caption,196,202,213,255,vtTelefone()?fminf(960.0f,NV_TELA_W-x0-48.0f):semFonte?940.0f:760.0f);txt_desenhar_alpha(sub,x0,cabCy-sub.h*.5f,a);}
   if(collection&&collection->nSources>1) {
     // TABS IN THE APP'S STANDARD (19/09/2026, "make it more like the rest"). Before: a fixed 304x58 pill with a ring, an underline and scale on focus, three signs the rest of the app had already dropped (see NV_COR_FOCO in layout.h and the tabs of the Saved panel). Now it is the same grammar as the Saved panel's tabs: width from the text, 52 high, FOCUS = fill in the graded highlight colour, with contrasting ink and no ring; OPEN without focus keeps a lower mark of the same family; the others stay almost transparent. `tabAnim` crosses between rest and focus instead of scaling.
     // The strip ends before the panel's column: that is where the "Exibição" button lives.
@@ -2804,13 +3043,21 @@ static void themeHeader(float a,float x0) {
                      0.0f, fmaxf(0.0f, px-GAP-W), 0, &tabRol);
 #endif
     gfx_recorte(x0-margem,244,W+2*margem,H+12);
+    int capLente=0; GfxRect capLenteR={0,0,0,0}; float capLenteA=0;
     // THE FOCUS CAPSULE SLIDES from the old tab to the new one (spring, like the central bar): on Top it is an underline in the accent colour; on the pills it is the fill with the usual light. Without focus on the tabs it fades out.
     // COMES BEFORE the tabs: the labels sit on top of it. Drawn last, the capsule covered the text of the focused tab (Chips, Netflix on the TCL).
     if(capA>.01f) {
       // capX is relative to the strip (pos[]); the tabs draw at x0+pos-tabRol. Without the +x0 the capsule is born x0 px to the left of the tab (under the logo).
       float cx=x0+capX-tabRol;
       float ca=a*abaFade(cx,capW,x0,W,tabRol>0.5f,px-GAP-tabRol>W+0.5f)*capA;
-      if(ca>.005f) {
+      // Casa (2026-12-19): with glass on, the chips' capsule is carried by Liquid Glass UI's GlassLens: it rests flat
+      // on the tab under the cursor and travels to the next one as their lens, clear on the way (gfx_lg_lente_*).
+      if(est!=VT_AB_TOPO&&ajustes_vidro()&&tabFocus&&tabCursor>=0&&tabCursor<nAbas) {
+        GfxRect cap;
+        capLente=gfx_lg_lente_passo(0x7ab1,(GfxRect){x0+pos[tabCursor]-tabRol,253.0f,larg[tabCursor],H},&cap);
+        if(capLente){cx=cap.x;capLenteR=cap;capLenteA=ca;}
+      }
+      if(ca>.005f&&!capLente) {
         if(est==VT_AB_TOPO) {
           float sr,sg,sb;corFocoFonte(&sr,&sg,&sb);
           gfx_cor((GfxRect){cx+PAD,253.0f+H-4.0f,fmaxf(4.0f,capW-PAD*2),3.0f},.5f,sr,sg,sb,ca);
@@ -2839,10 +3086,33 @@ static void themeHeader(float a,float x0) {
       if(ajustes_vidro())gfx_vidro_folha(pill,NV_RAIO_PILL,ah*(1-fa));
       else gfx_cor(pill,NV_RAIO_PILL,1,1,1,.04f*ah*(1-fa));
       int cor=f?ajustes_tinta_foco():selecionada?255:176;
+      // Under the clear lens a label takes the focus ink only where it reads better on the dark row (their `through`).
+      if(capLente&&f&&ajustes_tinta_foco()<128)cor=selecionada?255:176;
       TxtLinha t=txt_linha_corta(TXT_HERO_META,rot[i],cor,cor,cor,255,textoW);
       txt_desenhar_alpha(t,x+PAD,pill.y+(H-t.h)*.5f,ah);
       // The open tab, without the focus on top: the same short mark of the Top style, white. Over the brand's gradient the pill in the theme colour alone marked nothing (Netflix on the TCL, "no indicator of the open tab").
       if(selecionada)gfx_cor((GfxRect){x+PAD,pill.y+H-4,fminf(t.w,32.0f),3},.5f,1,1,1,.85f*ah*(1.0f-fa));
+    }
+    // The lens over the drawn chips; while still frosted, the labels in the focus ink over it (their uFront).
+    if(capLente) {
+      float sr,sg,sb;corFocoFonte(&sr,&sg,&sb);
+      float fr=gfx_lg_lente_desenha(0x7ab1,(GfxRect){x0-margem,253.0f,W+2*margem,H},sr,sg,sb,capLenteA);
+      if(fr<0.0f)focoAbaFonte(capLenteR,1.0f,capLenteA);
+      if(fr<0.0f||fr>.001f) {
+        int cor=ajustes_tinta_foco();
+        // Casa (2026-12-19): clipped to the lens AND the strip, with each tab's edge fade, as the labels below it.
+        float lx=fmaxf(capLenteR.x,x0-margem),lr=fminf(capLenteR.x+capLenteR.w,x0+W+margem);
+        if(lr>lx) {
+          gfx_recorte(lx,capLenteR.y,lr-lx,capLenteR.h);
+          for(int i=0;i<nAbas;i++) {
+            float x=x0+pos[i]-tabRol;
+            if(x+larg[i]<=lx||x>=lr)continue;
+            float ah=abaFade(x,larg[i],x0,W,tabRol>0.5f,px-GAP-tabRol>W+0.5f);
+            TxtLinha t=txt_linha_corta(TXT_HERO_META,rot[i],cor,cor,cor,255,textoW);
+            txt_desenhar_alpha(t,x+PAD,253.0f+(H-t.h)*.5f,ah*capLenteA*(fr<0.0f?1.0f:fr));
+          }
+        }
+      }
     }
     gfx_sem_recorte();
   }
@@ -2956,7 +3226,7 @@ static GfxRect cartaoArte(int i, GfxRect r0, const char *arte, float ac, Uint32 
   }
   t = arte && arte[0] ? tex_obter_larg(arte, r0.w) : 0;
   // Reveal state belongs to the poster, even after the final chronological sort.
-  int arteIdx = lay == VT_LAY_FLUXO && i < orderN ? order[i] : i;
+  int arteIdx = (lay == VT_LAY_FLUXO || lay == VT_LAY_FILEIRAS) && i < orderN ? order[i] : i;   // Casa (2026-12-18): Fileiras regroups too
   aArte = arteIdx < VT_MAX ? revela_arte(&revArte[arteIdx], t != 0, agora) : 1.0f;
   if (!t || aArte < 0.999f)
     gfx_cor(r, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, ac);
@@ -3043,7 +3313,7 @@ static void fluxoInfo(float a, float x0) {
     txt_desenhar_alpha(t, x, y + (BADGE_H - t.h) * 0.5f, a);
     x += t.w + 14.0f;
   }
-  if (it.classificacao[0]) { badge_desenhar(x, y, it.classificacao, BADGE_NEUTRO, a); x += 70.0f; }
+  if (it.classificacao[0] && ajustes_selo_idade()) { badge_desenhar(x, y, it.classificacao, BADGE_NEUTRO, a); x += 70.0f; }   // Casa (2026-12-17): R9
   if (it.genero[0]) {
     TxtLinha g = txt_linha_corta(TXT_CAPTION, it.genero, 196, 205, 219, 255, 420.0f);
     txt_desenhar_alpha(g, x, y + (BADGE_H - g.h) * 0.5f, a * 0.9f);
@@ -3193,13 +3463,12 @@ static void muralTile(int i, const CatItem *it, float cx, float cy, float w, flo
 }
 
 // DECADES: the section header. Large numeral, the count is a thread running to the end of the grid. `fixo` = the copy pinned to the top while the section scrolls underneath.
-static void cabecalhoDecada(int k, float x0, float y, float a) {
-  char ano[24], qtd[48];
+// Section header (accent bar, name, count and a hairline up to `fim`): shared by the Decades and the Fileiras (Casa 2026-12-18).
+static void cabecalhoSecao(const char *ano, int total, float x0, float y, float a, float fim) {
+  char qtd[48];
   float ar, ag, ab;
   TxtLinha t, q;
-  if (decAno[k]) snprintf(ano, sizeof ano, i18n("Anos %d"), decAno[k]);
-  else snprintf(ano, sizeof ano, "%s", i18n("Sem data"));
-  snprintf(qtd, sizeof qtd, i18n(decQtd[k] == 1 ? "%d título" : "%d títulos"), decQtd[k]);
+  snprintf(qtd, sizeof qtd, i18n(total == 1 ? "%d título" : "%d títulos"), total);
   ajustes_acento(&ar, &ag, &ab);
   t = txt_linha(TXT_TITULO2, ano, 244, 245, 248, 255);
   q = txt_linha(TXT_HERO_META, qtd, 176, 182, 194, 255);
@@ -3207,7 +3476,13 @@ static void cabecalhoDecada(int k, float x0, float y, float a) {
   txt_desenhar_alpha(t, x0 + 22.0f, y + 8.0f, a);
   txt_desenhar_alpha(q, x0 + 22.0f + t.w + 20.0f, y + 8.0f + (t.h - q.h) * 0.6f, a * 0.9f);
   gfx_cor((GfxRect){ x0 + 22.0f + t.w + q.w + 44.0f, y + 8.0f + t.h * 0.55f,
-                     VT_CW - (22.0f + t.w + q.w + 44.0f), 1.0f }, 0, 1, 1, 1, a * 0.16f);
+                     fmaxf(0.0f, fim - (x0 + 22.0f + t.w + q.w + 44.0f)), 1.0f }, 0, 1, 1, 1, a * 0.16f);
+}
+static void cabecalhoDecada(int k, float x0, float y, float a) {
+  char ano[24];
+  if (decAno[k]) snprintf(ano, sizeof ano, i18n("Anos %d"), decAno[k]);
+  else snprintf(ano, sizeof ano, "%s", i18n("Sem data"));
+  cabecalhoSecao(ano, decQtd[k], x0, y, a, x0 + VT_CW);
 }
 
 // THE DISPLAY SELECTOR (direction A, 14/10): glass segmented control with one icon per display, in the cycle's order; the open one shows its name. It sits on the ring's line (`cy`), ending at the right edge of the clock island. FOCUS = the solid pill of the top bar; the "OK troca" hint only appears then, on the left.
@@ -3316,7 +3591,10 @@ static void vitDesenhar(float a, float x0) {
     arte |= home_vitrine_arte(hero, a * (ant ? vitHeroEntra : 1.0f));
   }
   if (!arte) fundoColecao(a);
-  degradeMarca(a, home_vitrine_layout() == HOME_LAYOUT_DINAMICA ? NV_TELA_H : NV_SHELF_TOP);
+  // Casa (2026-12-21): Reddit, red tint on the Streaming folders' Escaparate. Over the sharp hero art the 0.78 brand
+  // gradient covered almost the whole image (all of it in Dinamica); with art on screen it stays as a light veil (the
+  // layout veil already keeps the header text readable), full strength only over the art-less background.
+  degradeMarca(arte ? a * 0.3f : a, home_vitrine_layout() == HOME_LAYOUT_DINAMICA ? NV_TELA_H : NV_SHELF_TOP);
   // The highlight block starts below the header (ring and caption go down to ~34 px from the centre of the line), with slack: a wide logo, tall or a name in text.
   cabCy = NV_ILHA_Y + NV_ILHA_H + 14.0f + NV_CTRL_H * 0.5f;
   if (hero) vitHeroTopo = home_vitrine_texto(hero, topo, cabCy + 34.0f + VIT_CAB_FOLGA, a);
@@ -3433,6 +3711,10 @@ static void vitDesenhar(float a, float x0) {
     } }
   // Ring and selector on the bottom line, as in the other displays.
   cabFim = 0.0f;
+  // Casa (2026-12-22): the ready-made folders name the source of the data, on the line of the "Exibição" button.
+  if (prontas_pasta(collection))
+    { TxtLinha f = txt_linha(TXT_DET_META2, i18n(legendaGrupo()), 196, 202, 213, 255);
+      txt_desenhar_alpha(f, x0, cabCy - f.h * 0.5f, a); }
   if (listaDePessoa() && vcTotal > 0 && !vtTelefone()) linhaVistos(x0, cabCy, a);
   botaoExibicao(a, cabCy);
 #ifdef NV_TOUCH_UI
@@ -3490,7 +3772,14 @@ void vertudo_desenhar(Uint32 agora) {
     gfx_sem_recorte();
   }
   if (lay == VT_LAY_FLUXO) fluxoDesenhar(n, x0, a, agora);
-  gfx_recorte(0.0f, corteTopo, NV_TELA_W, NV_TELA_H - corteTopo);
+  // Casa (2026-12-18): Fileiras also clips on the sides: posters slide under the left edge and are cut at the panel's gap, never over the panel.
+  if (lay == VT_LAY_FILEIRAS) gfx_recorte(x0 - 24.0f, corteTopo, vtFim() - x0 + 24.0f, NV_TELA_H - corteTopo);
+  else gfx_recorte(0.0f, corteTopo, NV_TELA_W, NV_TELA_H - corteTopo);
+  for (int r = 0; lay == VT_LAY_FILEIRAS && r < filN && r < VT_FIL_MAX; r++) {
+    float hy = VT_TOPO + filY[r] - scrollY;
+    if (hy > NV_TELA_H || hy + VT_FIL_CAB < corteTopo) continue;
+    cabecalhoSecao(filNome[r], filQtd[r], x0, hy, a, vtFim());
+  }
   gradePonteiroRevisao = gradeRevisao; gradePonteiroValido = 1;
   for (i = 0; lay != VT_LAY_FLUXO && i < n; i++) {
     float cx = x0 + celX[i], cy = VT_TOPO + celY[i] - scrollY;
@@ -3499,9 +3788,13 @@ void vertudo_desenhar(Uint32 agora) {
     int sel = (i == foco) && !tabFocus;
     if (cy > NV_TELA_H) { if (lay != VT_LAY_MURAL) break; else continue; }
     if (cy + h + 120.0f < corteTopo) continue;
+    if (lay == VT_LAY_FILEIRAS) {
+      cx -= filDesl(i);
+      if (cx + w < x0 - 24.0f || cx > vtFim()) continue;   // outside the row's window
+    }
     if (lin0 < 0) lin0 = celLin[i];
     // WAVE: each poster rises a few pixels and gains opacity with a delay per visible column and row (revela.h). Only on the first appearance.
-    float entra = ondaEm ? revela_entra(ondaEm, revela_onda_atraso(celCol[i],
+    float entra = ondaEm ? revela_entra(ondaEm, revela_onda_atraso(lay == VT_LAY_FILEIRAS && celCol[i] > 7 ? 7 : celCol[i],
                                          celLin[i] - lin0), agora) : 1.0f;
     // PAGES (#205): the new page slides in from the side it came from.
     float desl = pgSlide * 72.0f;

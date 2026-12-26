@@ -33,6 +33,9 @@ void notasui_modo_icone(int ligado);
 float notasui_desenhar_linha_vao(const NotasPlano *p, float x, float yc, float vao, float a);
 // Width of the line with that gap.
 float notasui_plano_largura(const NotasPlano *p, float vao);
+// Casa (2026-12-18): the green thumb and its percentage (polegar.h), for the pause panel and the long-press info.
+// `yc` is the line's centre; `a` 0 only measures. 0 = nothing (returns 0).
+float notasui_polegar(float x, float yc, int pct, float a);
 
 // --- secao "Notas" -------------------------------------------------------------
 typedef struct {
@@ -49,7 +52,6 @@ typedef struct {
 // The section (Glass UI 1.8): rating card on the left (average, critic vs public,
 // lowest/highest) and a TWO-column grid with a block per source. Each block is
 // only drawing: focus stops at the average card (the big number).
-int   notasui_fontes_tem(const NotasSecao *s);
 int   notasui_fontes_n(const NotasSecao *s);      // blocos de fonte (desenho)
 // CONTENT height (without the header that detail.c draws). Cheap: it rasterises nothing.
 float notasui_fontes_altura(const NotasSecao *s);
@@ -65,10 +67,10 @@ float notasui_fontes_desenhar(const NotasSecao *s, float x, float y, float a,
 // scrolls on a spring; Back closes; OK/LEFT/RIGHT are eaten. The title page owns the timing: it opens it,
 // hands over every event while notasui_folha_aberta(), and calls notasui_folha_desenhar on top of
 // everything on every frame (it returns at once when nothing is on screen, and keeps drawing while the
-// sheet slides out after Back).
+// sheet goes away after Back).
 void notasui_folha_abrir(const NotasSecao *s);
 int  notasui_folha_aberta(void);
-// `ja` = 1 hides it at once with no slide (the page is closing); 0 slides it out.
+// `ja` = 1 hides it at once (the page is closing); 0 lets it go as the other sheets do.
 void notasui_folha_fechar(int ja);
 void notasui_folha_evento(const SDL_Event *e);
 void notasui_folha_desenhar(Uint32 agora);

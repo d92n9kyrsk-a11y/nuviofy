@@ -79,8 +79,15 @@ int main(void) {
   // Ratings first below the hero on movies; right after the episodes on series,
   // followed by the season numbers block (SEC_NUMEROS) before the tabs.
   assert(ORDEM_FILME[0] == SEC_NOTAS);
+  // Casa (2026-12-22): R29, with DET_ELENCO_ANTES the tabs and the cast come first and the block follows.
+#if DET_ELENCO_ANTES
+  assert(ORDEM_SERIE[1] == SEC_EPISODIOS && ORDEM_SERIE[2] == SEC_ABAS_INFO &&
+         ORDEM_SERIE[3] == SEC_ELENCO && ORDEM_SERIE[4] == SEC_PROGTEMP &&
+         ORDEM_SERIE[5] == SEC_NOTAS && ORDEM_SERIE[6] == SEC_NUMEROS);
+#else
   assert(ORDEM_SERIE[1] == SEC_EPISODIOS && ORDEM_SERIE[2] == SEC_PROGTEMP &&
          ORDEM_SERIE[3] == SEC_NOTAS && ORDEM_SERIE[4] == SEC_NUMEROS && ORDEM_SERIE[5] == SEC_ABAS_INFO);
+#endif
   CatItem c = {0};
   const char *u = "https://image.tmdb.org/t/p/w500/image.png";
   assert(!mostrarNomeLogo(&c, u, 1, "pt-BR"));
@@ -112,30 +119,22 @@ int main(void) {
   carCheia = 0;
   botao = nBotoes() - 1; e.key.keysym.sym = SDLK_RIGHT;
   detail_evento(&e); assert(carPos == 2);
-  carCheia = 1; carPos = 1; maisAcoes = 0; botao = 0;
-  assert(nBotoes() == 2);
-  e.key.keysym.sym = SDLK_RIGHT; detail_evento(&e);
-  assert(maisAcoes && acaoEm(botao) == ACAO_LISTA && nBotoes() > 2);
-  assert(acaoEm(0) == ACAO_PRIMARIO);
+  // Casa (2026-12-18): the action group (acoesAgrupadas/maisAcoes) was removed in 697fd66d9: every action is
+  // always in the row, so Right walks it one circle at a time instead of opening the group.
+  carCheia = 1; carPos = 1; botao = 0;
+  // Casa (2026-12-18): exact count from linhaAcoes, so a dropped optional circle fails; the layout check stays from the old group test.
+  assert(ajustes_home_layout() == HOME_LAYOUT_MODERNA);
+  assert(nBotoes() == 3 + temInicio() + temLembrar() + temReacao() + !ehSerie() + temMais() && acaoEm(0) == ACAO_PRIMARIO);
+  for (int k = 0; acaoEm(botao) != ACAO_LISTA; k++) { assert(k < 8); e.key.keysym.sym = SDLK_RIGHT; detail_evento(&e); }
   pedMarcar = 0;
   SDL_Delay(2);
   e.key.keysym.sym = SDLK_RETURN; e.type = SDL_KEYDOWN; detail_evento(&e);
   e.type = SDL_KEYUP; detail_evento(&e); assert(pedMarcar);
   e.type = SDL_KEYDOWN;
-  e.key.keysym.sym = SDLK_RIGHT; detail_evento(&e);
-  assert(acaoEm(botao) == ACAO_ASSISTIDO);
-  e.key.keysym.sym = SDLK_LEFT; detail_evento(&e); detail_evento(&e);
-  assert(!maisAcoes && botao == 0 && nBotoes() == 2);
-  e.key.keysym.sym = SDLK_RIGHT; detail_evento(&e);
-  e.key.keysym.sym = SDLK_ESCAPE; detail_evento(&e);
-  assert(!maisAcoes && !saindo && botao == 0);
-  carro=0; maisAcoes=0; nivel=0; botao=0;
-  assert(ajustes_home_layout()==HOME_LAYOUT_MODERNA);
-  assert(acoesAgrupadas() && nBotoes()==2);
-  e.type=SDL_KEYDOWN; e.key.keysym.sym=SDLK_RIGHT;
-  detail_evento(&e); assert(maisAcoes && acaoEm(botao)==ACAO_LISTA);
-  e.key.keysym.sym=SDLK_ESCAPE; detail_evento(&e);
-  assert(!maisAcoes && !saindo);
+  for (int k = 0; acaoEm(botao) != ACAO_ASSISTIDO; k++) { assert(k < 8); e.key.keysym.sym = SDLK_RIGHT; detail_evento(&e); }
+  e.key.keysym.sym = SDLK_LEFT;
+  for (int k = 0; botao > 0; k++) { assert(k < 8); detail_evento(&e); }
+  assert(botao == 0 && !saindo && nBotoes() > 2);
   carro=0; pessoaAberta=1; saindo=0;
   e.type=SDL_KEYDOWN; e.key.keysym.sym=SDLK_ESCAPE;
   detail_evento(&e); assert(!pessoaAberta && !saindo);
@@ -156,12 +155,35 @@ int main(void) {
     assert(rotaId == 42);
     assert(!strcmp(rotaTipo, serie ? "tv" : "movie"));
   }
+#if DET_ATALHOS
+  // Casa (2026-12-22): Reddit R34, the two shortcuts (Episodes, More info) close the action row of a series,
+  // and only there: not in the carousel, not on a film, not when the drawing says they do not fit. OK on one
+  // only moves the focus into the page, it never plays and never opens the sources.
+  snprintf(c.tipo, sizeof c.tipo, "series");
+  cat_definir_tudo(&c, 1, NULL, 0); idx = 0;
+  carro = 0; nivel = 0; botao = 0; saindo = 0; atalhosCabem = 1;
+  assert(temAtalhos());
+  assert(acaoEm(nBotoes() - 2) == ACAO_EPISODIOS && acaoEm(nBotoes() - 1) == ACAO_INFO);
+  { int n = nBotoes(); atalhosCabem = 0; assert(!temAtalhos() && nBotoes() == n - 2); atalhosCabem = 1; }
+  carro = 1; assert(!temAtalhos()); carro = 0;
+  for (int qual = 0; qual < 2; qual++) {
+    nivel = 0; botao = nBotoes() - 2 + qual; pedFontes = 0; pedReproduzir = 0;
+    SDL_Delay(2);
+    e.type = SDL_KEYDOWN; e.key.keysym.sym = SDLK_RETURN; detail_evento(&e);
+    e.type = SDL_KEYUP; detail_evento(&e);
+    assert(!pedFontes && !pedReproduzir && !saindo);
+    assert(nivel == 1 && secaoColunas(foco.fileira) > 0);
+  }
+  snprintf(c.tipo, sizeof c.tipo, "movie");
+  cat_definir_tudo(&c, 1, NULL, 0); idx = 0; nivel = 0; botao = 0;
+  assert(!temAtalhos());
+#endif
   // MENU OVER THE TITLE PAGE (owner 03/10, "pode abrir por cima"): Left at the
   // start of a row asks for the side menu WITHOUT closing the page, and the
   // menu being open on top keeps focus/scroll as they were.
   snprintf(c.tipo, sizeof c.tipo, "movie");
   cat_definir_tudo(&c, 1, NULL, 0); idx = 0; aberto = 1;
-  carro = 0; maisAcoes = 0; nivel = 0; botao = 0; saindo = 0; pediuMenu = 0;
+  carro = 0; nivel = 0; botao = 0; saindo = 0; pediuMenu = 0;
   pessoaAberta = 0; colListaAberta = 0;
   e.type = SDL_KEYDOWN; e.key.keysym.sym = SDLK_LEFT;
   detail_evento(&e);
@@ -204,15 +226,16 @@ int main(void) {
     snprintf(m.titulo, sizeof m.titulo, "Prisoners");
     snprintf(m.imdb, sizeof m.imdb, "tt1392214");
     cat_definir_tudo(&m, 1, NULL, 0); idx = 0;
-    carro = 0; saindo = 0; nivel = 0; pessoaAberta = 0; maisAcoes = 1;
+    carro = 0; saindo = 0; nivel = 0; pessoaAberta = 0;
     assert(temExplorar() && temMais());
-    assert(nBotoesTodos() == 5 + temInicio() + temLembrar());
-    assert(acaoEm(nBotoesTodos() - 1) == ACAO_MAIS);
-    for (i = 0; i < nBotoesTodos(); i++) {
+    // Casa (2026-12-18): + the thumbs button (ACAO_REACAO, cb07e6a29) when the title has one.
+    assert(nBotoes() == 5 + temInicio() + temLembrar() + temReacao());
+    assert(acaoEm(nBotoes() - 1) == ACAO_MAIS);
+    for (i = 0; i < nBotoes(); i++) {
       int ac = acaoEm(i);
       assert(ac != ACAO_TRAILER && ac != ACAO_EXPLORAR && ac != ACAO_ARTE && ac != ACAO_RECOMENDAR);
     }
-    botao = nBotoesTodos() - 1;
+    botao = nBotoes() - 1;
     SDL_Delay(2);
     e.type = SDL_KEYDOWN; e.key.keysym.sym = SDLK_RETURN; detail_evento(&e);
     e.type = SDL_KEYUP; detail_evento(&e);
@@ -225,7 +248,7 @@ int main(void) {
     assert(temArte() && detmais_n() == (temTrailer() ? 1 : 0) + 2 + (temRecomendar() ? 1 : 0) + (temReacao() ? 1 : 0));
     // Back closes the island and keeps the focus on "..." (the page stays).
     e.type = SDL_KEYDOWN; e.key.keysym.sym = SDLK_ESCAPE; detail_evento(&e);
-    assert(!detmais_aberto() && !saindo && botao == nBotoesTodos() - 1);
+    assert(!detmais_aberto() && !saindo && botao == nBotoes() - 1);
     // Reopen, walk down to Explorar, OK: the router gets one request.
     e.type = SDL_KEYDOWN; e.key.keysym.sym = SDLK_RETURN; detail_evento(&e);
     e.type = SDL_KEYUP; detail_evento(&e);
@@ -239,7 +262,8 @@ int main(void) {
     assert(detail_pediu_explorar() && !detail_pediu_explorar());
     snprintf(m.tipo, sizeof m.tipo, "tv");
     cat_definir_tudo(&m, 1, NULL, 0);
-    assert(!temExplorar() && !temMais()); }
+    // Casa (2026-12-18): no Explorar for "tv", but "..." stays: it holds "Rate with stars" whenever there is an IMDb id (item 50).
+    assert(!temExplorar() && temMais()); }
   // Missing IDs resolve on a worker. Title credits outrank popular namesakes.
   { CatItem m = {0};
     snprintf(m.tipo, sizeof m.tipo, "movie");
@@ -370,6 +394,60 @@ int main(void) {
     memset(&names, 0, sizeof names); names.nElenco = 1;
     strcpy(names.elenco[0].nome, "Late Actor");
     assert(desc_tmdb_elenco(credits, &names) == 1 && names.elenco[0].tmdb == 99); }
+  // Casa (2026-12-22): R34, review of 635f492d0: the compact hero of the immersive page keeps its logo. For every
+  // text size, both layouts, with and without the "no sources" line, the friends island, the schedule line and the
+  // name under the logo (one or two lines), the stack is rebuilt bottom up with the same sums as desenhaHero and the logo must keep
+  // DET_IM_LOGO_MIN real px. Before the fix it had 19 px at 100 % with friends and schedule, and none at 130 %.
+  { static const float ESC[6] = { 0.85f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f };
+    const float amigos = NV_DETW_AMIGOS_H + NV_DETW_AMIGOS_GAP;
+    float menor = 1.0e9f;
+    for (int e = 0; e < 6; e++) {
+      gfx_escala_txt_definir(ESC[e]);
+      float ant = gfx_escala_txt_entrar();
+      for (int opera = 0; opera < 2; opera++) for (int guia = 0; guia < 2; guia++) {
+        const int n = imSinLinhasDe(opera, guia);
+        const float aviso = guia ? GUIA_AVISO_H + NV_DETW_AMIGOS_GAP : 0.0f;
+        printf("immersive hero %3.0f%% %s%s: %d synopsis lines, free %.1f, friends %s\n", ESC[e] * 100.0f,
+               opera ? "Opera" : "Nuviofy", guia ? " + no-sources line" : "", n,
+               n >= 0 ? imHeroLivreDe(opera, guia) : 0.0f, n >= 0 && !imAmigosForaDe(opera, guia) ? "shown" : "out");
+        fflush(stdout);
+        if (!guia) assert(n == 2);   // Casa (2026-12-26): the same two lines at every size
+        if (n < 0) continue;         // no room even for the bare card: the page is the usual one
+        const float livre = imHeroLivreDe(opera, guia);
+        assert(livre >= 0.0f);
+        for (int caso = 0; caso < 16; caso++) {
+          const float hA = (caso & 1) && !imAmigosForaDe(opera, guia) ? amigos : 0.0f;
+          // Name under a foreign logo, one line (34 + 16) or two: kept only where it fits, else the name goes to the
+          // logo's slot (imLegendaFora) and nothing stands under the buttons.
+          const float legenda = (caso & 8) ? 68.0f + 16.0f : 34.0f + 16.0f;
+          const float hL = (caso & 4) && !imLegendaFora(livre, legenda, hA) ? legenda : 0.0f;
+          const int agenda = (caso & 2) && imAgendaCabe(livre, hL, hA);
+          const float base = imHeroFim(n), acima = hL + hA + aviso;
+          float yMeta1 = base - NV_DETW2_M1_H + (opera ? NV_DETW2_GAP_ACOES : 0.0f);
+          float ySin = opera ? yMeta1 + NV_DETW2_M1_H : yMeta1;
+          float yAcoes = ySin - NV_DETW2_GAP_ACOES - NV_DETW2_BTN_H - acima;
+          if (opera) yMeta1 = yAcoes - NV_DETW_GAP_RETOM - NV_DETW2_M1_H;
+          const float yTopo = opera ? yMeta1 : yAcoes;
+          const float logo = yTopo - (agenda ? NV_DETW_GAP_RETOM + NV_DETW_RETOM_H : 0.0f) - NV_DETW_LOGO_GAP -
+                             ANC(DET_IM_LOGO_TOPO);
+          if (logo * ESC[e] < menor) menor = logo * ESC[e];
+          assert(logo >= ANC(DET_IM_LOGO_MIN) - 0.01f);
+          // With nothing optional on the page the schedule line always has its room when the sheet reserved it.
+          if (!hA && !hL && n >= 1 && livre >= DET_IM_AGENDA) assert(!(caso & 2) || agenda);
+        }
+      }
+      if (ESC[e] == 1.0f) {
+        assert(imSinLinhasDe(0, 0) == 2 && imSinLinhasDe(1, 0) == 2);
+        assert(fabsf(imHeroFim(2) - 431.0f) < 0.01f);
+        assert(fabsf(imHeroFixoDe(0, 0) - 349.0f) < 0.01f && fabsf(imHeroFixoDe(1, 0) - 334.0f) < 0.01f);
+        assert(imAmigosForaDe(0, 0) && imAmigosForaDe(1, 0));   // no room for the island at 100 %
+      }
+      if (e == 0) assert(!imAmigosForaDe(0, 0));   // at 85 % it fits next to the schedule line
+      gfx_escala_sair(ant);
+    }
+    gfx_escala_txt_definir(1.0f);
+    printf("immersive hero: smallest logo %.1f real px\n", menor);
+  }
   puts("PASS: title/navigation and focus-only action group");
   return 0;
 }

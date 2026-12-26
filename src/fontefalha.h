@@ -68,6 +68,10 @@ typedef struct {
 } FonteFalhaCandidata;
 typedef struct { int indice, servico, candidata; } FonteFalhaRota;
 enum { FONTEFALHA_FIM = 0, FONTEFALHA_PROXIMA = 1, FONTEFALHA_ESPERAR = 2 };
+// Casa (2026-12-23): values of fontefalha_proxima's `completa`. PRAZO means the person's add-on wait has passed
+// but the search is still running: take the best source already in, in provider order, without giving up on the
+// current provider (a slow add-on may still bring it a cached torrent) and without ending when nothing fits yet.
+enum { FONTEFALHA_LISTA_PARCIAL = 0, FONTEFALHA_LISTA_COMPLETA = 1, FONTEFALHA_LISTA_PRAZO = 2 };
 
 // Immutable snapshot per playback. A session belongs to ONE thread; the worker receives
 // a clone and its answer is only accepted by the generation that started it.
@@ -75,7 +79,6 @@ FonteFalhaSessao *fontefalha_sessao_nova(const FonteFalhaConfig *cfg,
                                       unsigned servicosDisponiveis, int preferido);
 FonteFalhaSessao *fontefalha_sessao_clonar(const FonteFalhaSessao *sessao);
 void fontefalha_sessao_liberar(FonteFalhaSessao *sessao);
-void fontefalha_sessao_filtro(const FonteFalhaSessao *sessao, FonteFiltroConfig *saida);
 int fontefalha_proxima(FonteFalhaSessao *sessao, const FonteFalhaCandidata *c,
                       int n, int listaCompleta, FonteFalhaRota *rota);
 // Reserves a distinct candidate before resolving. A real failure consumes the slot; a

@@ -33,6 +33,14 @@ int main(void) {
   assert(chosen[0] && !chosen[1] && chosen[2]);
   assert(promoted == 1);
   free(chosen);
+  // Casa (2026-12-22): lists of texts are read to the end, in both of the manifest's forms.
+  { static const char *SIM[] = { "{\"extraSupported\":[\"genre\",\"skip\"]}", "{\"extra\":[\"ge\\\"nre\", \"skip\"]}",
+                                 "{\"extra\":[{\"name\":\"genre\"},{\"name\":\"skip\"}]}" };
+    static const char *NAO[] = { "{\"extraSupported\":[\"genre\",\"search\"]}", "{\"extraSupported\":[]}", "{\"extra\":[\"genre" };
+    for (int i = 0; i < 3; i++) {
+      assert(aceitaSkip(SIM[i], SIM[i] + strlen(SIM[i])));
+      assert(!aceitaSkip(NAO[i], NAO[i] + strlen(NAO[i])));
+    } }
   int count = 0;
   for (const char *p = js_array(body, NULL, "catalogs"); p; p = js_prox(js_fim(p))) {
     const char *end = js_fim(p);

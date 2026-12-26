@@ -34,7 +34,10 @@ typedef enum {
   PP_DESLIGADO = 0,     // ordem = a de V_POSTER_PROV em ajustes.c e a gravada
   PP_SPATIAL,
   PP_RPDB,
-  PP_MODELO
+  PP_MODELO,
+  // Casa (2026-12-22): R13 (Reddit Express_Pressure_841): Pictorium by name. It is a template like the free one (it shares
+  // the `modelo` field, posterprov_pictorium_modelo writes it), so whoever already pasted the template loses nothing.
+  PP_PICTORIUM
 } PosterProv;
 
 #define PP_URL_MAX      NV_ARTE_URL_MAX  // Same limit as catalog posters and texture URLs.
@@ -44,6 +47,7 @@ typedef enum {
 #define PP_CHAVE_MAX     64
 #define PP_MODELO_MAX   PP_URL_MAX  // Long provider settings must survive input and persistence.
 #define PP_INSTANCIA_PADRAO "https://spatial-posters.vercel.app"
+#define PP_PICTORIUM_PADRAO "https://pictorium.elfhosted.com"   // Casa (2026-12-22): R13, its public instance
 
 typedef struct {
   int  prov;                          // PosterProv
@@ -87,6 +91,10 @@ int posterprov_extra_normalizar(const char *entrada, char *out, size_t n);
 // Identity markers may end in ? to emit an empty value when unavailable.
 // Pelo menos um deles. 1 se valido.
 int posterprov_modelo_valido(const char *modelo);
+// Casa (2026-12-22): R13: the template of a Pictorium space from what the person has at hand: the space id alone (public
+// ElfHosted instance), the address of the space (https://host/u/<id>/configure) or the template its "Install Hub" copies.
+// Format from Pictorium's own Nuvio guide. 1 and `out` filled; 0 when none of the three is recognised.
+int posterprov_pictorium_modelo(const char *entrada, char *out, size_t n);
 // For what the person TYPES now: valid and, in the worst case of each marker, the
 // assembled URL fits in PP_URL_MAX. Otherwise the model would be saved and never
 // assemble (#390). It does not apply to what is already recorded in posteres.txt:
@@ -143,6 +151,9 @@ const char *posterprov_card_formato(const char *origem, const char *imdb, long t
 // 1 when `url` is a URL assembled by the active provider (for the concurrency gate and
 // for redacting the log).
 int posterprov_e_provedor(const char *url);
+// Casa (2026-12-26): tex_cache reports a provider download that came back empty, so the card falls back to the
+// stock poster for the rest of the session even if the failed texture slot is recycled meanwhile.
+void posterprov_download_falhou(const char *url);
 
 // CONCURRENCY GATE. At most PP_SIMULT downloads from the provider at the same time, even
 // with four network threads: a home with 200 cards must not open 200 renders on a free

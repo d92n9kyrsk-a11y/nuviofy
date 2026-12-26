@@ -6,6 +6,7 @@
 #include "streamfit.h"
 #include "ajustes.h"
 #include "badges.h"
+#include "fontesmortas.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,13 +63,35 @@ static const char *vence(const Stream *l, int n) {
 }
 #define GB(x) ((unsigned long long)(x) * 1000000000ULL)
 
-int main(void) {
+int main(int argc, char **argv) {
   Stream l[8];
+  (void)argv;
   int kb[8] = {5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000}, n;
   snprintf(dirAj, sizeof dirAj, "%s/nv-fq-aj", nvt_dir());
   { char m[300]; snprintf(m, sizeof m, "mkdir -p %s", dirAj); (void)!system(m); }
   cfg(0, 0, 0);   // padroes: Equilibrio, Preferir, DV ligado; qualidade Automatica
   streamfit_limpar();
+
+  // Casa (2026-12-22): B42: a source that said 5.1 and played stereo goes below the others of the same step, never below a
+  // lower resolution, and two of them keep their order.
+  if (argc > 1) { static Stream m[4];
+    for (int prio = 0; prio < 2; prio++) {
+      cfg(prio, 0, 0);
+      deb(&m[0], "Torrentio 4k WEB-DL DDP5.1", 2160, 0, 0);
+      deb(&m[1], "Torrentio 4k WEBRip", 2160, 0, 0);
+      deb(&m[2], "Torrentio 1080p REMUX TrueHD 7.1", 1080, 0, 0);
+      deb(&m[3], "Torrentio 4k REMUX TrueHD 7.1", 2160, 0, 0);
+      m[0].filtro.valores[FONTEFILTRO_CANAIS] = fontefiltro_valores(FONTEFILTRO_CANAIS, "5.1");
+      m[3].filtro.valores[FONTEFILTRO_CANAIS] = fontefiltro_valores(FONTEFILTRO_CANAIS, "7.1");
+      fontecanais_conferir(&m[0], 6); fontecanais_conferir(&m[3], 6);
+      assert(stream_pontos(&m[0]) > stream_pontos(&m[1]) && stream_pontos(&m[3]) > stream_pontos(&m[0]));
+      assert(fontecanais_conferir(&m[0], 2) && fontecanais_conferir(&m[3], 2));
+      assert(stream_pontos(&m[0]) < stream_pontos(&m[1]) && stream_pontos(&m[3]) < stream_pontos(&m[1]));
+      assert(stream_pontos(&m[0]) > stream_pontos(&m[2]) && stream_pontos(&m[3]) > stream_pontos(&m[0]));
+    }
+    puts("fonte_qualidade: declared channels ok");
+    return 0;
+  }
 
   // #402: an unknown-cache source never enters the automatic, not even alone.
   { Stream m[2];

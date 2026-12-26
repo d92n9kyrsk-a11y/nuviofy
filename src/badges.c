@@ -208,9 +208,6 @@ static float fileira(uint64_t mask,float x,float y,float maxW,float h,float a,in
 float badges_desenhar(uint64_t mask,float x,float y,float maxW,float h,float a) {
   return fileira(mask,x,y,maxW,h,a,0);
 }
-float badges_desenhar_escura(uint64_t mask,float x,float y,float maxW,float h,float a) {
-  return fileira(mask,x,y,maxW,h,a,1);
-}
 // THE SOURCES SHEET ROW: the same logos, TINTED by GFX_MARCA (the artwork is white and
 // the shape lives in the alpha, see above) and with a smaller margin. The sheet uses them
 // as the specification line, below the title, so they take a grey from the text
@@ -291,11 +288,13 @@ int badges_cor_selo(const char *id, float *r, float *g, float *b) {
 // disappears at 3 m. Below ~0.12 luminance the border lightens toward white until it
 // reaches there (~3:1, the minimum for component outlines); the ink follows the brand
 // colour. Legibility comes from the white artwork over the dark base.
-float badges_desenhar_selos(uint64_t mask, float x, float y, float maxW, float h, float a) {
+// Casa (2026-12-18): the inner margins became parameters so the title page can draw the chips as tall as the age and
+// content circles (owner, Mi Box: "i badge hanno dimensioni diverse rispetto ai parental"); the sources sheet keeps 6/3.
+static float selosInterno(uint64_t mask, float x, float y, float maxW, float h, float padX, float sobra, float a) {
   // Inner 6 px on the sides and 3 px at top and bottom, 6 px corner. Border 1.5 px at 60%
   // and ink at 16% (01/10, sheet "very crude"): the seal stays coloured, it just stops
   // shouting louder than the source name.
-  const float padX = 6.0f, sobra = 3.0f, ch = h + sobra * 2.0f, raio = 6.0f / ch;
+  const float ch = h + sobra * 2.0f, raio = 6.0f / ch;
   float start = x;
   size_t i;
   for (i = 0; i < NB; i++) if ((mask & (UINT64_C(1) << i)) && art[i].image[0]) {
@@ -338,55 +337,14 @@ float badges_desenhar_selos(uint64_t mask, float x, float y, float maxW, float h
   return x > start ? x - start - 8.0f : 0.0f;
 }
 
-// LABEL WITH THE FORMAT WORD SWAPPED FOR THE MARK ("Sem HDR" -> "Sem" + logo). The label
-// is translated BEFORE the word is searched for: "Ohne HDR", "Без HDR" and "No HDR" come
-// out of the same path, without hard-coding the language. Without the word in the
-// translation, or without a space, it falls back to plain text.
-static int partesRotulo(const char *rotulo, FormatoMarca f, char *ante, size_t na,
-                        char *depois, size_t nd) {
-  const char *t = i18n(rotulo), *nome = marca_formato_nome(f), *p;
-  size_t ln = strlen(nome);
-  ante[0] = depois[0] = 0;
-  if (!ln || !(p = strstr(t, nome))) return 0;
-  snprintf(ante, na, "%.*s", (int)(p - t), t);
-  snprintf(depois, nd, "%s", p + ln);
-  // The spaces around the word become the mark's breathing room (6 px).
-  { size_t k = strlen(ante); while (k && ante[k - 1] == ' ') ante[--k] = 0; }
-  { char *q = depois; while (*q == ' ') q++; memmove(depois, q, strlen(q) + 1); }
-  return 1;
+float badges_desenhar_selos(uint64_t mask, float x, float y, float maxW, float h, float a) {
+  return selosInterno(mask, x, y, maxW, h, 6.0f, 3.0f, a);
 }
-float marca_rotulo_largura(TxtEstilo est, const char *rotulo, FormatoMarca f, float altura) {
-  char a[96], d[96];
-  float w = 0.0f;
-  if (!partesRotulo(rotulo, f, a, sizeof a, d, sizeof d))
-    return (float)txt_linha(est, rotulo, 0, 0, 0, 255).w;
-  if (a[0]) w += (float)txt_linha(est, a, 0, 0, 0, 255).w + 6.0f;
-  w += marca_formato_largura(f, altura);
-  if (d[0]) w += (float)txt_linha(est, d, 0, 0, 0, 255).w + 6.0f;
-  return w;
-}
-float marca_rotulo(TxtEstilo est, const char *rotulo, FormatoMarca f, float x, float y,
-                   float altura, int tinta, float a) {
-  char an[96], de[96];
-  float k = (float)tinta / 255.0f, x0 = x;
-  if (!partesRotulo(rotulo, f, an, sizeof an, de, sizeof de)) {
-    TxtLinha l = txt_linha(est, rotulo, tinta, tinta, tinta, 255);
-    txt_desenhar_alpha(l, x, y, a);
-    return (float)l.w;
-  }
-  {
-    TxtLinha ref = txt_linha(est, an[0] ? an : de[0] ? de : "H", tinta, tinta, tinta, 255);
-    float cy = y + (float)ref.h * 0.5f;
-    if (an[0]) { txt_desenhar_alpha(ref, x, y, a); x += (float)ref.w + 6.0f; }
-    x += marca_formato(f, x, cy - altura * 0.5f, altura, k, k, k, a);
-    if (de[0]) {
-      TxtLinha l = txt_linha(est, de, tinta, tinta, tinta, 255);
-      x += 6.0f;
-      txt_desenhar_alpha(l, x, y, a);
-      x += (float)l.w;
-    }
-  }
-  return x - x0;
+
+// Casa (2026-12-18): chips `hChip` tall with their top at `yTopo` and the mark art `hArte` tall inside.
+float badges_desenhar_selos_chip(uint64_t mask, float x, float yTopo, float maxW, float hChip, float hArte, float a) {
+  const float sobra = (hChip - hArte) * 0.5f;
+  return selosInterno(mask, x, yTopo + sobra, maxW, hArte, 12.0f, sobra, a);
 }
 
 // --- SELOS DE TEXTO ----------------------------------------------------------

@@ -53,10 +53,18 @@ int  detail_arte_titulo(const CatItem *titulo, char *saida, size_t tam, int *pos
 // Season and episode in focus (1 = there is an episode; 0 = title with no episodes).
 int  detail_ep_foco(int *temporada, int *episodio);
 int  detail_pediu_reproduzir(void);   // consome o pedido
+// Casa (2026-12-22): the sources guide (guiafontes.h), given by app.c every frame. `faltam` = there is nothing to play
+// from: a page OPENED like that has "Set up the sources" in place of Play and a line that says why. It is decided when
+// the page opens (the button never turns into another one under the eye) and dropped as soon as sources exist.
+// `aberta` = the guide is over the page: the trailer behind it stops.
+void detail_guia(int faltam, int aberta);
+int  detail_pediu_guia(void);         // that button was pressed, once
 void detail_pedir_reproduzir(void);   // arma o pedido (OK no card de retomada)
 // Casa (2026-12-11): plays the trailer full screen as soon as a source answers (up to 12 s),
 // for the "Trailer" button of the Discover page.
 void detail_pedir_trailer(void);
+// Casa (2026-12-22): R50, opens the source sheet of this page for episode t/e (0/0 = the film, or the page's own episode).
+void detail_pedir_fontes(int t, int e);
 
 // Index of the title the screen asked to OPEN in place of the current one, or -1. It consumes the
 // request. It is born from two places: a credit in an actor's filmography and an item in the
@@ -301,8 +309,11 @@ int ajustes_det_espaco(void);
 // The two factors are measured and are NOT equal, which is surprising but repeats: the pill goes from
 // 321x94 to 357.6x107.8 (1.114 in x, 1.147 in y) and the circle from 96 to 110 (1.146 on both axes).
 // Writing a single factor would make the pill grow 10px more than the reference; both stay, as measured.
-#define NV_DETW2_FOCO_SX       1.114f
-#define NV_DETW2_FOCO_SY       1.147f
+// Casa (2026-12-22): in the iOS look of the glass (gfx_lg_glisse, gfx.h) the focus is the library's lens on the
+// button's own glass and nothing grows: the owner's rule is that no box changes its size while one navigates, and
+// the preview he was sent keeps the lens the size of its button. Both factors are then 1 (used in detail.c only).
+#define NV_DETW2_FOCO_SX       (gfx_lg_glisse() ? 1.0f : 1.114f)
+#define NV_DETW2_FOCO_SY       (gfx_lg_glisse() ? 1.0f : 1.147f)
 
 // TEXT STACK. Both captures give the same absolute coordinates for what sits BELOW the synopsis (IMDb
 // badge at y=938, rating badge at y=999), and the synopsis grows UPWARDS: 5 lines on the series, 4 on

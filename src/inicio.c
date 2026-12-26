@@ -1,6 +1,12 @@
 #include "inicio.h"
 
+// Casa (2026-12-23): read a lot, delivered nothing (inicio.h INICIO_ABRE_PRESO_*).
+int inicio_abre_presa(const InicioAbertura *g) {
+  return g && !g->dadoChegando && g->amostrasBytes == 0 && g->bytesLidos >= INICIO_ABRE_PRESO_BYTES;
+}
+
 unsigned inicio_abre_prazo_ms(const InicioAbertura *g) {
+  if (inicio_abre_presa(g)) return INICIO_ABRE_PRESO_MS;
   if (g && g->pesado) return INICIO_ABRE_PESADO_MS;
   if (!g || !g->proximaSemPerda || g->dadoChegando) return INICIO_ABRE_COM_DADO_MS;
   return INICIO_ABRE_SEM_SINAL_MS;

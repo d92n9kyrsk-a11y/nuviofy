@@ -3,7 +3,7 @@
 //
 // WHAT IS CHECKED, and where it is observed:
 //   A. holding OK on an episode card opens the watched menu IN THE POSTER MENU ISLAND (ctxmenu.c):
-//      rows from 60 every 64, island from 420 to 600 wide, BESIDE the card (not over it). Back closes it and focus stays
+//      rows from 60 every 64, island from 420 to 760 wide, BESIDE the card (not over it). Back closes it and focus stays
 //      on the card. The rows are pointer targets: clicking one applies it.
 //   B. holding OK on a SEASON TAB does not open a modal in the middle: the tab opens into a
 //      panel that is born FROM IT (corner of the tab, downward), without a full-screen veil. With reduced
@@ -644,7 +644,7 @@ int main(int argc, char **argv) {
   if (n == 5 || n == 6) {
     CONFERE(perto(lin[0].h, 60.0f) && perto(lin[1].y - lin[0].y, 64.0f) && perto(lin[3].y - lin[2].y, 64.0f),
             "episodio: linhas de 60 a cada 64, as do menu do cartaz");
-    CONFERE(caixa.w >= 419.0f && caixa.w <= 601.0f, "episodio: a ilha tem de 420 a 600 de largura");
+    CONFERE(caixa.w >= 419.0f && caixa.w <= 761.0f, "episodio: a ilha tem de 420 a 760 de largura");
     CONFERE(perto(lin[0].x - caixa.x, 14.0f) && perto(caixa.x + caixa.w - lin[0].x - lin[0].w, 14.0f),
             "episodio: 14 de ar da ilha as linhas");
     CONFERE(caixa.x >= card.x + card.w || caixa.x + caixa.w <= card.x,

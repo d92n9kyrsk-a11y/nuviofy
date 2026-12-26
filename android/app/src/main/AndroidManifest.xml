@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Casa (2026-12-22): R15. libmpv declares Android 8, the app starts at 7: NvPlayer.mpvServe checks the version
+         before the library is ever touched. -->
+    <uses-sdk tools:overrideLibrary="dev.jdtech.mpv" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Para a auto-atualizacao instalar o APK baixado (fase seguinte). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Casa (2026-12-22): the app's own row on the home screen of Android TV (CanaisTv.kt, R49). -->
+    <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
 
     <!-- Ditado dentro do app (SpeechRecognizer, src/sistexto.h): pedida em
          tempo de execucao no primeiro uso do microfone. Negada, o app cai na

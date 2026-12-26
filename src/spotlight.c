@@ -60,6 +60,7 @@
 #include "telefoneui.h"
 #include "sistexto.h"
 #include "celbotao.h"
+#include "plrui.h"
 #define NV_ESCALA_TELA   // the whole file measures by the virtual screen (escala.h)
 #include "escala.h"
 // SCALE WITH A FLOOR (owner, 03/10): the whole Spotlight starts at 130% and follows
@@ -73,6 +74,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
+#include <math.h>
 #include <string.h>
 
 // --- Geometry (1920x1080) ----------------------------------------------------
@@ -130,8 +132,12 @@ static float spLargura(void) {
 #define SP_KB_MAX_FIL 8
 #define SP_MAX_RECENTES 4
 // The island's spring (ilha.c): underdamped, the body overshoots a little and comes back.
-#define SP_MOLA_W    10.0f
-#define SP_MOLA_Z    0.72f
+// Casa (2026-12-22): the body's height rides GlassSearch's own two springs (glass-search.tsx SEARCH: mass 7, stiffness 586,
+// damping 132 growing; 4, 307, 132 shutting), written here as omega and zeta.
+#define SP_ABRE_W    9.150f
+#define SP_ABRE_Z    1.030f
+#define SP_FECHA_W   8.761f
+#define SP_FECHA_Z   1.883f
 
 // --- Linhas da lista -----------------------------------------------------------
 enum {
@@ -192,6 +198,8 @@ enum { P_CAMPO = 0, P_MIC, P_TECLADO, P_LISTA, P_CEL };
 static int   painel;
 static int   kbAberto;
 static float kbAnim;               // 0..1, o teclado do app entrando
+static GfxJanela spJan;            // the way in and out (gfx_busca_ini)
+static int   corpoMola;           // the height is on its spring
 static float corpoH, corpoV;       // body height (island spring) and speed
 static float animMic;
 static int   focoL = -1;           // linha focada (indice em lin)
@@ -1064,10 +1072,11 @@ static void spotAbrirBase(int voz, int tecladoAuto) {
 #endif
   kbMontar();
   if (!modoAjustes) guia_preparar_busca();
+  if (!aberto) memset(&spJan, 0, sizeof spJan);
   aberto = 1;
   painel = P_CAMPO; kbF = 0; kbC = 0;
   kbAberto = 0; kbAnim = 0.0f; spBW = SP_BW_BASE;
-  corpoH = corpoV = 0.0f; animMic = 0.0f; nivelVoz = 0.0f;
+  corpoH = corpoV = 0.0f; corpoMola = 1; animMic = 0.0f; nivelVoz = 0.0f;
   nConsulta = 0; consulta[0] = 0; montada[0] = 0;
   scrollY = scrollAlvo = velY = 0.0f;
   temPedido = 0; okPress = okLongo = 0;
@@ -1463,15 +1472,23 @@ static float listaVisivel(void) {
   return h > 0.0f ? h : 0.0f;
 }
 
-static float molaIlha(float *v, float x, float alvo, float dt) {
+// Casa (2026-12-22): the field grows into its results on a spring and shuts over them on another; already open, a new number of
+// results is the new height AT ONCE, as in GlassSearch: a key is pressed many times, and it would glide under every one
+// of them. The app's keyboard opening or closing is one event, so it rides the spring.
+static float corpoPasso(float *v, float x, float alvo, float dt) {
+  static int kbAntes;
+  float w = alvo > 0.0f ? SP_ABRE_W : SP_FECHA_W, z = alvo > 0.0f ? SP_ABRE_Z : SP_FECHA_Z;
   int k;
-  if (anim_politica_reduzida || ajustes_animacoes_reduzidas()) { *v = 0.0f; return alvo; }
+  if (kbAberto != kbAntes || alvo <= 0.0f || x <= 0.5f) corpoMola = 1;
+  kbAntes = kbAberto;
+  if (anim_politica_reduzida || ajustes_animacoes_reduzidas() || !corpoMola) { *v = 0.0f; return alvo; }
   if (dt > 0.05f) dt = 0.05f;
   for (k = 0; k < 4; k++) {
-    float h = dt * 0.25f, ac = SP_MOLA_W * SP_MOLA_W * (alvo - x) - 2.0f * SP_MOLA_Z * SP_MOLA_W * (*v);
+    float h = dt * 0.25f, ac = w * w * (alvo - x) - 2.0f * z * w * (*v);
     *v += ac * h;
     x += *v * h;
   }
+  if (fabsf(alvo - x) < 0.5f && fabsf(*v) < 4.0f) { *v = 0.0f; corpoMola = 0; return alvo; }
   return x;
 }
 
@@ -1499,7 +1516,7 @@ void spot_atualizar(float dt, Uint32 agora) {
     if (n != ultimoRemoto || b != ultimoBuscando || g != ultimaGeracao ||
         spotpessoa_geracao() != ultimaGerPessoa) remontar();
   }
-  corpoH = molaIlha(&corpoV, corpoH, corpoAlvo(), dt);
+  corpoH = corpoPasso(&corpoV, corpoH, corpoAlvo(), dt);
   if (corpoH < 0.0f) { corpoH = 0.0f; if (corpoV < 0.0f) corpoV = 0.0f; }
   kbAnim = anim_mola(kbAnim, kbAberto ? 1.0f : 0.0f, dt, NV_MOLA_TELA);
   spBW = anim_mistura(SP_BW_BASE, SP_BW_KB, anim_suave(kbAnim));
@@ -1575,34 +1592,32 @@ void spot_veu(void) {
   ESCALA_MIN_FIM();
 }
 static void spot_veuCorpo_(void) {
-  // The mockup's veil: black at 55% over the screen behind.
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0.0f, 0.0f, 0.01f, 0.55f);
+  // Casa (2026-12-22): the glass library's backdrop with their glass (black 30%), the mockup's 55% on the solid islands. Larger
+  // than the screen because it goes through the search's scale.
+  gfx_cor((GfxRect){ -80.0f, -80.0f, NV_TELA_W + 160.0f, NV_TELA_H + 160.0f }, 0.0f, 0.0f, 0.0f, 0.01f, ajustes_vidro() ? 0.30f : 0.55f);
 }
 
-// THE ISLAND'S MATERIAL, the same as the Fonts sheet, the menu and the clock island:
-// short shadow, glass core (gfx_vidro_folha) or solid, and a wide, faint WHITE light
-// in the top corner, no rim. The theme-colored light that used to sit behind the bar
+// THE ISLAND'S MATERIAL WITH THE GLASS OFF, the same as the Fonts sheet, the menu and the clock island:
+// short shadow, solid core, and a wide, faint WHITE light in the top corner, no rim. The theme-colored light that used to sit behind the bar
 // is gone: the accent now only marks state (the cursor, the voice).
 static void ilhaSpot(GfxRect p, float raioPx, float a) {
-  const int vid = ajustes_vidro();
   float raio;
   if (p.h < 2.0f || a <= 0.01f) return;
   if (raioPx > p.h * 0.5f) raioPx = p.h * 0.5f;
   raio = raioPx / p.h;
   gfx_rect((GfxRect){ p.x - 18.0f, p.y - 8.0f, p.w + 36.0f, p.h + 40.0f }, 0, GFX_SOMBRA,
            1.0f, 0, 0, 0.5f, 0, 0, 0, .42f * a);
-  // On glass, the sheet alone (78%), like the mockup's (80%): the extra dark core that
-  // used to sit under it (01/10, over posters) closed the island so much that the art
-  // behind it disappeared, the opposite of what glass is.
-  if (vid) gfx_vidro_folha(p, raio, a);
-  else gfx_cor(p, raio, .071f, .075f, .086f, .98f * a);
-  gfx_luz_canto(p, raio, p.w * .22f, -120.0f, p.w * .6f, 1, 1, 1, (vid ? .06f : .04f) * a);
+  gfx_cor(p, raio, .071f, .075f, .086f, .98f * a);   // vidro-ok: glass off
+  gfx_luz_canto(p, raio, p.w * .22f, -120.0f, p.w * .6f, 1, 1, 1, .04f * a);
 }
 
-// The two islands: the bar (pill) and, with the body open, the results right below
+// Solid, two islands: the bar (pill) and, with the body open, the results right below
 // it. The lower one is born from the gap and grows with the same spring as the body.
+// Casa (2026-12-22): on glass it is GlassSearch: ONE piece that grows down into its results, with the field's round corners and
+// shaded for the field's height however far it has opened (their restHeight).
 static void desenhaSuperficie(GfxRect p, float a) {
   GfxRect barra = { p.x, p.y, p.w, SP_BH };
+  if (ajustes_vidro()) { plrui_popup(p, SP_BH * 0.5f, SP_BH, a); return; }
   ilhaSpot(barra, SP_BH * 0.5f, a);
   if (corpoH > SP_ILHA_VAO + 4.0f) {
     GfxRect corpo = { p.x, p.y + SP_BH + SP_ILHA_VAO, p.w, corpoH - SP_ILHA_VAO };
@@ -1937,11 +1952,20 @@ static void desenhaPreviaAjuste(int op, GfxRect art, float a) {
   ajustes_previa_busca(op, art.x, art.y, art.w, art.h, a);
 }
 
+// Casa (2026-12-26): the focus surface of a row, apart from the row, for the list's liquid selection (gfx_foco_grupo,
+// gfx.c). The owner: "the drop movement though will have to be everywhere". Inside the list the row only says where
+// it is and how strong its focus is; the list draws the one surface in the box the selection is in on its way.
+static void spFocoCru(GfxRect r, float raioPx, float f, float a) {
+  const float rr = raioPx / (r.h > 1.0f ? r.h : 1.0f);
+  if (gfx_foco_placa(r, rr, f, a)) { /* Shared accent plate. */ }
+  else if (ajustes_vidro()) gfx_cor(r, rr, 1, 1, 1, .12f * f * a);
+  else gfx_cor(r, rr, .17f, .176f, .204f, f * a);
+}
 static void desenhaLinha(int i, float x, float y, float a) {
   Linha *l = &lin[i];
   float f = animLin[i], w = listaW;
   int vidro = ajustes_vidro();
-  float a1, a2;                 // alpha of the name and of the sub-line
+  float a1, a2;                // alpha of the name and of the sub-line
   GfxRect r = { x, y, w, l->h };
   if (l->tipo == L_CAB) {
     if (spTelefone()) {
@@ -1984,12 +2008,7 @@ static void desenhaLinha(int i, float x, float y, float a) {
   // glass, opaque gray on solid, radius 22. No outline and no full block in the accent:
   // the owner asked for focus by surface only. The text does not invert: the name goes
   // from 88% to full.
-  if (f > 0.01f) {
-    float rr = 22.0f / r.h;
-    if (gfx_foco_placa(r, rr, f, a)) { /* Shared accent plate. */ }
-    else if (vidro) gfx_cor(r, rr, 1, 1, 1, .12f * f * a);
-    else gfx_cor(r, rr, .17f, .176f, .204f, f * a);
-  }
+  if (f > 0.01f && !gfx_foco_viaja(r, 22.0f, f, a, spFocoCru)) spFocoCru(r, 22.0f, f, a);   // Casa (2026-12-26)
   a1 = anim_mistura(.88f, 1.0f, f);
   a2 = anim_mistura(.48f, .58f, f);
   if (l->tipo == L_TOPO) {
@@ -2117,6 +2136,7 @@ static void desenhaLista(float dy, float a) {
   ponteiro_rolagem(toqueSpotRolar);
 #endif
   recorteLista(topo, vis);
+  gfx_foco_grupo(GFX_FOCO_SPOTLIGHT, listaX, topo - scrollY);   // Casa (2026-12-26): one liquid selection, scrolls with the rows
   for (i = 0; i < nLin; i++) {
     float y = topo + lin[i].y - scrollY;
     float e = entraLin[i];
@@ -2125,6 +2145,7 @@ static void desenhaLista(float dy, float a) {
     // New line rises 10 px and lights up; the one that was already there stays still.
     desenhaLinha(i, listaX, y + (1.0f - e) * 10.0f, a * e);
   }
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
 }
 
@@ -2170,11 +2191,12 @@ void spot_desenhar(Uint32 agora, int veuPronto) {
   ESCALA_MIN_FIM();
 }
 static void spot_desenharCorpo_(Uint32 agora, int veuPronto) {
-  float a, dy;
+  const float dy = 0.0f;
+  float a, ji;
   GfxRect sup;
   if (entrada < 0.004f) return;
-  a = anim_suave(entrada);
-  dy = (1.0f - a) * -24.0f;
+  ji = gfx_busca_ini(&spJan, (GfxRect){ SP_BX, SP_BY, SP_BW, SP_BH }, aberto, &a);
+  if (ji < 0.5f) return;
   ponteiro_camada();
 #ifdef NV_TOUCH_UI
   toqueTeclado.offset = NULL;
@@ -2201,4 +2223,5 @@ static void spot_desenharCorpo_(Uint32 agora, int veuPronto) {
     desenhaLista(dy, a);
     desenhaRodape(dy, a);
   }
+  gfx_janela_fim(ji);
 }

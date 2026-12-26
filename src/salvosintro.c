@@ -330,7 +330,7 @@ void sintro_desenhar(Uint32 agora) {
                "Aparece também nos apps e no site que leem essa conta.", a);
 
   { TxtLinha t = txt_linha_corta(TXT_CAPTION,
-        "Você pode mudar isso depois em Ajustes › Interface e conta.",
+        "Você pode mudar isso depois em Ajustes › Você.",
         144, 148, 158, 255, SI_INT);
     txt_desenhar_alpha(t, x, SI_Y + SI_H - 84.0f, a * 0.85f); }
   { TxtLinha t = txt_linha(TXT_CAPTION2, "↑ ↓ Escolher   ·   OK Confirmar",

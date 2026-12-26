@@ -3,8 +3,8 @@
 // The Nuvio account has no kids-profile column (sync_pull_profiles does not bring it),
 // so the flag is LOCAL: a file in the data folder with the profile_index flagged. It
 // goes with the account (perfis_esquecer -> sync.c calls perfil_infantil_esquecer).
-// What consumes it today is Assistir Juntos, which sends `infantil:1` to the server;
-// the server applies the rules.
+// What consumes it today: the safe defaults and the admin actions (ajustes_ux_perfil.inc) and the ratings given by
+// other people (polegar.c).
 #ifndef NV_PERFILINFANTIL_H
 #define NV_PERFILINFANTIL_H
 

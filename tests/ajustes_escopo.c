@@ -1,5 +1,6 @@
 // SCOPE OF THE SETTINGS (2.1): TV | profile+account | local profile; one-time migration of
 // ajustes.txt; copy between profiles. No SDL on screen.
+#define NV_REC_URL "http://127.0.0.1:9"   // Casa (2026-12-22): the poll row only exists with its server
 #include "../src/ajustes.c"
 #include <assert.h>
 #include <unistd.h>
@@ -237,7 +238,9 @@ static void accountActionsIsolation(void) {
   }
   ajustes_edicao_encerrar();
   assert(perfis_ativo() == 1);
-  for (int i = 0; i < 4; i++) assert(ajOpcaoDisponivel(actions[i]));
+  // Casa (2026-12-22): Discord only has its row in a build with the application id; AJ_SOCIAL stays without any server.
+  for (int i = 0; i < 4; i++) assert(ajOpcaoDisponivel(actions[i]) == (actions[i] != AJ_DISCORD || discord_disponivel()));
+  assert(ajOpcaoDisponivel(AJ_SOCIAL));
 }
 
 static void identityControlsIsolation(void) {

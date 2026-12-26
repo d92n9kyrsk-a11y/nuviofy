@@ -95,6 +95,35 @@ int main(void) {
   a = arte_por_identidade(0, 3);
   assert(a && !strstr(a, "episodes.metahub.space"));
   puts("ok  miniatura desligada: arte da serie");
+
+  // Casa (2026-12-24): R40: the addon's 16:9 poster (landscapePoster) on the 16:9 poster cards only.
+  { static CatItem p[2];
+    char falhou[64] = "https://l.invalid/0.jpg";
+    memcpy(p, it, sizeof p);
+    snprintf(p[0].paisagem, sizeof p[0].paisagem, "%s", falhou);
+    cat_definir_tudo(p, 2, fs, 1);
+    a = arte_por_identidade(0, 4);
+    assert(a && !strcmp(a, "https://l.invalid/0.jpg") && arteComTitulo(cat_item(0), a));
+    assert(!strcmp(arte_por_identidade(0, 0), "https://p.invalid/0.jpg"));
+    assert(!strcmp(arte_por_identidade(0, 1), "https://b.invalid/0.jpg"));
+    assert(!strcmp(arte_por_identidade(0, 3), "https://b.invalid/0.jpg"));
+    assert(!strstr(arte_por_identidade(0, 2), "l.invalid"));
+    puts("ok  locandina 16:9 dell'add-on: solo sulle schede 16:9, mai hero, Continua o locandina in piedi");
+    artehero_definir_falhou(tex_falhou);   // main.c does this at start-up
+    a = arte_por_identidade(1, 4);
+    assert(!strcmp(a, "https://b.invalid/1.jpg") && !arteComTitulo(cat_item(1), a));
+    stillFalhou = falhou;
+    a = arte_por_identidade(0, 4);
+    assert(!strcmp(a, "https://b.invalid/0.jpg") && !arteComTitulo(cat_item(0), a));
+    stillFalhou = NULL;
+    puts("ok  senza locandina 16:9, o se non si scarica: lo sfondo, col suo logo");
+    assert(artehero_url_paisagem(cat_item(0), ARTEHERO_CATALOGO, 0));
+    assert(!artehero_url_paisagem(cat_item(0), ARTEHERO_TMDB, 0));
+    assert(artehero_url_paisagem(cat_item(0), ARTEHERO_TMDB, 1));
+    puts("ok  un'altra fonte scelta a mano per le schede vince");
+    assert(formatoDeitado(FILEIRA_NORMAL) == 4 && formatoDeitado(FILEIRA_TOP10_NUM) == 4);
+    assert(formatoDeitado(FILEIRA_LARGA) == 1 && formatoDeitado(FILEIRA_DESTAQUE) == 1);
+    assert(formatoDeitado(FILEIRA_CONTINUE) == 3 && formatoDeitado(FILEIRA_RETORNO) == 3); }
   puts("cwthumb: tudo ok");
   return 0;
 }

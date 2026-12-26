@@ -22,6 +22,8 @@ static void p2pmotor_cancelar(void) { cancelled++; }
 static int desc_titulo_buscando(void) { return busy; }
 static int player_aberto(void) { return active; }
 static int player_retido(void) { return 0; }
+static int menu_aberto(void) { return 0; }
+static void menu_fechar(void) {}
 static void player_encerrar(void) { active = 0; }
 static int detail_aberto(void) { return detail; }
 static void detail_fechar_seco(void) { detail = 0; }

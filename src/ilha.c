@@ -15,7 +15,6 @@
 #include "ilha_voo.h"
 #include "ajustes.h"
 #include "anim.h"
-#include "movimento.h"
 #include "botoes.h"
 #include "ponteiro.h"
 #include "tex_cache.h"
@@ -55,6 +54,11 @@ typedef struct {
   char titulo[120], kicker[48], dica[64];   // o aviso v2 (ilha.h, IlhaAvisoEx)
   char dicaSemTecla[128];   // Casa (2026-12-15): ilha.h, IlhaAvisoEx.dicaSemTecla
   int acao;
+  // Casa (2026-12-22): ilha.h, IlhaAvisoEx: a notice drawn by its owner (R38 goal alerts).
+  float dw, dh;
+  void (*desenho)(const char *chave, GfxRect r, float a);
+  int noRelogio;
+  unsigned corBarra;
 } Aviso;
 
 #define FILA 6
@@ -104,11 +108,44 @@ static int ancDef, ancDir;
 static float ancX, ancY;
 
 // Spring of the shape and of the content.
-static float W, vW, H, vH, A;
+// Casa (2026-12-22): Liquid Glass UI's motions instead of the bouncing spring. pilJan and banJan are the way in and out
+// of the pill and of the banner (gfx_aviso_ini), the GfxTransita the measures that follow their target.
+static float W, H, A;
+static GfxTransita trW, trH, trBanW, trBanH, trCorpoW, trCorpoH;
+static GfxJanela pilJan, banJan;
+static int   pilEspera, banEspera;      // frames held for a text that is not ready
 static float conteudoA;
-static float banW, banVw, banH, banVh, banA, banConteudoA;
+static float banW, banH, banA, banConteudoA;
 static int   banMostra = -1;
 static char  banMostraChave[80];
+// Casa (2026-12-22): where the notice sits (ajustes_avisos_relogio, R62): the bottom right corner, the clock's own
+// place, or right under the top bar when the bar leaves no room beside it. Chosen while the notice is invisible,
+// so it never jumps on screen.
+enum { BAN_BAIXO = 0, BAN_RELOGIO, BAN_SOB_BARRA };
+static int   banLugar;
+static int   banMuda;                   // 1 while it leaves to rise again in another place
+static int   banNoRelogio;              // 1 while the notice stands where the clock is: the clock steps aside
+static GfxJanela cedeJan;               // the clock stepping aside and coming back
+// Casa (2026-12-23): A NOTICE AT THE CLOCK'S PLACE IS THE CLOCK GROWN (owner, on the build of 22/12: "the cool animation
+// that starts from the clock is missing"; the toast rose in place, already at its size, over a clock that had faded
+// away). The pill's own glass grows into the notice exactly as it grows into its panel (banVidro, Liquid Glass UI's
+// GlassMenu on the glass's common clock) and goes back into the pill, which takes the hour back. One glass all the way:
+// the pill steps and draws it (it knows its own rectangle and is drawn first), desenharBanner says where to and whether
+// open, and draws what the notice holds. A notice born anywhere else, or with the pill away, is the toast as before.
+static GfxMenuVidro banVidro;
+static GfxRect banVidroAlvo;            // the notice's rectangle, where the pill's glass grows to
+static int   banMorfa;                  // 1 while the notice on screen is the pill grown
+static int   banVidroQuer;              // 1 open, 0 going back into the pill
+static int   banVidroVivo;              // this frame's answer of gfx_menu_vidro: the glass is out of the pill
+static int   banMorfaFim;               // the glass is the pill again: the banner ends there, with no way out of its own
+static int   pilRepouso;                // this frame the pill was drawn whole and at rest (a notice may grow out of it)
+static GfxRect pilRepR;                 // and where its glass was
+static float banHoraA = 1.0f;           // the pill's own content (the hour) under the grown glass
+static unsigned banHoraT;
+static float banCor[3];                 // the notice's light, for the solid material (glass off)
+static int   banCabe;                   // 1 while the content of a growing notice is drawn (ilha_aviso_cabe)
+static int   banPilFez;                 // this frame the pill drew the notice's glass (else the banner draws its own)
+#define BAN_RAIO 18.0f
 static int   mostra = -1;               // what is DRAWN (may delay the target)
 static char  mostraChave[80];
 // PERFORMANCE METER ON THE ISLAND (desempenho.h): the shape on the clock DRAWN (dsMostra,
@@ -132,18 +169,23 @@ static int coberta;
 static GfxRect ultRect;
 static int ultRectOk;
 
-// The modal: the pill grows into it (modalT 0 -> 1, the same spring as the shape).
+// The modal: the pill grows into it (modalT 0 -> 1, the pace of modalVidro).
 // Two owners: a CARD (modalAviso = 0, modalC/modalQual) or a WARNING with its own modal
 // (modalAviso = 1, modalM/modalChave).
 static int modalAberto, modalQual, modalFoco, modalAviso;
 static IlhaCartao modalC;
 static IlhaModal modalM;
 static char modalChave[80];
-static float modalT, modalV, modalFocoA[ILHA_MODAL_BOTOES];
+static float modalT, modalFocoA[ILHA_MODAL_BOTOES];
+// Casa (2026-12-22): the modal and the requested body grow out of the pill as their GlassMenu grows out of its control;
+// the pill's glass is the bar's. modalDono: whose the modal is, the pill's (0) or the banner's (1).
+static GfxMenuVidro modalVidro, corpoVidro;
+static int modalDono;
+static float vidroT(const GfxMenuVidro *m) { return m->viva ? fmaxf(m->p[0], 0.0001f) : 0.0f; }
 // THE REQUESTED BODY (ilha_corpo): valid for one frame; the last one is kept for the exit.
 static int corpoPed, corpoSemSombra;
-static float corpoW, corpoH, corpoT, corpoV;
-static float corpoWa, corpoHa, corpoVw, corpoVh;   // o tamanho na mola (o pedido muda)
+static float corpoW, corpoH, corpoT;
+static float corpoWa, corpoHa;   // the size on its way (the request changes)
 static IlhaCorpo corpoFn;
 static void *corpoU;
 static Uint32 modalDesde;
@@ -285,6 +327,9 @@ void ilha_avisar_ex(const IlhaAvisoEx *e) {
   snprintf(a.dicaSemTecla, sizeof a.dicaSemTecla, "%s", e->dicaSemTecla ? e->dicaSemTecla : "");   // Casa (2026-12-15)
   a.acao = e->acao;
   if (a.acao) a.tecla = 1;
+  // Casa (2026-12-22): a notice drawn by its owner needs both measures, or it is an ordinary one.
+  if (e->desenho && e->dw > 0.0f && e->dh > 0.0f) { a.desenho = e->desenho; a.dw = e->dw; a.dh = e->dh; }
+  a.noRelogio = e->noRelogio; a.corBarra = e->corBarra;
   a.ordem = ++ordemSeq;
   // Same key on screen: replaced in place and the deadline is renewed.
   if (temCur && !strcmp(cur.chave, a.chave)) {
@@ -474,10 +519,16 @@ int ilha_atividade_expansivel(void) { return atvDetalhes[0] && atvVisto && SDL_G
 
 void ilha_relogio_visivel(int visivel) {
   // Casa (2026-12-15): the clock pill hides while a trailer really plays (hero, title page
-  // background, full screen) so the trailer plays clean, as Gianluca asked. Single
+  // background, full screen) so the trailer plays clean, as the owner asked. Single
   // choke point for every caller; notices and banners do not depend on relogioQuer, so they
   // keep coming out of the island, and the island's own show/hide animation is reused.
   relogioQuer = visivel && !trailer_medidor_esconde();
+}
+// Casa (2026-12-20): see ilha.h. relCargaA is the drawn value, eased so the line grows instead of jumping.
+static float relCarga = -1.0f, relCargaA;
+void ilha_relogio_carga(float progresso) {
+  if (progresso >= 0.0f && relCarga < 0.0f) relCargaA = 0.0f;
+  relCarga = progresso;
 }
 void ilha_ponto_enquete(int aberto) { pontoEnquete = aberto ? 1 : 0; if (!pontoEnquete) pontoPediu = 0; }
 int  ilha_ponto_pediu(void) { int p = pontoPediu; pontoPediu = 0; return p; }
@@ -641,7 +692,7 @@ static int abrirDoAviso(void) {
 
 void ilha_modal_fechar(int seco) {
   modalAberto = 0;
-  if (seco) { modalT = 0.0f; modalV = 0.0f; }
+  if (seco) { modalT = 0.0f; modalVidro.viva = 0; }
 }
 
 int ilha_modal_aberto(void) { return modalAberto; }
@@ -787,7 +838,14 @@ void ilha_ancorar(float x, float y, int daDireita) {
 // kept only for compatibility with the callers.
 void ilha_posicionar(int guia) {
   (void)guia;
-  ilha_ancorar(NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt(), NV_ILHA_Y / gfx_escala_txt(), 1);
+  ilha_ancorar(NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt(), ilha_topo(), 1);
+}
+// Casa (2026-12-22): seen on the Mi Box at 80 and 90 %: the top bar and the profile circle keep their place at every
+// interface size, the clock's top was scaled with it and the clock sat higher than they do. With the bar at the top the
+// clock is centred on the bar's own line. In the island's units; at 100 % it is NV_ILHA_Y, as it always was.
+float ilha_topo(void) {
+  if (ajustes_menu_topo()) return (NV_CHROME_TOP + NV_CHROME_H * 0.5f) / gfx_escala_ui() - NV_ILHA_H * 0.5f;
+  return NV_ILHA_Y / gfx_escala_txt();
 }
 
 // WITH A SIGN: whoever renews the activity calls SDL_GetTicks AFTER the frame has taken its `agora`
@@ -800,22 +858,6 @@ static int atividadeViva(Uint32 agora) {
 }
 
 int ilha_ocupada(void) { return temCur || atividadeViva(SDL_GetTicks()); }
-
-// UNDERDAMPED SPRING (zeta 0.68): it overshoots the target a little and comes back, which is the
-// "jump" of the Dynamic Island. The springs of anim.h are critical on purpose (no bounce): here the
-// bounce IS the effect, and only on the shape, never on the text. Lower w = slower. Pill ~0.45 s to
-// settle; modal ~0.7 s (the owner found 15 rad/s too fast: "ta abrindo muito rapido a ilha").
-#define ILHA_MOLA_W   MOV_PILULA_W
-#define ILHA_MOLA_Z   MOV_PILULA_Z
-#define MODAL_MOLA_W  MOV_MODAL_W
-#define MODAL_MOLA_Z  MOV_MODAL_Z
-// A mola mora em movimento.h (a Central e o painel Social andam nela tambem).
-static float molaIlhaWZ(float *v, float x, float alvo, float dt, float w, float z) {
-  return mov_mola(v, x, alvo, dt, w, z);
-}
-static float molaIlha(float *v, float x, float alvo, float dt) {
-  return molaIlhaWZ(v, x, alvo, dt, ILHA_MOLA_W, ILHA_MOLA_Z);
-}
 
 // THE TYPE COLOR, which paints the icon and the corner light. INFO and ACENTO used to be the same
 // (mapa.md, section 10: "a diferenca existe so no nome", the difference only exists in the name).
@@ -847,6 +889,20 @@ static void atualizarHora(void) {
 }
 
 #define PAD_E   22.0f
+#define NV_OPERA_ILHA_VAO 16.0f   // Casa (2026-12-18): Opera, gap between a wide island and the top pill (real px)
+// Casa (2026-12-18): Opera, room (island units) between the profile circle and the top pill, where a wide island
+// opens; 0 = no limit (other layouts, bar not on screen). Measured once per frame, before the widths.
+static float operaEspaco;
+static void operaEspacoMedir(void) {
+  float bx, av;
+  operaEspaco = 0.0f;
+  // Casa (2026-12-19): owner, Mi Box: the wide island next to the profile circle looked misplaced. The pill is centred
+  // again, so the room is now from the right end of the pill to the island's own corner, where the clock lives.
+  (void)bx; (void)av;
+  if (ajustes_home_opera() && menu_topo_direita(&bx))
+    operaEspaco = fmaxf(240.0f, (NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt()) -
+                                (bx + NV_OPERA_ILHA_VAO * gfx_escala_ui_base()) / gfx_escala());
+}
 #define PAD_D   22.0f   // A27: island pad 22/22
 #define ICONE   28.0f
 #define VAO     12.0f
@@ -869,6 +925,14 @@ float ilha_relogio_largura(void) {
   desempenho_corpo_tam(ds, &bw, &bh);
   if (bw > w) w = bw;
   return w * gfx_escala_ui();
+}
+
+// Casa (2026-12-18): the clock's width with the poll dot always counted and without the performance
+// meter, so Opera's top pill, anchored just left of the clock, never jumps when the dot or the meter
+// comes and goes (the clock digits are fixed-width already).
+float ilha_relogio_largura_fixa(void) {
+  atualizarHora();
+  return (PAD_E + PAD_D + txt_largura_fixa(TXT_PG_RELOGIO, hora) + 12.0f + PONTO_ENQ) * gfx_escala_ui();
 }
 
 // --- the phrase with emphasis --------------------------------------------------------
@@ -1136,7 +1200,9 @@ static float larguraConteudo(int m, TxtLinha *t1, TxtLinha *t2) {
     return txt_largura_fixa(TXT_PG_RELOGIO, hora) + (pontoEnquete ? 12.0f + PONTO_ENQ : 0.0f);
   }
   if (m == M_SAUDA) {   // Casa (2026-12-14)
-    *t1 = txt_linha_corta(TXT_BODY, saudFrase, 236, 238, 244, 255, NV_ILHA_TEXTO_MAX);
+    // Casa (2026-12-18): in Opera, cut to the room left of the top pill (operaEspaco).
+    *t1 = txt_linha_corta(TXT_BODY, saudFrase, 236, 238, 244, 255, operaEspaco > 0.0f
+            ? fmaxf(80.0f, fminf(NV_ILHA_TEXTO_MAX, operaEspaco - PAD_E - PAD_D - SAUD_ROSTO - 14.0f)) : NV_ILHA_TEXTO_MAX);
     return SAUD_ROSTO + 14.0f + (float)t1->w;
   }
   if (atvV2) {
@@ -1167,16 +1233,14 @@ static float larguraConteudo(int m, TxtLinha *t1, TxtLinha *t2) {
   return w;
 }
 
-// Casa (2026-12-14): the Nuviofy clock at rest sits in a small glass bubble (Gianluca: "a discreet
+// Casa (2026-12-14): the Nuviofy clock at rest sits in a small glass bubble (the owner: "a discreet
 // bubble, iPhone glass style"). It is the island's own pill drawn a little smaller, so a notice still
-// grows out of the same shape: the inset follows a spring and nothing jumps.
+// grows out of the same shape: the inset moves with the pill's size and nothing jumps.
 #define BOLHA_REC_Y 8.0f
 #define BOLHA_REC_X 6.0f
-static float bolhaRecuo(int quer, float dt) {
-  static float v;
-  v = anim_mola(v, quer ? 1.0f : 0.0f, dt, 9.0f);
-  if (v < 0.004f) v = 0.0f;
-  return v;
+static float bolhaRecuo(int quer) {
+  static GfxTransita g;   // Casa (2026-12-22): with the pill's own measures
+  return gfx_lg_transita(&g, quer ? 1.0f : 0.0f, 1);
 }
 
 static void desenharConteudo(int m, GfxRect r, float a, Uint32 agora) {
@@ -1203,6 +1267,25 @@ static void desenharConteudo(int m, GfxRect r, float a, Uint32 agora) {
     }
     desempenho_linha(dsMostra, x + hw + (pontoEnquete ? 12.0f + PONTO_ENQ : 0.0f), yc, a);
     if (bh > 0.0f) desempenho_corpo(dsMostra, (GfxRect){ r.x, r.y + NV_ILHA_H, r.w, r.h - NV_ILHA_H }, a);
+    // Casa (2026-12-20): the owner found the "Loading rows… · Details" banner over the rows ugly. In the Nuviofy and
+    // Opera homes the load is this line inside the pill instead: the pill keeps its size, nothing else moves.
+    if ((relCarga >= 0.0f || relCarga == ILHA_CARGA_INDET) && bh <= 0.0f) {
+      float cr, cg, cb;
+      // Casa (2026-12-22): seen on the Mi Box: it was still placed for the full pill and came out under the edge of the
+      // smaller bubble (BOLHA_REC_Y). Now it is inside, as wide as the hour above it.
+      GfxRect tr = { x, r.y + NV_ILHA_H - BOLHA_REC_Y - 7.0f, hw, 3.0f };
+      ajustes_acento(&cr, &cg, &cb);
+      gfx_cor(tr, 0.5f, 1.0f, 1.0f, 1.0f, 0.14f * a);
+      if (relCarga >= 0.0f) {
+        float alvo = relCarga > 1.0f ? 1.0f : relCarga;
+        relCargaA = ajustes_animacoes_reduzidas() ? alvo : relCargaA + (alvo - relCargaA) * 0.12f;
+        if (tr.w * relCargaA > 3.0f) gfx_cor((GfxRect){ tr.x, tr.y, tr.w * relCargaA, 3.0f }, 0.5f, cr, cg, cb, a);
+      } else {
+        // No count yet: a short segment travels along the line (with reduced motion it stays still, a third long).
+        float seg = tr.w * 0.3f, t = ajustes_animacoes_reduzidas() ? 0.0f : (float)(agora % 1400u) / 1400.0f;
+        gfx_cor((GfxRect){ tr.x + (tr.w - seg) * t, tr.y, seg, 3.0f }, 0.5f, cr, cg, cb, a);
+      }
+    }
     return;
   }
   if (m == M_SAUDA) {
@@ -1294,22 +1377,31 @@ static void metaCartao(const IlhaCartao *c, int qual, char *b, size_t n) {
 static float larguraCartao(const IlhaCartao *c, int qual, LinhasCartao *L) {
   char meta[96];
   float w;
+  float titMax = CT_TIT_MAX;
   L->hora = txt_linha(TXT_PG_RELOGIO, hora, 244, 245, 248, 255);
+  L->horaW = txt_largura_fixa(TXT_PG_RELOGIO, hora);
+  // Casa (2026-12-18): in Opera the card opens left of the top pill: title and meta share the room that is left
+  // there (operaEspaco) after the fixed parts.
+  if (operaEspaco > 0.0f) {
+    float fixo = PAD_E + PAD_D + L->horaW + CT_VAO * 2.0f + 1.5f +
+                 (qual == ILHA_VIVO ? CT_CAPA_W : qual == ILHA_AMIGO ? ROSTO + MINI_W - DUO_SOBRE : ICONE) + VAO + 10.0f +
+                 (qual != ILHA_VIVO ? 22.0f : 0.0f);
+    titMax = fmaxf(60.0f, fminf(CT_TIT_MAX, (operaEspaco - fixo) * 0.5f));
+  }
   // On the friend card the name is highlighted and the title becomes the meta line.
   L->tit = qual == ILHA_AMIGO
-         ? txt_linha_corta(TXT_ILHA_FORTE, c->pessoa, 240, 242, 246, 255, CT_TIT_MAX)
-         : txt_linha_corta(TXT_BODY, c->titulo, 240, 242, 246, 255, CT_TIT_MAX);
+         ? txt_linha_corta(TXT_ILHA_FORTE, c->pessoa, 240, 242, 246, 255, titMax)
+         : txt_linha_corta(TXT_BODY, c->titulo, 240, 242, 246, 255, titMax);
   metaCartao(c, qual, meta, sizeof meta);
-  L->meta = txt_linha_corta(TXT_CAPTION2, meta, 176, 180, 190, 255, CT_TIT_MAX);
-  L->horaW = txt_largura_fixa(TXT_PG_RELOGIO, hora);
-  L->metaW = fminf(CT_TIT_MAX, fmaxf((float)L->meta.w, txt_largura_fixa(TXT_CAPTION2, meta)));
+  L->meta = txt_linha_corta(TXT_CAPTION2, meta, 176, 180, 190, 255, titMax);
+  L->metaW = fminf(titMax, fmaxf((float)L->meta.w, txt_largura_fixa(TXT_CAPTION2, meta)));
   w = L->horaW + CT_VAO * 2.0f + 1.5f +
       (qual == ILHA_VIVO ? CT_CAPA_W : qual == ILHA_AMIGO ? ROSTO + MINI_W - DUO_SOBRE : ICONE) + VAO +
       (float)L->tit.w + 10.0f + L->metaW;
   if (qual != ILHA_VIVO) w += 12.0f + 10.0f;   // o ponto de nao lido / de "agora"
   // The meter at Minimum after the card, only if the pill still fits.
   L->ds = dsCartao ? desempenho_linha_w(DS_MINIMO) : 0.0f;
-  if (L->ds > 0.0f && PAD_E + PAD_D + w + L->ds > DS_CARTAO_MAX) L->ds = 0.0f;
+  if (L->ds > 0.0f && PAD_E + PAD_D + w + L->ds > (operaEspaco > 0.0f ? operaEspaco : DS_CARTAO_MAX)) L->ds = 0.0f;   // Casa (2026-12-18): Opera's room
   return w + L->ds;
 }
 
@@ -1511,7 +1603,7 @@ static float modalTelefone(GfxRect m, const IlhaModal *c, float a, int desenha, 
     GfxRect r = buttons[i]; r.y += footY;
     if (modalFocoA[i] > .5f) plrui_pilula_foco(r, a); else plrui_botao_repouso(r, a);
     int cr = 243, cg = 242, cb = 239;
-    if (modalFocoA[i] > .5f) cr = cg = cb = ajustes_tinta_foco();
+    if (modalFocoA[i] > .5f) cr = cg = cb = gfx_vidro_tinta_sobre(ajustes_tinta_foco());   // Casa (2026-12-22): white under the iOS lens
     TxtLinha l = txt_linha_corta(TXT_G21B, rotuloBotao(i), cr, cg, cb, 255, r.w - 32);
     txt_desenhar_alpha(l, r.x + 16, r.y + (r.h - l.h) * .5f, a);
     if (a > .3f) ponteiro_alvo(r.x, r.y, r.w, r.h, pontFoco, NULL, i, 0);
@@ -2073,7 +2165,7 @@ static void vooArteEm(const char *url, GfxRect q, float raio, float a) {
 // Casa (2026-12-13): beside the hero buttons, above the first row; with the focus on the rows it glides
 // under the clock, away from the cards. Only its height changes: one size, one column, no resizing.
 static GfxRect pipRect(void) {
-  float y0 = NV_ILHA_Y / gfx_escala_txt() + NV_ILHA_H + PIP_VAO, y1 = pipBase / gfx_escala_ui() - PIP_H;
+  float y0 = ilha_topo() + NV_ILHA_H + PIP_VAO, y1 = pipBase / gfx_escala_ui() - PIP_H;
   if (y1 < y0) y1 = y0;
   return (GfxRect){ NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt() - PIP_W, y0 + (y1 - y0) * pipM, PIP_W, PIP_H };
 }
@@ -2228,17 +2320,75 @@ static void horaNoLugar(float x, int dir, float y, float a) {
   txt_desenhar_alpha(t1, r.x + (r.w - (w - PAD_E - PAD_D)) * 0.5f, r.y + (r.h - (float)t1.h) * 0.5f, a);
 }
 
+// Casa (2026-12-22): what a growing glass holds, at its final place m and cut to the glass on the way.
+static void desenharNoVidro(const GfxMenuVidro *v, GfxRect m, float a, int modal) {
+  int d = a > 0.002f ? gfx_menu_vidro_dentro(v) : 0;
+  if (!d) return;
+  if (modal) desenharModal(m, a);
+  else if (corpoFn) corpoFn(m, a, corpoU);
+  gfx_menu_vidro_fora(v, d);
+}
+
+// Casa (2026-12-23): the notice stops being the pill grown (the pill is needed for something else, or left the screen).
+// Still open, it stays as a plain toast; on its way back, it ends there.
+static void banMorfaLarga(void) {
+  if (!banMorfa) return;
+  banMorfaFim = !banVidroQuer;
+  // (Review) let go while it had barely left the pill, it is born again as the toast, which rises and fades in: the
+  // whole notice appearing at once where a small glass was would be a flash. Nearly grown, it just stays.
+  if (banVidroQuer && banVidro.p[0] < 0.9f) memset(&banJan, 0, sizeof banJan);
+  banMorfa = banVidroVivo = banPilFez = 0;
+  memset(&banVidro, 0, sizeof banVidro);
+  banHoraA = 1.0f;
+}
+// Casa (2026-12-23): how much of a part of a notice shows while the glass grows out of the clock (ilha.h). 0 until the
+// glass's left and lower edges have gone past the part, whole 10 px later, or at 0.6 of the part's own margin in the
+// notice if that is less: the part fades in already inside the glass, never cut by it, and (review) the few pixels the
+// edge comes back by when the spring settles do not dim it again. A part with no margin at all is not held back: it
+// would never show (the glass's own frame cuts it, as it does in the toast).
+static float cabeEixo(float folga, float margem) {
+  float f = margem * 0.6f, k;
+  if (margem < 1.0f) return 1.0f;
+  f = f < 1.0f ? 1.0f : f > 10.0f ? 10.0f : f;
+  k = folga / f;
+  k = k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k;
+  return k * k * (3.0f - 2.0f * k);
+}
+// Casa (2026-12-23): the same rule for any glass that grows to the left and down out of a control at its top right
+// corner: the player's island uses it for a card born from its own pill (plrilha_cabe).
+float ilha_vidro_cabe(const GfxMenuVidro *v, GfxRect p) {
+  const GfxRect *g = &v->r, *m = &v->menu;
+  const float fx = cabeEixo(p.x - g->x, p.x - m->x);
+  const float fy = cabeEixo(g->y + g->h - (p.y + p.h), m->y + m->h - (p.y + p.h));
+  return fx < fy ? fx : fy;
+}
+float ilha_aviso_cabe(GfxRect p) {
+  if (!banCabe || !banVidroVivo) return 1.0f;
+  return ilha_vidro_cabe(&banVidro, p);
+}
+
+// Casa (2026-12-22): the banner is Liquid Glass UI's toast (glass-toast.tsx): it rises into place with its text in it,
+// from the notice before to the next it moves to the new size in 0.45 s, and it leaves as it is, in 0.15 s. Its modal is
+// their menu grown out of it (GlassMenu), on the glass of their dialog.
 static void desenharBanner(Uint32 agora, float dt, int modalBanner, int coberto) {
   int banAlvo = temCur ? M_AVISO : atividadeViva(agora) ? M_ATIVIDADE : M_RELOGIO;
-  int vis = banAlvo != M_RELOGIO || (modalBanner && (modalAberto || modalT > 0.01f));
-  int trocando = 0;
-  float alvoW = 0.0f, alvoH = NV_ILHA_H_ABERTA, bx, maxW;
+  int modalSua = modalBanner && (modalAberto || modalT > 0.0f), chama = banAlvo != M_RELOGIO || modalSua, vis = chama;
+  int nasce, cresce = 0, trocando = 0, antes = txt_pendentes, quer;
+  float alvoW = trBanW.alvo, alvoH = trBanH.alvo, bx, maxW, esc;
   TxtLinha t1, t2;
 
-  if (banMostra < 0) { banMostra = banAlvo; banConteudoA = 0.0f; }
+  // Casa (2026-12-23): its glass went back into the pill, which drew itself whole this frame: nothing is left to leave.
+  if (banMorfaFim) { banMorfaFim = 0; memset(&banJan, 0, sizeof banJan); }
+  nasce = vis && !banJan.viva;
+  if (!vis && !banJan.viva) { banA = 0.0f; banNoRelogio = 0; return; }
+  // Nothing to say any more (it is leaving, or its modal is open): it keeps what it was showing and its size.
   { const char *ch = banAlvo == M_AVISO ? cur.chave : banAlvo == M_ATIVIDADE ? "atv" : "";
-    trocando = banMostra != banAlvo || strcmp(banMostraChave, ch);
-    if (trocando) {
+    trocando = banAlvo != M_RELOGIO && (banMostra != banAlvo || strcmp(banMostraChave, ch));
+    if (nasce) {
+      banMostra = banAlvo; banConteudoA = 1.0f; trocando = 0;
+      snprintf(banMostraChave, sizeof banMostraChave, "%s", ch);
+      if (banAlvo == M_AVISO) mostraA = cur;
+    } else if (trocando) {
       banConteudoA = ajustes_animacoes_reduzidas() ? 0.0f : anim_mola(banConteudoA, 0.0f, dt, 26.0f);
       if (banConteudoA < 0.06f) {
         banMostra = banAlvo; banConteudoA = 0.0f;
@@ -2248,75 +2398,154 @@ static void desenharBanner(Uint32 agora, float dt, int modalBanner, int coberto)
     } else if (banAlvo == M_AVISO) mostraA = cur;
   }
 
-  if (banAlvo == M_AVISO && avisoV2(&cur)) alvoH = V2_AV_H;
-  else if (banAlvo == M_ATIVIDADE && atvV2) alvoH = V2_ATV_H;
-  if (banAlvo == M_AVISO) { LinhasAviso L; alvoW = BAN_BAR_PAD + PAD_E + PAD_D + larguraAviso(&cur, esperando(), &L); }
-  else if (banAlvo == M_ATIVIDADE) alvoW = BAN_BAR_PAD + PAD_E + PAD_D + larguraConteudo(M_ATIVIDADE, &t1, &t2);
-  else alvoW = NV_ILHA_H_ABERTA;
   bx = NV_ILHA_MARGEM_D / gfx_escala_txt();
-  maxW = NV_TELA_W - bx * 2.0f;
-  if (alvoW > maxW) alvoW = maxW;
-  if (!vis) alvoW = alvoH = NV_ILHA_H * 0.6f;
-  if (banW <= 0.0f) { banW = NV_ILHA_H * 0.6f; banH = banW; }
-  banW = molaIlha(&banVw, banW, alvoW, dt);
-  banH = molaIlha(&banVh, banH, alvoH, dt);
-  banA = anim_mola(banA, vis ? 1.0f : 0.0f, dt, vis ? 9.0f : 12.0f);
+  if (nasce || banAlvo != M_RELOGIO) {
+    alvoH = NV_ILHA_H_ABERTA;
+    if (banAlvo == M_AVISO && avisoV2(&cur)) alvoH = V2_AV_H;
+    else if (banAlvo == M_ATIVIDADE && atvV2) alvoH = V2_ATV_H;
+    // Casa (2026-12-22): a notice drawn by its owner (R38 goal alerts) has its own fixed size.
+    if (banAlvo == M_AVISO && cur.desenho) { alvoW = cur.dw; alvoH = cur.dh; }
+    else if (banAlvo == M_AVISO) { LinhasAviso L; alvoW = BAN_BAR_PAD + PAD_E + PAD_D + larguraAviso(&cur, esperando(), &L); }
+    else if (banAlvo == M_ATIVIDADE) alvoW = BAN_BAR_PAD + PAD_E + PAD_D + larguraConteudo(M_ATIVIDADE, &t1, &t2);
+    else alvoW = NV_ILHA_H_ABERTA;
+    maxW = NV_TELA_W - bx * 2.0f;
+    if (alvoW > maxW) alvoW = maxW;
+  }
+  // Its text is not ready (the frame's text budget): it waits for it, instead of appearing narrow and growing.
+  if (nasce && txt_pendentes != antes && ++banEspera < 30) { banNoRelogio = 0; return; }
+  banEspera = 0;
+  // Casa (2026-12-22): R62. The top right belongs to the clock island: while a card modal, the panel or the
+  // minimise flight uses it, the notice goes to the bottom. Once under the bar it stays there until it leaves
+  // (the text of an activity changes width all the time).
+  { float bxd;
+    int livre = corpoT <= 0.0f && !voo && (modalBanner || (!modalAberto && modalT <= 0.0f));
+    // Casa (2026-12-22): R38, a goal alert asks for the clock's place by itself (IlhaAvisoEx.noRelogio).
+    int doRelogio = ajustes_avisos_relogio() || (banAlvo == M_AVISO && cur.noRelogio);
+    if (!doRelogio || telefoneui_ativo() || !livre) quer = BAN_BAIXO;
+    else if (!nasce && banLugar == BAN_SOB_BARRA) quer = BAN_SOB_BARRA;
+    else quer = menu_topo_direita(&bxd) &&
+                alvoW > NV_TELA_W - bx - (bxd + NV_OPERA_ILHA_VAO * gfx_escala_ui_base()) / gfx_escala()
+              ? BAN_SOB_BARRA : BAN_RELOGIO;
+    // It never slides from one place to another: it leaves where it is, as any notice does, and rises again in the new
+    // one. Once it set off it goes through with it, so a width that comes and goes cannot make it flicker. With its
+    // modal open it keeps the place it was born in.
+    if (nasce) banLugar = quer;
+    banMuda = !nasce && !modalSua && (banMuda || quer != banLugar);
+    if (banMuda) vis = 0; }
+  banNoRelogio = chama && banLugar == BAN_RELOGIO;
+  // Casa (2026-12-23): born in the clock's place with the pill standing there at rest, it is the pill grown (see
+  // banVidro). Not with reduced motion (the toast only fades then), nor a notice that opens its modal at once.
+  if (nasce)
+    banMorfa = banLugar == BAN_RELOGIO && pilRepouso && !coberto && !modalSua && !(banAlvo == M_AVISO && cur.abrir) &&
+               !anim_politica_reduzida && !ajustes_animacoes_reduzidas() && !gfx_efeitos_minimos();
+  if (!vis) { alvoW = trBanW.alvo; alvoH = trBanH.alvo; }   // it leaves at the size it has
+  if (nasce) { gfx_lg_transita_ja(&trBanW, alvoW); gfx_lg_transita_ja(&trBanH, alvoH); }
+  banW = gfx_lg_transita(&trBanW, alvoW, 0);
+  banH = gfx_lg_transita(&trBanH, alvoH, 0);
   if (banMostra == banAlvo && vis && !trocando) {
     float perto = fabsf(banW - alvoW) < 0.18f * alvoW ? 1.0f : 0.0f;
     banConteudoA = anim_mola(banConteudoA, perto, dt, 10.0f);
   }
-  if (banA < 0.01f) {
-    if (!vis) { banMostra = banAlvo; banConteudoA = 0.0f; banW = banH = NV_ILHA_H * 0.6f; banVw = banVh = 0.0f; }
-    return;
-  }
   { float w = banW < banH ? banH : banW, h = banH < 8.0f ? 8.0f : banH;
     float by = NV_TELA_H - 40.0f / gfx_escala_txt() - h;
+    // Casa (2026-12-22): R62, the place chosen above.
+    if (banLugar == BAN_RELOGIO) by = ilha_topo();
+    else if (banLugar == BAN_SOB_BARRA) by = (NV_ILHA_Y + NV_ILHA_H + NV_OPERA_ILHA_VAO) / gfx_escala_ui();   // under the bar, which does not scale
     // Casa (2026-12-12): bottom RIGHT, growing to the left (owner's request).
     GfxRect r = { NV_TELA_W - bx - w, by, w, h }, R = r;
-    float raio = 18.0f / h, cr, cg, cb, fundo = 0.84f, solido = 0.90f, aPil = 1.0f, aMod = 0.0f;
-    if (modalBanner && modalT > 0.0f) {
-      GfxRect M = modalAlvo(r, 1);
-      float t = modalT > 1.06f ? 1.06f : modalT, tr = t > 1.0f ? 1.0f : t, rpx;
-      R.x = r.x + (M.x - r.x) * t; R.y = r.y + (M.y - r.y) * t;
-      R.w = r.w + (M.w - r.w) * t; R.h = r.h + (M.h - r.h) * t;
-      rpx = 18.0f + (MD_RAIO - 18.0f) * tr;
-      raio = rpx / (R.h > 1.0f ? R.h : 1.0f);
-      fundo = 0.84f + 0.04f * tr;
-      solido = 0.90f + 0.04f * tr;
-      aPil = 1.0f - modalT * 3.0f; if (aPil < 0.0f) aPil = 0.0f;
-      aMod = (modalT - 0.55f) / 0.40f; aMod = aMod < 0.0f ? 0.0f : aMod > 1.0f ? 1.0f : aMod;
-      if (anim_politica_reduzida || ajustes_animacoes_reduzidas()) { aPil = modalAberto ? 0.0f : 1.0f; aMod = modalAberto ? 1.0f : 0.0f; }
+    float raio = BAN_RAIO / h, cr, cg, cb, solido = 0.90f, aPil = 1.0f, aMod = 0.0f, k = 0.0f;
+    // Casa (2026-12-23): the notice's light, moved up from below: the pill grown needs it too (banCor).
+    if (banMostra == M_AVISO && mostraA.tipo != ILHA_INFO) corDoTipo(mostraA.tipo, &cr, &cg, &cb);
+    else ajustes_acento(&cr, &cg, &cb);
+    if (banMostra == M_AVISO && mostraA.corBarra) {   // Casa (2026-12-22): IlhaAvisoEx.corBarra
+      cr = (float)((mostraA.corBarra >> 16) & 255u) / 255.0f;
+      cg = (float)((mostraA.corBarra >> 8) & 255u) / 255.0f;
+      cb = (float)(mostraA.corBarra & 255u) / 255.0f;
     }
-    if (coberto) return;
-    if (modalBanner && modalT > 0.0f) {
-      float k = modalT > 1.0f ? 1.0f : modalT;
-      gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, (ajustes_vidro() ? 0.40f : 0.42f) * k * banA);
+    if (nasce && banMorfa) {
+      // Casa (2026-12-23): the pill grows only from the corner it stands in, and only into something larger. From the
+      // next frame on: this one the pill has already drawn itself whole, which is what the glass looks like at its
+      // start. Its window is open and settled from the start, so a morph given up half way leaves a plain toast.
+      banMorfa = fabsf(pilRepR.x + pilRepR.w - (r.x + r.w)) < 24.0f && fabsf(pilRepR.y - r.y) < 24.0f &&
+                 pilRepR.w <= r.w && pilRepR.h <= r.h + 0.5f;
+      if (banMorfa) {
+        memset(&banVidro, 0, sizeof banVidro);
+        banVidroAlvo = r; banVidroQuer = 1; banVidroVivo = 0;
+        banJan = (GfxJanela){ 1, 1, 1 };
+        banHoraA = 1.0f; banHoraT = gfx_lg_ms();
+        banCor[0] = cr; banCor[1] = cg; banCor[2] = cb;
+        banA = 0.0f;
+        return;
+      }
     }
-    { float k = modalBanner && modalT > 0.0f ? (modalT > 1.0f ? 1.0f : modalT) : 0.0f;
-      gfx_rect((GfxRect){ R.x - 16.0f - 24.0f * k, R.y - 6.0f - 10.0f * k,
-                          R.w + 32.0f + 48.0f * k, R.h + 34.0f + 50.0f * k }, 0, GFX_SOMBRA,
-               1.0f, 0, 0, 0.5f, 0, 0, 0, (0.34f + 0.16f * k) * banA); }
-    // Casa (2026-12-12): the card grown over the Home let the bar and the synopsis behind it be
-    // read through the glass; a dark base under it keeps only the colours.
-    if (ajustes_vidro() && modalBanner && modalT > 0.0f)
-      gfx_cor(R, raio, 0.055f, 0.057f, 0.068f, 0.55f * (modalT > 1.0f ? 1.0f : modalT) * banA);
-    if (ajustes_vidro()) gfx_vidro_material(R, raio, fundo, banA);
+    if (banMorfa) { banVidroAlvo = r; banVidroQuer = vis; banCor[0] = cr; banCor[1] = cg; banCor[2] = cb; }
+    if (modalBanner) {
+      cresce = gfx_menu_vidro(&modalVidro, r, BAN_RAIO, modalAlvo(r, 1), MD_RAIO, modalAberto);
+      modalT = vidroT(&modalVidro);
+    }
+    if (cresce) {
+      k = modalT > 1.0f ? 1.0f : modalT;
+      R = modalVidro.r;
+      raio = modalVidro.raio / (R.h > 1.0f ? R.h : 1.0f);
+      solido = 0.90f + 0.04f * k;
+      aPil = modalVidro.rotulo; aMod = modalVidro.conteudo;
+      if (!coberto)
+        gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, (ajustes_vidro() ? 0.30f : 0.42f) * k);
+    }
+    if (banMorfa && banPilFez && !cresce) {
+      // Casa (2026-12-23): THE PILL GROWN. Its shadow, its glass and the hour that leaves were drawn by the pill a moment
+      // ago; what the notice holds goes on top, AT ITS FINAL PLACE AND SIZE (no menu's zoom: banVidro.zoom is held at
+      // 1), cut to the glass, and each part shows once the glass has gone past it (ilha_aviso_cabe): nothing is ever cut
+      // by the edge on the way. Going back, it fades ahead of the glass (GfxMenuVidro.conteudo).
+      int d;
+      banA = banVidroVivo ? banVidro.conteudo : 0.0f;
+      if (coberto || !banVidroVivo) return;
+      d = banA > 0.002f && (banMostra == M_AVISO || banMostra == M_ATIVIDADE) ? gfx_menu_vidro_dentro(&banVidro) : 0;
+      if (d) {
+        GfxRect rc = { r.x + BAN_BAR_PAD, r.y, r.w - BAN_BAR_PAD, r.h };
+        GfxRect rb = { r.x + BAN_BAR_X, r.y + 12.0f, BAN_BAR_W, r.h - 24.0f };
+        banCabe = 1;
+        gfx_recorte(r.x + 4.0f, r.y, r.w - 8.0f, r.h);
+        gfx_cor(rb, 0.5f, cr, cg, cb, banA * ilha_aviso_cabe(rb));
+        // The owner of a drawn notice shows its own parts one by one; the island's own text is one part.
+        if (banMostra == M_AVISO && mostraA.desenho) mostraA.desenho(mostraA.chave, r, banA * banConteudoA);
+        else desenharConteudo(banMostra, rc, banA * banConteudoA * ilha_aviso_cabe(rb), agora);
+        banCabe = 0;
+        gfx_menu_vidro_fora(&banVidro, d);
+      }
+      if (corpoT <= 0.0f && banA > 0.5f &&
+          ((banMostra == M_AVISO && temCur && (cur.temModal || cur.cartao || cur.acao || cur.tecla)) ||
+           (banMostra == M_ATIVIDADE && ilha_atividade_expansivel())))
+        ponteiro_alvo(r.x, r.y, r.w, r.h, NULL, pontBanner, 0, 0);
+      salvarVoo(agora, (GfxRect){ NV_TELA_W - bx - alvoW, by, alvoW, alvoH });
+      return;
+    }
+    // Casa (2026-12-23): grown into its own modal, the pill's glass is drawn here as any banner's (the pill draws nothing
+    // meanwhile); it never leaves as a toast while it is the pill grown.
+    esc = gfx_aviso_ini(&banJan, r, vis || banMorfa, &banA);
+    if (esc <= 0.0f) { banA = 0.0f; return; }
+    if (coberto) { gfx_janela_fim(esc); return; }
+    gfx_rect((GfxRect){ R.x - 16.0f - 24.0f * k, R.y - 6.0f - 10.0f * k,
+                        R.w + 32.0f + 48.0f * k, R.h + 34.0f + 50.0f * k }, 0, GFX_SOMBRA,
+             1.0f, 0, 0, 0.5f, 0, 0, 0, (0.34f + 0.16f * k) * banA);
+    if (ajustes_vidro()) gfx_vidro_material(R, raio, 0.84f, banA);
     else {
       gfx_cor(R, raio, 0.075f, 0.078f, 0.092f, solido * banA);
       gfx_anel(R, raio, 1.5f, 1.0f, 1.0f, 1.0f, 0.09f * banA);
+      gfx_luz_canto(R, raio, R.w * 0.2f, R.h * 0.5f, R.w * 0.7f, cr, cg, cb, 0.12f * banA);
     }
-    if (banMostra == M_AVISO && mostraA.tipo != ILHA_INFO) corDoTipo(mostraA.tipo, &cr, &cg, &cb);
-    else ajustes_acento(&cr, &cg, &cb);
-    gfx_luz_canto(R, raio, R.w * 0.2f, R.h * 0.5f, R.w * 0.7f, cr, cg, cb, 0.12f * banA);
-    gfx_recorte(R.x + 4.0f, R.y, R.w - 8.0f, R.h);
     if (aPil > 0.0f && (banMostra == M_AVISO || banMostra == M_ATIVIDADE)) {
       GfxRect rc = { r.x + BAN_BAR_PAD, r.y, r.w - BAN_BAR_PAD, r.h };
+      gfx_recorte(R.x + 4.0f, R.y, R.w - 8.0f, R.h);
       gfx_cor((GfxRect){ r.x + BAN_BAR_X, r.y + 12.0f, BAN_BAR_W, r.h - 24.0f }, 0.5f, cr, cg, cb, banA * aPil);
-      desenharConteudo(banMostra, rc, banA * banConteudoA * aPil, agora);
+      // Casa (2026-12-22): IlhaAvisoEx.desenho, the owner draws inside the whole banner.
+      if (banMostra == M_AVISO && mostraA.desenho) mostraA.desenho(mostraA.chave, r, banA * banConteudoA * aPil);
+      else desenharConteudo(banMostra, rc, banA * banConteudoA * aPil, agora);
+      gfx_sem_recorte();
     }
-    if (modalBanner && aMod > 0.0f && modalT > 0.0f) desenharModal(modalAlvo(r, 1), banA * aMod);
-    gfx_sem_recorte();
-    if ((!modalBanner || modalT <= 0.0f) && corpoT <= 0.0f && banA > 0.5f &&
+    if (cresce) desenharNoVidro(&modalVidro, modalVidro.menu, banA * aMod, 1);
+    gfx_janela_fim(esc);
+    if (!cresce && corpoT <= 0.0f && banA > 0.5f &&
         ((banMostra == M_AVISO && temCur && (cur.temModal || cur.cartao || cur.acao || cur.tecla)) ||
          (banMostra == M_ATIVIDADE && ilha_atividade_expansivel())))
       ponteiro_alvo(r.x, r.y, r.w, r.h, NULL, pontBanner, 0, 0);
@@ -2330,14 +2559,16 @@ void ilha_desenhar(Uint32 agora) {
 }
 static void ilha_desenharCorpo_(Uint32 agora) {
   float dt = ultQuadro ? (float)(agora - ultQuadro) / 1000.0f : 1.0f / 60.0f;
-  int alvo, vis, dir, trocando = 0, modalBanner, estCoberta;
-  float alvoW, alvoH, x, y;
+  int alvo, vis, dir, trocando = 0, modalBanner, estCoberta, querCorpo, nasce, pend, cede, banLivre;
+  float alvoW, alvoH, x, y, cedeA;
   TxtLinha t1, t2;
   GfxRect vooPf;
   Uint32 antes = ultQuadro;
   ultQuadro = agora;
   if (dt > 0.1f) dt = 0.1f;
   estCoberta = coberta; coberta = 0;
+  pilRepouso = banVidroVivo = banPilFez = 0;   // Casa (2026-12-23): this frame's, set where the pill is drawn
+  operaEspacoMedir();   // Casa (2026-12-18)
 
   // An expired warning leaves; its deadline only starts counting when it appears.
   if (estCoberta) coberta = 1;
@@ -2379,25 +2610,27 @@ static void ilha_desenharCorpo_(Uint32 agora) {
   if (alvo == M_RELOGIO && ajustes_home_nuviofy() && saudViva(agora) && !modalAberto && modalT <= 0.0f && !voo &&
       !corpoPed && corpoT <= 0.0f)
     alvo = M_SAUDA;
-  // THE BODY (ilha_corpo): the modal's spring; light effects without bounce and shorter, minimums go straight to
-  // the target.
-  { int quer = corpoPed;
-    float alvoC = quer ? 1.0f : 0.0f;
-    corpoPed = 0;
-    if (gfx_efeitos_minimos()) { corpoT = alvoC; corpoV = 0.0f; }
-    else if (gfx_efeitos_leves()) corpoT = molaIlhaWZ(&corpoV, corpoT, alvoC, dt, MODAL_MOLA_W * 1.5f, 1.0f);
-    else corpoT = molaIlhaWZ(&corpoV, corpoT, alvoC, dt, MODAL_MOLA_W, MODAL_MOLA_Z);
-    if (!quer && corpoT < 0.01f) { corpoT = 0.0f; corpoV = 0.0f; }
-    // THE REQUESTED SIZE CHANGES with the panel open (button added or removed, the editing): it moves on the pill's
-    // spring instead of jumping. When born, it is already the target.
-    if (corpoT <= 0.0f || corpoWa <= 0.0f || gfx_efeitos_minimos()) {
-      corpoWa = corpoW; corpoHa = corpoH; corpoVw = corpoVh = 0.0f;
-    } else {
-      corpoWa = molaIlha(&corpoVw, corpoWa, corpoW, dt);
-      corpoHa = molaIlha(&corpoVh, corpoHa, corpoH, dt);
-    } }
+  if (modalBanner != modalDono) { modalDono = modalBanner; modalVidro.viva = 0; modalT = 0.0f; }
+  // THE BODY (ilha_corpo) grows where the pill's rect is known, below. THE REQUESTED SIZE CHANGES with the panel open
+  // (button added or removed, the editing): it moves to it instead of jumping. When born, it is already the target.
+  querCorpo = corpoPed; corpoPed = 0;
+  if (!corpoVidro.viva || gfx_efeitos_minimos()) { gfx_lg_transita_ja(&trCorpoW, corpoW); gfx_lg_transita_ja(&trCorpoH, corpoH); }
+  corpoWa = gfx_lg_transita(&trCorpoW, corpoW, 0);
+  corpoHa = gfx_lg_transita(&trCorpoH, corpoH, 0);
   vis = relogioQuer || central_segurar_progresso(agora) > 0.0f ||
-        (!modalBanner && (modalAberto || modalT > 0.01f)) || corpoT > 0.0f;
+        (!modalBanner && (modalAberto || modalT > 0.0f)) || querCorpo || corpoT > 0.0f;
+  // Casa (2026-12-23): (review) a notice that is the pill grown keeps the pill on the screen until its glass is back in
+  // it: a clock asked to leave meanwhile (a trailer starting) faded the glass away under the notice's text, and the
+  // whole toast then appeared at once. The clock leaves right after, as it would have.
+  if (banMorfa) vis = 1;
+  nasce = vis && !pilJan.viva;
+  // Casa (2026-12-22): R62. While a notice stands in its place the clock steps aside, unless something needs the pill.
+  // Casa (2026-12-23): a notice that is the pill grown (banMorfa) needs the same free pill, and then the pill does not
+  // fade: its glass is the notice's. As soon as something else needs the pill, the notice lets go of it.
+  banLivre = !voo && !querCorpo && corpoT <= 0.0f && (modalBanner || (!modalAberto && modalT <= 0.0f)) &&
+             central_segurar_progresso(agora) <= 0.0f;
+  if (!banLivre) banMorfaLarga();
+  cede = banNoRelogio && banLivre && !banMorfa;
   // THE METER ONLY TAKES THE FREE island: with a warning, activity, modal, flight or the TRAILER playing (home
   // feature, title page; owner on S18, 2.0.6) it leaves (the landing and the warnings never wait for it) and comes
   // back later.
@@ -2407,10 +2640,16 @@ static void ilha_desenharCorpo_(Uint32 agora) {
   // What is drawn only changes when the old content has already faded: the pill changes shape with the old text
   // leaving, and the new one comes in with it, near its final size. The swap never happens with the full text on
   // screen.
+  // Casa (2026-12-22): it comes in with its content in it, and it leaves with what it was showing.
   if (mostra < 0) { mostra = alvo; conteudoA = 0.0f; dsMostra = dsVez; }
   { static const char *const CH_DS[4] = { "", "ds1", "ds2", "ds3" };
     const char *ch = alvo == M_CARTAO ? cartoes[cartaoVez].chave : alvo == M_SAUDA ? "sauda" : CH_DS[dsVez & 3];
-    trocando = mostra != alvo || strcmp(mostraChave, ch);
+    trocando = vis && (mostra != alvo || strcmp(mostraChave, ch));
+    if (nasce) {
+      mostra = alvo; conteudoA = 1.0f; dsMostra = dsVez; trocando = 0;
+      snprintf(mostraChave, sizeof mostraChave, "%s", ch);
+      if (alvo == M_CARTAO) { mostraC = cartoes[cartaoVez]; mostraQual = cartaoVez; }
+    }
     // IN FLIGHT the pill is already open with the card waiting for the frame (player mockup, "saida-voo"): the
     // content change does not wait for the fade.
     if (trocando && voo && alvo == M_CARTAO) {
@@ -2425,9 +2664,10 @@ static void ilha_desenharCorpo_(Uint32 agora) {
         snprintf(mostraChave, sizeof mostraChave, "%s", ch);
         if (alvo == M_CARTAO) { mostraC = cartoes[cartaoVez]; mostraQual = cartaoVez; }
       }
-    } else if (alvo == M_CARTAO) mostraC = cartoes[cartaoVez];   // tempo e barra ao vivo
+    } else if (vis && alvo == M_CARTAO) mostraC = cartoes[cartaoVez];   // tempo e barra ao vivo
   }
 
+  pend = txt_pendentes;
   alvoH = alvo == M_RELOGIO || alvo == M_SAUDA ? NV_ILHA_H : NV_ILHA_H_ABERTA;
   if (alvo == M_CARTAO) { LinhasCartao L; alvoW = PAD_E + PAD_D + larguraCartao(&cartoes[cartaoVez], cartaoVez, &L); }
   else alvoW = PAD_E + PAD_D + larguraConteudo(alvo, &t1, &t2);
@@ -2439,12 +2679,12 @@ static void ilha_desenharCorpo_(Uint32 agora) {
     if (bw > alvoW) alvoW = bw;
     if (bh > 0.0f) alvoH = NV_ILHA_H + bh;
   }
-  // When disappearing, it shrinks to a drop before fading out (and is born from one).
-  if (!vis) alvoW = alvoH = NV_ILHA_H * 0.6f;
-  if (W <= 0.0f) { W = NV_ILHA_H * 0.6f; H = W; }
-  W = molaIlha(&vW, W, alvoW, dt);
-  H = molaIlha(&vH, H, alvoH, dt);
-  A = anim_mola(A, vis ? 1.0f : 0.0f, dt, vis ? 9.0f : 12.0f);
+  // Its text is not ready (the frame's text budget): it waits for it, instead of appearing narrow and growing.
+  if (nasce && txt_pendentes != pend && ++pilEspera < 30) { vis = 0; nasce = 0; }
+  else if (vis) pilEspera = 0;
+  // Casa (2026-12-22): the pill grows to what it shows as their GlassReveal does; going away it keeps its size.
+  if (nasce) { gfx_lg_transita_ja(&trW, alvoW); gfx_lg_transita_ja(&trH, alvoH); }
+  if (vis) { W = gfx_lg_transita(&trW, alvoW, 1); H = gfx_lg_transita(&trH, alvoH, 1); }
   // SWITCHING FROM WARNING TO WARNING (same mode, another key) the old text has to fade out completely before the
   // new one comes in. Without `trocando`, the two springs pulled conteudoA to opposite sides as soon as the shape
   // got close to the new width, and it stopped at ~0.4 with the OLD warning half faded on the new one's pill (seen
@@ -2453,18 +2693,36 @@ static void ilha_desenharCorpo_(Uint32 agora) {
     float perto = fabsf(W - alvoW) < 0.18f * alvoW ? 1.0f : 0.0f;
     conteudoA = anim_mola(conteudoA, perto, dt, 10.0f);
   }
-  modalT = molaIlhaWZ(&modalV, modalT, modalAberto ? 1.0f : 0.0f, dt, MODAL_MOLA_W, MODAL_MOLA_Z);
-  if (!modalAberto && modalT < 0.01f) { modalT = 0.0f; modalV = 0.0f; }
   for (int i = 0; i < ILHA_MODAL_BOTOES; i++)
     modalFocoA[i] = anim_mola(modalFocoA[i], modalAberto && i == modalFoco ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
   // POSITION, at one point only (ilha_ancorar or the default, which is the right side).
   if (ancDef) { x = ancX; y = ancY; dir = ancDir; }
-  else { x = NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt(); y = NV_ILHA_Y / gfx_escala_txt(); dir = 1; }
+  else { x = NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt(); y = ilha_topo(); dir = 1; }
   // Whoever anchors at another x (tests) slides instead of jumping; a side change or an island turned off settles
   // abruptly.
   { static float xSuave; static int xDir = -1;
-    if (dir != xDir || A < 0.01f || fabsf(xSuave - x) < 0.5f) { xSuave = x; xDir = dir; }
+    if (dir != xDir || nasce || A < 0.01f || fabsf(xSuave - x) < 0.5f) { xSuave = x; xDir = dir; }
     else { xSuave = anim_mola(xSuave, x, dt, NV_MOLA_TELA); x = xSuave; } }
+  // Casa (2026-12-18): OPERA. The clock sits right next to the top pill (Debrid Stream's layout), so a wide state
+  // (the loading greeting, a premiere or friend card) grown leftwards from the corner covered the end of the pill
+  // ("Looking for the remote…" on the TV). While one is the target or still on screen, the island opens to the left
+  // of the pill, from a fixed gap, and the pill never moves (operaEspaco cuts its text to the room up to the
+  // profile circle). It jumps there instead of sliding (it would cross the pill); the content swap already fades.
+  // It goes back to the corner only once the clock is the content again AND the shape has shrunk to the clock's
+  // width, so the wide pill never sits over the menu. The modal and the body grow from the corner as before: on
+  // opening, the island goes back there and they cover the bar anyway. If the bar hides meanwhile, the last
+  // anchor is kept.
+  { static int opLado; static float opX;
+    int largo = alvo != M_RELOGIO || mostra != M_RELOGIO;
+    float bx;
+    // Casa (2026-12-19): off. The island stays in its corner and operaEspaco keeps a wide state clear of the
+    // centred pill (owner: "why did the clock bubble end up on the left?"). Kept for a pill that goes back left.
+    if (0 && ajustes_home_opera() && dir && !modalAberto && modalT <= 0.01f && corpoT <= 0.0f) {
+      if (menu_topo_esquerda(&bx, NULL) && (largo || opLado)) { opX = bx; opLado = 1; }
+      if (opLado && !largo && W <= alvoW + 4.0f) opLado = 0;
+      if (opLado) x = (opX - NV_OPERA_ILHA_VAO * gfx_escala_ui_base()) / gfx_escala();
+    } else opLado = 0; }
+
   // The flight target is the SETTLED pill (the shape's spring is faster than the flight's: when the frame lands,
   // the pill is already there).
   { LinhasCartao Lv;
@@ -2472,9 +2730,10 @@ static void ilha_desenharCorpo_(Uint32 agora) {
     GfxRect pf = { dir ? x - pw : x, y, pw, NV_ILHA_H_ABERTA };
     vooPasso(agora);
     pipPasso(agora, dt, estCoberta);
-    if (A < 0.01f) {
-      if (!vis) { mostra = alvo; dsMostra = dsVez; conteudoA = 0.0f; W = H = NV_ILHA_H * 0.6f; vW = vH = 0.0f; }
+    if (!vis && !pilJan.viva) {
+      A = 0.0f;
       ancDef = 0; ultRectOk = 0;
+      banMorfaLarga();   // Casa (2026-12-23): no pill, no glass of it
       if (voo) { desenharVoo(pf, 0); desenharVoo(pf, 1); }
       pipDesenhar(dt);
       desenharBanner(agora, dt, modalBanner, estCoberta);
@@ -2486,128 +2745,156 @@ static void ilha_desenharCorpo_(Uint32 agora) {
   ancDef = 0;
   { float w = W < H ? H : W, h = H < 8.0f ? 8.0f : H;
     GfxRect r = { dir ? x - w : x, y, w, h }, R = r;
-    float raio = 0.5f, fundo = 0.80f, solido = 0.86f, aPil = 1.0f, aMod = 0.0f, aHora = 0.0f;
-    int repouso;
+    float raio = 0.5f, solido = 0.86f, aPil = 1.0f, aMod = 0.0f, aHora = 0.0f, k = 0.0f, ks = 0.0f, esc;
+    const GfxMenuVidro *V = NULL;   // what the pill is growing into, if anything
     // Grown by the meter (Menor/Grande), the radius stops at 32 px: the pill becomes a card with rounded corners,
     // not a capsule.
     if (h > NV_ILHA_H_ABERTA) raio = 32.0f / h;
-    // THE MODAL IS THE SAME PILL GROWN: a single rectangle going from the shape of the pill to that of the modal on
-    // the underdamped spring (the bounce is the "jump" of the Dynamic Island), with the radius in pixels going from
-    // half the height to MD_RAIO. The pill's text fades out at the start, the modal's comes in at the end. They are
-    // the same quads as the pill with another size: no full-screen layer.
-    if (!modalBanner && modalT > 0.0f) {
-      GfxRect M = modalAlvo(r, dir);
-      float t = modalT > 1.06f ? 1.06f : modalT, tr = t > 1.0f ? 1.0f : t, rpx;
-      R.x = r.x + (M.x - r.x) * t; R.y = r.y + (M.y - r.y) * t;
-      R.w = r.w + (M.w - r.w) * t; R.h = r.h + (M.h - r.h) * t;
-      rpx = r.h * 0.5f + (MD_RAIO - r.h * 0.5f) * tr;
-      // The radius is a fraction of the rectangle's HEIGHT (the SDF in gfx.c measures by it).
-      raio = rpx / (R.h > 1.0f ? R.h : 1.0f);
-      fundo = 0.80f + 0.08f * tr;
-      solido = 0.86f + 0.08f * tr;
-      aPil = 1.0f - modalT * 3.0f; if (aPil < 0.0f) aPil = 0.0f;
-      aMod = (modalT - 0.55f) / 0.40f; aMod = aMod < 0.0f ? 0.0f : aMod > 1.0f ? 1.0f : aMod;
-      if (anim_politica_reduzida || ajustes_animacoes_reduzidas()) { aPil = modalAberto ? 0.0f : 1.0f; aMod = modalAberto ? 1.0f : 0.0f; }
+    // Casa (2026-12-14): the bubble is only for the bare hour; with the performance meter on, the island
+    // is a taller card laid out for the full rectangle. R is the rectangle of the material; the content keeps using r.
+    // Casa (2026-12-22): it stays a bubble while a panel is open: the glass grows out of it and goes back into it.
+    float bk = bolhaRecuo(ajustes_home_nuviofy() && mostra == M_RELOGIO && !voo && dsMostra == DS_DESLIGADO);
+    R.x += BOLHA_REC_X * bk; R.w -= 2.0f * BOLHA_REC_X * bk;
+    R.y += BOLHA_REC_Y * bk; R.h -= 2.0f * BOLHA_REC_Y * bk;
+    if (R.h > 1.0f && bk > 0.0f) raio = (raio * r.h > R.h * 0.5f ? R.h * 0.5f : raio * r.h) / R.h;
+    // THE MODAL AND THE BODY ARE THE SAME PILL GROWN (GlassMenu of Liquid Glass UI): one glass, from the pill to the
+    // panel at its corner. The pill's text leaves as it sets off and the panel's comes in under the glass, cut to it.
+    // Their springs run here even while the island is covered.
+    modalVidro.deBarra = corpoVidro.deBarra = 1;
+    if (!modalBanner) {
+      gfx_menu_vidro(&modalVidro, R, raio * R.h, modalAlvo(r, dir), MD_RAIO, modalAberto);
+      modalT = vidroT(&modalVidro);
     }
-    // THE BODY IS THE SAME PILL STRETCHED, like the modal: a single rectangle, from the pill to the panel anchored to
-    // its corner. The hour (clock alone) does not fade: it stays where it is and becomes the header; the rest of the
-    // pill leaves at the start and the body comes in when the shape is already close to the end.
-    else if (corpoT > 0.0f && corpoFn) {
-      int soHora = mostra == M_RELOGIO && dsMostra == DS_DESLIGADO;
-      float k3 = (corpoT - 0.08f) * 5.0f;
-      GfxRect C = { dir ? x - corpoWa : x, y, corpoWa, corpoHa };
-      float t = corpoT > 1.06f ? 1.06f : corpoT, tr = t > 1.0f ? 1.0f : t, rpx;
-      R.x = r.x + (C.x - r.x) * t; R.y = r.y + (C.y - r.y) * t;
-      R.w = r.w + (C.w - r.w) * t; R.h = r.h + (C.h - r.h) * t;
-      rpx = r.h * 0.5f + (MD_RAIO - r.h * 0.5f) * tr;
-      raio = rpx / (R.h > 1.0f ? R.h : 1.0f);
-      fundo = 0.80f + 0.08f * tr;
-      solido = 0.86f + 0.08f * tr;
-      // The hour is now drawn by horaNoLugar (at the same point): the pill's one leaves, the other keeps the alpha it
-      // had, without flickering.
-      k3 = k3 < 0.0f ? 0.0f : k3 > 1.0f ? 1.0f : k3;
-      aPil = soHora ? 0.0f : 1.0f - corpoT * 10.0f;
-      if (aPil < 0.0f) aPil = 0.0f;
-      aHora = soHora && conteudoA > k3 ? conteudoA : k3;
-      // The panel is much bigger than the modal: the content only comes in with the shape almost settled, otherwise it
-      // would appear cut off by the edge that is still growing.
-      aMod = (corpoT - 0.78f) / 0.20f; aMod = aMod < 0.0f ? 0.0f : aMod > 1.0f ? 1.0f : aMod;
-      if (anim_politica_reduzida || ajustes_animacoes_reduzidas() || gfx_efeitos_minimos())
-        aMod = corpoT >= 0.5f ? 1.0f : 0.0f;
+    gfx_menu_vidro(&corpoVidro, R, raio * R.h, (GfxRect){ dir ? x - corpoWa : x, y, corpoWa, corpoHa }, MD_RAIO,
+                   querCorpo && corpoFn);
+    corpoT = vidroT(&corpoVidro);
+    if (!modalBanner && modalT > 0.0f) V = &modalVidro;
+    else if (corpoT > 0.0f) V = &corpoVidro;
+    // Casa (2026-12-23): THE NOTICE IS THE THIRD THING THE PILL GROWS INTO (see banVidro), stepped here, where the pill's
+    // rectangle is known, and drawn below as the other two. Its content keeps its size all the way (zoom 1: the banner
+    // lays it out at its final place and shows each part once the glass has room for it). While the notice has grown on
+    // into its own modal the banner draws that glass itself, and the pill draws nothing.
+    pilRepR = R;
+    if (banMorfa) {
+      unsigned tv = gfx_lg_ms();
+      float dv = (float)(unsigned)(tv - banHoraT) / 1000.0f;
+      banVidro.deBarra = 1;
+      banVidroVivo = gfx_menu_vidro(&banVidro, R, raio * R.h, banVidroAlvo, BAN_RAIO, banVidroQuer);
+      banVidro.zoom = 1.0f;
+      if (!banVidroVivo) banMorfaLarga();
+      else {
+        // The hour leaves in 0.11 s as the glass sets off, and is back in 0.2 s once what the notice held has faded:
+        // the glass is never empty on its way back into the pill (the preview the owner approved).
+        if (dv > 0.05f) dv = 0.05f;
+        if (banVidroQuer || banVidro.conteudo > 0.25f) banHoraA -= dv / 0.11f;
+        else banHoraA += dv / 0.20f;
+        banHoraA = banHoraA < 0.0f ? 0.0f : banHoraA > 1.0f ? 1.0f : banHoraA;
+        // (Review) closed right after it opened, the glass is back in the pill before those 0.2 s: the hour is whole
+        // by the time it lands, never a jump on the frame the pill is itself again.
+        if (!banVidroQuer) {
+          float perto = 1.0f - banVidro.p[0] / 0.15f;
+          if (banHoraA < perto) banHoraA = perto > 1.0f ? 1.0f : perto;
+        }
+        banPilFez = !(modalBanner && (modalAberto || modalVidro.viva));
+        if (banPilFez && !V) V = &banVidro;
+      }
+      banHoraT = tv;
+    }
+    if (V) {
+      k = V->p[0] > 1.0f ? 1.0f : V->p[0] < 0.0f ? 0.0f : V->p[0];
+      ks = V == &banVidro ? 0.0f : k;
+      R = V->r;
+      // The radius is a fraction of the rectangle's HEIGHT (the SDF in gfx.c measures by it).
+      raio = V->raio / (R.h > 1.0f ? R.h : 1.0f);
+      solido = 0.86f + 0.08f * k;
+      aPil = V->rotulo; aMod = V->conteudo;
+      if (V == &banVidro) aPil = banHoraA * (2.0f - banHoraA);   // Casa (2026-12-23): ease-out, see above
+      if (V == &corpoVidro) {
+        // The hour (clock alone) does not fade: it stays where it is and becomes the panel's header (horaNoLugar draws
+        // it at the same point); the rest of the pill leaves and the hour comes in its place.
+        int soHora = mostra == M_RELOGIO && dsMostra == DS_DESLIGADO;
+        float k3 = (corpoT - 0.08f) * 5.0f;
+        k3 = k3 < 0.0f ? 0.0f : k3 > 1.0f ? 1.0f : k3;
+        if (soHora) aPil = 0.0f;
+        aHora = soHora && conteudoA > k3 ? conteudoA : k3;
+      }
     }
     // THE PILL RECEIVES THE FRAME: after landing it grows ~6% and settles (ilha_voo_pulso), around its own center. Only
     // the glass; the content stays where it was, so the text does not shake.
-    if (pousouEm && (modalBanner || modalT <= 0.0f) && !anim_politica_reduzida && !ajustes_animacoes_reduzidas()) {
+    else if (pousouEm && !anim_politica_reduzida && !ajustes_animacoes_reduzidas()) {
       unsigned d = agora - pousouEm;
-      float k = ilha_voo_pulso(d);
+      float f = ilha_voo_pulso(d);
       if (d >= NV_ILHA_PULSO_MS) pousouEm = 0;
       else { float cx = R.x + R.w * 0.5f, cy = R.y + R.h * 0.5f;
-             R.w *= k; R.h *= k; R.x = cx - R.w * 0.5f; R.y = cy - R.h * 0.5f; }
+             R.w *= f; R.h *= f; R.x = cx - R.w * 0.5f; R.y = cy - R.h * 0.5f; }
     }
-    ultRect = R; ultRectOk = 1;
-    repouso = (modalBanner || modalT <= 0.0f) && corpoT <= 0.0f;
-    if (!estCoberta) {
-    // THE MODAL DARKENS THE SCREEN BEHIND IT (mockup veil, 40% / solid 42%): the grown island is the thing in front,
-    // the home screen stays behind.
-    if ((!modalBanner && modalT > 0.0f) || corpoT > 0.0f) {
-      float k = (!modalBanner ? modalT : 0.0f) > corpoT ? modalT : corpoT;
-      if (k > 1.0f) k = 1.0f;
-      gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, (ajustes_vidro() ? 0.40f : 0.42f) * k * A);
-    }
-    // Casa (2026-12-14): the bubble is only for the bare hour; with the performance meter on, the island
-    // is a taller card laid out for the full rectangle.
-    int soHoraNv = repouso && ajustes_home_nuviofy() && mostra == M_RELOGIO && !voo && dsMostra == DS_DESLIGADO;
-    // Casa (2026-12-14): RM is the rectangle of the material; the content keeps using R.
-    GfxRect RM = R;
-    float bk = bolhaRecuo(soHoraNv, dt);
-    {
-      RM.x += BOLHA_REC_X * bk; RM.w -= 2.0f * BOLHA_REC_X * bk;
-      RM.y += BOLHA_REC_Y * bk; RM.h -= 2.0f * BOLHA_REC_Y * bk;
-      if (RM.h > 1.0f && bk > 0.0f) raio = (raio * R.h > RM.h * 0.5f ? RM.h * 0.5f : raio * R.h) / RM.h; }
+    // Casa (2026-12-23): (review) a panel opened meanwhile still grows out of the PILL, not out of the notice's glass.
+    ultRect = V == &banVidro ? r : R; ultRectOk = 1;
+    // THE PANEL DARKENS THE SCREEN BEHIND IT (their dialog's backdrop, 30% / solid 42%): the grown island is the thing
+    // in front, the home screen stays behind.
+    // Casa (2026-12-23): not behind a notice, which is no panel.
+    if (V && V != &banVidro && !estCoberta)
+      gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, (ajustes_vidro() ? 0.30f : 0.42f) * k);
+    // Stepping aside for a notice (R62) it only fades, there and back, in a notice's own times: opened and closed at
+    // once, gfx_aviso_ini gives the opacity and no scale, so the bubble keeps its size and its place. A pill being born
+    // is already on one side or the other.
+    if (nasce) cedeJan = (GfxJanela){ 1, !cede, !cede };
+    gfx_janela_fim(gfx_aviso_ini(&cedeJan, r, !cede, &cedeA));
+    esc = gfx_aviso_ini(&pilJan, r, vis, &A);
+    A *= cedeA;
+    // Casa (2026-12-23): whole, at rest and growing into nothing: a notice may grow out of it (if it is in the notice's
+    // corner, which desenharBanner checks against pilRepR).
+    // (Review: and free, by the same test that makes a grown notice let go of it, or it would on the next frame.)
+    pilRepouso = !V && !banMorfa && banLivre && !estCoberta && esc > 0.0f && vis && A > 0.99f && dir && !voo && !pousouEm;
+    if (esc <= 0.0f || cedeA <= 0.0f) { A = 0.0f; ultRectOk = 0; }
+    else if (banMorfa && !banPilFez) { }   // Casa (2026-12-23): its glass is the notice's modal now, drawn by the banner
+    else if (!estCoberta) {
     // Short drop shadow: it separates the pill from light art without turning into a halo. In the modal it grows
     // together (and is the modal's size + margin, never the screen).
-    { float k = (!modalBanner ? modalT : 0.0f) > corpoT ? modalT : corpoT;
-      k = k > 1.0f ? 1.0f : k < 0.0f ? 0.0f : k;
-      // Casa (2026-12-14): the bubble gets a lighter shadow than the full pill.
-      if (!(corpoSemSombra && corpoT > 0.0f)) gfx_rect((GfxRect){ RM.x - 16.0f - 24.0f * k, RM.y - 6.0f - 10.0f * k,
-                          RM.w + 32.0f + 48.0f * k, RM.h + 34.0f + 50.0f * k }, 0, GFX_SOMBRA,
-               1.0f, 0, 0, 0.5f, 0, 0, 0, (0.34f + 0.16f * k - 0.12f * bk) * A); }
+    // Casa (2026-12-14): the bubble gets a lighter shadow than the full pill.
+    // Casa (2026-12-23): grown into a notice it ends as the banner's shadow (ks 0), not as a panel's.
+    // Casa (2026-12-24): the Pearl's clock casts none (the board's glassB(clock, B_CLEAR) has no shadow), and what grows
+    // out of it carries its own in the glass (lgPerlaSuperficie).
+    if (!(corpoSemSombra && corpoT > 0.0f) && !gfx_lg_perla()) gfx_rect((GfxRect){ R.x - 16.0f - 24.0f * ks, R.y - 6.0f - 10.0f * ks,
+                        R.w + 32.0f + 48.0f * ks, R.h + 34.0f + 50.0f * ks }, 0, GFX_SOMBRA,
+             1.0f, 0, 0, 0.5f, 0, 0, 0, (0.34f + 0.16f * ks - 0.12f * bk * (1.0f - k)) * A);
     // At rest (no modal, no body) the island is the A27 top chrome: the same
     // material and tint as the bar and the avatar chip (gfx_chrome). In Nuviofy it is the same glass,
-    // on the smaller rectangle.
-    if (repouso) gfx_chrome(RM, raio, A);
-    else if (ajustes_vidro()) {
-      float k = (!modalBanner ? modalT : 0.0f) > corpoT ? modalT : corpoT;
-      gfx_cor(RM, raio, 0.055f, 0.057f, 0.068f, 0.55f * (k > 1.0f ? 1.0f : k) * A);   // Casa (2026-12-12): see above
-      gfx_vidro_material(RM, raio, fundo, A);
-    }
-    else {
+    // on the smaller rectangle. Growing, that glass becomes the menu's.
+    // Casa (2026-12-24): in the Pearl the clock is a clear button, as on the board (B_CLEAR), not the bar's dark glass.
+    if (!V && gfx_lg_perla()) gfx_vidro_painel(R, raio, 0.55f, A);
+    else if (!V) gfx_chrome(R, raio, A);
+    else if (ajustes_vidro()) gfx_menu_vidro_face(V, A);
+    else if (V == &banVidro) {
+      // Casa (2026-12-23): glass off, from the pill's solid to the banner's (desenharBanner), with the notice's light.
+      gfx_cor(R, raio, 0.12f - 0.045f * k, 0.124f - 0.046f * k, 0.143f - 0.051f * k, (0.92f - 0.02f * k) * A);
+      gfx_anel(R, raio, 1.5f, 1.0f, 1.0f, 1.0f, (0.085f + 0.005f * k) * A);
+      gfx_luz_canto(R, raio, R.w * 0.25f, -R.h * 0.9f, R.w * 0.85f, 1.0f, 1.0f, 1.0f, 0.07f * (1.0f - k) * A);
+      gfx_luz_canto(R, raio, R.w * 0.2f, R.h * 0.5f, R.w * 0.7f, banCor[0], banCor[1], banCor[2], 0.12f * k * A);
+    } else {
       // SOLID MATERIAL: the pill at rest has to READ as a pill on dark pages; it returns to the modal's
       // dark when it grows.
-      float mk = modalT > corpoT ? modalT : corpoT;
-      float em = mk > 0.0f ? 1.0f - (mk > 1.0f ? 1.0f : mk) : 1.0f;
+      float em = 1.0f - k;
       float c0 = 0.055f + 0.065f * em, c1 = 0.058f + 0.066f * em, c2 = 0.068f + 0.075f * em;
-      gfx_cor(RM, raio, c0, c1, c2, (solido + 0.06f * em) * A);
-      if (em > 0.01f) gfx_anel(RM, raio, 1.5f, 1.0f, 1.0f, 1.0f, 0.085f * em * A);
-    }
-    if (!repouso && !ajustes_vidro())
+      gfx_cor(R, raio, c0, c1, c2, (solido + 0.06f * em) * A);
+      if (em > 0.01f) gfx_anel(R, raio, 1.5f, 1.0f, 1.0f, 1.0f, 0.085f * em * A);
       gfx_luz_canto(R, raio, R.w * 0.25f, -R.h * 0.9f, R.w * 0.85f, 1.0f, 1.0f, 1.0f, 0.07f * A);
-    central_segurar_desenhar(RM, raio, A, agora);
-    gfx_recorte(R.x + 6.0f, R.y, R.w - 12.0f, R.h);
+    }
+    central_segurar_desenhar(R, raio, A, agora);
     if (aPil > 0.0f) {
+      if (V) gfx_recorte(R.x + 6.0f, R.y, R.w - 12.0f, R.h);
+      else gfx_recorte(r.x + 6.0f, r.y, r.w - 12.0f, r.h);
       if (mostra == M_CARTAO) desenharCartao(&mostraC, mostraQual, r, A * conteudoA * aPil);
       else desenharConteudo(mostra, r, A * conteudoA * aPil, agora);
+      gfx_sem_recorte();
     }
-    if (!modalBanner && aMod > 0.0f && modalT > 0.0f) desenharModal(modalAlvo(r, dir), A * aMod);
-    if (corpoT > 0.0f && corpoFn && modalT <= 0.0f) {
-      horaNoLugar(x, dir, y, A * aHora);
-      if (aMod > 0.0f) corpoFn((GfxRect){ dir ? x - corpoWa : x, y, corpoWa, corpoHa }, A * aMod, corpoU);
-    }
-    gfx_sem_recorte();
+    if (V == &corpoVidro) horaNoLugar(x, dir, y, A * aHora);
+    if (V && V != &banVidro) desenharNoVidro(V, V->menu, A * aMod, V == &modalVidro);   // (the notice's: desenharBanner)
     // Magic Remote: clicking the pill with a card open opens the modal.
-    if (modalT <= 0.0f && corpoT <= 0.0f && mostra == M_CARTAO && A > 0.5f) ponteiro_alvo(r.x, r.y, r.w, r.h, NULL, pontPilula, 0, 0);
-    if (voo) desenharVoo(vooPf, 1);
+    if (modalT <= 0.0f && corpoT <= 0.0f && !banMorfa && mostra == M_CARTAO && A > 0.5f) ponteiro_alvo(r.x, r.y, r.w, r.h, NULL, pontPilula, 0, 0);
     }
+    if (esc > 0.0f) gfx_janela_fim(esc);
+    if (voo && !estCoberta) desenharVoo(vooPf, 1);
     desenharBanner(agora, dt, modalBanner, estCoberta); }
 }
 
@@ -2637,7 +2924,12 @@ void ilha_abrir_sessao(void) {
   memset(&mostraC, 0, sizeof mostraC); cartaoVez = mostraQual = -1;
   memset(&modalC, 0, sizeof modalC); memset(&modalM, 0, sizeof modalM);
   modalAberto = modalAviso = modalAtividade = modalFoco = modalAvisoMedido = 0;
-  modalQual = -1; modalChave[0] = 0; modalDesde = 0; modalT = modalV = 0.0f;
+  modalQual = -1; modalChave[0] = 0; modalDesde = 0; modalT = 0.0f;
+  memset(&modalVidro, 0, sizeof modalVidro); memset(&corpoVidro, 0, sizeof corpoVidro); modalDono = 0;
+  memset(&pilJan, 0, sizeof pilJan); memset(&banJan, 0, sizeof banJan); pilEspera = banEspera = 0;
+  memset(&cedeJan, 0, sizeof cedeJan); banLugar = banNoRelogio = banMuda = 0;
+  memset(&banVidro, 0, sizeof banVidro); banMorfa = banVidroQuer = banVidroVivo = banMorfaFim = banPilFez = 0;   // Casa (2026-12-23)
+  pilRepouso = banCabe = 0; banHoraA = 1.0f;
   memset(modalFocoA, 0, sizeof modalFocoA);
   pedido = avPedido = 0; pedidoQual = -1; avPedidoChave[0] = 0;
   memset(&pedidoC, 0, sizeof pedidoC);
@@ -2645,13 +2937,13 @@ void ilha_abrir_sessao(void) {
   atvVisto = 0; atvV2 = atvTemCarga = 0; atvProg = -1.0f; atvBarraA = 0.0f;
   memset(&atvCarga, 0, sizeof atvCarga);
   corpoPed = 0; corpoFn = NULL; corpoU = NULL;
-  corpoW = corpoH = corpoT = corpoV = corpoWa = corpoHa = corpoVw = corpoVh = 0.0f;
+  corpoW = corpoH = corpoT = corpoWa = corpoHa = 0.0f;
   voo = vooDissolve = vooAlvoOk = svooQuer = svoo = 0;
   vooDesde = svooDesde = pousouEm = altBase = 0; vooT = svooT = 0.0f;
   vooArte[0] = vooCapa[0] = svooPoster[0] = 0; svooIconeA = 1.0f;
   pontoEnquete = pontoPediu = coberta = ultRectOk = 0;
-  W = vW = H = vH = A = conteudoA = 0.0f; ultQuadro = 0;
-  banW = banVw = banH = banVh = banA = banConteudoA = 0.0f;
+  W = H = A = conteudoA = 0.0f; ultQuadro = 0;
+  banW = banH = banA = banConteudoA = 0.0f;
   banMostra = -1; banMostraChave[0] = 0;
   dsMostra = dsVez = dsCartao = 0;
 #ifdef NV_TOUCH_UI

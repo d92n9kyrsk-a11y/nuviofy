@@ -19,9 +19,14 @@
 #define NOV_ANDROID  0x4u
 #define NOV_OUTRAS   0x8u   // Mac/Linux de desenvolvimento
 
+// Marks of the 2.0.1 and 2.0.2 cards. Casa (2026-12-22): the cards are gone, the marks are still written, so that
+// going back to an older version does not reopen them.
+#define N201_ARQ "novidades-201.txt"
+#define N202_ARQ "novidades-202.txt"
+
 // Folder of the package art (the same as app_iniciar): preview backgrounds, no network.
 void novcartao_dir(const char *dirArte);
-// Call on every frame, BEFORE novidades202/201/20_primeira_vez. It only decides with the Home ready and nothing on top (`homePronta` already says tela == Home); with the player or the title page open it waits, without spending the decision.
+// Call on every frame, BEFORE novidades20_primeira_vez. It only decides with the Home ready and nothing on top (`homePronta` already says tela == Home); with the player or the title page open it waits, without spending the decision.
 void novcartao_decidir(int homePronta, int playerAberto, int detalheAberto);
 int  novcartao_aberto(void);
 void novcartao_abrir(void);

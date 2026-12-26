@@ -29,7 +29,6 @@
 #include "guia.h"
 #include "diagnostico.h"
 #include "livetvdiag.h"
-#include "novidades142.h"
 #include "faixas.h"
 #include "legendasui.h"
 #include "plrilha.h"
@@ -469,18 +468,6 @@ static void testeLiveTvDiag(void) {
   livetvdiag_encerrar();
 }
 
-static int lerN142(void) { return novidades142_teste_foco(); }
-static void testeNovidades142(void) {
-  static const Tela T = { novidades142_evento, novidades142_atualizar, novidades142_desenhar };
-  int n, d;
-  printf("\n== Novidades 1.4.2\n");
-  tela = &T;
-  novidades142_abrir();
-  mover(5, 5); quadros(20);
-  d = distintos(lerN142, &n);
-  CONFERE(n >= 2 && d >= 2, "novidades 1.4.2: passar por cima foca os botoes");
-}
-
 // --- player: Audio and Subtitles sheets, hosted by the island ---------------------
 static void plrEvento(const SDL_Event *e) { if (!faixas_pilula_tecla(e) && faixas_aberta()) faixas_evento(e); }
 // The island animates by the `agora` it receives: the test clock (the same as the pointer's),
@@ -738,8 +725,14 @@ int main(int argc, char **argv) {
   SDL_SetHint("SDL_MAC_BACKGROUND_APP", "1");
   assert(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) == 0);
   IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
+#ifdef NV_LINUX_DESKTOP   // Casa (2026-12-22): the shaders are GLES2 there, as in busca_debounce
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
   janela = SDL_CreateWindow("Nuvio: ponteiro nas telas", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                             1920, 1080, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
   assert(janela);
@@ -770,7 +763,6 @@ int main(int argc, char **argv) {
   testeGuia();
   testeDiagnostico();
   testeLiveTvDiag();
-  testeNovidades142();
   testeAgenda();
   setenv("NUVIO_AVISOS_DEMO", "1", 1);
   avisos_iniciar();

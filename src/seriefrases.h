@@ -60,11 +60,12 @@
 void seriefrases_abrir(const char *imdb);
 void seriefrases_fechar(void);
 int  seriefrases_carregando(void);
+// Casa (2026-12-22): Reddit R28. 1 when the query for `imdb` was ANSWERED and came back with no quote and no
+// fact; 0 while loading, after a network failure, or when `imdb` is not the title that was opened.
+int  seriefrases_vazio(const char *imdb);
 
 // --- FRASES ------------------------------------------------------------------
 int  seriefrases_n(void);
-const char *seriefrases_quem(int i);    // character; "" when the page does not say
-const char *seriefrases_texto(int i);
 // Name of the Wikiquote page the lines came from, for the credit on screen.
 const char *seriefrases_pagina(void);
 // 1 when the page read is the Portuguese one; 0 when it is the English one. It changes the label: an English quote

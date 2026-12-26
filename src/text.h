@@ -5,6 +5,7 @@
 #define NV_TEXT_H
 #include <stddef.h>
 #include "gl_compat.h"
+#include "regras_ui.h"   // Casa (2026-12-22): the four text sizes of the app, behind TXT_R_*
 
 // tvOS scale. Each style carries a size AND a weight: on the device the difference
 // between a title and a subtitle comes as much from the weight as from the body, and using
@@ -204,6 +205,18 @@ typedef enum {
   TXT_HERO_META_G,  // hero info Grande, 24/500
   TXT_HERO_META_GG, // hero info Muito grande, 27/500
   TXT_NUV_ROW_TITULO, // Casa (07/12/2026): Nuviofy row title, 28/600 (mockup D)
+  TXT_GF_TIT, TXT_GF_36M,   // Casa (2026-12-22): the sources guide, 60 bold and 36 medium
+  // Casa (2026-12-22): THE FOUR SIZES OF THE RULES (regras_ui.h), in REAL px: in a layer that shrinks (text scale
+  // 85%) they keep their size on the TV instead of shrinking with it (corpoAtual in text.c); in a layer that
+  // enlarges they grow like the others. The first and the last bound the range there: keep them together.
+  TXT_R_PAGINA,    // 56 / 700
+  TXT_R_SECAO,     // 36 / 700
+  TXT_R_CORPO,     // 29 / 500
+  TXT_R_CORPO_B,   // 29 / 700
+  TXT_R_APOIO,     // 24 / 400
+  TXT_R_APOIO_B,   // 24 / 700
+  TXT_R_PAINEL,    // Casa (2026-12-22): main text of panels and windows, 29 real px at least, body 34 or more / 500
+  TXT_R_PAINEL_B,  // the same / 700
   TXT_NFONTES
 } TxtEstilo;
 
@@ -242,6 +255,9 @@ TxtFamilia txt_fonte_interface(void);
 // Memory warning: empties the grid of rasterised lines (text textures),
 // which come back into existence on demand. Only the drawing thread calls it.
 void txt_aliviar(void);
+// Casa (2026-12-23): lines and texture bytes held by the text cache now, for the 3 s report: this memory was
+// outside every account (see TXT_TETO_MB in text.c).
+void txt_cache_estado(int *linhas, long *bytes);
 // BODY AND WEIGHT of a style, for testing and diagnostics (the drawing does not use it).
 void txt_estilo_medidas(TxtEstilo estilo, int *corpo, int *peso);
 // Which font would draw the line `s` in the given style, as text ("principal",

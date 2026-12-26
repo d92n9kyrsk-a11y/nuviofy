@@ -88,8 +88,6 @@ int agendaui_sinopse_linhas(TxtEstilo estilo, const char *s, float larg,
 
 // The C1 list of this screen, drawn by the Social panel (Agenda tab) with the same pieces: line (with the dot on the thread), group
 // header and the thread. Unit = pixel of 1920x1080. The panel's line draws its own focus highlight (`f` 0..1).
-float agendaui_painel_linha_h(void);
-float agendaui_painel_grupo_h(void);
 int   agendaui_painel_grupo_de(const AgItem *it);
 void  agendaui_painel_grupo(float lsX, float lsW, int g, float y);
 void  agendaui_painel_linha(float lsX, float lsW, const AgItem *it, float y, float f);

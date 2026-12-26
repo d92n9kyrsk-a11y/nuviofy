@@ -158,6 +158,8 @@ int xtream_fonte_xmltv(unsigned id,char *out,unsigned n) { (void)id;return xtrea
 #ifndef GUIAFILTRO_STALKER_TEST
 int stalker_fonte_canais(unsigned id,StalkerCanal *out,int n,uint64_t sessao) { (void)id;return stalker_canais_sessao(out,n,sessao); }
 #endif
+int m3u_arquivo_local(const char *s) { (void)s;return 0; }   // Casa (2026-12-26)
+int m3u_arquivo_fluxo(const char *u,int (*cb)(const char *,size_t,void *),void *x,long long *b) { (void)u;(void)cb;(void)x;(void)b;return 0; }
 int m3u_fonte_urls(unsigned id,char *url,unsigned n,char *epg,unsigned ne) { (void)id;(void)url;(void)n;(void)epg;(void)ne;return 0; }
 #endif
 

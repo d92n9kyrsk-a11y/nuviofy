@@ -664,6 +664,22 @@ static void testeLeitura(void) {
   responder(URL_SERIES_VER, 401, "{}");
   responder("/oauth/token", 400, "{\"error\":\"invalid_grant\"}");
   OK(!floppy_pegar("/api/v1/media/tv/?status=0&limit=150", &st) && !floppy_ativo(), "renovacao recusada: desliga (st %d)", st);
+  // Casa (2026-12-22): two reads with the access token expired and a server that rotates the refresh token.
+  // One renewal only: a second one would get invalid_grant and sign the user out.
+  ligarLeitura(9, "http://10.0.0.9:8010", "velho", "R1", 1);
+  limparRede();
+  responderLento("/oauth/token", 200, "{\"access_token\":\"novo\",\"refresh_token\":\"R2\",\"expires_in\":3600}", 300);
+  responder("/oauth/token", 400, "{\"error\":\"invalid_grant\"}");
+  responder(URL_SERIES_VER, 200, "{\"results\":[]}");
+  responder(URL_SERIES_VER, 200, "{\"results\":[]}");
+  { pthread_t t1, t2; PegarArg a1 = {0, 0}, a2 = {0, 0};
+    int i, renov = 0;
+    pthread_create(&t1, NULL, pegarFio, &a1);
+    pthread_create(&t2, NULL, pegarFio, &a2);
+    pthread_join(t1, NULL); pthread_join(t2, NULL);
+    for (i = 0; i < nPedidos(); i++) if (strstr(pedido(i).url, "/oauth/token")) renov++;
+    OK(a1.r && a2.r && floppy_ativo() && renov == 1, "duas leituras, uma renovacao (%d), login mantido (%d)", renov, floppy_ativo());
+    free(a1.r); free(a2.r); }
   // Static token, no refresh: a 401 with no way to renew is a refusal.
   ligarLeitura(9, "http://10.0.0.9:8010", "fixo", "", 0);
   limparRede();

@@ -17,11 +17,19 @@
 #define PPI_CACHE 512
 #define PPI_FILA  48
 
-typedef struct { long tmdb; int serie; int pronto; time_t retry; char tt[16]; } PpiEnt;
+// Casa (22/12/2026, B40): denovo = a retry of an entry that already answered once is in flight. The card
+// keeps the stock poster meanwhile (-1) instead of going back to the loading skeleton every minute.
+// pedido = when the first lookup was queued: past PPI_ESPERA_S (slow TMDB, 15 s timeouts, few workers)
+// the card gives up the skeleton and shows the stock poster until the answer arrives.
+#define PPI_ESPERA_S 4
+typedef struct { long tmdb; int serie; int pronto; int denovo; time_t retry; time_t pedido; char tt[16]; } PpiEnt;
 static PpiEnt cache[PPI_CACHE];
 static int nCache, giro;
 static struct { long tmdb; int serie; } fila[PPI_FILA];
-static int nFila, fioVivo;
+static int nFila, fioVivo;   // fioVivo = workers started
+// Casa (2026-12-21): GitHub #19, with {imdb}-only poster templates the stock TMDB posters were replaced one or two at
+// a time because one worker resolved the external ids in series. A few workers share the same queue and lock.
+#define PPI_FIOS 3
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t sinal = PTHREAD_COND_INITIALIZER;
 
@@ -62,7 +70,7 @@ static void *trabalhador(void *arg) {
     pthread_mutex_lock(&trava);
     { PpiEnt *e = achar(tm, se);
       if (e) {
-        snprintf(e->tt, sizeof e->tt, "%s", tt); e->pronto = 1;
+        snprintf(e->tt, sizeof e->tt, "%s", tt); e->pronto = 1; e->denovo = 0;
         e->retry = (!tt[0] && transitorio) ? time(NULL) + 60 : 0;
       } }
     pthread_mutex_unlock(&trava);
@@ -79,19 +87,21 @@ int ppimdb_obter(long tmdb, int serie, char *out, size_t n) {
   { PpiEnt *e = achar(tmdb, serie);
     if (e) {
       if (e->pronto && e->retry && time(NULL) >= e->retry && nFila < PPI_FILA) {
-        e->pronto = 0; e->retry = 0;
+        e->pronto = 0; e->retry = 0; e->denovo = 1;
         fila[nFila].tmdb = tmdb; fila[nFila].serie = serie; nFila++;
         pthread_cond_signal(&sinal);
         r = -1;
       } else if (e->pronto) { r = e->tt[0] ? 1 : -1; if (r > 0) snprintf(out, n, "%s", e->tt); }
+      else if (e->denovo || time(NULL) - e->pedido >= PPI_ESPERA_S) r = -1;
     } else if (nFila < PPI_FILA) {
       int c = nCache < PPI_CACHE ? nCache++ : (giro++ % PPI_CACHE);
       memset(&cache[c], 0, sizeof cache[c]);
-      cache[c].tmdb = tmdb; cache[c].serie = serie;
+      cache[c].tmdb = tmdb; cache[c].serie = serie; cache[c].pedido = time(NULL);
       fila[nFila].tmdb = tmdb; fila[nFila].serie = serie; nFila++;
-      if (!fioVivo) {
+      while (fioVivo < PPI_FIOS) {
         pthread_t t;
-        if (!pthread_create(&t, NULL, trabalhador, NULL)) { pthread_detach(t); fioVivo = 1; }
+        if (pthread_create(&t, NULL, trabalhador, NULL)) break;
+        pthread_detach(t); fioVivo++;
       }
       pthread_cond_signal(&sinal);
     } }

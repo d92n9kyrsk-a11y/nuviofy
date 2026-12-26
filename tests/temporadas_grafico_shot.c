@@ -236,6 +236,10 @@ int main(int argc, char **argv) {
     assert(secaoN(SEC_PROGTEMP) == 5);
     assert(topoSec[SEC_PROGTEMP] > conteudoSec[SEC_EPISODIOS]); }
   tecla(SDLK_DOWN, 0);
+#if DET_ELENCO_ANTES
+  // Casa (2026-12-22): R29, the tabs and the cast come before "Your progress".
+  for (int q = 0; q < 3 && foco.fileira != SEC_PROGTEMP; q++) tecla(SDLK_DOWN, 0);
+#endif
   assert(foco.fileira == SEC_PROGTEMP);
   // Enters through the season chosen on the page (S1 here); walks to S3.
   tecla(SDLK_RIGHT, 0); tecla(SDLK_RIGHT, 0);
@@ -265,6 +269,10 @@ int main(int argc, char **argv) {
   { const TgDados *d = tgraf_dados(idx);
     assert(d->completas == 3 && d->nAmg == 1 && d->nFrente == 0); }
   tecla(SDLK_DOWN, 0);
+#if DET_ELENCO_ANTES
+  // Casa (2026-12-22): R29, the tabs and the cast come before "Your progress".
+  for (int q = 0; q < 3 && foco.fileira != SEC_PROGTEMP; q++) tecla(SDLK_DOWN, 0);
+#endif
   assert(foco.fileira == SEC_PROGTEMP);
   parado = 0;
   quadros(60);

@@ -11,6 +11,8 @@
 // ARTWORK URL CEILING (#200). 512 silently cut off the poster URL that AIOMetadata builds for PostersPlus: the person's model is ~690 bytes and, with the TMDB and MDBList keys filled in, ~720. The `logo_language=ru` was at byte ~517 and fell outside, and the service, with no language, drew the poster in English (MEASURED: the same URL without the parameter returns the English poster). CatItem.poster uses the same ceiling (catalogo.h).
 #define NV_TEX_URL_MAX NV_ARTE_URL_MAX
 
+#include "artespera.h"   // Casa (22/12/2026, B40): placeholder for a poster still being resolved
+
 int  tex_iniciar(int max_itens);
 
 // Folder where the images that come from a URL are kept on disk. Without it, tex_obter with http(s) simply does not load: the app does not break, it just has no artwork.
@@ -171,6 +173,11 @@ int tex_lookahead_parado(TexLookahead *s, float scroll);
 // per caller, to warm up the next card at the edge that comes in.
 int tex_lookahead_mover(TexLookahead *s);
 int tex_lookahead_pedir(const char *caminho, float largura);
+// Casa (2026-12-18): the row's prefetch ahead of the movement: while the row runs it may take cold art's slot (tex_cache.c).
+int tex_lookahead_pedir_mov(const char *caminho, float largura);
+// Casa (2026-12-18): whole-row prefetch of a short focused row. 1 = requested now, 0 = refused for now (ask again next
+// frame), -1 = already in the cache (go on to the next card).
+int tex_precarga_fila(const char *caminho, float largura);
 
 // REFUSAL AT THE POINT OF THE REQUEST (item 4 of the plx research). The grid declares once per frame
 // whether it is moving (`tex_grade_movendo`), its direction in

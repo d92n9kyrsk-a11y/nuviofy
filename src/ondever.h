@@ -44,6 +44,7 @@ enum {
 void ondever_iniciar(void);
 // Codigo ISO de duas letras ("BR"). Nunca vazio.
 void ondever_pais(char *out, unsigned capacity);
+int  ondever_pais_certo(void);   // Casa (2026-12-22): 0 = that code is only the language's region
 
 // Requests the title's services. Does not block. Repeating the same id does not
 // redo it. `imdb` accepts "tt123:1:2" (the episode is ignored) and "tmdb:123";
@@ -62,6 +63,12 @@ void ondever_apps_atualizar(void);
 int  ondever_estado(const char *nome);
 // Does what ondever_estado says. Returns the ONDE_* it did.
 int  ondever_abrir(const char *nome);
+
+// Casa (2026-12-22): R35. 1 = on this TV `nome` can open on the page of `imdb` itself and not only the app.
+// Never blocks: the first call starts the search (apptitolo.h) and the answer changes when it arrives.
+int  ondever_titulo(const char *imdb, const char *nome);
+// Opens the title inside the service's app; without its id, or if the app refuses, same as ondever_abrir.
+int  ondever_abrir_titulo(const char *imdb, const char *nome);
 
 // Exposed for the test: the key that matches a service with an app ("HBO Max" ->
 // "max", "Disney+" -> "disneyplus", "Amazon Prime Video" -> "primevideo").

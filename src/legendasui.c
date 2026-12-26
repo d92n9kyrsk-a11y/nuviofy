@@ -202,6 +202,7 @@ static LuiLinha okLinha;
 static LegUiCand okCand;
 static LegUiCand menuCand; // snapshot: late addon responses cannot change the action
 static int menuTipo, menuRecomendada;
+static GfxJanela menuJan;
 static float menuT, menuFocoA[3];   // molas do dropdown (abertura e foco por linha)
 static void abrirMenu(void);
 static int menuTiraSecundaria(void);
@@ -517,6 +518,7 @@ static void abrirMenu(void) {
   const LuiLinha *l = nLinhasV ? &linhas[foco] : NULL;
   if (!temMenu(l)) return;
   menu = 1; menuFoco = 0; menuTipo = l->tipo;
+  memset(&menuJan, 0, sizeof menuJan);
   menuT = 0.0f; menuFocoA[0] = menuFocoA[1] = menuFocoA[2] = 0.0f;
   menuRecomendada = !mais && !ver;
   memset(&menuCand, 0, sizeof menuCand);
@@ -559,7 +561,7 @@ static void menuEscolher(void) {
 int legendasui_evento(const SDL_Event *e) {
 #ifdef NV_TOUCH_UI
   if (telefoneui_ativo() && toquerol_navegacao(e)) {
-    rolagem = (int)(toqueLegendasOffset / 92.0f);
+    rolagem = (int)(toqueLegendasOffset / (PLRL_LN_H + PLRL_LN_VAO));   // Casa (2026-12-22): the row height is no longer 92
     toquerol_limpar(&toqueLegendas);
   }
 #endif
@@ -648,9 +650,9 @@ int legendasui_evento(const SDL_Event *e) {
 #define LU_PAD_X   18.0f
 #define LU_PAD_Y   22.0f
 #define LU_TIT_H   42.0f   // heading only: the title already sits in the header by the clock
-#define LU_LN_H    88.0f
-#define LU_LN_VAO   4.0f
-#define LU_PE_H    47.0f
+#define LU_LN_H    PLRL_LN_H     // Casa (2026-12-22): R47, shared with the Audio sheet (plrui.h)
+#define LU_LN_VAO  PLRL_LN_VAO
+#define LU_PE_H    PLRL_PE_H
 // PONTEIRO (#99). A linha sob o cursor ganha o foco pela mesma focar() das
 // setas (idempotente: a linha ja focada nao zera a acao da sincronia); o OK do
 // clique segue por legendasui_evento. O que o OK nao faz e ESQUERDA/DIREITA
@@ -696,7 +698,7 @@ int legendasui_teste_foco(int *alvoOut, int *syncOut) {
 }
 
 static int luVis(void) {
-  int n = (int)((NV_VTELA_H - 48.0f - 40.0f - 60.0f - 183.0f + 4.0f) / (LU_LN_H + LU_LN_VAO));
+  int n = PLRL_CABEM(NV_VTELA_H);
   return n > 7 ? 7 : n < 2 ? 2 : n;
 }
 
@@ -713,23 +715,24 @@ static void rosto(GfxRect r, const char *idioma, const char *icone, int sel, flo
   else if (sel) gfx_cor(r, 16.0f / r.h, 0.22f, 0.227f, 0.259f, a);
   else gfx_cor(r, 16.0f / r.h, 0.125f, 0.129f, 0.153f, a);
   if (icone) {
-    gfx_icone((GfxRect){ r.x + 15.0f, r.y + 15.0f, 22.0f, 22.0f }, icone, 1, 1, 1, (sel ? 1.0f : 0.7f) * a);
+    gfx_icone((GfxRect){ r.x + (r.w - 28.0f) * 0.5f, r.y + (r.h - 28.0f) * 0.5f, 28.0f, 28.0f }, icone, 1, 1, 1, (sel ? 1.0f : 0.7f) * a);
   } else if (idioma && idioma[0]) {
     // "PT-BR", "PT", "EN": a familia, e nao as 2 primeiras letras do codigo ("por" virava "PO").
     const char *c = ling_selo(idioma);
     int k = sel ? 255 : 178;
-    TxtLinha l = txt_linha(strlen(c) > 3 ? TXT_ILHA_APOIO : TXT_G16B, c, k, k, k, 255);
+    TxtLinha l = txt_linha(PLRL_FORTE24, c, k, k, k, 255);
     txt_desenhar_alpha(l, r.x + (r.w - (float)l.w) * 0.5f, r.y + (r.h - (float)l.h) * 0.5f, a);
   }
 }
 
 // Slot marker pill at the right edge; returns its width.
 static float pilulaSlot(int slot, float xDir, float yc, int sel, float a) {
-  TxtLinha t = txt_linha(TXT_ILHA_APOIO, slot ? "Secundária" : "Principal", 243, 242, 239, sel ? 230 : 150);
+  TxtLinha t = txt_linha(PLRL_APOIO, slot ? "Secundária" : "Principal", 243, 242, 239, 255);
   float w = (float)t.w + 24.0f, h = (float)t.h + 10.0f;
   GfxRect r = { xDir - w, yc - h * 0.5f, w, h };
   gfx_cor(r, 0.5f, 1, 1, 1, (slot ? 0.06f : 0.10f) * a);
-  txt_desenhar_alpha(t, r.x + 12.0f, yc - (float)t.h * 0.5f, a);
+  // Casa (2026-12-22): the opacity at drawing time, the text cache keeps one per colour.
+  txt_desenhar_alpha(t, r.x + 12.0f, yc - (float)t.h * 0.5f, a * (sel ? 0.90f : 0.59f));
   return w;
 }
 
@@ -888,9 +891,9 @@ static void desenharLinha(const LuiLinha *l, int idx, int sel, float x, float y,
   GfxRect lr = { x, y, w, LU_LN_H };
   textoLinha(l, nome, sizeof nome, sub, sizeof sub, &idioma, &icone, &ativo, &apagada);
   if (apagada) aL = a * 0.55f;
-  if (sel) plrui_linha_foco(lr, 22.0f, a);
+  if (sel) plrui_linha_foco(lr, PLRL_RAIO, a);
   if (pont) ponteiro_alvo(x, y, w, LU_LN_H, ponteiroLinha, NULL, idx, 0);
-  rosto((GfxRect){ x + 22.0f, y + (LU_LN_H - 52.0f) * 0.5f, 52.0f, 52.0f }, idioma, icone, sel, aL);
+  rosto((GfxRect){ x + 22.0f, y + (LU_LN_H - PLRL_ROSTO_H) * 0.5f, PLRL_ROSTO_W, PLRL_ROSTO_H }, idioma, icone, sel, aL);
   if (ativo) {
     float ar, ag, ab;
     ajustes_acento(&ar, &ag, &ab);
@@ -900,10 +903,10 @@ static void desenharLinha(const LuiLinha *l, int idx, int sel, float x, float y,
   if (l->tipo == LR_ALVO) {
     const char *rot[2] = { "Principal", "Secundária" };
     int cont[2] = { -1, -1 };
-    float sw = plrui_seg(rot, cont, 2, alvo, sel, -1.0f, 0, a);
-    plrui_seg(rot, cont, 2, alvo, sel, dir - sw, y + (LU_LN_H - 54.0f) * 0.5f, a);
+    float sw = plrui_seg_g(rot, cont, 2, alvo, sel, -1.0f, 0, a);
+    plrui_seg_g(rot, cont, 2, alvo, sel, dir - sw, y + (LU_LN_H - 54.0f) * 0.5f, a);
     if (pont) {   // o primeiro segmento mede o que mede o segmentado de um so
-      float w0 = plrui_seg(rot, cont, 1, alvo, sel, -1.0f, 0, a);
+      float w0 = plrui_seg_g(rot, cont, 1, alvo, sel, -1.0f, 0, a);
       ponteiro_alvo(dir - sw, y + (LU_LN_H - 54.0f) * 0.5f, w0, 54.0f, ponteiroLinha, ponteiroAlvoSeg, idx, 0);
       ponteiro_alvo(dir - sw + w0, y + (LU_LN_H - 54.0f) * 0.5f, sw - w0, 54.0f, ponteiroLinha, ponteiroAlvoSeg, idx, 1);
     }
@@ -925,12 +928,12 @@ static void desenharLinha(const LuiLinha *l, int idx, int sel, float x, float y,
     // na mesma pilula de tecla do rodape.
     if (sel && !menu && l->tipo != LR_MAIS) {
       const char *k[1] = { "Segure OK" }, *r[1] = { "Mais opções" };
-      dir -= plrui_dicas(k, r, 1, dir, y + LU_LN_H * 0.5f, 1, 0.8f * aL) + 12.0f;
+      dir -= plrui_dicas_g(k, r, 1, dir, y + LU_LN_H * 0.5f, 1, 0.8f * aL) + 12.0f;
     }
   } else if ((mais || ver) && sel && !menu && l->tipo == LR_CAND) {
     // Na lista inteira o segurar tambem abre o menu da linha: a mesma dica.
     const char *k[1] = { "Segure OK" }, *r[1] = { "Mais opções" };
-    dir -= plrui_dicas(k, r, 1, dir, y + LU_LN_H * 0.5f, 1, 0.8f * aL) + 12.0f;
+    dir -= plrui_dicas_g(k, r, 1, dir, y + LU_LN_H * 0.5f, 1, 0.8f * aL) + 12.0f;
   }
   if (l->tipo == LR_SYNC && sel) {
     // The chosen action between < > discs; a disc dims with nothing beyond it.
@@ -938,24 +941,24 @@ static void desenharLinha(const LuiLinha *l, int idx, int sel, float x, float y,
     int n = nAcoes(l->slot, rot, 4);
     if (n == 1) {
       // R4: a unica acao (Desfazer) e um botao, nao um seletor com setas.
-      TxtLinha t = txt_linha(TXT_G16B, rot[0], 243, 242, 239, 255);
+      TxtLinha t = txt_linha(PLRL_FORTE24, rot[0], 243, 242, 239, 255);
       float cy = y + LU_LN_H * 0.5f, bw = (float)t.w + 28.0f;
       dir -= bw;
-      gfx_cor((GfxRect){ dir, cy - 15.0f, bw, 30.0f }, 0.5f, 1, 1, 1, 0.10f * a);
+      gfx_cor((GfxRect){ dir, cy - PLRL_DISCO * 0.5f, bw, PLRL_DISCO }, 0.5f, 1, 1, 1, 0.10f * a);
       txt_desenhar_alpha(t, dir + 14.0f, cy - (float)t.h * 0.5f, a);
       dir -= 12.0f;
     } else if (n > 1) {
       int k = syncAcao < n ? syncAcao : 0;
-      TxtLinha t = txt_linha(TXT_G16B, rot[k], 243, 242, 239, 255);
-      float cy = y + LU_LN_H * 0.5f, dw = 30.0f, ad = k < n - 1 ? 1.0f : 0.3f, ae = k > 0 ? 1.0f : 0.3f;
-      dir -= dw; gfx_cor((GfxRect){ dir, cy - 15.0f, dw, 30.0f }, 0.5f, 1, 1, 1, 0.10f * ad * a);
-      gfx_icone((GfxRect){ dir + 6.0f, cy - 9.0f, 18.0f, 18.0f }, "pl_chevron-right", 1, 1, 1, ad * a);
-      if (pont) ponteiro_alvo(dir - 6.0f, cy - 21.0f, dw + 12.0f, 42.0f, ponteiroLinha, ponteiroSyncPasso, idx, 1);
+      TxtLinha t = txt_linha(PLRL_FORTE24, rot[k], 243, 242, 239, 255);
+      float cy = y + LU_LN_H * 0.5f, dw = PLRL_DISCO, ad = k < n - 1 ? 1.0f : 0.3f, ae = k > 0 ? 1.0f : 0.3f;
+      dir -= dw; gfx_cor((GfxRect){ dir, cy - PLRL_DISCO * 0.5f, dw, PLRL_DISCO }, 0.5f, 1, 1, 1, 0.10f * ad * a);
+      gfx_icone((GfxRect){ dir + 8.0f, cy - 12.0f, 24.0f, 24.0f }, "pl_chevron-right", 1, 1, 1, ad * a);
+      if (pont) ponteiro_alvo(dir - 6.0f, cy - 26.0f, dw + 12.0f, 52.0f, ponteiroLinha, ponteiroSyncPasso, idx, 1);
       dir -= 10.0f + (float)t.w;
       txt_desenhar_alpha(t, dir, cy - (float)t.h * 0.5f, a);
-      dir -= 10.0f + dw; gfx_cor((GfxRect){ dir, cy - 15.0f, dw, 30.0f }, 0.5f, 1, 1, 1, 0.10f * ae * a);
-      gfx_icone((GfxRect){ dir + 6.0f, cy - 9.0f, 18.0f, 18.0f }, "pl_chevron-left", 1, 1, 1, ae * a);
-      if (pont) ponteiro_alvo(dir - 6.0f, cy - 21.0f, dw + 12.0f, 42.0f, ponteiroLinha, ponteiroSyncPasso, idx, -1);
+      dir -= 10.0f + dw; gfx_cor((GfxRect){ dir, cy - PLRL_DISCO * 0.5f, dw, PLRL_DISCO }, 0.5f, 1, 1, 1, 0.10f * ae * a);
+      gfx_icone((GfxRect){ dir + 8.0f, cy - 12.0f, 24.0f, 24.0f }, "pl_chevron-left", 1, 1, 1, ae * a);
+      if (pont) ponteiro_alvo(dir - 6.0f, cy - 26.0f, dw + 12.0f, 52.0f, ponteiroLinha, ponteiroSyncPasso, idx, -1);
       dir -= 12.0f;
     }
   }
@@ -979,10 +982,10 @@ static void desenharLinha(const LuiLinha *l, int idx, int sel, float x, float y,
                             (int)((tx + tw * 0.5f) * gfx_escala()));
     dir = tx - 18.0f;
   }
-  { float tx = x + 22.0f + 52.0f + 18.0f, tw = dir - tx;
-    int c = sel ? 255 : 219, cs = 122;
-    TxtLinha ln = txt_linha_corta(TXT_ILHA_FORTE, nome, c, c, c - 2, 255, tw);
-    TxtLinha ls = txt_linha_corta(TXT_ILHA_GENERO, sub, cs, cs, cs - 2, 255, tw);
+  { float tx = x + PLRL_TX, tw = dir - tx;
+    int c = sel ? 255 : 219, cs = PLRL_CINZA;
+    TxtLinha ln = txt_linha_corta(PLRL_NOME, nome, c, c, c - 2, 255, tw);
+    TxtLinha ls = txt_linha_corta(PLRL_SUB, sub, cs, cs, cs - 2, 255, tw);
     float th = (float)ln.h + (sub[0] ? 5.0f + (float)ls.h : 0.0f), ty = y + (LU_LN_H - th) * 0.5f;
     txt_desenhar_alpha(ln, tx, ty, aL);
     if (sub[0]) txt_desenhar_alpha(ls, tx, ty + (float)ln.h + 5.0f, aL); }
@@ -1028,17 +1031,24 @@ static GfxRect menuGeo(GfxRect c) {
 
 static void desenharMenu(GfxRect c, float a) {
   GfxRect m = menuGeo(c);
-  m.y += (1.0f - menuT) * -10.0f;
-  a *= menuT;
+  // Casa (2026-12-22): Liquid Glass UI's popup motion (gfx_submenu_ini): it fades in where it lies, out of the side by
+  // its row, instead of sliding 10 px.
+  float op, ini, meioLinha = c.y + LU_PAD_Y + LU_TIT_H + 14.0f + (foco - rolagem) * (LU_LN_H + LU_LN_VAO) + LU_LN_H * 0.5f;
+  ini = gfx_submenu_ini(&menuJan, m.x + m.w * 0.5f, m.y > meioLinha ? m.y : m.y + m.h, menu, &op);
+  if (ini == 0.0f) return;
+  a *= op;
   gfx_cor(m, 32.0f / m.h, .071f, .075f, .086f, a);   // as linhas de baixo nao aparecem por tras
   ctx_menu_ilha(m, 32.0f, a);
   if (menuT > 0.9f) ponteiro_camada();
+  gfx_foco_grupo(GFX_FOCO_LEG_MENU, m.x, m.y);   // Casa (2026-12-26): one liquid selection for the three rows
   for (int i = 0; i < 3; i++) {
     GfxRect r = { m.x + LU_MENU_PAD, m.y + LU_MENU_PAD + i * ctx_menu_passo(), m.w - LU_MENU_PAD * 2.0f, 60.0f };
     int disponivel = i != 2 || menuCand.id[0];
     ctx_menu_linha(r, menuRot(i), menuIcone(i), menuFocoA[i], disponivel ? a : a * 0.35f, -1.0f);
     if (disponivel && menuT > 0.9f) ponteiro_alvo(r.x, r.y, r.w, r.h, ponteiroMenu, ponteiroMenuEscolher, i, 0);
   }
+  gfx_foco_grupo_fim();
+  gfx_janela_fim(ini);
 }
 
 void legendasui_corpo(GfxRect c, float a) {
@@ -1050,11 +1060,11 @@ void legendasui_corpo(GfxRect c, float a) {
     float ty = y;
     const char *rot[2] = { "Faixas", "Estilo" };
     int cont[2] = { nCand, -1 };
-    float sw = plrui_seg(rot, cont, 2, 0, 0, -1.0f, 0, a);
+    float sw = plrui_seg_g(rot, cont, 2, 0, 0, -1.0f, 0, a);
     txt_desenhar_alpha(t, x0 + 10.0f, ty, a);
-    plrui_seg(rot, cont, 2, 0, 0, x0 + w - 10.0f - sw, ty + (float)t.h - 54.0f, a);
+    plrui_seg_g(rot, cont, 2, 0, 0, x0 + w - 10.0f - sw, ty + (float)t.h - 54.0f, a);
     if (pont) {   // a aba "Estilo": o que sobra depois do primeiro segmento
-      float w0 = plrui_seg(rot, cont, 1, 0, 0, -1.0f, 0, a);
+      float w0 = plrui_seg_g(rot, cont, 1, 0, 0, -1.0f, 0, a);
       ponteiro_alvo(x0 + w - 10.0f - sw + w0, ty + (float)t.h - 54.0f, sw - w0, 54.0f, NULL, ponteiroAbaEstilo, 0, 0);
     } }
   y += LU_TIT_H + 14.0f;
@@ -1090,14 +1100,18 @@ void legendasui_corpo(GfxRect c, float a) {
   {
     ajustarRolagem(vis);
     fim = rolagem + vis; if (fim > nLinhasV) fim = nLinhasV;
+    // Casa (2026-12-26): one liquid selection for the rows (gfx_foco_grupo, gfx.c). The list steps by whole rows, so
+    // the point is the panel's own: when it steps the selection stays and the rows step under it, as before.
+    gfx_foco_grupo(GFX_FOCO_LEGENDAS, x0, y);
     for (i = rolagem; i < fim; i++)
       desenharLinha(&linhas[i], i, i == foco, x0, y + (i - rolagem) * (LU_LN_H + LU_LN_VAO), w, a);
+    gfx_foco_grupo_fim();
     y += (fim - rolagem) * LU_LN_H + (fim - rolagem > 0 ? (fim - rolagem - 1) * LU_LN_VAO : 0.0f) + 14.0f;
   }
   gfx_cor((GfxRect){ x0, y, w, 1.0f }, 0.0f, 1, 1, 1, 0.07f * a);
-  { float yc = y + 16.0f + 15.0f;
+  { float yc = y + 16.0f + 18.0f;
     if (aviso[0] && (Sint32)(avisoAte - SDL_GetTicks()) > 0) {
-      TxtLinha l = txt_linha_corta(TXT_ILHA_APOIO, aviso, 255, 214, 120, 255, w - 20.0f);
+      TxtLinha l = txt_linha_corta(PLRL_APOIO, aviso, 255, 214, 120, 255, w - 20.0f);
       txt_desenhar_alpha(l, x0 + 10.0f, yc - (float)l.h * 0.5f, a);
     } else {
       char q[32];
@@ -1111,21 +1125,21 @@ void legendasui_corpo(GfxRect c, float a) {
       for (i = 0; i < nLinhasV; i++) if (linhas[i].tipo != LR_SYNC) { nf++; if (i <= foco) pf = nf; }
       if (!naSync) {
         snprintf(q, sizeof q, i18n("%d de %d"), nf ? pf : 0, nf);
-        { TxtLinha l = txt_linha(TXT_ILHA_APOIO, q, 243, 242, 239, 115);
+        { TxtLinha l = txt_linha(PLRL_APOIO, q, 243, 242, 239, 115);
           txt_desenhar_alpha(l, x0 + 10.0f, yc - (float)l.h * 0.5f, a); }
-        if (menu) plrui_dicas(km, rm, 2, x0 + w - 10.0f, yc, 1, a);
-        else plrui_dicas(k, rt, 3, x0 + w - 10.0f, yc, 1, a);
+        if (menu) plrui_dicas_g(km, rm, 2, x0 + w - 10.0f, yc, 1, a);
+        else plrui_dicas_g(k, rt, 3, x0 + w - 10.0f, yc, 1, a);
       } else {
         const char *rot[4], *ks[3] = { "OK", "\xe2\x86\x90 \xe2\x86\x92", "Voltar" };
         int n = nAcoes(linhas[foco].slot, rot, 4);
         const char *rs[3] = { n ? rot[syncAcao < n ? syncAcao : 0] : "", "Op\xc3\xa7\xc3\xa3o", "Fechar" };
         if (n == 1) { const char *k2[2] = { "OK", "Voltar" }, *r2[2] = { rot[0], "Fechar" };
-          plrui_dicas(k2, r2, 2, x0 + w - 10.0f, yc, 1, a); }
-        else if (n) plrui_dicas(ks, rs, 3, x0 + w - 10.0f, yc, 1, a);
-        else plrui_dicas(ks + 2, rs + 2, 1, x0 + w - 10.0f, yc, 1, a);
+          plrui_dicas_g(k2, r2, 2, x0 + w - 10.0f, yc, 1, a); }
+        else if (n) plrui_dicas_g(ks, rs, 3, x0 + w - 10.0f, yc, 1, a);
+        else plrui_dicas_g(ks + 2, rs + 2, 1, x0 + w - 10.0f, yc, 1, a);
       }
     } }
-  if (menu) {
+  if (menu || menuJan.viva) {   // until it has gone
     // The island clips its body; the side menu extends outside that rectangle.
     gfx_sem_recorte(); desenharMenu(c, a);
     gfx_recorte(c.x, c.y, c.w, c.h);

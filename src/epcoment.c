@@ -19,6 +19,9 @@
 #include <time.h>
 
 static char show[64];
+// Casa (2026-12-20): the episode's name, for the panel's heading (Reddit ProcedureSoggy5193: the reviews did not
+// say which episode they belong to; the "S1 E3" of the menu island fades out with the transition).
+static char epNome[120];
 static int temp, episodio, foco, dentro, quantidade, notaImdb, notaTmdb;
 static float scroll;
 static int filtro, cardCap;
@@ -54,11 +57,11 @@ void epcoment_abrir(const char *imdb, int t, int e) {
   quantidade = -2; scroll = 0;
   filtro=0;
   if (cards) memset(cards, 0, cardCap*sizeof *cards);
-  notaImdb = notaTmdb = 0;
+  notaImdb = notaTmdb = 0; epNome[0] = 0;
   int item = cat_indice_por_imdb(show);
   for (int i = 0; item >= 0 && i < cat_n_episodios(item); i++) {
     const CatEp *ep = cat_episodio(item, i);
-    if (ep && ep->temporada == t && ep->episodio == e) { notaImdb = ep->notaImdb; notaTmdb=ep->nota; break; }
+    if (ep && ep->temporada == t && ep->episodio == e) { notaImdb = ep->notaImdb; notaTmdb=ep->nota; snprintf(epNome, sizeof epNome, "%s", ep->nome); break; }
   }
   if (ajustes_nota_episodio(EX_IMDB) && !notaImdb) {
     printf("[nuvio] episode IMDb %s S%dE%d: metadata has no per-episode IMDb rating\n", show, t, e);
@@ -184,7 +187,9 @@ static void ativar(int i, int b) {
 void epcoment_desenhar(GfxRect r, float a) {
   ExEpNotas notas = {0}; char buf[120];
   int n = epcoment_quantidade();
-  float x = r.x + 28, top = r.y + 270, w = r.w - 56;
+  // Casa (2026-12-20): CAB = the heading line naming the episode, between the rule and the first card.
+  const float CAB = 50.0f;
+  float x = r.x + 28, top = r.y + 270 + CAB, w = r.w - 56;
   if (!reservar()) return;
   if (n >= 0) extras_notas_ep(&notas);
   int tmdb=extras_comentarios_ep_tmdb();
@@ -216,7 +221,9 @@ void epcoment_desenhar(GfxRect r, float a) {
     }
   } else {
     texto(TXT_G28B,"TMDB",x,r.y+30,a);
-    texto(TXT_ILHA_TEXTO,i18n("TMDB · reviews da série"),x,r.y+85,.8f*a);
+    // Casa (2026-12-20): say plainly that these are the whole series' reviews, at the size of a settings item.
+    txt_desenhar_alpha(txt_linha_corta(TXT_AJ_ITEM,i18n("Nenhum comentário deste episódio: reviews da série inteira."),
+                                       243,242,239,255,w),x,r.y+85,.9f*a);
   }
   // Bottom row: the title page's rating line on the left, keycaps on the right.
   // "→" shows the current filter, so the old separate chip is gone.
@@ -241,14 +248,18 @@ void epcoment_desenhar(GfxRect r, float a) {
     NotasPlano plano; notasui_planejar(&plano,cru,kx-x-10,0,querer);
     notasui_desenhar_linha(&plano,x,r.y+223,a);
   }
-  gfx_cor((GfxRect){x, top - 16, w, 1}, 0, 1, 1, 1, .12f * a);
+  gfx_cor((GfxRect){x, top - CAB - 16, w, 1}, 0, 1, 1, 1, .12f * a);
+  { char cab[200];
+    snprintf(cab, sizeof cab, i18n("T%dE%d · %s"), temp, episodio, epNome);
+    if (!epNome[0]) { char *d = strstr(cab, " · "); if (d) *d = 0; }   // no name: just "S1E3"
+    txt_desenhar_alpha(txt_linha_corta(TXT_AJ_ITEM, cab, 243, 242, 239, 255, w), x, top - CAB, a); }
   if (n <= 0) {
     texto(TXT_ILHA_TEXTO, n < 0 ? i18n("Carregando comentários…") : filtro ? i18n("Nenhum comentário com esta nota.") : i18n("Nenhum comentário ainda."), x + 20, top + 34, .75f * a);
     if (extras_comentarios_ep_carregando()) texto(TXT_G18R,i18n("Carregando mais comentários…"),x+20,top+90,.7f*a);
     return;
   }
   if (quantidade != n) { quantidade = n; if (foco >= n) foco = 0; }
-  gfx_recorte(x - 4, top - 4, w + 8, r.h - 290);
+  gfx_recorte(x - 4, top - 4, w + 8, r.h - 290 - CAB);
   // The worker may append a page after reservar(): draw only reserved cards.
   int pos=-1, total=extras_n_comentarios_ep();
   if (total > cardCap) total = cardCap;
@@ -303,7 +314,7 @@ void epcoment_desenhar(GfxRect r, float a) {
     gfx_cor((GfxRect){x,r.y+r.h-44,w,34},.5f,.08f,.085f,.10f,a);
     texto(TXT_G18R,i18n("Carregando mais comentários…"),x+16,r.y+r.h-39,.85f*a);
   }
-  float track = r.h - 298, thumb = track / n;
+  float track = r.h - 298 - CAB, thumb = track / n;
   gfx_cor((GfxRect){r.x + r.w - 16, top, 4, track}, 2 / track, 1, 1, 1, .14f * a);
   float fraction = n > 1 ? foco / (float)(n - 1) : 0;
   gfx_cor((GfxRect){r.x + r.w - 16, top + fraction * (track - thumb), 4, thumb}, 2 / thumb, 1, 1, 1, .9f * a);

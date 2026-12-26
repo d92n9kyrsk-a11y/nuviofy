@@ -90,7 +90,7 @@ static void cnAbertura(int op) {
   if (op == AJ_ABERTURA_ESTILO) ajc_marca(cx - 92, cy - 32, 184, 124, 16, 0.4f + 0.6f * o);
   if (op == AJ_ABERTURA_ADDON) ajcChaveCanto(ajcLig(op)); else cnValor(op);
 }
-static void cnBotoes(void) {   // player buttons: big icons with every name, or small discs
+static void cnBotoes(int estilo) {   // player buttons: big icons with every name, or small discs
   static const char *const I[5] = { "aj_list-video", "aj_layers", "aj_captions", "aj_volume-2", "aj_gauge" };
   static const char *const T[5] = { "Episódios", "Fontes", "Legendas", "Áudio", "Velocidade" };
   int i, f = ajc_passo(1.6f, 5), cl = ajustes_plr_estilo() != PLR_ESTILO_NETFLIX;
@@ -109,7 +109,7 @@ static void cnBotoes(void) {   // player buttons: big icons with every name, or 
       cnTextoC(i18n(T[i]), 13, i == f, cx, 310, i == f ? 1 : 0.6f);
     }
   }
-  cnValor(AJ_PLR_ESTILO);
+  if (estilo) cnValor(AJ_PLR_ESTILO);
 }
 static void cnEpisodios(void) {   // the episode cards in the chosen size (moves only when it changes)
   float w = 116 + 42 * ajcValor(AJ_EP_TAMANHO), h = w * 0.5625f, y = 96;
@@ -426,14 +426,92 @@ static void cnNotaEp(int op) {   // which rating the episode cards carry
   cnValor(op);
 }
 
+// Casa (2026-12-22): the sources guide: the TV shows a code, the phone does the typing. Still, as approved.
+static void cnGuiaFontes(void) {
+  static const char *const M[11] = { "1111010111", "1001011010", "1011010101", "1111001011", "0000110100", "1011011101",
+                                     "0100101010", "0000110111", "1111010010", "1001001101", "1111011011" };
+  const float q = 118, cel = q / 11.0f;
+  float x = 82, y = 84;
+  int i, j;
+  ajc_ret(x - 4, y - 4, 330, 199, 18, 0.33f, 0.34f, 0.36f, 1);
+  ajc_ret(x, y, 322, 191, 15, 0.02f, 0.02f, 0.024f, 1);
+  x += (322 - q) * 0.5f; y += (191 - q) * 0.5f;
+  ajc_ret(x - 12, y - 12, q + 24, q + 24, 12, 1, 1, 1, 1);
+  for (i = 0; i < 11; i++) for (j = 0; j < 10; j++)
+    if (M[i][j] == '1') ajc_ret(x + (j + 0.5f) * cel, y + i * cel, cel + 0.5f, cel + 0.5f, 0, 0.06f, 0.06f, 0.07f, 1);
+  ajc_icone("aj_smartphone", 512, 180, 156, 0.9f);
+}
+
+// Casa (2026-12-22): R38, goal alerts: the clock and, under it, the card as it opens on the TV: two crests around
+// the score (the home one rolls from 1 to 2), the minute behind its red dot, and the line that says what happened.
+// "Mute the match on screen" is the other way round: its switch ON is the card that does not come.
+static void cnGol(int op) {
+  const int chave = op != AJ_GOL_ATRASO;
+  float k = chave ? ajcLig(op) : 1.0f, mostra = op == AJ_GOL_SILENCIO ? 1.0f - k : k, f = ajc_fase(5.0f);
+  float s = mostra > 0.5f ? cnK((f - 0.08f) / 0.14f) : 0.0f, g = cnK((f - 0.40f) / 0.10f);
+  const int fim = op == AJ_GOL_FIM, antes = op == AJ_GOL_LEMBRETE;
+  ajc_painel(220, 26, 200, 40, 20, 1);
+  gfx_anel(ajc_r(220, 26, 200, 40), 0.5f, 1.5f, 1, 1, 1, 0.22f);
+  ajcTexto("20:30", 18, 1, 290, 36, 1);
+  if (op == AJ_GOL_FILME) ajc_icone("aj_film", 320, 250, 56, 0.16f);          // the film under the card
+  if (op == AJ_GOL_SILENCIO) ajc_icone("aj_tv-minimal-play", 320, 250, 56, 0.16f);   // the match itself on screen
+  if (mostra > 0.5f) {
+    float y = 84 + 14 * (1 - s);
+    ajc_vidro(150, y, 340, 104, 16, s);
+    if (fim || antes) ajc_ret(162, y + 12, 4, 80, 2, 0.92f, 0.92f, 0.92f, s);
+    else ajc_ret(162, y + 12, 4, 80, 2, 0.204f, 0.780f, 0.349f, s);            // green: the followed team scored
+    ajc_bolinha(198, y + 34, 36, 1, 1, 1, 0.85f * s);
+    if (!antes) ajcTexto(g > 0.5f ? "2" : "1", 22, 1, 228, y + 22, s);
+    ajcTexto("-", 22, 1, 250, y + 22, 0.7f * s);
+    if (!antes) ajcTexto("1", 22, 1, 268, y + 22, s);
+    ajc_bolinha(312, y + 34, 36, 1, 1, 1, 0.45f * s);
+    if (antes) ajcTexto("20:45", 14, 1, 430, y + 26, s);
+    else if (!fim) { ajc_bolinha(430, y + 34, 10, 1.0f, 0.231f, 0.188f, s); ajcTexto("67'", 14, 1, 442, y + 26, s); }
+    if (fim || antes) ajc_barra(180, y + 74, 120, 0.85f * s);
+    else {
+      ajc_ret(180, y + 72, 44, 11, 5.5f, 0.204f, 0.780f, 0.349f, 0.95f * s * g);   // "GOAL"
+      ajc_barra(234, y + 74, 150, 0.7f * s * g);                                  // and who
+    }
+  } else {
+    ajc_icone("aj_bell", 320, 150, 60, 0.18f);
+    ajc_ret(272, 130, 96, 4, 2, 1, 1, 1, 0.55f);
+  }
+  if (chave) ajcChaveCanto(k);
+}
+
+// Casa (2026-12-22): R38, the score that stays: a screen with a film on it and, in its top corner, the small pill
+// with the two crests around the score and the minute. Switch off: the same screen without the pill.
+static void cnGolPlacar(void) {
+  float k = ajcLig(AJ_GOL_PLACAR);
+  ajc_ret(116, 66, 408, 232, 18, 0.33f, 0.34f, 0.36f, 1);
+  ajc_ret(120, 70, 400, 224, 15, 0.02f, 0.02f, 0.024f, 1);
+  ajc_icone("aj_film", 320, 190, 64, 0.16f);
+  if (k > 0.01f) {
+    ajc_vidro(352, 84, 154, 30, 15, k);
+    ajc_bolinha(370, 99, 16, 1, 1, 1, 0.85f * k);
+    ajcTexto("2", 14, 1, 384, 92, k);
+    ajcTexto("-", 14, 1, 398, 92, 0.7f * k);
+    ajcTexto("1", 14, 1, 410, 92, k);
+    ajc_bolinha(432, 99, 16, 1, 1, 1, 0.45f * k);
+    ajc_bolinha(456, 99, 7, 1.0f, 0.231f, 0.188f, k);
+    ajcTexto("67'", 12, 1, 466, 93, k);
+  }
+  ajcChaveCanto(k);
+}
+
 static int ajcNovaCasa(int op) {
   switch (op) {
+    case AJ_GOL_PLACAR: cnGolPlacar(); return 1;   // Casa (2026-12-22): R38
+    case AJ_GOL_AVISOS: case AJ_GOL_FILME: case AJ_GOL_ATRASO: case AJ_GOL_SILENCIO: case AJ_GOL_FIM: case AJ_GOL_LEMBRETE:
+      cnGol(op); return 1;   // Casa (2026-12-22): R38
+    case AJ_GUIA_FONTES: cnGuiaFontes(); return 1;   // Casa (2026-12-22)
     case AJ_AUDIO_OFFSET: cnAudioOffset(); return 1;
     case AJ_FONTE_UI: cnFonte(); return 1;
     case AJ_IDIOMA: cnIdioma(); return 1;
     case AJ_TELA_ABERTURA: case AJ_ABERTURA_ESTILO: case AJ_ABERTURA_FUNDO: case AJ_ABERTURA_ADDON: case AJ_ABERTURA_ANIM:
       cnAbertura(op); return 1;
-    case AJ_PLR_ESTILO: cnBotoes(); return 1;
+    case AJ_PLR_ESTILO: cnBotoes(1); return 1;
+    case AJ_PLR_BOTOES: cnBotoes(0); return 1;   // Casa (2026-12-24): R76
     case AJ_EP_TAMANHO: cnEpisodios(); return 1;
     case AJ_DET_ESPACO: cnEspacoTitulo(); return 1;
     case AJ_CW_MINIMO: cnCwMinimo(); return 1;

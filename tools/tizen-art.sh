@@ -28,7 +28,7 @@
 #                                             interface fica sem icone nenhum.
 #   *.jpg da raiz                  8,1 MB  -> os backdrops da home. Sem eles o
 #                                             log diz "home: nenhum backdrop".
-#   editorial/ logo/ poster/        12 MB  -> arte curada das fileiras.
+#   logo/ poster/                          -> arte curada das fileiras (editorial/ fica de fora).
 #   cinematic/                      24 MB  -> herois curados opcionais. Nao e
 #                                             usado pelo seletor de fonte real
 #                                             do hero e continua fora do pacote
@@ -42,9 +42,17 @@ DESTINO="${NUVIO_ARTE_ESTAGIO:-build/art-pacote}"
 rm -rf "$DESTINO"
 mkdir -p "$DESTINO"
 
-for d in icones icones-app badges selos marcas prov editorial logo poster ep elenco texturas prova; do
+# Casa (2026-12-22): editorial/ stays out. Only carregarPacote (src/colecoes.c) reads it, and that needs
+# collections.json, which never ships.
+for d in icones icones-app badges selos marcas prov logo poster texturas prova; do
   [ -d "$ORIGEM/$d" ] && cp -R "$ORIGEM/$d" "$DESTINO/"
 done
+# Casa (2026-12-22): without episodios.txt and elenco.txt (never shipped) only the previews of Settings read
+# ep/ and elenco/: ajcEp takes frames 01-05 of ten series, ajcElenco photos 0-2 of titles 00-11 (both in
+# src/ajustes_ux_secoes.inc; keep the lists in step). The rest was 3.7 MB that nothing could open.
+mkdir -p "$DESTINO/ep" "$DESTINO/elenco"
+for s in 00 01 15 17 19 21 23 25 27 29; do cp "$ORIGEM/ep/${s}"_1_0[1-5].jpg "$DESTINO/ep/"; done
+cp "$ORIGEM"/elenco/0[0-9]_[0-2].jpg "$ORIGEM"/elenco/1[01]_[0-2].jpg "$DESTINO/elenco/"
 # SVGs originais do Lucide servem so para gerar aj_*.png (tools/icones-lucide.sh).
 rm -rf "$DESTINO/icones/lucide"
 # Public trust roots only; never copy arbitrary PEM or token files.

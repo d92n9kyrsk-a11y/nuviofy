@@ -331,10 +331,3 @@ int mus_alternar_guardado(const char *imdb, int temp, const char *album, const c
   free(b);
   return ligado;
 }
-
-void mus_esquecer(void) {
-  pthread_mutex_lock(&mtx);
-  nTab = 0; prox = 0;
-  memset(tab, 0, sizeof tab);
-  pthread_mutex_unlock(&mtx);
-}

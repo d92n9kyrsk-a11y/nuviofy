@@ -41,21 +41,16 @@ const char *marca_formato_nome(FormatoMarca f);
 // "1080p"/"FHD" -> 1080p, "720p"/"HD" -> 720p (the "HD" of IPTV packages, next to FHD, is 720p) and "SD" -> SD.
 // No box.
 int marca_resolucao(const char *nome);
-// Label whose format word becomes the mark: "Sem HDR" -> "Sem" [HDR]. `rotulo` is the key in Portuguese
-// (translated here); `y` is the TOP of the text line and the mark is centred on it. Returns the width drawn.
-float marca_rotulo(TxtEstilo est, const char *rotulo, FormatoMarca f, float x, float y,
-                   float altura, int tinta, float a);
-float marca_rotulo_largura(TxtEstilo est, const char *rotulo, FormatoMarca f, float altura);
 // HDR mark that the SOURCE announces (not what the panel activated), or -1.
 int badges_fonte_hdr_marca(uint64_t mask);
 float badges_desenhar(uint64_t mask,float x,float y,float maxW,float height,float alpha);
-// The SAME row in DARK ink, to draw OVER a light surface (selected line). See the note in badges.c.
-float badges_desenhar_escura(uint64_t mask,float x,float y,float maxW,float height,float alpha);
 // COLOURED BADGES (#198): the same row, each mark on a piece with a dark base, ink of the group at 20 % and a
 // border in the group's colour (palette of the initial Nuvio wiki pack; see badges.c). `height` is the box of
 // the ART, as in badges_desenhar; the piece extends 3 px up and down. The same over a dark line, a focused line
 // and glass.
 float badges_desenhar_selos(uint64_t mask,float x,float y,float maxW,float height,float alpha);
+// Casa (2026-12-18): chips hChip tall (top at yTopo) with the mark art hArte tall inside, for the title page badge line.
+float badges_desenhar_selos_chip(uint64_t mask,float x,float yTopo,float maxW,float hChip,float hArte,float alpha);
 // Group colour of the badge `id` ("r-4k", "p-netflix"...), 0..1. 0 = unknown id.
 int badges_cor_selo(const char *id,float *r,float *g,float *b);
 

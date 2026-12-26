@@ -42,6 +42,7 @@ int neste_interpretar(const char *json, NesteElenco *out) {
     { char cam[96] = {0};
       if (js_texto(p, f, "profile_path", cam, sizeof cam) && cam[0] == '/')
         snprintf(out->p[k].foto, sizeof out->p[k].foto, "https://image.tmdb.org/t/p/w185%s", cam); }
+    out->p[k].tmdb = (long)js_num(p, f, "id", 0.0);
     if (out->p[k].nome[0]) out->n++;
   }
   return out->n;

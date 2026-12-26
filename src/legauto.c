@@ -62,8 +62,6 @@ static uint64_t casados(const char *arquivo, char m[LA_TOK][LA_TOKLEN], int nm) 
   return r;
 }
 
-static int popcnt(uint64_t x) { int n = 0; for (; x; x &= x - 1) n++; return n; }
-
 // Release marks: what tells one cut from another (source, resolution, codec).
 static int marca(const char *w) {
   static const char *const M[] = { "web", "dl", "webdl", "webrip", "bluray", "brrip", "bdrip", "hdrip",
@@ -76,12 +74,6 @@ static int marca(const char *w) {
 
 static int midia_palavras(const char *midia, char m[LA_TOK][LA_TOKLEN]) {
   return palavras(midia, m, strchr(midia ? midia : "", '/') != NULL);
-}
-
-int legauto_afinidade_release(const char *arquivo, const char *midia) {
-  char m[LA_TOK][LA_TOKLEN];
-  int nm = midia_palavras(midia, m);
-  return popcnt(casados(arquivo, m, nm));
 }
 
 // The file being played: the name declared by the source (behaviorHints.filename), which

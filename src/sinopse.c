@@ -100,12 +100,19 @@ static struct {
   ToqueRolagem toque;
 #endif
 } leitor;
+// Casa (2026-12-22): the reader opens and closes as Liquid Glass UI's GlassDialog (gfx_janela_ini). Leaving, the text stays
+// in memory until the way out has been drawn; sinopse_fechar still clears it at once (page change, other profile).
+static GfxJanela lsJan;
+#define SIN_BOTAO_H     60.0f   // plrui_botao's own height
+#define SIN_ANTES_BOTAO 32.0f   // from the end of the text to the button
 void sinopse_fechar(void) {
   free(leitor.texto); free(leitor.linhas); memset(&leitor, 0, sizeof leitor);
+  memset(&lsJan, 0, sizeof lsJan);
 }
+static void sair(void) { leitor.aberta = 0; if (!lsJan.viva) sinopse_fechar(); }
 int sinopse_comentario_aberto(void) { return sinopse_aberta() && leitor.comentario; }
 int sinopse_aberta(void) {
-  if (leitor.aberta && !perfis_sessao_atual(leitor.sessao)) sinopse_fechar();
+  if (leitor.texto && !perfis_sessao_atual(leitor.sessao)) sinopse_fechar();
   return leitor.aberta;
 }
 static void copiar(char *dst, size_t cap, const char *src) {
@@ -117,7 +124,11 @@ static void copiar(char *dst, size_t cap, const char *src) {
   memcpy(dst, src, n); dst[n] = 0;
 }
 void sinopse_abrir(const char *titulo, const char *texto) {
+  // From one comment to the next the window is already there: only the text changes.
+  GfxJanela jan = lsJan;
+  int segue = leitor.aberta;
   sinopse_fechar();
+  if (segue) lsJan = jan;
   if (!texto || !texto[0]) return;
   copiar(leitor.titulo, sizeof leitor.titulo, titulo ? titulo : "");
   leitor.texto = strdup(texto);
@@ -133,7 +144,7 @@ void sinopse_comentario(const char *autor, const char *texto, const char *data,
   leitor.posicao = posicao; leitor.total = total;
   copiar(leitor.data, sizeof leitor.data, data ? data : "");
 }
-static void fecharPonteiro(int a, int b) { (void)a; (void)b; sinopse_fechar(); }
+static void fecharPonteiro(int a, int b) { (void)a; (void)b; sair(); }
 #ifdef NV_TOUCH_UI
 static int rolar(const PonteiroRolagem *e) { return sinopse_aberta() && toquerol_evento(&leitor.toque, e); }
 #endif
@@ -143,11 +154,11 @@ void sinopse_evento(const SDL_Event *e) {
   k = e->key.keysym.sym;
   if (k == SDLK_ESCAPE || k == SDLK_AC_BACK || k == SDLK_BACKSPACE || k == SDLK_DELETE ||
       (!leitor.comentario && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) || e->key.keysym.scancode == NV_SCANCODE_BACK) {
-    sinopse_fechar(); return;
+    sair(); return;
   }
   if (leitor.comentario && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) {
     if (leitor.oculto) leitor.oculto = 0;
-    else sinopse_fechar();
+    else sair();
     return;
   }
   if (leitor.oculto) return;
@@ -176,7 +187,7 @@ static size_t proximo(const char *p) {
   while (p[n] && ((unsigned char)p[n] & 0xc0) == 0x80) n++;
   return n;
 }
-static float textoCompleto(TxtEstilo estilo, float x, float y, float w, float lead, int desenhar) {
+static float textoCompleto(TxtEstilo estilo, float x, float y, float w, float lead, float alpha) {
   char linha[2048];
   int i;
   if (!leitor.nLinhas || leitor.largura != w || leitor.estilo != estilo || leitor.escala != gfx_escala() || leitor.familia != txt_fonte_interface()) {
@@ -214,108 +225,139 @@ static float textoCompleto(TxtEstilo estilo, float x, float y, float w, float le
   int primeira = lead > 0 ? (int)fmaxf(0, floorf(leitor.scroll / lead) - 1) : 0;
   int ultima = lead > 0 ? (int)ceilf((leitor.scroll + leitor.pagina) / lead) + 1 : leitor.nLinhas;
   if (ultima > leitor.nLinhas) ultima = leitor.nLinhas;
-  if (desenhar) for (i = primeira; i < ultima; i++) {
+  if (alpha > 0.0f) for (i = primeira; i < ultima; i++) {
     float top = (float)i * lead;
     size_t n = leitor.linhas[i].n;
     if (top + lead < leitor.scroll || top > leitor.scroll + leitor.pagina) continue;
     memcpy(linha, leitor.texto + leitor.linhas[i].inicio, n); linha[n] = 0;
-    txt_desenhar_alpha(txt_linha(estilo, linha, 243, 242, 239, 255), x, y + top - leitor.scroll, 1);
+    txt_desenhar_alpha(txt_linha(estilo, linha, 243, 242, 239, 255), x, y + top - leitor.scroll, alpha);
   }
   return (float)leitor.nLinhas * lead;
 }
+// Casa (2026-12-22): the window is drawn in the iOS look of the glass (gfx_lg_estilo, gfx.h), from the title's page and
+// from the episodes' screen alike; the wrapper puts back what was set, on every way out of the drawing.
+static void desenhaJanela(void);
 void sinopse_desenhar(void) {
-  float w, h, pad, x, y, lead, altura;
+  const int est = gfx_lg_estilo(1);
+  const float peso = gfx_lg_foco_peso(1.0f);   // Casa (2026-12-22): its "Close" is the one focus while it is open (gfx.h)
+  desenhaJanela();
+  gfx_lg_foco_peso(peso);
+  gfx_lg_estilo(est);
+}
+static void desenhaJanela(void) {
+  float w, h, pad, x, y, lead, altura, a, ji;
+  int viva = sinopse_aberta();
   GfxRect folha, texto, fechar, toqueFechar;
-  TxtLinha cab, titulo, botao;
+  TxtLinha cab, titulo;
   TxtEstilo estilo = sinopse_estilo(TXT_DET_SIN);
-  if (!sinopse_aberta()) return;
+  if (!leitor.texto) return;
   ESCALA_INI();
   w = fminf(1100, NV_TELA_W - 48);
-  h = leitor.comentario ? fminf(860, NV_TELA_H - 96) : NV_TELA_H - 48;
-  pad = fminf(40, w * .06f); x = (NV_TELA_W - w) * .5f; y = (NV_TELA_H - h) * .5f;
-  folha = (GfxRect){ x, y, w, h };
+  pad = fminf(40, w * .06f); x = (NV_TELA_W - w) * .5f;
   cab = txt_linha_corta(TXT_AJ_INSP, leitor.comentario ? leitor.titulo : i18n("Ler sinopse"), 243, 242, 239, 255, w - 2 * pad - (leitor.comentario ? 240 : 0));
   titulo = txt_linha_corta(TXT_ILHA_SUB, leitor.comentario ? leitor.data : leitor.titulo, 243, 242, 239, 255, w - 2 * pad);
-  botao = txt_linha_corta(TXT_PG_ROTULO, i18n("Fechar"), 243, 242, 239, 255, w - 2 * pad - 40);
-  { float visualH = fmaxf(56, botao.h + 24), alvoH = visualH;
+  lead = sinopse_entrelinha(TXT_DET_SIN, 40);
+  altura = leitor.oculto ? 0 : textoCompleto(estilo, 0, 0, w - 2 * pad - 12, lead, 0);
+  { float visualH = SIN_BOTAO_H, alvoH = visualH;
 #ifdef NV_TOUCH_UI
     // The Mobile canvas normalizes the short edge to1080. Reserve48dp on a
     // 360dp phone, independently of UI zoom, without covering scrollable text.
     if (layout_modo_mobile()) alvoH = fmaxf(alvoH, 144.0f / gfx_escala());
 #endif
+    // Casa (2026-12-22): seen on the Mi Box: three lines of synopsis in a window as tall as the screen, with "Close" at
+    // the far end. The text is measured first and the window is as tall as it needs, up to the old height, where it
+    // scrolls. A comment keeps its one height: from one to the next, and when a spoiler is shown, nothing may move.
+    h = leitor.comentario ? fminf(860, NV_TELA_H - 96)
+                          : fminf(NV_TELA_H - 48, ceilf(pad + cab.h + 8 + titulo.h + 24 + altura + SIN_ANTES_BOTAO + alvoH + pad));
+    y = floorf((NV_TELA_H - h) * .5f);
+    folha = (GfxRect){ x, y, w, h };
     toqueFechar = (GfxRect){ x + pad, y + h - pad - alvoH, w - 2 * pad, alvoH };
     fechar = toqueFechar; fechar.y += (alvoH - visualH) * .5f; fechar.h = visualH;
   }
   texto = (GfxRect){ x + pad, y + pad + cab.h + 8 + titulo.h + 24, w - 2 * pad - 12, 0 };
-  texto.h = toqueFechar.y - 24 - texto.y;
+  texto.h = toqueFechar.y - SIN_ANTES_BOTAO - texto.y;
   if (texto.h < 1) texto.h = 1;
-  lead = sinopse_entrelinha(TXT_DET_SIN, 40);
   leitor.pagina = texto.h; leitor.passo = lead;
   if (leitor.comentario) {
     texto.y = y + pad + 112; texto.h = toqueFechar.y - 48 - texto.y;
-    Uint32 now = SDL_GetTicks();
+    Uint32 now = gfx_lg_ms();   // Casa (2026-12-22): the glass's clock: one pace for every movement (VIDRO_RITMO, gfx.c)
     float dt = leitor.tick ? fminf((now - leitor.tick) * .001f, .08f) : 0;
     leitor.tick = now;
     leitor.scroll += (leitor.destino - leitor.scroll) *
       (ajustes_animacoes_reduzidas() ? 1 : 1 - expf(-18 * dt));
     if (fabsf(leitor.destino - leitor.scroll) < .1f) leitor.scroll = leitor.destino;
   }
-  altura = leitor.oculto ? 0 : textoCompleto(estilo, texto.x, texto.y, texto.w, lead, 0);
-  leitor.max = fmaxf(0, altura - texto.h);
+  leitor.max = altura - texto.h > .5f ? altura - texto.h : 0;   // a window cut to its text never scrolls
   leitor.destino = fmaxf(0, fminf(leitor.max, leitor.destino));
   leitor.scroll = fmaxf(0, fminf(leitor.max, leitor.scroll));
-  ponteiro_camada();
-  ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, NULL, NULL, 0, 0);
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0, 0, 0, 0, .65f);
+  if (viva) {
+    ponteiro_camada();
+    ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, NULL, NULL, 0, 0);
+  }
+  gfx_janela_veu(&lsJan, viva);
+  ji = gfx_janela_ini(&lsJan, folha, viva, &a);
+  if (ji < .5f) {   // gone, or not on yet
+    ESCALA_FIM();
+    if (!viva) sinopse_fechar();
+    return;
+  }
   if (leitor.comentario) {
-    gfx_cor(folha, 28 / fminf(w, h), .082f, .094f, .118f, 1);
-    gfx_anel(folha, 28 / fminf(w, h), 1, 1, 1, 1, .10f);
+    if (ajustes_vidro()) plrui_material(folha, 28, 1, a);
+    else {
+      gfx_cor(folha, 28 / fminf(w, h), .082f, .094f, .118f, a);
+      gfx_anel(folha, 28 / fminf(w, h), 1, 1, 1, 1, .10f * a);
+    }
     GfxRect avatar = {x + pad, y + pad, 64, 64};
-    gfx_cor(avatar, .5f, .20f, .25f, .32f, 1);
+    gfx_cor(avatar, .5f, .20f, .25f, .32f, a);
     char inicial[8] = "";
     size_t n = leitor.titulo[0] ? proximo(leitor.titulo) : 0;
     if (n < sizeof inicial) memcpy(inicial, leitor.titulo, n);
     TxtLinha ini = txt_linha(TXT_ILHA_NOME, inicial, 243, 242, 239, 255);
-    txt_desenhar_alpha(ini, avatar.x + (64 - ini.w) * .5f, avatar.y + (64 - ini.h) * .5f, 1);
-    txt_desenhar_alpha(cab, x + pad + 84, y + pad, 1);
-    txt_desenhar_alpha(titulo, x + pad + 84, y + pad + cab.h + 8, .65f);
+    txt_desenhar_alpha(ini, avatar.x + (64 - ini.w) * .5f, avatar.y + (64 - ini.h) * .5f, a);
+    txt_desenhar_alpha(cab, x + pad + 84, y + pad, a);
+    // Casa (2026-12-23): the secondary lines of this window are lifted on the milky glass (gfx_lg_alfa_sec, gfx_lg_tinta_sec).
+    txt_desenhar_alpha(titulo, x + pad + 84, y + pad + cab.h + 8, gfx_lg_alfa_sec(.65f) * a);
     GLuint marca = tex_obter(extras_caminho_marca_nome("trakt_wordmark"));
-    if (marca) gfx_rect((GfxRect){x + w - pad - 104, y + pad + 8, 104, 32}, marca, GFX_MARCA, 0, 0, 0, 0, 1, 1, 1, 1);
-    else txt_desenhar_alpha(txt_linha(TXT_ILHA_NOME, "Trakt", 243, 242, 239, 255), x + w - pad - 84, y + pad + 8, 1);
+    if (marca) gfx_rect((GfxRect){x + w - pad - 104, y + pad + 8, 104, 32}, marca, GFX_MARCA, 0, 0, 0, 0, 1, 1, 1, a);
+    else txt_desenhar_alpha(txt_linha(TXT_ILHA_NOME, "Trakt", 243, 242, 239, 255), x + w - pad - 84, y + pad + 8, a);
     char stats[128], counter[32];
     snprintf(stats, sizeof stats, i18n("%d curtidas · %d respostas"), leitor.curtidas, leitor.respostas);
-    txt_desenhar_alpha(txt_linha(TXT_ILHA_SUB, stats, 170, 179, 195, 255), texto.x, texto.y + texto.h + 12, 1);
+    txt_desenhar_alpha(txt_linha(TXT_ILHA_SUB, stats, gfx_lg_tinta_sec(0, 170), gfx_lg_tinta_sec(0, 179), gfx_lg_tinta_sec(0, 195), 255), texto.x, texto.y + texto.h + 12, a);
     if (leitor.nota > 0) {
-      gfx_icone((GfxRect){texto.x + texto.w - 112, texto.y + texto.h + 13, 24, 24}, "aj_heart", .9f, .45f, .5f, 1);
+      gfx_icone((GfxRect){texto.x + texto.w - 112, texto.y + texto.h + 13, 24, 24}, "aj_heart", .9f, .45f, .5f, a);
       snprintf(counter, sizeof counter, "%d/10", leitor.nota);
-      txt_desenhar_alpha(txt_linha(TXT_ILHA_NOME, counter, 243, 242, 239, 255), texto.x + texto.w - 76, texto.y + texto.h + 10, 1);
+      txt_desenhar_alpha(txt_linha(TXT_ILHA_NOME, counter, 243, 242, 239, 255), texto.x + texto.w - 76, texto.y + texto.h + 10, a);
     }
     snprintf(counter, sizeof counter, "%d / %d", leitor.posicao, leitor.total);
-    TxtLinha pos = txt_linha(TXT_ILHA_SUB, counter, 170, 179, 195, 255);
-    txt_desenhar_alpha(pos, x + w - pad - pos.w, y + pad + 62, 1);
+    TxtLinha pos = txt_linha(TXT_ILHA_SUB, counter, gfx_lg_tinta_sec(0, 170), gfx_lg_tinta_sec(0, 179), gfx_lg_tinta_sec(0, 195), 255);
+    txt_desenhar_alpha(pos, x + w - pad - pos.w, y + pad + 62, a);
   } else {
-    plrui_material(folha, 28, 1, 1);
-    txt_desenhar_alpha(cab, x + pad, y + pad, 1);
-    txt_desenhar_alpha(titulo, x + pad, y + pad + cab.h + 8, .65f);
+    plrui_material(folha, 28, 1, a);
+    txt_desenhar_alpha(cab, x + pad, y + pad, a);
+    txt_desenhar_alpha(titulo, x + pad, y + pad + cab.h + 8, gfx_lg_alfa_sec(.65f) * a);
   }
   if (leitor.oculto) {
-    TxtLinha aviso = txt_linha_corta(TXT_DET_SIN, i18n("Spoiler — OK para revelar"), 243, 242, 239, 255, texto.w);
-    txt_desenhar_alpha(aviso, texto.x + (texto.w - aviso.w) * .5f, texto.y + (texto.h - aviso.h) * .5f, 1);
+    TxtLinha aviso = txt_linha_corta(TXT_DET_SIN, i18n("Spoiler · OK para revelar"), 243, 242, 239, 255, texto.w);
+    txt_desenhar_alpha(aviso, texto.x + (texto.w - aviso.w) * .5f, texto.y + (texto.h - aviso.h) * .5f, a);
   } else {
     gfx_recorte(texto.x, texto.y, texto.w, texto.h);
-    textoCompleto(estilo, texto.x, texto.y, texto.w, lead, 1);
+    textoCompleto(estilo, texto.x, texto.y, texto.w, lead, a);
     gfx_sem_recorte();
   }
   if (leitor.max > 0) {
     float bh = fmaxf(20, texto.h * texto.h / altura);
-    gfx_cor((GfxRect){ x + w - pad - 4, texto.y + (texto.h - bh) * leitor.scroll / leitor.max, 4, bh }, .5f, 1, 1, 1, .4f);
+    gfx_cor((GfxRect){ x + w - pad - 4, texto.y + (texto.h - bh) * leitor.scroll / leitor.max, 4, bh }, .5f, 1, 1, 1, .4f * a);
   }
-  plrui_linha_foco(fechar, 20, 1);
-  txt_desenhar_alpha(botao, fechar.x + (fechar.w - botao.w) * .5f, fechar.y + (fechar.h - botao.h) * .5f, 1);
-  ponteiro_alvo(toqueFechar.x, toqueFechar.y, toqueFechar.w, toqueFechar.h, NULL, fecharPonteiro, 0, 0);
+  // Casa (2026-12-22): it was a plate as wide as the window, which over a dark page did not look focused. The app's own
+  // button, focused: it is the only one here. A finger still has the whole strip.
+  plrui_botao(fechar.x, fechar.y, "Fechar", NULL, 1, a);
+  gfx_janela_fim(ji);
+  if (viva) ponteiro_alvo(toqueFechar.x, toqueFechar.y, toqueFechar.w, toqueFechar.h, NULL, fecharPonteiro, 0, 0);
 #ifdef NV_TOUCH_UI
+  if (viva) {
   toquerol_vincular(&leitor.toque, texto, gfx_escala(), 0, leitor.max, 1, &leitor.scroll);
   ponteiro_rolagem(rolar);
+  }
 #endif
   ESCALA_FIM();
 }

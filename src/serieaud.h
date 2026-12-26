@@ -63,12 +63,8 @@ int  serieaud_pronto(void);
 int  serieaud_n(void);
 int  serieaud_temporada(void);
 int  serieaud_ep(int i);            // numero do episodio
-int  serieaud_nota(int i);          // decimos (83 = 8.3); 0 = sem nota
 int  serieaud_tem_stats(int i);     // 0 when the /stats did not come or failed
 long serieaud_watchers(int i);
-long serieaud_plays(int i);
-int  serieaud_comentarios(int i);
-int  serieaud_votos(int i);
 
 // RETENTION in THOUSANDTHS of E1 (1000 = 100%). -1 when the data is missing.
 //
@@ -94,7 +90,6 @@ int  serieaud_pior(void);
 // Panel 3 highlights ONE episode. The vocabulary is this base's: selected = FILLED LIGHT SURFACE with DARK text, no outline
 // (layout.h, NV_COR_FOCO).
 void serieaud_selecionar(int i);
-int  serieaud_selecionado(void);
 
 // --- DRAWING -----------------------------------------------------------------
 // Glass UI 1.8: the three charts became ONE block, "Numeros da temporada N", with three cards (retention, ratings per episode,

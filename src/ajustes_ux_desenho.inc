@@ -25,7 +25,7 @@ static const char *uxResumo(int op) {
 static int uxOpcaoNaTela(int op) {
   if (op == AJ_FILTRO_TAM_MAX || op == AJ_FILTRO_GRUPOS) return AJ_FILTROS_FONTES;
   return op >= AJ_FALHA_RD_LIMITE && op <= AJ_FALHA_AD_LIMITE
-    ? AJ_FALHA_PROVEDOR_ORDEM : op;
+    ? AJ_FALHA_PROVEDOR_ORDEM : ajLinhaDe(op);   // Casa (2026-12-26): + the settings gathered in another row
 }
 static const char *uxCaminho(int op) {
   int i;
@@ -91,6 +91,9 @@ static int ajCenaFaltas;
 enum { AJ_TROCA_RESUMO = 0, AJ_TROCA_INSPETOR, AJ_TROCA_N };
 static float ajCenaTroca(int quadro, int sec, int op, float x, float y, float w, float corte);
 static void ajCenaTrocaAtualizar(float dt);
+// Casa (2026-12-26): the previews that show every value in turn, and their label (ajustes_ux_demo.inc).
+static int ajDemoPainel;   // 1 while the details panel draws: only there the values turn
+static void ajDemoRotulo(int op, float x, float y, float w);
 // Arte em "cover" num retangulo de cantos `raioPx`. Devolve 1 se desenhou.
 static int ajImg(const char *c, GfxRect r, float raioPx, float a) {
   GLuint t;
@@ -180,12 +183,17 @@ static void ajIlhaMiolo(GfxRect r, float raioPx, float miolo) {
   } else gfx_cor_painel(r, raio, 0.082f, 0.086f, 0.102f, 1);
 }
 // Superficie de FOCO de linha: um degrau mais clara (vidro 12%, solido #2B2D34).
-static void ajFocoLinha(GfxRect r, float raioPx, float f, float a) {
+// Casa (2026-12-25): the drawing itself is ajFocoLinhaCru; ajFocoLinha first asks the list's liquid selection
+// (gfx_foco_grupo, gfx.c): inside a list that has one, the row only says where its focus is and the selection is
+// drawn by the list, in the box it is in on its way from row to row.
+static void ajFocoLinhaCru(GfxRect r, float raioPx, float f, float a) {
   if (f <= 0.01f) return;
   if (gfx_foco_placa(r, raioPx / r.h, f, a)) return;
   if (ajVid()) {
     float ar, ag, ab;
-    gfx_cor(r, raioPx / r.h, 1, 1, 1, 0.12f * f * a);
+    // Casa (2026-12-20): the focused row is Liquid Glass UI's GlassCard, under the same accent rim; without their
+    // shader the white 12% step as before.
+    if (!gfx_lg_cartao(r, raioPx / r.h, f * a)) gfx_cor(r, raioPx / r.h, 1, 1, 1, 0.12f * f * a);
     ajustes_acento(&ar, &ag, &ab);
     gfx_vidro_aro(r, raioPx / r.h, 2.0f, ar, ag, ab, 0.96f * f * a);
   }
@@ -193,6 +201,25 @@ static void ajFocoLinha(GfxRect r, float raioPx, float f, float a) {
     gfx_rect((GfxRect){ r.x - 10, r.y + 2, r.w + 20, r.h + 26 }, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f, 0, 0, 0, 0.30f * f * a);
     gfx_cor(r, raioPx / r.h, 0.169f, 0.176f, 0.204f, f * a);
   }
+}
+static void ajFocoLinha(GfxRect r, float raioPx, float f, float a) {
+  if (f <= 0.01f) return;
+  if (gfx_foco_viaja(r, raioPx, f, a, ajFocoLinhaCru)) return;
+  ajFocoLinhaCru(r, raioPx, f, a);
+}
+// Casa (2026-12-25): the same with the light touch of the accent over it (the list's rows): the touch is part of the
+// selection, so it goes with it instead of staying on the row.
+static void ajFocoLinhaTomCru(GfxRect r, float raioPx, float f, float a) {
+  float ar, ag, ab;
+  if (f <= 0.01f) return;
+  ajFocoLinhaCru(r, raioPx, f, a);
+  ajustes_acento(&ar, &ag, &ab);
+  gfx_cor(r, raioPx / r.h, ar, ag, ab, 0.14f * f * a);
+}
+static void ajFocoLinhaTom(GfxRect r, float raioPx, float f, float a) {
+  if (f <= 0.01f) return;
+  if (gfx_foco_viaja(r, raioPx, f, a, ajFocoLinhaTomCru)) return;
+  ajFocoLinhaTomCru(r, raioPx, f, a);
 }
 // Neutro claro sobre a ilha: branco a `vidA` no vidro, o cinza opaco no solido.
 static void ajNeutro(GfxRect r, float raioPx, float vidA, float sr, float sg, float sb, float a) {
@@ -464,6 +491,7 @@ static int ajSegmentada(int op) {
   int n;
   // Casa (2026-12-11): Nuviofy has one style for every choice, the glass window (owner).
   if (ajNuvAtivo()) return 0;
+  if (op == AJ_HOME_LAYOUT) return 0;   // Casa (2026-12-18): its positions are not its values (ajOrdemValor); the editor handles that
   if (op < 0 || ajIptvMenu(op) || ajTipo(op) != AJL_ESC || op == AJ_LEG_LINGUA || op == AJ_LEG_LINGUA2 || op == AJ_AUD_LINGUA || op == AJ_AUD_LINGUA2 || op == AJ_FUNDO ||
       op == AJ_INTERFACE_MODO /* o seletor com alvos proprios permite sair de TV usando so o toque */ ||
       op == AJ_LOGO_APP /* abre o seletor com miniaturas de 64 px, como o icone do app */) return 0;
@@ -746,6 +774,7 @@ static int uxPaiVisual(int op) {
     case AJ_FONTE_ADDONS_PERM: case AJ_FONTE_PLUGINS_PERM: return AJ_FONTE_ESCOPO;
     case AJ_LEG2_POS: case AJ_LEG2_TAMANHO: case AJ_LEG2_COR: case AJ_LEG2_FUNDO: case AJ_LEG2_BORDA:
       return AJ_LEG_LINGUA2;
+    case AJ_HERO_DADOS: return AJ_HERO;   // Casa (2026-12-26): it opens with the hero off too, only the genre works there
     case AJ_ARTE_TOM: return AJ_TEMA;
     case AJ_DESCANSO_ESTILO: case AJ_DESCANSO_FONTE: return AJ_ESMAECER;
     case AJ_CW_BLUR_PROX: return AJ_CW_THUMB;
@@ -782,9 +811,9 @@ static void ajAvisoTexto(int op, char *b, size_t n) {
   int req = uxRequisito(op);
   const char *nome = req >= 0 ? i18n(rotuloOpcao(req)) : "";
   int liga = uxLigarRequisitos(op, 0);
-  if (liga == 2) snprintf(b, n, i18n("Precisa ligar \"%s\" — OK liga as duas"), nome);
-  else if (liga == 1) snprintf(b, n, i18n("Precisa ligar \"%s\" — OK liga"), nome);
-  else snprintf(b, n, i18n("Depende de \"%s\" — OK mostra"), nome);
+  if (liga == 2) snprintf(b, n, i18n("Precisa ligar \"%s\" · OK liga as duas"), nome);
+  else if (liga == 1) snprintf(b, n, i18n("Precisa ligar \"%s\" · OK liga"), nome);
+  else snprintf(b, n, i18n("Depende de \"%s\" · OK mostra"), nome);
 }
 // CUSTO (mockup v3, tela 07): pesa na TV (zap), usa internet (globe), precisa
 // de chave (key-round). Bits: 1, 2, 4.
@@ -797,7 +826,7 @@ static int ajCusto(int op) {
       return 1;
     case AJ_MANTER_VIDEO: case AJ_HERO_TRAILER: case AJ_FIL_LIMITE: return 1 | 2;
     case AJ_QUALIDADE: case AJ_TMDB_LIGADO: case AJ_MDB_LIGADO: case AJ_FONTE_AQUECER:
-    case AJ_FONTE_CONFERIR_VARIAS: case AJ_FONTE_PREPARAR: case AJ_FONTE_PRECARREGAR: case AJ_TRAILER_QUAL: case AJ_DET_TRAILER_AUTO:
+    case AJ_FONTE_CONFERIR_VARIAS: case AJ_FONTE_PREPARAR: case AJ_FONTE_PRECARREGAR: case AJ_FONTE_ANTECIPAR: case AJ_TRAILER_QUAL: case AJ_DET_TRAILER_AUTO:
       return 2;
     case AJ_SEEKR_LIGADO: return 2 | 4;
     case AJ_P2P_LIGADO: case AJ_FANART_CHAVE: case AJ_TMDB_CHAVE: case AJ_SEEKR_CHAVE: case AJ_MDB_CHAVE: case AJ_POSTER_CHAVE:
@@ -970,8 +999,43 @@ static float ajSeg(const char *const *rot, const char *const *num, int n, int se
                    float x, float yc, float h, float a) {
   float w = ajSegLargura(rot, num, n), ih = h - 10.0f;
   int i;
-  if (ajVid()) gfx_vidro_folha((GfxRect){ x, yc - h * 0.5f, w, h }, 0.5f, a);
-  else ajNeutro((GfxRect){ x, yc - h * 0.5f, w, h }, h * 0.5f, 0.06f, 0.114f, 0.118f, 0.137f, a);
+  if (ajVid()) {
+    // Casa (2026-12-22): GlassTabs with their lens, as plrui_seg (plrui_lente in plrui.c explains the order).
+    GfxRect tr = { x, yc - h * 0.5f, w, h }, luz = { 0, 0, 0, 0 };
+    int id = plrui_lente_id(rot, n, x), lente = 0, k;
+    float xx = x + 5.0f;
+    gfx_cor(tr, 0.5f, 1, 1, 1, 0.08f * a);
+    for (i = 0; i < n; i++) {
+      float iw = (float)txt_largura(TXT_AJ_SEG, i18n(rot[i])) + 40.0f;
+      if (num && num[i]) iw += 9.0f + (float)txt_largura(TXT_ILHA_GENERO, num[i]);
+      if (i == sel) {
+        luz = (GfxRect){ xx, yc - ih * 0.5f, iw, ih };
+        lente = plrui_lente(id, luz, &luz);
+        if (!lente) plrui_lente_repouso(luz, ed, a);
+      }
+      xx += iw + 4.0f;
+    }
+    for (k = 0; k <= lente; k++) {
+      int antes[5];
+      float al = k ? plrui_lente_sobre(id, tr, luz, ed, a, antes) : a;
+      if (al <= 0.0f) break;
+      for (i = 0, xx = x + 5.0f; i < n; i++) {
+        int ac = ed && (k || (i == sel && !lente));
+        TxtLinha t = ac ? ajTxtT(TXT_AJ_SEG, rot[i]) : ajTxt(TXT_AJ_SEG, rot[i]);
+        txt_desenhar_alpha(t, xx + 20, yc - t.h * 0.5f, (k || i == sel ? 1.0f : 0.55f) * al);
+        xx += 20.0f + t.w;
+        if (num && num[i]) {
+          TxtLinha q = ac ? ajTxtT(TXT_ILHA_GENERO, num[i]) : ajTxt(TXT_ILHA_GENERO, num[i]);
+          txt_desenhar_alpha(q, xx + 9, yc - q.h * 0.5f + 1, (ac ? 0.6f : 0.35f) * al);
+          xx += 9.0f + q.w;
+        }
+        xx += 24.0f;
+      }
+      if (k) gfx_recorte_volta(antes);
+    }
+    return w;
+  }
+  ajNeutro((GfxRect){ x, yc - h * 0.5f, w, h }, h * 0.5f, 0.06f, 0.114f, 0.118f, 0.137f, a);
   x += 5.0f;
   for (i = 0; i < n; i++) {
     int ac = i == sel && ed;
@@ -1069,6 +1133,7 @@ static float ajMovValor[AJ_N];
 static unsigned char ajMovPronto[AJ_N];
 static void ajMovReiniciar(void) { memset(ajMovPronto, 0, sizeof ajMovPronto); }
 static float ajMov(int op, float alvo) {
+  if (demoDe(op)) return demoVal;   // Casa (2026-12-26): a preview showing another value has its own motion
   if (!ajMovPronto[op] || ajustes_animacoes_reduzidas()) {
     ajMovValor[op] = alvo; ajMovPronto[op] = 1;
   }
@@ -1120,6 +1185,22 @@ static float aj2PilulaEstado(int op, float xDir, float yc, int ligado, float a) 
   float on = aj2PilulaOn(op, ligado);
   TxtLinha tOff = ajTxt(TXT_V3_PILL, "Desligado");
   TxtLinha tOn = txt_linha(TXT_V3_PILL, "Ligado", 22, 22, 26, 255);
+  // Casa (2026-12-19): with Liquid Glass on, the switch is Liquid Glass UI's own Switch (track 50 px tall, their
+  // springs and lens). The owner's rule of 2.0.3 stays: the state is written beside it, never the knob alone.
+  if (op >= 0 && ajVid()) {
+    float th = 50.0f, tw = th * 137.0f / 60.0f, ar, ag, ab;
+    TxtLinha tOnC = ajTxt(TXT_V3_PILL, "Ligado");
+    float wt = anim_mistura((float)tOff.w, (float)tOnC.w, on);
+    ajustes_acento(&ar, &ag, &ab);
+    // Casa (2026-12-26): the knob of their switch is white, so with the White accent it was lost on its own track. The
+    // accents that are almost white lend the track a mid grey of the same tint; every other colour stays as it is.
+    if (fminf(ar, fminf(ag, ab)) > 0.80f) { ar *= 0.56f; ag *= 0.56f; ab *= 0.56f; }
+    if (gfx_lg_interruptor(op, (GfxRect){ xDir - tw, yc - th * 0.5f, tw, th }, ligado, inativa(op), ar, ag, ab, a)) {
+      if (on < 0.995f) txt_desenhar_alpha(tOff, xDir - tw - 18.0f - tOff.w, yc - tOff.h * 0.5f, 0.62f * (1.0f - on) * a);
+      if (on > 0.005f) txt_desenhar_alpha(tOnC, xDir - tw - 18.0f - tOnC.w, yc - tOnC.h * 0.5f, on * a);
+      return tw + 18.0f + wt;
+    }
+  }
   // As DUAS strings sao desenhadas em crossfade: a largura nao pode seguir so
   // uma delas (pulo de varios pixels no meio do voo, com os dois textos
   // meio visiveis). A pilula mistura as duas larguras com o mesmo `on`.
@@ -1147,11 +1228,18 @@ static float aj2SegLargura(int op, int n) {
 // padding 12 22; o selecionado 14% (#34363E), editando cheio no acento.
 static float aj2Seg(int op, int n, int sel, int ed, float xDir, float yc, float a) {
   float w = aj2SegLargura(op, n), h = 63.0f, ih = h - 10.0f, x = xDir - w;
-  int i;
-  if (ajVid()) gfx_vidro_folha((GfxRect){ x, yc - h * 0.5f, w, h }, 0.5f, a);
-  else ajNeutro((GfxRect){ x, yc - h * 0.5f, w, h }, h * 0.5f, 0.06f, 0.114f, 0.118f, 0.137f, a);
+  GfxRect tr = { x, yc - h * 0.5f, w, h }, luz = { 0, 0, 0, 0 };
+  int i, lente = 0, id = 0x7e0000 + op;
+  if (ajVid()) gfx_cor(tr, 0.5f, 1, 1, 1, 0.08f * a);
+  else ajNeutro(tr, h * 0.5f, 0.06f, 0.114f, 0.118f, 0.137f, a);
   x += 5.0f;
-  { float pos = ajMov(op, sel), left = x, pw = 0, off = 0;
+  // Casa (2026-12-22): GlassTabs with their lens, as plrui_seg; with the lens the choice goes straight to its segment.
+  if (ajVid() && gfx_lg_lente_ok() && sel >= 0 && sel < n) {
+    luz = (GfxRect){ x, yc - ih * 0.5f, txt_largura(TXT_V2_SEG, ajRotSeg(op, sel)) + 44.0f, ih };
+    for (i = 0; i < sel; i++) luz.x += txt_largura(TXT_V2_SEG, ajRotSeg(op, i)) + 48.0f;
+    lente = plrui_lente(id, luz, &luz);
+    if (!lente) plrui_lente_repouso(luz, ed, a);
+  } else { float pos = ajMov(op, sel), left = x, pw = 0, off = 0;
     int lo = (int)floorf(pos), hi;
     if(lo<0) lo=0;
     if(lo>=n) lo=n-1;
@@ -1164,7 +1252,7 @@ static float aj2Seg(int op, int n, int sel, int ed, float xDir, float yc, float 
     else ajNeutro((GfxRect){left,yc-ih*0.5f,pw,ih},ih*0.5f,0.14f,0.204f,0.212f,0.243f,a);
   }
   for (i = 0; i < n; i++) {
-    int ac = i == sel && ed;
+    int ac = i == sel && ed && !lente;
     TxtLinha t = ac ? ajTxtT(TXT_V2_SEG, ajRotSeg(op, i)) : ajTxt(TXT_V2_SEG, ajRotSeg(op, i));
     float iw = t.w + 44.0f, al = 0.55f;
 #ifdef NV_TOUCH_UI
@@ -1174,7 +1262,27 @@ static float aj2Seg(int op, int n, int sel, int ed, float xDir, float yc, float 
     txt_desenhar_alpha(t, x + 22, yc - t.h * 0.5f, al * a);
     x += iw + 4.0f;
   }
+  if (lente) {
+    int antes[5];
+    float al = plrui_lente_sobre(id, tr, luz, ed, a, antes);
+    if (al > 0.0f) {
+      for (i = 0, x = tr.x + 5.0f; i < n; i++) {
+        TxtLinha t = ed ? ajTxtT(TXT_V2_SEG, ajRotSeg(op, i)) : ajTxt(TXT_V2_SEG, ajRotSeg(op, i));
+        txt_desenhar_alpha(t, x + 22, yc - t.h * 0.5f, al);
+        x += t.w + 48.0f;
+      }
+      gfx_recorte_volta(antes);
+    }
+  }
   return w;
+}
+// Casa (2026-12-22): every check box of Settings with glass on is the library's Checkbox (gfx_lg_caixa); r = the box
+// the screen drew until now, so nothing around it moves. 0 = glass off or no shader: the caller draws its own.
+static int ajCaixa(int id, GfxRect r, int ligada, float a) {
+  float ar, ag, ab;
+  if (!ajVid()) return 0;
+  ajustes_acento(&ar, &ag, &ab);
+  return gfx_lg_caixa(0x7f0000 + id, r, ligada, ar, ag, ab, a);
 }
 static void aj2Trilho(float x, float yc, float w, float frac, int foco, float a) {
   float ar, ag, ab;
@@ -1230,9 +1338,9 @@ static void ajDesenharLinha(int item, float y, float f, float a) {
   // O texto da lista some quando o editor entra por cima (a lista fica so
   // superficie): aTx leva esse alfa; a superficie de foco fica.
   aT *= aj2TextoLista;
-  ajFocoLinha(ln, 18.0f, f, aTx);
   // O toque leve do acento na linha em foco (o mesmo do indice).
-  if (f > 0.01f) { float ar, ag, ab; ajustes_acento(&ar, &ag, &ab); gfx_cor(ln, 18.0f / ln.h, ar, ag, ab, 0.14f * f * aTx); }
+  // Casa (2026-12-25): surface and touch together (ajFocoLinhaTom), so both go with the list's liquid selection.
+  ajFocoLinhaTom(ln, 18.0f, f, aTx);
   if (aTx <= 0.004f) return;
   // A3: o segmentado da opcao em foco fica sobre a arte (ajDesenharInspetor);
   // a linha mostra o valor, como as outras escolhas.

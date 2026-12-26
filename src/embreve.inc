@@ -97,7 +97,7 @@ static void ebLerDisco(void) {
   char lingua[16], reg[8], ident[32], *b, *linha, *prox;
   long long hoje = ebHojeMs();
   long quando = 0;
-  int n = 0;
+  int n = 0, versao = 0;
   if (ebDiscoLido) return;
   ebDiscoLido = 1;
   b = dados_ler(EMBREVE_ARQ);
@@ -107,7 +107,7 @@ static void ebLerDisco(void) {
   prox = strchr(linha, '\n');
   if (prox) *prox++ = 0;
   { char id[32] = "";
-    if (sscanf(linha, "1\t%31s\t%ld", id, &quando) != 2 || strcmp(id, ident)) { free(b); return; } }
+    if (sscanf(linha, "%d\t%31s\t%ld", &versao, id, &quando) != 3 || versao < 1 || versao > 2 || strcmp(id, ident)) { free(b); return; } }
   for (linha = prox; linha && *linha && n < EMBREVE_MAX; linha = prox) {
     char imdb[24] = "", *t1, *t2;
     long long ms;
@@ -127,6 +127,10 @@ static void ebLerDisco(void) {
   ebN = n;
   ebQuando = (time_t)quando;
   snprintf(ebIdent, sizeof ebIdent, "%s", ident);
+  // Casa (2026-12-23): a list saved before the titles were checked (file 1) may have one in an alphabet without a font
+  // (King, four squares): shown meanwhile, asked again now and not in twelve hours. In a file 2 it stays: nobody has a
+  // title for it.
+  for (int i = 0; versao < 2 && i < n; i++) if (!nv_texto_legivel(ebItens[i].titulo)) ebQuando = 0;
   printf("[embreve] %d filme(s) do disco\n", n);
   fflush(stdout);
 }
@@ -157,8 +161,10 @@ static void *fioEmBreve(void *u) {
              "&include_adult=false&include_video=false&with_release_type=2%%7C3%%7C4"
              "&release_date.gte=%s&release_date.lte=%s&page=%d",
              TMDB, chave, pd->lingua, pd->reg, dHoje, dAte, pag);
-    corpo = rede_baixar(url, 10);
-    if (!corpo) break;
+    corpo = tmdb_baixar(url, 10);   // Casa (2026-12-23): titles without a font, see tmdbtit.h
+    // Casa (2026-12-22): a lost page counts as a failure too. Page 2 or 3 failing used to leave a short list that
+    // passed for a complete one and stayed for 12 hours; now it is shown and asked again in 15 minutes.
+    if (!corpo) { falhas++; break; }
     lidas++;
     for (p = js_array(corpo, NULL, "results"); p && n < EMBREVE_MAX; p = js_prox(js_fim(p))) {
       const char *fp = js_fim(p);
@@ -232,7 +238,7 @@ static void *fioEmBreve(void *u) {
     for (i = 0; i < n; i++) tam += strlen(bruto[i]) + 64;
     arq = malloc(tam);
     if (arq) {
-      u += (size_t)snprintf(arq + u, tam - u, "1\t%s\t%ld\n", pd->ident, (long)ebQuando);
+      u += (size_t)snprintf(arq + u, tam - u, "2\t%s\t%ld\n", pd->ident, (long)ebQuando);
       for (i = 0; i < n; i++)
         u += (size_t)snprintf(arq + u, tam - u, "%s\t%lld\t%s\n", tmp[ord[i]].imdb, est[ord[i]], bruto[ord[i]]);
       dados_gravar_leve(EMBREVE_ARQ, arq);

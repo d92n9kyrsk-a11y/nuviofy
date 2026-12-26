@@ -52,6 +52,10 @@ int  android_volumes_externos(char *dst, size_t n);
 char *android_listar_apps(void);
 int android_abrir_app(const char *pacote);
 int android_abrir_loja(const char *pacote, const char *nome);
+// Casa (2026-12-22): R35, `url` = the title's page, opened inside `pacote`. 1 = opened.
+int android_abrir_titulo(const char *pacote, const char *url);
+// Casa (2026-12-22): the row on the home screen of Android TV (CanaisTv.kt); "" removes it. 1 = queued.
+int android_canal_tv(const char *texto);
 // #501: entrega a URL a outro player (ACTION_VIEW, video/*). `pacote` vazio =
 // o sistema escolhe. 1 = abriu.
 int android_abrir_externo(const char *url, const char *titulo, const char *pacote);
@@ -61,6 +65,11 @@ char *android_listar_players(void);
 // is (static text) and a counter of presented frames. Only the SDL thread
 // calls it.
 void android_etapa(const char *nome);
+// Casa (18/12/2026): the EGL context was lost (SDL_RENDER_DEVICE_RESET): reopen the app in a
+// new process instead of drawing with dead textures (GitHub #13).
+void android_reabrir_processo(void);
+// Casa (2026-12-23): leaves the screen like the Home key does, with the process alive. 0 = could not, exit for real.
+int android_ir_para_tras(void);
 // HTTP THROUGH THE ANDROID STACK (#266/#332, NuvioActivity.httpPedir). Fallback to
 // libcurl for simple requests: GET/POST with headers "Nome: valor" separated
 // by '\n'. Returns the body (malloc, with 0 at the end; *n = bytes) and *status = HTTP;
@@ -69,6 +78,10 @@ char *android_http(const char *verbo, const char *url, const char *cabs,
                    const char *corpo, int prazoMs, int *status, int *retryAfter, long *n,
                    char *erro, size_t nErro);
 void android_quadro(void);
+// Casa (2026-12-22): worker threads start at a background priority (android.c, WORKER
+// PRIORITY). Call this right before pthread_create(&t, NULL, ...) for a thread that
+// follows the playback clock: that thread, and the ones it starts, keep the creator's.
+void android_fio_herdar(void);
 #endif
 #endif
 

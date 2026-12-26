@@ -1,10 +1,14 @@
 // Where to watch: see ondever.h for the general form.
 #include "ondever.h"
+#ifdef __ANDROID__
+#include "apptitolo.h"
+#endif
 #include "rede.h"
 #include "js.h"
 #include "dados.h"
 #include "ajustes.h"
 #include "descoberta.h"   /* desc_chave_tmdb_reserva */
+#include "retornoapp.h"   /* Casa (2026-12-22): mark before opening another app */
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -45,6 +49,9 @@ void ondever_pais(char *out, unsigned capacity) {
   if(region && paisValido(region+1)) { out[0]=region[1];out[1]=region[2];out[2]=0; }
   else memcpy(out,"US",3);
 }
+
+// Casa (2026-12-22): 1 = from the network (or its one-week copy), 0 = still the guess of ondever_pais.
+int ondever_pais_certo(void) { return atomic_load(&paisOk); }
 
 static int paisDoTexto(const char *corpo, const char *marca, char *dst) {
   const char *p = corpo ? strstr(corpo, marca) : NULL;
@@ -139,6 +146,8 @@ int ondever_casa(const char *servico, const char *app) {
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 static char pedido[32];          // base of the requested title ("tt123", "tmdb:9")
 static char publicado[32];       // base da lista em `itens`
+static long publicadoTmdb;       // Casa (2026-12-22): its TMDB id and type, for apptitolo.h
+static int publicadoSerie;
 static OndeVer itens[ONDEVER_MAX];
 static int nItens;
 static unsigned geracao;
@@ -276,6 +285,7 @@ fim:
     memcpy(itens, l, sizeof(OndeVer) * (size_t)n);
     nItens = n; consultando=0; falhou=!ok;
     snprintf(publicado, sizeof publicado, "%s", q->base);
+    publicadoTmdb = id; publicadoSerie = q->serie;
   }
   pthread_mutex_unlock(&trava);
   printf("[ondever] title=%s providers=%d country=%s\n", q->base, n, q->country);
@@ -636,8 +646,10 @@ int ondever_estado(const char *nome) {
 #endif
 }
 
-int ondever_abrir(const char *nome) {
+// Casa (2026-12-22): `imdb` only feeds the return mark (retornoapp.h); NULL = the title on screen.
+static int abrirServico(const char *nome, const char *imdb) {
   int e = ondever_estado(nome);
+  (void)imdb;   // used only where another app is launched
   char id[96] = "";
   const char *loja = idNaLoja(nome);
   if (e == ONDE_ABRIR) appDo(nome, id, sizeof id);
@@ -677,9 +689,12 @@ int ondever_abrir(const char *nome) {
   }
 #elif defined(__ANDROID__)
   if (e == ONDE_INFO) return ONDE_INFO;
+  // Casa (2026-12-22): Android may kill Nuviofy while the other app is up; the mark lets the next start
+  // reopen this title (retornoapp.h). A refused launch keeps the app in front, so the mark goes away.
+  retorno_marcar(nome, imdb);
   if (e == ONDE_ABRIR) {
-    if(!android_abrir_app(id)) return ONDE_INFO;
-  } else if(!android_abrir_loja(e == ONDE_LOJA ? loja : "", nome)) return ONDE_INFO;
+    if(!android_abrir_app(id)) { retorno_voltou(); return ONDE_INFO; }
+  } else if(!android_abrir_loja(e == ONDE_LOJA ? loja : "", nome)) { retorno_voltou(); return ONDE_INFO; }
 #elif defined(NV_TPK)
   if (e == ONDE_ABRIR && tpkAbrir) tpkAbrir(id);
   else if (e != ONDE_INFO && tpkLoja) tpkLoja(e == ONDE_LOJA ? loja : "");
@@ -694,6 +709,51 @@ int ondever_abrir(const char *nome) {
 #endif
   return e;
 }
+
+// Casa (2026-12-22): R35. The address of the title in the service's app, only when that app is installed.
+static int linkDoTitulo(const char *imdb, const char *nome, char *url, unsigned tam) {
+#ifdef __ANDROID__
+  char base[32], chave[96];
+  long tmdb;
+  int serie;
+  baseDe(imdb, base, sizeof base);
+  if (!base[0] || ondever_estado(nome) != ONDE_ABRIR) return 0;
+  pthread_mutex_lock(&trava);
+  tmdb = !strcmp(base, publicado) ? publicadoTmdb : 0;
+  serie = publicadoSerie;
+  pthread_mutex_unlock(&trava);
+  ondever_chave(nome, chave, sizeof chave);
+  return apptitolo_link(chave, tmdb, serie, url, tam);
+#else
+  (void)imdb; (void)nome; (void)url; (void)tam;
+  return 0;
+#endif
+}
+
+int ondever_titulo(const char *imdb, const char *nome) {
+  char url[160];
+  return linkDoTitulo(imdb, nome, url, sizeof url);
+}
+
+int ondever_abrir_titulo(const char *imdb, const char *nome) {
+#ifdef __ANDROID__
+  char url[160], id[96];
+  if (linkDoTitulo(imdb, nome, url, sizeof url) && appDo(nome, id, sizeof id)) {
+    int ok;
+    retorno_marcar(nome, imdb);   // Casa (2026-12-22): see abrirServico
+    ok = android_abrir_titulo(id, url);
+    if (!ok) retorno_voltou();
+    printf("[ondever] %s: title %s %s\n", nome, url, ok ? "opened" : "refused, opening the app");
+    fflush(stdout);
+    if (ok) return ONDE_ABRIR;
+  }
+#else
+  (void)imdb;
+#endif
+  return abrirServico(nome, imdb);
+}
+
+int ondever_abrir(const char *nome) { return abrirServico(nome, NULL); }
 
 void ondever_iniciar(void) {
   pthread_t t;

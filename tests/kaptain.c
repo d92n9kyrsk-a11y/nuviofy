@@ -1,7 +1,8 @@
 // Real Kaptain sources, exercised through the production collection parser and URL builder.
 #include <assert.h>
 #include "../src/descoberta.c"
-int ajustes_tmdb_ligado(void) { return 1; }
+static int ligado = 1;
+int ajustes_tmdb_ligado(void) { return ligado; }
 const char *ajustes_tmdb_idioma(void) { return "en-US"; }
 const char *addons_base_por_id(const char *id) { (void)id; return ""; }
 int main(void) {
@@ -39,5 +40,11 @@ int main(void) {
   assert(strstr(url, "&primary_release_date.lte=2026-10-01"));
   assert(strstr(url, "&watch_region=GB") && strstr(url, "&without_watch_providers=10"));
   assert(strstr(url, "&with_watch_monetization_types=flatrate|free|ads|rent|buy"));
+  // Casa (2026-12-23): B52. "TMDB data" off is not a missing key: the folder still opens. Without any key there is no request.
+  ligado = 0;
+  assert(!desc_chave_tmdb()[0]);
+  for (int i = 0; i < 2; i++) assert(tmdbMontarUrl(&col_folder(i)->sources[0], 1, url, sizeof url));
+  tmdbChave[0] = 0;
+  assert(!tmdbMontarUrl(&col_folder(0)->sources[0], 1, url, sizeof url));
   puts("kaptain: real New Movies/New Series sources build official discover URLs");
 }

@@ -67,6 +67,9 @@ int  guia_zap_ver(const char *idAtual, int dir, CatItem *saida);
 // User-Agent and Referer. guia_m3u_canal 1 = found; none of this goes to the log.
 int  guia_e_m3u(const char *id);
 int  guia_m3u_canal(const char *id, char *url, size_t nu, char *ua, size_t nua, char *ref, size_t nr);
+// Casa (2026-12-23): the replay address of an M3U channel that keeps an archive (catchup attributes of the playlist),
+// for `minutos` minutes from `ini`. 0 = none. Never logged.
+int  guia_m3u_arquivo(const char *id, time_t ini, int minutos, char *url, size_t nu);
 int  guia_numero_canal(int numero, CatItem *saida, char *fonte, size_t nf, int aplicar);
 
 // For the live channel OSD (aovivo.h): position in the guide order, category, favorite
@@ -75,8 +78,12 @@ int  guia_info_canal(const char *id, int *numero, int *total, char *cat, size_t 
 int  guia_e_favorito(const char *id);
 void guia_alternar_favorito(const char *id);
 int  guia_programa_faixa(const char *id, time_t de, time_t ate, EpgProg *out, int cap);
+// Casa (2026-12-22): R38 (Sport hub). The same strip by guide index (see guia_canal_campos).
+int  guia_programa_faixa_i(int i, time_t de, time_t ate, EpgProg *out, int cap);
 int  guia_programa_proximo(const char *id, time_t t, int k, EpgProg *p);
 int  guia_programa_agora(const char *id, time_t t, EpgProg *p);
+// Casa (2026-12-22): the same, for the channel of ONE source (guia_canal_chave): the same id can exist in two lists.
+int  guia_programa_agora_de(const char *chave, const char *id, time_t t, EpgProg *p);
 
 void guia_evento(const SDL_Event *e);
 // 1 while the reload requested by the channel addons panel is still running with the
@@ -101,6 +108,11 @@ int  guia_foco_topo(void);   // pointer tests: chip in focus or -1
 int  guia_pediu_canal(CatItem *saida);
 // Casa (2026-12-11): catch-up program asked with the channel `id` (see guia.c, acaoOk).
 int  guia_arquivo_pedido(const char *id, time_t *ini, int *minutos);
+// Casa (2026-12-23): replay of a finished match (Sport hub). Days of archive of the channel at guide index `i`
+// (0 = none), and a catch-up request for any stretch of it: call it after guia_item_do_canal, then open the channel
+// as the guide does (see guia.c).
+int  guia_arquivo_dias_i(int i);
+void guia_arquivo_pedir(const char *id, time_t ini, int minutos);
 // Base of the addon that published the just-requested channel ("" for a Stalker portal).
 // app.c now calls addons_definir_origem before fetching the source.
 const char *guia_canal_origem(void);
@@ -177,5 +189,14 @@ int  guia_buscar_canais(const char *alvoNorm, int *indices, int max);
 void guia_preparar_busca(void);
 int  guia_canal_campos(int i, const char **id, const char **nome, const char **logo,
                        const char **cat, const char **base);
+
+// Casa (2026-12-22): the Live TV row on Home (canaisfil.c, R52). `rev` moves when the row may have changed; `canais` gives
+// the published indices (favorites, then recents, else the first ones); `anotar` records a channel really watched; `item`
+// turns a card (source key, id, name) into the CatItem app.c plays.
+unsigned guia_home_rev(void);
+int  guia_home_canais(int *idx, int max);
+void guia_home_anotar(const char *id, const char *base);
+int  guia_home_item(const char *chave, const char *id, const char *nome, CatItem *it);
+const char *guia_canal_chave(int i);
 
 #endif

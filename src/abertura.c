@@ -6,6 +6,7 @@
 #include "ajustes.h"
 #include "logoapp.h"
 #include "tex_cache.h"
+#include "natal.h"
 #include <SDL2/SDL_image.h>
 #include <math.h>
 #include <stdio.h>
@@ -60,6 +61,9 @@ void abertura_fundo_fica(int sim) { fundoFica = sim; }
 static int estado;          // 0 nao iniciou, 1 parada, 2 saindo, 3 acabou
 static Uint32 inicio, saidaEm;
 static float escala = 1.0f, escalaVel;
+// Casa (2026-12-26): Christmas opening, drawn by its own surface above the app (natal.h). Here only the times stay.
+static int natalSai;        // 1 = it is doing the exit in our place
+static int semMarca;        // it was about to appear: the plain mark must not flash before it
 static int estiloAb;        // ajustes_abertura() lido no arranque
 static float marcaW = AB_MARCA_W;   // brand width at 1080p
 
@@ -67,6 +71,7 @@ void abertura_iniciar(const char *dirArte) {
   char cam[600];
   SDL_Surface *s, *c;
   estado = 0;
+  natalSai = semMarca = 0;
   arteCheia = 0;
   estiloAb = ajustes_abertura();
   marcaW = AB_MARCA_W;
@@ -134,6 +139,20 @@ int abertura_desenhar(Uint32 agora, float dt, int pendentes) {
       estado = 2; saidaEm = agora;
     }
   }
+  // Casa (2026-12-26): with the Christmas animation above, the app underneath is drawn clean, without veil or mark, and
+  // the animation opens over it in the same time as our own exit. The limit is only for a surface that never answers.
+  if (estado == 1) semMarca = natal_cobre();
+  if (estado == 2 && !natalSai) natalSai = natal_sair((uint32_t)es.saidaMs, es.zoom && !fundoFica) ? 1 : -1;
+  if (estado == 2 && natalSai == 1) {
+    const int visivel = natal_visivel();   // read first: it may end between the two questions
+    if (natal_cobre() && agora - saidaEm < (Uint32)es.saidaMs + 1500u) {
+      if (!visivel)   // its first picture is still on the way: Home must not peep out before it
+        gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, AB_FUNDO_R, AB_FUNDO_G, AB_FUNDO_B, 1.0f);
+      return 1;
+    }
+    acabar();
+    return 0;
+  }
   if (estado == 2) {
     float p = (float)(agora - saidaEm) / es.saidaMs;
     if (p >= 1.0f) { acabar(); return 0; }
@@ -144,7 +163,7 @@ int abertura_desenhar(Uint32 agora, float dt, int pendentes) {
   }
   // No zoom (Only fade, Direct, reduced animations): just the fade.
   escala = !es.zoom ? 1.0f : anim_mola2(&escalaVel, escala, alvo, dt, 9.0f);
-  if (marca && arteCheia) {
+  if (marca && arteCheia && !semMarca) {
     // The whole art grows from the centre and leaves together with the veil. Over the
     // login it stays still: the bottom background keeps the stripes, and it is the logo that disappears.
     float k = fundoFica ? 1.0f : escala;
@@ -156,7 +175,7 @@ int abertura_desenhar(Uint32 agora, float dt, int pendentes) {
   }
   gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f,
           AB_FUNDO_R, AB_FUNDO_G, AB_FUNDO_B, veu);
-  if (marca && alfaMarca > 0.004f) {
+  if (marca && !semMarca && alfaMarca > 0.004f) {
     float w = marcaW * escala, h = w / marcaAsp;
     gfx_tex_aspect_atual = 0.0f;
     gfx_rect((GfxRect){ NV_TELA_W * 0.5f - w * 0.5f, AB_CENTRO_Y - h * 0.5f, w, h },

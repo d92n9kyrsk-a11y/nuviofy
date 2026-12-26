@@ -49,6 +49,13 @@
 #include "gpunivel.h"
 #include "fpscena.h"
 #include "player_pacing.h"
+#ifdef NV_ANDROID
+#include <sys/system_properties.h>   // Casa (2026-12-17): debug.nuviofy.furo
+#endif
+#ifdef NV_ANDROID
+// Casa (2026-12-17): consecutive bare full-hole frames (see the swap in the main loop); a window event restarts it.
+static int furoSeguidos;
+#endif
 #include "perftv.h"
 #include "vertudo.h"
 #include "ctxmenu.h"
@@ -94,6 +101,9 @@
 #include "desempenho.h"
 #include "atualizacao.h"
 #include "avisos.h"
+#include "retornoapp.h"   // Casa (2026-12-22): return from another app
+#include "extplayer.h"    // Casa (2026-12-23): extplayer_apps_envelhecer
+#include "qdpasso.h"      // Casa (2026-12-23): steps inside one frame, for the frame trace
 #include "seguro.h"
 #include "video.h"
 #include "addons.h"
@@ -1155,6 +1165,7 @@ int main(int argc, char **argv) {
   printf("[leve] build de diagnostico: pool de fios 12, sem canal de avisos, sem recomendacoes, sem sync periodico, sem GIF de foco\n");
 #endif
   avisos_iniciar();   // le a marca da sessao anterior e grava a desta
+  retorno_arranque();  // Casa (2026-12-22): mark left before another app opened (retornoapp.h)
   // E OS AJUSTES LOGO ATRAS, pelo mesmo motivo: ajustes_4k() le `valor[]`, que
   // so sai do padrao depois desta chamada. Sem ela a opcao existia na tela,
   // gravava no arquivo e nao fazia efeito nenhum — o pior tipo de ajuste.
@@ -1718,6 +1729,8 @@ int main(int argc, char **argv) {
   // ja rodou la em cima, antes da janela — ver a nota do 4K.)
   NV_ETAPA("conta");
   nuvem_configurar(dirArte);
+  rede_confiar(nuvem_url());          // Casa (2026-12-22): the account server is asked with its certificate checked
+  rede_confiar(nuvem_base_login());
   sessao_iniciar();
   perfis_carregar_ativo();
   // Vinculos feitos NESTA TV. Vem antes de trakt_carregar (que le o arquivo do
@@ -1772,6 +1785,7 @@ int main(int argc, char **argv) {
   // Ajustes tambem sao do USUARIO, nao do pacote.
   ajustes_dir(dirDados);
   ajustes_migrar_escopo();   // 2.1: cada perfil parte do que esta TV usa hoje (uma vez, com backup)
+  ajustes_conferir_dono();   // Casa (2026-12-26), after the migration (which gives every profile this TV's settings): the app was closed between choosing a profile and loading its settings
   // Icone do app (apoiadores): a arte vem do pacote; o alias do launcher do
   // Android e a abertura do .wgt seguem o que ficou gravado (idempotente).
   iconeapp_iniciar(dirArte);
@@ -1897,6 +1911,9 @@ int main(int argc, char **argv) {
       if (fase != faseAnt) { faseAnt = fase; EM_ASM({ window.__nvFase = UTF8ToString($0); }, fase); }
     }
 #endif
+    // Casa (2026-12-23): closes the previous frame's steps (overlays, swap, pacing), so that a step taken
+    // from a key press below (a title opened from app_evento) only measures the events. See qdpasso.h.
+    QDPASSO("apos-des");
     // Enquanto o detalhe existe ele fica com o teclado inteiro: a home
     // continua desenhada por baixo, mas nao deve reagir ao D-pad.
     while (SDL_PollEvent(&e)) {
@@ -1907,6 +1924,16 @@ int main(int argc, char **argv) {
       }
 #endif
       ponteiro_diag(&e);
+#ifdef NV_ANDROID
+      // Casa (18/12/2026): GitHub #13. SDL could not bring back the old EGL context on resume and
+      // made a new one: all our GL objects are gone and every frame would be black. Reopen the app.
+      if (e.type == SDL_RENDER_DEVICE_RESET) {
+        printf("[ciclo] contexto GL perdido t=%u: reabrindo o app\n", SDL_GetTicks());
+        fflush(stdout);
+        android_reabrir_processo();
+        continue;
+      }
+#endif
       // PROTECAO DE OLED (esmaecer.h): toda acao da pessoa acorda a tela, e a
       // tecla que acorda so acorda — nao age.
       if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_MOUSEMOTION ||
@@ -1932,6 +1959,9 @@ int main(int argc, char **argv) {
       // Teclado do sistema (entrada_texto.h): ve o texto ANTES de qualquer tela.
       texto_sistema_observar(&e);
       if (e.type == SDL_WINDOWEVENT) {
+#ifdef NV_ANDROID
+        furoSeguidos = 0;   // Casa (2026-12-17): a new or resized surface gets bare frames again
+#endif
         // A perda de foco cancela a selecao do relogio e qualquer OK armado;
         // app_evento consome estes avisos antes de entregar teclas as paginas.
         if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST || e.window.event == SDL_WINDOWEVENT_HIDDEN)
@@ -1997,7 +2027,12 @@ int main(int argc, char **argv) {
       // ON_PAUSE. A trailer could be heard playing under the screensaver.
       if (e.type == SDL_APP_WILLENTERBACKGROUND && trailer_aberto() &&
           (trailer_dono() == TRAILER_DONO_HOME || trailer_dono() == TRAILER_DONO_EXPLORAR)) trailer_fechar();
-      if (e.type == SDL_APP_DIDENTERFOREGROUND) { atualizacao_retomou(); quadroc_suspendeu(&quadroRel); }
+      if (e.type == SDL_APP_DIDENTERFOREGROUND) { atualizacao_retomou(); quadroc_suspendeu(&quadroRel); app_voltou_primeiro_plano(); }
+      if (e.type == SDL_APP_DIDENTERFOREGROUND) retorno_voltou();   // Casa (2026-12-22): the process survived the other app
+#ifdef NV_ANDROID
+      if (e.type == SDL_APP_DIDENTERFOREGROUND) furoSeguidos = 0;   // Casa (2026-12-17): see furoSeguidos
+      if (e.type == SDL_APP_DIDENTERFOREGROUND) extplayer_apps_envelhecer();   // Casa (2026-12-23): a player may have been installed meanwhile
+#endif
       // PONTEIRO (Magic Remote, issue #99): mouse, rodinha e os avisos 484/485
       // de cursor do webOS ficam la; o que ele traduz em tecla chega a
       // app_evento como se viesse do D-pad.
@@ -2156,7 +2191,9 @@ int main(int argc, char **argv) {
       int k; printf("[qd-fill]");
       for (k = 0; k < GFX_NMODOS; k++) if (gfx_fill_modo[k] > 0.02) printf(" %d=%.2f", k, gfx_fill_modo[k]);
       printf("\n");
+      qdpasso_imprimir();   // Casa (2026-12-23): which part of the update and of the draw that frame went into
     }
+    qdpasso_novo_quadro(rastroQuadros);
 #if defined(NV_TPK) || defined(NV_ANDROID) || defined(NV_WEBOS)
     // NIVEL DE GPU ADAPTATIVO (gpunivel.h): o quadro que acabou, repartido em
     // ESPERA (clr + swap: o driver devolvendo buffer, a GPU atrasada) e CPU.
@@ -2204,7 +2241,9 @@ int main(int argc, char **argv) {
     Uint64 t0 = NV_T0();
     tex_upl_n = 0; tex_upl_bytes = 0;
     gputempo_quadro_inicio();   // the GPU clock brackets uploads + draw
-    tex_bombear(3);
+    // Casa (2026-12-18): at most two per frame at rest (one while a row scrolls, inside tex_bombear): three uploads
+    // with their mips made the frames over 16.7 ms that held fast scrolling at 56-57 fps on the Mi Box.
+    tex_bombear(2);
     fBomb = NV_DT(t0);
     fUplN = tex_upl_n; fUplB = tex_upl_bytes;
     t0 = NV_T0();
@@ -2302,6 +2341,12 @@ int main(int argc, char **argv) {
     txt_novo_quadro();
     ponteiro_quadro(agora);
     app_desenhar(agora);
+    QDPASSO("des-sobre");   // Casa (2026-12-23): the bar, the menus and the sheets drawn after the pages
+    // Casa (2026-12-23): the draw thread's waits on the two locks the pages take every frame. Read (and
+    // zeroed) on every frame, so that a traced frame only shows its own.
+    { double ec = cat_espera_ms(), ee = desc_espera_ep_ms();
+      qdpasso_espera("espera-catalogo", ec); qdpasso_espera("espera-episodios", ee); }
+    gfx_vidro_press_desenhar();   // Casa (2026-12-19): Liquid Glass press pulse, above the app and below the overlays
     if (perftv_enabled) snprintf(perfScreen, sizeof perfScreen, "%s", perfTvScreen());
     // A abertura (#213) cobre os primeiros quadros, com a home montando por baixo.
     if (abertura_ativa()) {
@@ -2333,7 +2378,9 @@ int main(int argc, char **argv) {
     fAux = NV_DT(t0);
     gputempo_quadro_fim();
     t0 = NV_T0();
-    int playerUi = player_ui_frame(player_aberto(), gfx_n_rect, gfx_n_outros);
+    // Casa (2026-12-17): the static letterbox black (player_fundo_fora_do_furo) is not UI: a film with bars
+    // is as bare as a full-screen one (vsync-paced swap, and the swap skip below).
+    int playerUi = player_ui_frame(player_aberto(), gfx_n_rect - gfx_barras_rect, gfx_n_outros - gfx_barras_outros);
     if (playerUi != playerUiPrevious) {
 #if !defined(__APPLE__) && !defined(__EMSCRIPTEN__)
       SDL_GL_SetSwapInterval(playerUi ? 0 : 1);
@@ -2341,9 +2388,53 @@ int main(int argc, char **argv) {
       playerUiPrevious = playerUi;
     }
     if (!nvPrimeiroQuadroFeito) arranque_etapa("primeiro SwapWindow");
+#ifdef NV_ANDROID
+    // Casa (2026-12-17): stutter on The Dog Stars (16/12). During a film the UI kept swapping a fully
+    // transparent frame 60 times a second over the video plane, and every few seconds even that clear waited
+    // 10-28 ms for the Mali GPU. A frame that is ONLY the full-screen video hole looks exactly like the one
+    // already on screen, so once a few of them have been presented (the whole buffer queue holds the hole)
+    // the swap is skipped: the compositor has nothing new from us and the video plane is alone, as in apps
+    // with no UI layer. Any drawn element (bar, subtitles, bubbles, warnings, OLED veil) makes the frame
+    // non-bare and it is presented at once; leaving it presents bare frames again before skipping, so
+    // nothing stays on screen. "adb shell setprop debug.nuviofy.furo 0" turns this off for comparisons.
+    int semTroca = 0;
+    { static int furoLigado = 1;
+      static Uint32 furoLido, furoLog; static unsigned furoPulados, furoTotal;
+      Uint32 agF = SDL_GetTicks();
+      if (agF - furoLido >= 1000u) {
+        char v[PROP_VALUE_MAX] = "";
+        furoLido = agF;
+        int lig = !(__system_property_get("debug.nuviofy.furo", v) > 0 && v[0] == '0');
+        if (lig != furoLigado) { printf("[furo] pular troca do quadro so com o buraco: %s\n", lig ? "ligado" : "desligado"); fflush(stdout); }
+        furoLigado = lig;
+      }
+      static GfxRect furoAnt;
+      int nu = player_aberto() && !playerUi && gfx_furo_reto;
+      // A hole that moved or changed size (aspect mode, bars) is new content: present it again first.
+      if (nu && memcmp(&furoAnt, &gfx_furo_ret, sizeof furoAnt) != 0) { furoSeguidos = 0; furoAnt = gfx_furo_ret; }
+      furoSeguidos = nu ? furoSeguidos + 1 : 0;
+      // One bare frame in 30 is still presented (two compositions a second): a safety net for a surface
+      // replaced without a window event (HDR format change), which would otherwise keep an empty buffer.
+      semTroca = furoLigado && furoSeguidos > NV_FURO_QUADROS_ANTES && furoSeguidos % 30 != 0;
+      // The minute starts with the first frame of a playback; closing the player drops a partial minute.
+      if (!player_aberto()) furoLog = furoPulados = furoTotal = 0;
+      else { if (!furoTotal) furoLog = agF; furoTotal++; if (semTroca) furoPulados++; }
+      if (furoTotal && agF - furoLog >= 60000u) {
+        printf("[furo] minuto: %u de %u quadros sem troca (%s)\n", furoPulados, furoTotal,
+               furoLigado ? "ligado" : "desligado");
+        fflush(stdout);
+        furoLog = agF; furoPulados = furoTotal = 0;
+      } }
+    if (!semTroca) SDL_GL_SwapWindow(win);
+#else
     SDL_GL_SwapWindow(win);
+#endif
 #ifndef __EMSCRIPTEN__
     { unsigned wait = player_frame_wait(playerUi, SDL_GetTicks() - frameStarted);
+#ifdef NV_ANDROID
+      // Casa (2026-12-17): no swap means no vsync wait: keep the loop at about 60 Hz on its own.
+      if (semTroca && SDL_GetTicks() - frameStarted < 16u) wait = 16u - (SDL_GetTicks() - frameStarted);
+#endif
       if (wait) SDL_Delay(wait); }
 #else
     (void)frameStarted;
@@ -2458,6 +2549,12 @@ int main(int argc, char **argv) {
              rssMB(),
              memoria,
              dados_persistente() ? "" : "  <<< SEM PERSISTENCIA");
+      // Casa (2026-12-23): the text cache in its own line (the line above is read by tools that expect its
+      // shape). Its textures were outside every account; with the art cache this is what the app knows it
+      // holds on the GPU, to set against "GL mtrack" of dumpsys meminfo.
+      { int tl = 0; long tb = 0;
+        txt_cache_estado(&tl, &tb);
+        printf("[txt] cache: %d linhas %.1f MB\n", tl, tb / 1048576.0); }
       // O medidor de desempenho na tela (desempenho.h) le os mesmos numeros.
       desempenho_amostra((float)(quadros * 1000.0 / (double)(agora - ultRelato)), (float)pior, janks,
                          quentes, (float)(bytesQ / 1048576.0), pend, tex_despejos, tex_despejos_quentes,

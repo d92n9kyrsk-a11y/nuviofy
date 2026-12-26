@@ -29,10 +29,10 @@ static void gfxBlend(int on) {
 // second shader that used the same variable.
 // The GFX_VIDRO own uniforms, in the order of Programa.vid.
 enum { VID_V0, VID_V1, VID_UVPX, VID_SCRT, VID_SCRB, VID_ARO, VID_AROLUZ, VID_LUZBORDA,
-       VID_LUZDIR, VID_ESPEC, VID_DENS, VID_AMOSTRA, VID_RUIDO, VID_RUIDOESC, VID_NU };
+       VID_LUZDIR, VID_ESPEC, VID_DENS, VID_AMOSTRA, VID_RUIDO, VID_RUIDOESC, VID_IRIS, VID_BRILHO, VID_NU };
 static const char *const VID_NOMES[VID_NU] = {
   "uV0", "uV1", "uUvPx", "uScrT", "uScrB", "uAro", "uAroLuz", "uLuzBorda",
-  "uLuzDir", "uEspec", "uDens", "uAmostra", "uRuido", "uRuidoEsc" };
+  "uLuzDir", "uEspec", "uDens", "uAmostra", "uRuido", "uRuidoEsc", "uIris", "uBrilho" };
 typedef struct {
   GLuint prog;
   GLint rect, tela, tex, foco, reflexo, par, raio, cor, asp, texAsp, forcarCover, veuTela, heroiVeu, borda, varre, veu, desl, fundo,
@@ -54,6 +54,8 @@ typedef struct {
   float ditherAtual;
   float altAtual, margemAtual, leveAtual;  // the last value sent: only calls GL if it changes
   float telaAtual[2];       // the uTela sent (changes only inside a thumbnail)
+  GLint lnA, lnB, lnR;      // Casa (2026-12-24): uLnA/uLnB/uLnR of FS_TINTA: the selections whose ink is dark
+  unsigned lnVer;           // the state of those last sent (tintaLn)
 } Programa;
 static Programa progs[GFX_NMODOS];
 static int progAtual = -1;
@@ -74,6 +76,17 @@ void gfx_textura_definir(GLuint tex, const float janela[4], float aspecto,
   txAsp = aspecto; txForca = forca; txVeu = veu; txVeuBranco = veuBranco ? 1.0f : 0.0f;
 }
 int gfx_textura_ativa(void) { return txTex != 0; }
+// Casa (2026-12-18): a crop of ANY texture inside a rounded rect, through the GFX_TEXTURA shader (uJan = the crop,
+// no veil, full strength). Used by pausavidro.c for the paused frame behind the player's glass. A negative dv reads
+// the crop upside down (FBO targets). Drawing is immediate, so the title's crop (txUv) is restored right after.
+void gfx_textura_uv(GfxRect r, float raio, GLuint tex, float u, float v, float du, float dv, float a) {
+  float ant[4];
+  if (!tex || a <= 0.002f) return;
+  memcpy(ant, txUv, sizeof ant);
+  txUv[0] = u; txUv[1] = v; txUv[2] = du; txUv[3] = dv;
+  gfx_rect(r, tex, GFX_TEXTURA, 1.0f, 0, 0, raio, 0, 0, 0, a);
+  memcpy(txUv, ant, sizeof ant);
+}
 float gfx_card_forcar_cover_atual = 0.0f;
 float gfx_card_veu_tela_atual = 0.0f;
 float gfx_card_heroi_veu_atual[4];
@@ -119,6 +132,12 @@ static int telaRealW = (int)NV_TELA_BASE_W, telaRealH = (int)NV_TELA_BASE_H;
 // A tesoura ligada por gfx_recorte, em pixels do alvo (origem embaixo).
 static int recorteAtivo;
 static GLint recorteBox[4];
+// Casa (2026-12-22): THE GLASS OF A GROWING MENU CUTS WHAT IS DRAWN INSIDE IT (gfx_menu_vidro_dentro to _fora): its box
+// and corner, in layout units of the screen. gfx_recorte meets it, gfx_sem_recorte goes back to it, and gfx_rect cuts
+// a piece that reaches a round corner in bands, each as far in as the corner is there (a scissor is a rectangle, their
+// clip is rounded). Off once the glass has landed over the whole menu.
+static struct { int on; float x0, y0, x1, y1, raio; } gfxMoldura, miniMolAnt;
+static void molduraDesenhar(GfxRect r);   // below, next to gfx_recorte
 // Pixels that the quad `r` (layout) paints on the current target: clipped by the
 // target and by the scissor, in screen-target units. Ignores rotation and
 // thumbnail (approximate).
@@ -178,14 +197,25 @@ void gfx_escala_sair(float anterior) { escAtiva = anterior; }
 // GROUP TRANSFORM (gfx_transformar): scale around (ox, oy) and offset, in layout
 // coordinates, BEFORE the layer factor. The internal passes (ESC_REAL, thumbnail)
 // turn it off together with the factor.
-static struct { int on; float ox, oy, s, dx, dy; } gfxTr, miniTrAnt;
+static struct { int on; float ox, oy, s, dx, dy; } gfxTr, miniTrAnt, vidConteudoAnt, gfxTrJan, miniJanAnt;   // Casa (2026-12-19): + gfx_vidro_conteudo_ini
 static float miniDeslAnt;   // Casa (2026-12-15): see gfx_deslocar_tela
 static float miniDeslAntY;
+// Casa (2026-12-22): gfxTrJan is the scale of the window or menu being drawn (gfx_janela_ini, gfx_submenu_ini,
+// gfx_menu_vidro_dentro). Inside one, gfx_transformar adds to it and gfx_sem_transformar goes back to it: the content
+// of a window that scaled a title of its own fell out of the window's motion from there on. Off outside of them.
 void gfx_transformar(float ox, float oy, float s, float dx, float dy) {
+  if (gfxTrJan.on) {
+    const float s0 = gfxTrJan.s;
+    gfxTr.on = 1; gfxTr.s = s0 * s;
+    gfxTr.dx = gfxTrJan.ox + (ox + dx - gfxTrJan.ox) * s0 + gfxTrJan.dx - ox;
+    gfxTr.dy = gfxTrJan.oy + (oy + dy - gfxTrJan.oy) * s0 + gfxTrJan.dy - oy;
+    gfxTr.ox = ox; gfxTr.oy = oy;
+    return;
+  }
   gfxTr.on = !(s == 1.0f && dx == 0.0f && dy == 0.0f);
   gfxTr.ox = ox; gfxTr.oy = oy; gfxTr.s = s; gfxTr.dx = dx; gfxTr.dy = dy;
 }
-void gfx_sem_transformar(void) { gfxTr.on = 0; }
+void gfx_sem_transformar(void) { if (gfxTrJan.on) gfxTr = gfxTrJan; else gfxTr.on = 0; }
 // Casa (2026-12-15): SCREEN SLIDE (item 30, the section change slides like the hero). A horizontal offset in
 // layout units applied AFTER the group transform, so the screens that use gfx_transformar inside (and call
 // gfx_sem_transformar) still slide as a whole. Off in the internal passes, like the group transform.
@@ -196,7 +226,13 @@ static float gfxDeslY;
 // Casa (2026-12-15): while the photo of the outgoing section is taken, video holes are not punched (gfx_foto_comecar).
 static int furosSuprimidos;
 void gfx_furos_suprimir(int on) { furosSuprimidos = on; }
-void gfx_deslocar_tela(float dx) { gfxDeslX = dx; }
+// Casa (2026-12-22): WHOLE PAGES SIDE BY SIDE (the card slide of the top bar) or the short slide with its fade. In the
+// first the background goes with its page: the baked Frost of Search and Settings stayed where it was, over the photo of
+// the page that leaves, which vanished on the first frame, and the page's own veil travelled over it with a sharp edge.
+// In the short one everything as wide as the screen (a background, a veil) stays and only the content moves.
+static int gfxDeslFundo;
+void gfx_deslocar_tela(float dx) { gfxDeslX = dx; gfxDeslFundo = 0; }
+void gfx_deslocar_pagina(float dx) { gfxDeslX = dx; gfxDeslFundo = 1; }
 void gfx_deslocar_tela_y(float dy) { gfxDeslY = dy; }
 int gfx_transformado(void) { return gfxTr.on; }
 // GROUP ROTATION (gfx_girar): cos, sin and the pivot in target pixels. Identity
@@ -212,7 +248,8 @@ void gfx_sem_girar(void) { giroOn = 0; }
     x = gfxTr.ox + ((x) - gfxTr.ox) * gfxTr.s + gfxTr.dx; \
     y = gfxTr.oy + ((y) - gfxTr.oy) * gfxTr.s + gfxTr.dy; \
     w *= gfxTr.s; h *= gfxTr.s; } \
-    x += gfxDeslX; y += gfxDeslY; } while (0)
+    if (gfxDeslX != 0.0f && (gfxDeslFundo || (x) > 0.5f || ((x) + (w)) * escAtiva < NV_TELA_W - 0.5f)) x += gfxDeslX / escAtiva; \
+    y += gfxDeslY; } while (0)
 #define ESC_REAL_INI() float escGuard_ = escAtiva, deslGuard_ = gfxDeslX, deslGuardY_ = gfxDeslY; int trGuard_ = gfxTr.on, giGuard_ = giroOn; escAtiva = 1.0f; gfxTr.on = 0; giroOn = 0; gfxDeslX = 0.0f; gfxDeslY = 0.0f
 #define ESC_REAL_FIM() escAtiva = escGuard_; gfxTr.on = trGuard_; giroOn = giGuard_; gfxDeslX = deslGuard_; gfxDeslY = deslGuardY_
 
@@ -599,6 +636,33 @@ static const char *FS_CORPO[GFX_NMODOS] = {
 
   // GFX_SOMBRA — mancha difusa atras do item em foco
   "void main(){\n"
+  // Casa (2026-12-19): uPar.y < 0 is Liquid Glass UI's drop shadow under a glass (engine.ts FRAGMENT, "Drop shadow:
+  // tight + ambient"; MIT, (c) 2026 Bilal Abdullah Gursen), drawn by vidroSombra. The quad is the glass grown by
+  // -uPar.y of the quad height on every side; uRaio is the glass corner in quad heights; uCor.r/g are their
+  // softness and offset and uFoco their amount, in design units (1/120 of the glass height); uCor.a the alpha.
+  // Two copies of the shape pushed down (offset, 1.6 x offset), faded above the middle (vFade), kept off the body
+  // (outside) and before the quad edge (border), and their dim() curve: 1 - (1 - sh)^(1/2.2).
+  "  if (uPar.y < 0.0) {\n"
+  "    float m = -uPar.y;\n"
+  "    NV_HP vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);\n"
+  "    vec2 hg = vec2(0.5 * uAspect - m, 0.5 - m);\n"
+  "    float u = (1.0 - 2.0 * m) / 120.0;\n"
+  "    float rg = min(uRaio, min(hg.x, hg.y));\n"
+  "    vec2 q0 = abs(p) - (hg - rg);\n"
+  "    float dist = (min(max(q0.x, q0.y), 0.0) + length(max(q0, 0.0)) - rg) / u;\n"
+  "    vec2 q1 = abs(p - vec2(0.0, uCor.g * u)) - (hg - rg);\n"
+  "    float d1 = (min(max(q1.x, q1.y), 0.0) + length(max(q1, 0.0)) - rg) / u;\n"
+  "    vec2 q2 = abs(p - vec2(0.0, 1.6 * uCor.g * u)) - (hg - rg);\n"
+  "    float d2 = (min(max(q2.x, q2.y), 0.0) + length(max(q2, 0.0)) - rg) / u;\n"
+  "    float near = 1.0 - smoothstep(-6.0, uCor.r, d1);\n"
+  "    float far = 1.0 - smoothstep(-10.0, uCor.r * 1.5, d2);\n"
+  "    float outside = smoothstep(-4.0, 14.0, dist);\n"
+  "    float vFade = smoothstep(-0.1, 0.9, p.y / hg.y) * 0.92 + 0.08;\n"
+  "    float border = min(0.5 * uAspect - abs(p.x), 0.5 - abs(p.y)) / u;\n"
+  "    float sh = clamp((near + far) * uFoco * vFade * outside, 0.0, 0.85) * smoothstep(0.0, 14.0, border);\n"
+  "    gl_FragColor = nv_dither(vec3(0.0), (1.0 - pow(1.0 - sh, 1.0 / 2.2)) * uCor.a);\n"
+  "    return;\n"
+  "  }\n"
   "  float d = sdf(vUv, uRaio, uAspect);\n"
   // RADIAL DROP SHADOW: 1 in the center, 0 at the edge of the rectangle, with the
   // curve squared so the light dies down slowly. It was smoothstep(0.22,-0.03,d):
@@ -724,11 +788,11 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "      float a = h.a * uCor.a * step(0.0, p.x) * step(p.x, 1.0);\n"
   "      rgb = h.rgb * a + rgb * (1.0-a); g.a = a + g.a * (1.0-a);\n"
   "    }\n"
-  "    gl_FragColor = vec4(rgb / max(g.a, 0.00001) * (1.0-uFoco), g.a); return;\n"
+  "    gl_FragColor = vec4(nvTinta(rgb / max(g.a, 0.00001)) * (1.0-uFoco), g.a); return;\n"   // Casa (2026-12-24)
   "  }\n"
   // uPar.x liga o tint RGB do texto em cache; logos mantem a cor original.
   "  vec3 tint = uPar.x > 0.5 ? uCor.rgb : vec3(1.0);\n"
-  "  gl_FragColor = vec4(g.rgb * tint * (1.0 - uFoco), g.a * uCor.a);\n"
+  "  gl_FragColor = vec4(nvTinta(g.rgb * tint) * (1.0 - uFoco), g.a * uCor.a);\n"   // Casa (2026-12-24): FS_TINTA
   "}\n",
 
   // GFX_FUNDO: art blurred by mipmap (uFoco carries the bias), with the gradient
@@ -797,7 +861,7 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "  float dy = abs(vUv.y - 0.5) * 2.0;\n"
   "  float m = smoothstep(0.02, -0.02, vUv.x - (1.0 - dy));\n"
   "  if (m <= 0.001) discard;\n"
-  "  gl_FragColor = vec4(uCor.rgb, uCor.a * m);\n"
+  "  gl_FragColor = vec4(nvTinta(uCor.rgb), uCor.a * m);\n"   // Casa (2026-12-24): FS_TINTA, the play sign is ink too
   "}\n",
 
   // GFX_BLUR: one pass of a 9-sample gaussian blur. uPar gives the direction and the
@@ -948,6 +1012,16 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "    m *= smoothstep(0.0, 0.01, ta) * smoothstep(-uPar.y, -uPar.y - 0.01, ta);\n"
   "    if (m <= 0.002) discard;\n"
   "  }\n"
+  // Casa (2026-12-18): uFoco > 0.5 = the Liquid Glass rim of the player bar (gfx_anel_luz): the alpha follows a
+  // 135-degree linear gradient, as CSS draws it (t = (x + y) / (w + h) in pixels), bright at the top-left corner,
+  // almost gone in the middle and bright again at the bottom-right. Every other ring passes uFoco = 0.
+  "  if (uFoco > 0.5) {\n"
+  "    float t = (vUv.x * uAspect + vUv.y) / (uAspect + 1.0);\n"
+  "    float g = t < 0.22 ? mix(0.95, 0.25, t / 0.22) : t < 0.50 ? mix(0.25, 0.06, (t - 0.22) / 0.28)\n"
+  "            : t < 0.78 ? mix(0.06, 0.22, (t - 0.50) / 0.28) : mix(0.22, 0.70, (t - 0.78) / 0.22);\n"
+  "    m *= g;\n"
+  "    if (m <= 0.002) discard;\n"
+  "  }\n"
   "  gl_FragColor = vec4(uCor.rgb, uCor.a * m);\n"
   "}\n",
 
@@ -1008,7 +1082,7 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   // GFX_MARCA — a forma vem do ALPHA, a cor de uCor. Ver a nota em gfx.h.
   "void main(){\n"
   "  float m = texture2D(uTex, vUv).a;\n"
-  "  gl_FragColor = vec4(uCor.rgb, uCor.a * m);\n"
+  "  gl_FragColor = vec4(nvTinta(uCor.rgb), uCor.a * m);\n"   // Casa (2026-12-24): FS_TINTA
   "}\n",
 
   // GFX_VEU_BAIXO: pure vertical, transparent at the top. See the note in gfx.h.
@@ -1540,7 +1614,25 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   // uRuidoEsc = target size / 256.
   "uniform sampler2D uRuido;\n"
   "uniform NV_HP vec2 uRuidoEsc;\n"
+  // Casa (2026-12-18): Liquid Glass iridescence. The rim and the specular hairline take a faint
+  // hue that turns with the edge normal (blue/lilac on one side, green/gold on the other), mixed
+  // with white by uIris (0 = the old white rim, byte for byte). Only rim fragments pay for it.
+  "uniform float uIris;\n"
+  // Casa (2026-12-19): the GLOW of a press (Liquid Glass UI engine.ts, uGlow): centre in glass pixels, radius, amount.
+  "uniform vec4 uBrilho;\n"
+  "vec3 vd_iris(NV_HP vec2 n){\n"
+  "  float h = atan(n.y, n.x + 1e-4) * 0.159155;\n"
+  "  vec3 c = 0.5 + 0.5 * cos(6.2832 * (h + vec3(0.0, 0.33, 0.67)));\n"
+  "  return mix(vec3(1.0), 0.62 + 0.38 * c, uIris);\n"
+  "}\n"
   "vec3 vd_dither(vec3 c){ return c + (texture2D(uRuido, vAmb * uRuidoEsc).r - 0.5) * (2.0 / 255.0); }\n"
+  // Casa (2026-12-19): the top reflection of Liquid Glass UI (github.com/bilalgursen/liquid-glass, MIT,
+  // (c) 2026 Bilal Abdullah Gursen; engine.ts, FRAGMENT): the upper half a few percent darker, less in blue, over
+  // the whole glass. Their dim() is pow(k, 1/2.2); for k > 0.8 it is 1 - 0.4545 (1 - k) within 0.6 %.
+  "vec3 vd_topo(NV_HP vec2 p){\n"
+  "  float top = (1.0 - smoothstep(-0.05, 0.75, p.y / uV0.y)) * (1.0 - 0.12 * p.x / uV0.x) * 0.18 + 0.02;\n"
+  "  return 1.0 - 0.4545 * top * vec3(1.0, 1.0, 0.72);\n"
+  "}\n"
   "NV_HP float vd_box(NV_HP vec2 p, NV_HP vec2 b, NV_HP float r){\n"
   "  NV_HP vec2 q = abs(p) - b + vec2(r);\n"
   "  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
@@ -1558,12 +1650,46 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "  s.a = max(s.a, min(need + (uScrB.a - uScrT.a) * fy, mix(uDens.y, uDens.z, fy)));\n"
   "  return s;\n"
   "}\n"
+  // Casa (2026-12-19): the light stack of Liquid Glass UI (engine.ts FRAGMENT, after the bend; MIT, see main below),
+  // shared by the clear and the tinted glass as in their shader: inner shading, studio rim light, warm caustic.
+  "vec3 vd_luz(vec3 rgb, NV_HP vec2 p, NV_HP float d, NV_HP vec2 nrm, NV_HP float bev, float g){\n"
+  "  float up = max(-nrm.y, 0.0), dn = max(nrm.y, 0.0), lf = max(-nrm.x, 0.0), rt = max(nrm.x, 0.0);\n"
+  "  float hx = (d + 0.45 * bev) / (0.26 * bev);\n"
+  "  float shade = smoothstep(-0.19 * bev, -0.024 * bev, d) * (up + lf * 0.6 + rt * 0.3 + dn * 0.15) * 0.22\n"
+  "              + smoothstep(-0.73 * bev, -0.13 * bev, d) * lf * 0.2\n"
+  "              + exp(-hx * hx) * (rt * 0.9 + up * 0.5 + lf * 0.4 + dn * 0.3) * 0.15;\n"
+  "  rgb *= 1.0 - 0.4545 * min(shade, 0.55);\n"
+  "  NV_HP float rw = clamp(uV0.y / 60.0, 1.1 * uV1.z, 2.0 * uV1.z);\n"
+  "  float rl = 1.0 - smoothstep(0.0, rw * 1.6, abs(d + rw * 1.8));\n"
+  "  float fall = p.y / (0.5 * uV0.y);\n"
+  // Casa (2026-12-26): uLuzBorda.a = "Glass outline": 1 on, 0 off (this light is a 2 px line along the sides).
+  "  rgb += vec3(rl * (rt * rt * exp(-fall * fall) * 0.9 + dn * dn * 0.2 + lf * lf * 0.55) * 0.55 * uLuzBorda.a);\n"
+  // Casa (2026-12-19): their glow, after the rim light and before the caustic: the luminance L becomes L^(1/(1+g)).
+  "  if (g > 0.0) { float L = max(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4); rgb *= pow(L, 1.0 / (1.0 + g)) / L; }\n"
+  "  float tl = pow(clamp(-d / bev, 0.0, 1.0), 0.714);\n"
+  "  rgb += vec3(1.0, 0.92, 0.86) * (smoothstep(0.72, 0.98, 1.0 - sqrt(1.0 - (1.0 - tl) * (1.0 - tl))) * dn * 0.08);\n"
+  "  return rgb;\n"
+  "}\n"
   "void main(){\n"
   "  NV_HP vec2 p = (vUv - 0.5) * 2.0 * uV0.xy;\n"
   "  NV_HP float d = vd_box(p, uV0.xy, uV0.z);\n"
   "  float cov = 1.0 - smoothstep(-1.0, 1.0, d);\n"
   "  float rimShape = smoothstep(-uV1.z - 0.75, -uV1.z + 0.75, d) * (1.0 - smoothstep(-0.5, 0.5, d));\n"
   "  if (cov <= 0.0 && rimShape <= 0.0) discard;\n"
+  // Casa (2026-12-19): TINTED glass of Liquid Glass UI (uEspec.w = 1, gfx_vidro_tinto): their `glass = mix(uSurface,
+  // uColor, 1.0 - edge * uEdgeClear)`, edgeClear 0.2, uSurface = what lies under it (the blurred backdrop), then the
+  // top reflection and the light stack. No bend: tinted glass reads no picture through it.
+  "  if (uEspec.w > 0.5) {\n"
+  "    NV_HP float bev = uV0.w;\n"
+  "    float edge = 1.0 - smoothstep(0.0, 0.35 * bev, -d);\n"
+  "    vec3 sf = uV1.w >= 0.5 ? texture2D(uTex, vAmb).rgb : uEspec.rgb;\n"
+  "    vec3 rgb = mix(sf, uEspec.rgb, 1.0 - edge * 0.2) * vd_topo(p);\n"
+  "    NV_HP vec2 gd = (p - uBrilho.xy) / max(uBrilho.z, 1.0);\n"
+  "    float g = uBrilho.w > 0.0 ? uBrilho.w * exp(-dot(gd, gd)) : 0.0;\n"
+  "    if (d > -bev || g > 0.0) rgb = vd_luz(rgb, p, d, vd_normal(p, uV0.xy, uV0.z), bev, g);\n"
+  "    gl_FragColor = vec4(vd_dither(rgb), cov * uCor.a);\n"
+  "    return;\n"
+  "  }\n"
   "  float fy = clamp(p.y / uV0.y * 0.5 + 0.5, 0.0, 1.0);\n"
   "  float need = 0.0;\n"
   "  vec4 sc = vec4(0.0);\n"
@@ -1577,10 +1703,15 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "      need = lg > uDens.x ? 1.0 - sqrt(uDens.x / lg) : 0.0;\n"
   "    }\n"
   "    sc = vd_scrim(fy, need);\n"
+  // Casa (2026-12-19): CLEAR GLASS of Liquid Glass UI (button-sized pills, see gfx_vidro): a WHITE scrim
+  // (uScrT.r > 0.5) is the engine's tint over a dark page, so the glass reads lighter than what is behind it, as
+  // in the approved preview. A bright backdrop is first dimmed by the density solve, so white text still reads.
+  "    if (uScrT.r > 0.5) { vec4 sw = mix(uScrT, uScrB, fy); sc = vec4(sw.rgb, sw.a); need = min(need, uDens.y); }\n"
+  "    else need = 0.0;\n"
   // Core, after the bevel: no lens, no edge light, just the scrim. Before the normal and the rim,
   // which it does not use: that is almost the whole panel.
   "    if (d < -uV0.w) {\n"
-  "      vec3 f = mix(texture2D(uTex, vAmb).rgb, sc.rgb, sc.a);\n"
+  "      vec3 f = mix(texture2D(uTex, vAmb).rgb * vd_topo(p) * (1.0 - need), sc.rgb, sc.a);\n"
   "      gl_FragColor = vec4(vd_dither(f), uCor.a);\n"
   "      return;\n"
   "    }\n"
@@ -1595,26 +1726,36 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "    float a0 = s.a * cov;\n"
   "    vec3 c = s.rgb;\n"
   "    float w = max(rimw, litw);\n"
-  "    vec3 rc = mix(uAro.rgb, uAroLuz.rgb, litw / max(w, 0.001));\n"
+  "    vec3 rc = mix(uAro.rgb * (uIris > 0.0 && w > 0.001 ? vd_iris(nrm) : vec3(1.0)), uAroLuz.rgb, litw / max(w, 0.001));\n"
   "    float al = a0 + w - a0 * w;\n"
   "    c = (rc * w + c * a0 * (1.0 - w)) / max(al, 0.001);\n"
   "    gl_FragColor = vec4(vd_dither(c), al * uCor.a);\n"
   "    return;\n"
   "  }\n"
-  "  float t = clamp(1.0 + d / uV0.w, 0.0, 1.0);\n"
-  "  NV_HP vec2 push = nrm * (t * t * uV1.x);\n"
-  "  vec3 rgb = texture2D(uTex, vAmb + push * uUvPx).rgb;\n"
-  "  float band = smoothstep(0.55, 1.0, t) * (1.0 - smoothstep(0.94, 1.0, t));\n"
-  "  float ndl = dot(nrm, uLuzDir.xy);\n"
-  "  rgb += uLuzBorda.rgb * (band * max(ndl, 0.0) * uLuzBorda.a);\n"
-  "  rgb *= 1.0 + band * min(ndl, 0.0) * uLuzDir.z;\n"
-  "  if (uEspec.w > 0.0) {\n"
-  "    float hair = smoothstep(-2.2, -0.9, d) * (1.0 - smoothstep(-0.6, 0.4, d));\n"
-  "    float lobe = pow(abs(dot(nrm, uEspec.xy)), uEspec.z);\n"
-  "    rgb += uLuzBorda.rgb * (hair * uEspec.w * (0.45 + 0.55 * lobe));\n"
-  "  }\n"
+  // Casa (2026-12-19): THE BEVEL OF LIQUID GLASS UI (github.com/bilalgursen/liquid-glass, MIT, (c) 2026 Bilal
+  // Abdullah Gursen; engine.ts FRAGMENT, the "Refraction" branch and the lighting after it), the look the owner
+  // approved in the web preview built on their engine (19/12: "molto meglio"). It replaces PlxNative's outward
+  // push, edge band and specular hairline. In design units of a 120-high glass, scaled here to target px by C
+  // (vidroAplicar): uV0.w = the bevel, uV1.x = the pull at the very rim.
+  // - the bend pulls the backdrop INWARD, as a convex lens does, over the outer 35 % of the bevel with a 1.6
+  //   curve, and splits the colours by 0.12 x 0.35 of the pull (their default dispersion); the middle is untouched;
+  // - inner shading: a band just inside the rim, a deeper one on the left, a ring at 45 % of the bevel (uInner 0.1);
+  // - studio rim light: a ~2 px line that lights the right side (around its middle), the left and a little the
+  //   bottom (uRim 0.55), and a warm caustic just inside the bottom edge (uCaustic 0.08).
+  // Their dim(k) = pow(k, 1/2.2) is taken as 1 - 0.4545 (1 - k): all factors stay above 0.75.
+  "  NV_HP float bev = uV0.w;\n"
+  "  float t = clamp(1.0 + d / bev, 0.0, 1.0);\n"
+  "  float edge = 1.0 - smoothstep(0.0, 0.35 * bev, -d);\n"
+  "  vec3 rgb;\n"
+  "  if (edge > 0.002) {\n"
+  "    NV_HP vec2 bend = nrm * (-uV1.x * pow(edge, 1.6)) * uUvPx;\n"
+  "    rgb = vec3(texture2D(uTex, vAmb + bend * 1.042).r, texture2D(uTex, vAmb + bend).g,\n"
+  "               texture2D(uTex, vAmb + bend * 0.958).b);\n"
+  "  } else rgb = texture2D(uTex, vAmb).rgb;\n"
+  "  rgb *= vd_topo(p) * (1.0 - need);\n"
   "  rgb = mix(rgb, sc.rgb, sc.a * (1.0 - t * uV1.y));\n"
-  "  rgb = mix(rgb, uAro.rgb, rimw);\n"
+  "  rgb = vd_luz(rgb, p, d, nrm, bev, 0.0);\n"
+  "  rgb = mix(rgb, uAro.rgb * (uIris > 0.0 && rimw > 0.001 ? vd_iris(nrm) : vec3(1.0)), rimw);\n"
   "  rgb = mix(rgb, uAroLuz.rgb, litw);\n"
   "  gl_FragColor = vec4(vd_dither(rgb), max(cov, max(rimw, litw)) * uCor.a);\n"
   "}\n",
@@ -1833,12 +1974,32 @@ static GLuint compila(GLenum tipo, const char *src) {
 // all of them together held the black screen for 12 s, and whoever turned the glass off (the default)
 // never draws it.
 static GLuint vsProg;
+// Casa (2026-12-24): THE INK UNDER THE PEARL'S SELECTION, for the two modes that draw what is written and the icons.
+// On the board ("Bolla in movimento", engine.js) the labels are white and, inside the selection grown by 2 px, 0.07:
+// by pixel, so a label the selection is crossing is dark where the glass already is and white where it is not yet.
+// uLnA/uLnB: up to two selections on the screen (centre and half sides, px of the target, GL's y), uLnR their corner
+// and how much they count (0 = none: everything is as it was). Sent by gfx_rect from tintaLn.
+static const char *FS_TINTA =
+  "uniform NV_HP vec4 uLnA;\n"
+  "uniform NV_HP vec4 uLnB;\n"
+  "uniform vec4 uLnR;\n"
+  "float nvLn(NV_HP vec4 l, float r){\n"
+  "  NV_HP vec2 q = abs(gl_FragCoord.xy - l.xy) - (l.zw - vec2(r));\n"
+  "  NV_HP float d = length(max(q, 0.0)) - r + min(max(q.x, q.y), 0.0);\n"
+  "  return clamp(0.5 - d, 0.0, 1.0);\n"
+  "}\n"
+  "vec3 nvTinta(vec3 c){\n"
+  "  if (uLnR.y + uLnR.w <= 0.0) return c;\n"
+  "  float k = max(nvLn(uLnA, uLnR.x) * uLnR.y, nvLn(uLnB, uLnR.z) * uLnR.w);\n"
+  "  return c * (1.0 - 0.93 * k);\n"
+  "}\n";
 static int progMontar(int m) {
   GLuint vs = vsProg;
   char fonte[12000];   // cabeca + sdf/cover + corpo; o maior (camadas) passa de 6000
-  snprintf(fonte, sizeof fonte, "%s%s%s%s%s",
+  snprintf(fonte, sizeof fonte, "%s%s%s%s%s%s",
            FS_CABECA, m == GFX_CARD_HERO ? "#define HERO_CARD\n" : "",
            PRECISA[m].sdf ? FS_SDF : "", PRECISA[m].cover ? FS_COVER : "",
+           m == GFX_TEXTO || m == GFX_MARCA || m == GFX_PLAY ? FS_TINTA : "",
            FS_CORPO[m == GFX_CARD_HERO ? GFX_CARD : m]);
   GLuint p = glCreateProgram();
   glAttachShader(p, vs);
@@ -1869,6 +2030,10 @@ static int progMontar(int m) {
   progs[m].desl   = glGetUniformLocation(p, "uDesliza");
   progs[m].fundo  = glGetUniformLocation(p, "uFundo");
   progs[m].acento = glGetUniformLocation(p, "uAcento");
+  progs[m].lnA = glGetUniformLocation(p, "uLnA");   // Casa (2026-12-24): FS_TINTA (-1 in every other mode)
+  progs[m].lnB = glGetUniformLocation(p, "uLnB");
+  progs[m].lnR = glGetUniformLocation(p, "uLnR");
+  progs[m].lnVer = 0;
   progs[m].grad0  = glGetUniformLocation(p, "uGrad0");
   progs[m].grad1  = glGetUniformLocation(p, "uGrad1");
   progs[m].grad2  = glGetUniformLocation(p, "uGrad2");
@@ -1983,7 +2148,11 @@ static GLuint texAtual = 0;
 // tex = 0 means "forget everything": that is what the uploads use.
 static void desfEsquecerFonte(GLuint tex);
 static void vidroEsquecerFonte(GLuint tex);
+// Casa (2026-12-22): for the number a Liquid Glass keeps of what lies under it (lgAnota in gfx_lg.inc): how many times
+// a texture name has died, and how many times something changed that no draw call tells.
+static unsigned lgTexVer[1024], lgMundo;
 void gfx_tex_esquecer(GLuint tex) {
+  if (tex) lgTexVer[tex & 1023u]++;
   if (tex == 0 || texAtual == tex) texAtual = 0;
   // Art texture about to be destroyed: its blurred copy is no longer valid, because the name can come
   // back from glGenTextures with ANOTHER image.
@@ -1995,6 +2164,8 @@ void gfx_tex_esquecer(GLuint tex) {
 }
 
 int    gfx_n_rect = 0, gfx_n_prog = 0, gfx_n_bind = 0, gfx_n_outros = 0;
+int    gfx_furo_reto = 0, gfx_barras_rect = 0, gfx_barras_outros = 0;   // Casa (2026-12-17): see gfx.h
+GfxRect gfx_furo_ret;
 double gfx_ms_rect = 0.0, gfx_ms_outros = 0.0;
 // SUBMITTED FILL in the frame, on full screens (1920x1080 = 1.0). On this Mali the cost is in the
 // fragments, not in the calls: the note at the top of this file says that TWO full-screen layers dropped
@@ -2152,6 +2323,56 @@ static void dinDescarregar(void);
 static void dinPintar(float y0);
 static int foscoBloq; // this frame has live video underneath (gfx_vidro_fosco_bloquear)
 unsigned gfx_quadro_n;
+unsigned gfx_lg_copias;
+// Casa (2026-12-20): what the Liquid Glass costs a frame, to find where the Mi Box loses its time (see lgModo).
+unsigned gfx_lg_vidros, gfx_lg_fbos;
+unsigned gfx_lg_redes, gfx_lg_mudou, gfx_lg_rolou;   // Casa (2026-12-20): kept glass drawn again, and pages found changed under it
+double gfx_lg_mpx, gfx_lg_ms_copia, gfx_lg_ms_desenho;   // Casa (2026-12-20): copies of the frame the Liquid Glass took (gfx_lg.inc lgTela)
+static void lgSujarLayout(float x, float y, float w, float h);   // gfx_lg.inc
+// Casa (2026-12-24): the selections of this frame whose ink is dark (FS_TINTA), as the Pearl draws them (gfx_lg_perla.inc):
+// l = centre and half sides in px of the screen (GL's y), r the corner, f how much (the lens's opacity). Emptied at
+// every new frame; a third one takes the place of the weaker. gfx_tinta_sob_lente: set by who draws a label or an
+// icon (text.c, gfx_icone) around its gfx_rect; a title's logo or a picture drawn in the same modes keeps its colours.
+int gfx_tinta_sob_lente;
+static struct { float l[2][4], r[2], f[2]; unsigned q, ver; } tintaLn;
+static void tintaQuadro(void) {
+  if (tintaLn.q == gfx_quadro_n) return;
+  tintaLn.q = gfx_quadro_n;
+  if (tintaLn.f[0] > 0.0f || tintaLn.f[1] > 0.0f) { tintaLn.f[0] = tintaLn.f[1] = 0.0f; tintaLn.ver++; }
+}
+// x, y, w, h: the selection on the screen, layout px; raio in the same px.
+static void gfx_tinta_lente(float x, float y, float w, float h, float raio, float forca) {
+  const float dpx = (float)telaW / NV_TELA_W, dpy = (float)telaH / NV_TELA_H, mais = 2.0f * (float)telaH / 1080.0f;   // their 2 px
+  int i;
+  tintaQuadro();
+  if (forca <= 0.004f || w <= 1.0f || h <= 1.0f) return;
+  i = tintaLn.f[0] <= 0.0f ? 0 : tintaLn.f[1] <= 0.0f ? 1 : tintaLn.f[0] <= tintaLn.f[1] ? 0 : 1;
+  if (tintaLn.f[i] > forca) return;
+  tintaLn.l[i][0] = (x + w * 0.5f) * dpx; tintaLn.l[i][1] = (float)telaH - (y + h * 0.5f) * dpy;
+  tintaLn.l[i][2] = w * 0.5f * dpx + mais; tintaLn.l[i][3] = h * 0.5f * dpy + mais;
+  tintaLn.r[i] = fminf(raio * dpy + mais, fminf(tintaLn.l[i][2], tintaLn.l[i][3]));
+  tintaLn.f[i] = forca > 1.0f ? 1.0f : forca;
+  tintaLn.ver++;
+}
+// Something that is not on the selection was drawn over it (layout px on the screen): what is written from here on is
+// not under that selection. todo: only if it hides it all (a panel, a page); otherwise wherever it touches it (a glass
+// that opens over the page).
+static void gfx_tinta_cobrir(float x, float y, float w, float h, int todo) {
+  const float dpx = (float)telaW / NV_TELA_W, dpy = (float)telaH / NV_TELA_H;
+  const float x0 = x * dpx, x1 = (x + w) * dpx, y1 = (float)telaH - y * dpy, y0 = (float)telaH - (y + h) * dpy;
+  int i;
+  tintaQuadro();
+  for (i = 0; i < 2; i++) {
+    const float *l = tintaLn.l[i];
+    if (tintaLn.f[i] <= 0.0f) continue;
+    if (todo ? x0 <= l[0] - l[2] + 1.0f && x1 >= l[0] + l[2] - 1.0f && y0 <= l[1] - l[3] + 1.0f && y1 >= l[1] + l[3] - 1.0f
+             : x0 < l[0] + l[2] && x1 > l[0] - l[2] && y0 < l[1] + l[3] && y1 > l[1] - l[3]) {
+      tintaLn.f[i] = 0.0f; tintaLn.ver++;
+    }
+  }
+}
+static void lgCausasLog(double n);   // gfx_lg.inc. Casa (2026-12-22): why glass was drawn again, the log's second line
+unsigned gfx_lg_perguntas;   // Casa (2026-12-22): kept glass whose page was asked about (one copy a frame for all)
 // THE GLASS BACKDROP (gfx_vidro): a blurred snapshot at half resolution, split by the surfaces of the
 // frame and reused between frames while what was painted before each glass does not change. vidroHash
 // summarizes EVERY drawing of the frame up to here (vidroDesenho, called by gfx_rect and by the holes).
@@ -2270,13 +2491,15 @@ static int vidroDentro(GfxRect r) {
 }
 // Content that changes without going through the hash (texture re-sent in place, texture name reused):
 // no glass reuses the old capture.
-void gfx_vidro_sujar(void) { memset(vidroSlotValido, 0, sizeof vidroSlotValido); fundoValido = 0; }
+void gfx_vidro_sujar(void) { memset(vidroSlotValido, 0, sizeof vidroSlotValido); fundoValido = 0; lgMundo++; }
 static void vidroEsquecerFonte(GLuint tex) {
   unsigned word = (tex / 32) % VID_DEP_WORDS, bit = 1u << (tex % 32);
   if (fundoDep[word] & bit) fundoValido = 0;
   for (int i = 0; i < VID_NSLOTS; i++)
     if (vidroSlotDep[i][word] & bit) vidroSlotValido[i] = 0;
 }
+static void lgAnota(GfxRect r, GfxModo modo, GLuint tex, const float *v);   // Casa (2026-12-22): gfx_lg.inc
+static void lgNovoQuadro(void);
 // Every drawing of the frame, already in screen layout (r after GFX_TR_RECT and the scale): it enters the
 // hash, and whatever falls on the screen enters the vidroDesde box.
 static void vidroDesenho(GfxRect r, GLuint tex, GfxModo modo, float foco, float parx, float pary,
@@ -2315,6 +2538,7 @@ static void vidroDesenho(GfxRect r, GLuint tex, GfxModo modo, float foco, float 
     if (modo == GFX_CEU) v[4] = v[5] = floorf(v[4] * 2.0f);   // sky: twice a second
     for (i = 0; i < 24; i++) v[i] = floorf(v[i] * 256.0f + 0.5f);
   }
+  lgAnota(r, modo, tex, v);   // Casa (2026-12-22): the same drawing, for the Liquid Glass over it
   if (conta) {
     if (P->tex >= 0) vidroDepAnotar(tex);
     if (P->texB >= 0) vidroDepAnotar(camTexB);
@@ -2351,9 +2575,37 @@ static void vidroFuro(GfxRect r) {
   f[0] = r.x; f[1] = r.y; f[2] = r.x + r.w; f[3] = r.y + r.h;
 }
 static void vidroAplicar(Programa *P, GfxRect r);
+static int lgJanelaN;   // gfx_lg.inc: the windows being drawn
 void gfx_novo_quadro(void) {
+  gfxTrJan.on = 0; gfxMoldura.on = 0;
+  // Casa (2026-12-22): a window opened with gfx_*_ini and never closed would scale everything drawn after it, more on
+  // each frame. The damage ends with the frame, and the log says it once (tests/vidro_janela_par.sh finds which).
+  if (lgJanelaN > 0) {
+    static int dito;
+    if (!dito) { dito = 1; printf("[lg] janela sem gfx_janela_fim (%d)\n", lgJanelaN); fflush(stdout); }
+    lgJanelaN = 0; gfxTr.on = 0;
+  }
+  // Casa (2026-12-20): every 3 s, how many frame copies the Liquid Glass took a frame (one is the aim; see lgTela).
+  { static unsigned q0, c0; static Uint32 t0;
+    Uint32 ag = SDL_GetTicks();
+    if (ag - t0 >= 3000u) {
+      if (gfx_lg_vidros && gfx_quadro_n != q0) {
+        double n = (double)(gfx_quadro_n - q0);
+        printf("[lg] por quadro: copias %.2f, vidros %.1f, redesenhos %.2f (fundo mudou %.2f), Mpx do shader %.3f, "
+               "fbos %.1f, levados %.2f, perguntas %.2f, ms copia %.1f, ms vidro %.1f (%u quadros, %.1f q/s)\n", (gfx_lg_copias - c0) / n,
+               gfx_lg_vidros / n, gfx_lg_redes / n, gfx_lg_mudou / n, gfx_lg_mpx / n, gfx_lg_fbos / n,
+               gfx_lg_rolou / n, gfx_lg_perguntas / n, gfx_lg_ms_copia / n, gfx_lg_ms_desenho / n, gfx_quadro_n - q0, n * 1000.0 / (ag - t0));
+        lgCausasLog(n);   // Casa (2026-12-22): which of those were drawn again and why (gfx_lg.inc lgCausa)
+        fflush(stdout);
+      }
+      t0 = ag; q0 = gfx_quadro_n; c0 = gfx_lg_copias;
+      lgCausasLog(0.0);   // Casa (2026-12-22): cleared with the rest, also when nothing was printed
+      gfx_lg_vidros = gfx_lg_fbos = gfx_lg_redes = gfx_lg_mudou = gfx_lg_rolou = gfx_lg_perguntas = 0; gfx_lg_mpx = gfx_lg_ms_copia = gfx_lg_ms_desenho = 0.0;
+    } }
   gfx_quadro_n++;
+  lgNovoQuadro();   // Casa (2026-12-22)
   gfx_n_rect = gfx_n_prog = gfx_n_bind = gfx_n_outros = 0;
+  gfx_furo_reto = gfx_barras_rect = gfx_barras_outros = 0;
   gfx_ms_rect = gfx_ms_outros = 0.0;
   gfx_fill = 0.0; gfx_fill_vis = 0.0; gfx_n_cheio = 0; gfx_n_cheio_mistura = 0;
   gfx_fill_gpu_ult = gfx_fill_gpu; gfx_fill_gpu_mist_ult = gfx_fill_gpu_mist;
@@ -2530,18 +2782,32 @@ void gfx_rect(GfxRect r, GLuint tex, GfxModo modo, float foco,
   // and the GPU is not spent on it.
   if (gfx_opacidade_grupo <= 0.0f) return;
   // PLAYER INTERFACE BRIGHTNESS: multiplies the color, not the alpha (esmaecer.h).
+  // Casa (2026-12-26): not the text by its colour: see below.
   if (gfx_osd_mult < 0.999f &&
-      (modo == GFX_COR || modo == GFX_TEXTO || modo == GFX_ANEL || modo == GFX_MARCA)) {
+      (modo == GFX_COR || modo == GFX_ANEL || modo == GFX_MARCA)) {
     cr *= gfx_osd_mult; cg *= gfx_osd_mult; cb *= gfx_osd_mult;
   }
   // HDR UI (esmaecer.h): the text by the uFoco of the shader itself (its RGB comes from the texture);
   // color rectangles and logos by the color. Art does not change.
-  if (modo == GFX_TEXTO) foco = 1.0f - gfx_hdr_ui;
-  else if (gfx_hdr_ui < 0.999f && (!tex || modo == GFX_MARCA))
+  // Casa (2026-12-26): the player's interface brightness reaches the text the same way. It multiplied uCor.rgb, which
+  // the text shader reads in one branch only (the tinted line, uPar.x > 0.5): the words drawn in their own colour and
+  // the faux-bold ones never took it, so at 50% the glass and the icons went down and "Paused", the time and the title
+  // stayed at full white (measured on the TV). One factor here and none on the colour, so the tinted line is not
+  // darkened twice; with both at 1 (everywhere outside the player) uFoco is exactly 0 as before. The subtitles set
+  // gfx_osd_mult to 1 around themselves (player.c, desenharLegendaExterna) and keep their light.
+  if (modo == GFX_TEXTO) foco = 1.0f - gfx_hdr_ui * (gfx_osd_mult < 0.999f ? gfx_osd_mult : 1.0f);
+  // Casa (2026-12-19): not for the glass drop shadow (GFX_SOMBRA, pary < 0): its uCor.rg are softness and offset, not a colour.
+  else if (gfx_hdr_ui < 0.999f && (!tex || modo == GFX_MARCA) && !(modo == GFX_SOMBRA && pary < 0.0f))
     esmaecer_cor_hdr(gfx_hdr_ui, &cr, &cg, &cb, &ca);
   GFX_TR_RECT(r.x, r.y, r.w, r.h);
   if (escAtiva != 1.0f) { r.x *= escAtiva; r.y *= escAtiva; r.w *= escAtiva; r.h *= escAtiva; }
   if (gfx_cortar_invisiveis && !giroOn && !miniAtiva && fillGpuArea(r, subAtual) == 0.0) return;
+  // Casa (2026-12-20): what this draws covers r: a glass over it can no longer read the shared copy of the frame.
+  lgSujarLayout(r.x, r.y, r.w, r.h);
+  // Casa (2026-12-24): an opaque plate over a whole selection (a panel, a page drawn over the one before): what is
+  // written on it is not under that selection (FS_TINTA).
+  if (modo == GFX_COR && (tintaLn.f[0] > 0.0f || tintaLn.f[1] > 0.0f) && ca * gfx_opacidade_grupo >= 0.9f)
+    gfx_tinta_cobrir(r.x, r.y, r.w, r.h, 1);
   // THE HIGHLIGHT COLOR IS THE SIGNATURE. With the gradient on, every rectangle or ring painted EXACTLY with
   // the live highlight (the three floats that ajustes_acento returned, with no arithmetic in between) is a
   // highlight surface, and it becomes a gradient here. Whoever darkens or mixes the highlight (ar*0.8) does
@@ -2727,6 +2993,22 @@ void gfx_rect(GfxRect r, GLuint tex, GfxModo modo, float foco,
   // there are hundreds of gfx_rect, most in modes that do not use focus/parallax/texAsp, so the
   // cheap test here saves the expensive call.
   glUniform4f(P->rect, r.x, r.y, r.w, r.h);
+  // Casa (2026-12-24): FS_TINTA. Only when what it was last sent is no longer true (0 = no selection counts: for a
+  // logo, in a capture or a thumbnail, whose pixels are not the screen's, and on every frame with no Pearl).
+  if (P->lnR >= 0) {
+    unsigned v = 0u;
+    if (gfx_tinta_sob_lente && !snapAtivo && !miniAtiva && !giroOn && telaW == telaRealW && telaH == telaRealH) {
+      tintaQuadro();
+      if (tintaLn.f[0] > 0.0f || tintaLn.f[1] > 0.0f) v = tintaLn.ver * 2u + 1u;
+    }
+    if (P->lnVer != v) {
+      P->lnVer = v;
+      if (v) {
+        glUniform4fv(P->lnA, 1, tintaLn.l[0]); glUniform4fv(P->lnB, 1, tintaLn.l[1]);
+        glUniform4f(P->lnR, tintaLn.r[0], tintaLn.f[0], tintaLn.r[1], tintaLn.f[1]);
+      } else glUniform4f(P->lnR, 0.0f, 0.0f, 0.0f, 0.0f);
+    }
+  }
   if (P->foco >= 0)   glUniform1f(P->foco, foco);
   // #410: the art's specular also obeys Reflexo/Profundidade.
   // uFoco stays whole: contrast and edge are not reflection intensity.
@@ -2848,7 +3130,8 @@ void gfx_rect(GfxRect r, GLuint tex, GfxModo modo, float foco,
       perftv_blur += modo == GFX_BLUR;
       perftv_glass += modo == GFX_VIDRO;
     }
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (gfxMoldura.on && recorteAtivo && !miniAtiva) molduraDesenhar(r);   // Casa (2026-12-22)
+    else glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     if (semMistura) glEnable(GL_BLEND); }
   if (comAmb || veuAmb) {
     // Releases the light from unit 1: it becomes a TARGET again in gfx_ambiente_preparar, and a target
@@ -3103,11 +3386,20 @@ void gfx_ambiente(float alfa) {
   GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
   // Minimal effects: one full screen fewer per frame; the clear already paints the background.
   if (a <= 0.003f || efeitosMinimos) return;
+  if (gfxDeslFundo) tela.x = gfxDeslX;   // Casa (2026-12-22): it goes with its page (gfx_deslocar_pagina)
   // Inside a snapshot (another active FBO) or with no FBO: the old path.
   if (snapAtivo || !ambPreparar() || ambChave[0] < 0.0f) {
     gfx_ambiente_descarregar();
     { ESC_REAL_INI();
       gfx_rect(tela, 0, GFX_AMBIENTE, 0, 0, 0, 0, 1, 1, 1, a);
+      ESC_REAL_FIM(); }
+    return;
+  }
+  // Casa (2026-12-22): the background of a page that slides next to the photo of the other (gfx_deslocar_pagina).
+  if (gfxDeslFundo && gfxDeslX != 0.0f) {
+    gfx_ambiente_descarregar();
+    { ESC_REAL_INI();
+      gfx_rect(tela, ambTex, GFX_SNAP, 0, 0.0f, 1.0f, 0.0f, 0, 0, 0, alfa);
       ESC_REAL_FIM(); }
     return;
   }
@@ -3126,7 +3418,7 @@ void gfx_ambiente(float alfa) {
 // whether the background is painted before it, read through the uAmb of the art, or carried along with a
 // full-screen color veil.
 int gfx_luz_canal_adiar(GLuint tex, int pontilhar) {
-  if (!tex || snapAtivo || miniAtiva || recorteAtivo || giroOn || dinPendente ||
+  if (!tex || snapAtivo || miniAtiva || recorteAtivo || giroOn || dinPendente || gfxDeslX != 0.0f ||
       gfx_opacidade_grupo < 0.999f) return 0;
   // An opaque full-screen background: the light that was pending would not appear.
   ambPendente = 1; ambPendAlfa = 1.0f; ambIntacta = 1;
@@ -3443,8 +3735,19 @@ void gfx_cor_painel(GfxRect r, float raio, float cr, float cg, float cb, float c
     subAtual[0] = subAtual[1] = 0.0f; subAtual[2] = subAtual[3] = 1.0f; }
 }
 
+// Casa (2026-12-18): gfx_anel and gfx_anel_luz share the ring; `luz` turns on the Liquid Glass rim gradient.
+static void anelModo(GfxRect r, float raio, float esp, float luz,
+                     float cr, float cg, float cb, float ca);
 void gfx_anel(GfxRect r, float raio, float esp,
               float cr, float cg, float cb, float ca) {
+  anelModo(r, raio, esp, 0.0f, cr, cg, cb, ca);
+}
+// Casa (2026-12-18): white ring with the Liquid Glass 135-degree gradient (see the GFX_ANEL shader); the peak alpha is 0.95 * ca.
+void gfx_anel_luz(GfxRect r, float raio, float esp, float ca) {
+  anelModo(r, raio, esp, 1.0f, 1.0f, 1.0f, 1.0f, ca);
+}
+static void anelModo(GfxRect r, float raio, float esp, float luz,
+                     float cr, float cg, float cb, float ca) {
   if (r.h <= 0.0f || esp <= 0.0f) return;
   // A ring has no fill: past max(corner, stroke) + 2 px inside the rect the
   // shader writes alpha 0. Large rings draw only the four border strips (same
@@ -3461,12 +3764,12 @@ void gfx_anel(GfxRect r, float raio, float esp,
       if (ambPendente) gfx_ambiente_descarregar();   // keeps a deferred Dynamic background deferred
       for (k = 0; k < 8; k++) {
         memcpy(subAtual, f[k], sizeof subAtual);
-        gfx_rect(r, 0, GFX_ANEL, 0, esp / r.h, 0, raio, cr, cg, cb, ca);
+        gfx_rect(r, 0, GFX_ANEL, luz, esp / r.h, 0, raio, cr, cg, cb, ca);
       }
       subAtual[0] = subAtual[1] = 0.0f; subAtual[2] = subAtual[3] = 1.0f;
       return;
     } }
-  gfx_rect(r, 0, GFX_ANEL, 0, esp / r.h, 0, raio, cr, cg, cb, ca);
+  gfx_rect(r, 0, GFX_ANEL, luz, esp / r.h, 0, raio, cr, cg, cb, ca);
 }
 void gfx_arco(GfxRect r, float esp, float ini, float frac,
               float cr, float cg, float cb, float ca) {
@@ -3955,19 +4258,32 @@ static GLuint vidroFonte(GfxRect r) {
 static struct {
   int tipo;
   GLuint fonte;   // the blurred backdrop, 0 = chapado
-  float raio, scrT[4], scrB[4], aro, aroLuz, dens[4];
+  float raio, scrT[4], scrB[4], aro, aroLuz, dens[4], iris;
+  float tinto[4];   // Casa (2026-12-19): Liquid Glass UI's tinted material: colour, and w = 1 (gfx_vidro_tinto)
+  float brilho[2];  // Casa (2026-12-19): the press glow on it: radius (layout units) and amount (0 = none)
 } vidPend;
+static float vidTintoProx[4], vidBrilhoProx[2];
+static float vidClaroK = 0.20f;   // Casa (2026-12-19): the clear glass tint (Liquid Glass UI TvButton: 0.2, primary 0.45)
 static void vidroAplicar(Programa *P, GfxRect r) {
   const GLint *u = P->vid;
   float sx = miniAtiva ? miniEsc : (float)telaW / NV_TELA_W;
   float sy = miniAtiva ? miniEsc : (float)telaH / NV_TELA_H;
   float hw = r.w * sx * 0.5f, hh = r.h * sy * 0.5f, rp = vidPend.raio * r.h * sy;
   int barra = vidPend.tipo == GFX_VIDRO_BARRA;
-  // Standing (barras) e Bevelled (paineis), os dois perfis do fs_glass deles.
-  float bevel = (barra ? 12.0f : 28.0f) * sy, lente = (barra ? 24.0f : 38.0f) * sy;
+  float bevel, lente;
   if (rp > hw) rp = hw;
   if (rp > hh) rp = hh;
-  if (bevel > hh) bevel = hh;
+  // Casa (2026-12-19): Liquid Glass UI's bevel (MIT, see the shader): 0.42 of the glass height (DESIGN_HEIGHT 120
+  // x 0.42), kept within 1.2 x the corner radius on a rounded box (glass-layer.tsx: min(bevel, radius / unit * 1.2)),
+  // so a dialog gets a rim, not a 250 px ramp. The pull at the rim is 44 of 120 of the height (their `refract`), no
+  // more than 2.5 x the 35 % band it acts in, which is what a pill gets anyway.
+  bevel = 0.84f * hh;
+  if (bevel > 1.2f * rp) bevel = 1.2f * rp;
+  // Casa (2026-12-19): large glass (settings columns, sheets, dialogs) keeps a thin rim: the 1.2 x radius bevel
+  // made a 40-50 px grey chrome frame around them on the TV, where the preview's cards have a fine edge.
+  if (hh > 100.0f * sy && bevel > 14.0f * sy) bevel = 14.0f * sy;
+  lente = 0.733f * hh;
+  if (lente > 0.875f * bevel) lente = 0.875f * bevel;
   glUniform4f(u[VID_V0], hw, hh, rp, bevel > 1.0f ? bevel : 1.0f);
   glUniform4f(u[VID_V1], lente, barra ? 0.6f : 0.0f, sy > 1.0f ? sy : 1.0f, vidPend.fonte ? 1.0f : 0.0f);
   glUniform2f(u[VID_UVPX], 1.0f / (float)telaW, -1.0f / (float)telaH);
@@ -3975,11 +4291,13 @@ static void vidroAplicar(Programa *P, GfxRect r) {
   glUniform4fv(u[VID_SCRB], 1, vidPend.scrB);
   glUniform4f(u[VID_ARO], 1.0f, 1.0f, 1.0f, vidPend.aro);
   glUniform4f(u[VID_AROLUZ], 1.0f, 1.0f, 1.0f, vidPend.aroLuz);
-  glUniform4f(u[VID_LUZBORDA], 1.0f, 1.0f, 1.0f, 0.14f);
+  glUniform4f(u[VID_LUZBORDA], 1.0f, 1.0f, 1.0f, ajustes_vidro_contorno() ? 1.0f : 0.0f);
   glUniform3f(u[VID_LUZDIR], -0.35f, -0.94f, 0.0f);
-  if (barra) glUniform4f(u[VID_ESPEC], 0.0f, 0.0f, 1.0f, 0.0f);
-  else glUniform4f(u[VID_ESPEC], -0.7071f, -0.7071f, 3.0f, 0.80f);
+  // Casa (2026-12-19): uEspec (the old specular hairline, no longer read by the shader) carries the tinted material.
+  glUniform4fv(u[VID_ESPEC], 1, vidPend.tinto);
   glUniform4fv(u[VID_DENS], 1, vidPend.dens);
+  glUniform1f(u[VID_IRIS], vidPend.iris);
+  glUniform4f(u[VID_BRILHO], 0.0f, 0.0f, vidPend.brilho[0] * sy, vidPend.brilho[1]);
   glUniform4f(u[VID_AMOSTRA], (r.x + r.w * 0.5f) / NV_TELA_W, 1.0f - (r.y + r.h * 0.5f) / NV_TELA_H,
               r.w * 0.25f / NV_TELA_W, r.h * 0.25f / NV_TELA_H);
   glUniform2f(u[VID_RUIDOESC], (float)telaW / VID_RUIDO_N, (float)telaH / VID_RUIDO_N);
@@ -3995,15 +4313,25 @@ static float vidroVideoAlfa(void) {
   float t = ajustes_vidro_opacidade();
   float d = 0.30f + t * 0.45f;   // 65 % at the default 78 %
   return d;}
-static int vidroSobreVideo(const float tela[4]) {
+static int vidroVideoVivo(const float tela[4]) {
   int i, video = foscoBloq;
   for (i = 0; !video && i < vidroNFuros; i++) video = vidroCruza(vidroFuros[i], tela);
   return video;
 }
+// Casa (2026-12-26): "Frosted glass" off and "Glass quality" on Performance promise a smoked glass with no blur, and
+// only the old glass obeyed: the Pearl, the Bubble and the Classic of gfx_lg kept blurring. Chosen by hand (never by
+// Automatic, whose look stays as it was) both now draw those glasses as they already are over live video: their tint
+// and their lights alone, nothing read from the frame. gfx_lg*.inc ask here.
+static int vidroFume(void) {
+  if (!ajustes_vidro()) return 0;
+  const int automatico = ajustes_efeitos_automaticos();
+  return (!(automatico & 2) && !ajustes_vidro_fosco()) || (!(automatico & 1) && ajustes_vidro_qualidade() == 1);
+}
+static int vidroSobreVideo(const float tela[4]) { return vidroVideoVivo(tela) || vidroFume(); }
 int gfx_vidro_ha_video(GfxRect r) {
   float k = escAtiva;
   float t[4] = { r.x * k, r.y * k, (r.x + r.w) * k, (r.y + r.h) * k };
-  return vidroSobreVideo(t);
+  return vidroVideoVivo(t);
 }
 // The glass program is built here, from the 3rd frame on: the heavy link does not hold the first frame, and until
 // then (or if the driver refuses it) the panel comes out as the solid of gfx_chrome, never without a background.
@@ -4015,6 +4343,46 @@ static int vidroPronto(void) {
   falhou = 1;
   return 0;
 }
+// Casa (2026-12-19): Liquid Glass UI's own shader for the buttons (see the file).
+#ifdef NV_ANDROID
+#include "dados.h"   // Casa (2026-12-20): lg-modo.txt, see lgModo in gfx_lg.inc
+#endif
+// Casa (2026-12-21): the one clock of every glass animation (lens, swell, press, lights, windows, switches). 1 = the
+// library's own times; NUVIO_LG_RITMO=1.5 plays all of them 1.5 times slower with the same curves, to compare paces
+// from the sofa without touching their constants.
+// Casa (2026-12-22): on the TV the same number is read once from files/dados/lg-ritmo.txt (like lg-modo.txt), so the
+// slower pace can be tried without a new build; no file = the pace below.
+// Casa (2026-12-22): 2.0 = "Lento", the pace the owner chose on the moving preview (the library's own times were too
+// quick to follow from the sofa). Same curves and springs, played at half speed; 1 in the file gives the library's back.
+// Casa (2026-12-23): 1.5. After the sixth build on the TV the owner asked for "le animazioni un po' piu veloci rispetto
+// ad adesso" (the library's own pace, 1, he had found too quick). One number for every glass animation: this, or the
+// file above on the TV; a screen that animates something of its own with the glass takes its time from gfx_lg_ms().
+#define VIDRO_RITMO 1.5f
+static float vidroR;   // Casa (2026-12-22): the pace as read (0 until the first vidroMs); gfx_lg.inc compares clocks with it
+static int lgPerla(void);   // Casa (2026-12-24): gfx_lg_perla.inc
+static Uint32 vidroMs(void) {
+  static float r = 0.0f;
+  if (r <= 0.0f) {
+#ifdef NV_ANDROID
+    char *e = dados_ler("lg-ritmo.txt");
+#else
+    const char *e = getenv("NUVIO_LG_RITMO");
+#endif
+    r = e ? (float)atof(e) : VIDRO_RITMO;
+#ifdef NV_ANDROID
+    free(e);
+#endif
+    if (!(r >= 0.25f && r <= 8.0f)) r = VIDRO_RITMO;
+    if (r != 1.0f) printf("[lg] ritmo %.2f\n", r);
+    vidroR = r;
+  }
+  // Casa (2026-12-24): the Pearl's springs are the reference board's as they are, in real time; the pace above slows
+  // the glass of before and the Bubble only. (Changing style in the settings makes this clock jump once: every user
+  // clamps its step, so an animation under way ends there.)
+  return r == 1.0f || lgPerla() ? SDL_GetTicks() : (Uint32)((double)SDL_GetTicks() / r);
+}
+unsigned int gfx_lg_ms(void) { return vidroMs(); }   // Casa (2026-12-22): the same clock for the screens (gfx.h)
+#include "gfx_lg.inc"
 static GLuint vidroFonteFixa;
 GLuint gfx_vidro_fonte_fixa(GLuint tex) {
   GLuint anterior = vidroFonteFixa;
@@ -4024,11 +4392,13 @@ GLuint gfx_vidro_fonte_fixa(GLuint tex) {
 void gfx_vidro(GfxRect r, float raio, int tipo, float cinza, float dens, float a) {
   GfxRect t = r;
   float d = dens, tela[4];
-  int chapado, video, fumaca, i, contorno = ajustes_vidro_contorno();
+  int chapado, video, fumaca, i, contorno = ajustes_vidro_contorno(), claro = 0;
   if (r.w <= 0.0f || r.h <= 0.0f || a <= 0.001f) return;
+  if (lgCorpo(r, raio, a)) return;   // Casa (2026-12-19): a button's body in Liquid Glass UI's own glass (gfx_lg.inc)
   if (!vidroPronto()) {
     gfx_cor(r, raio, 0x1a / 255.0f, 0x1c / 255.0f, 0x21 / 255.0f, 0.94f * a);
-    gfx_anel(r, raio, 1.0f, 1.0f, 1.0f, 1.0f, 0.22f * a);
+    // Casa (2026-12-26): without the shader too, "Contorno do vidro" off means no line.
+    if (contorno) gfx_anel(r, raio, 1.0f, 1.0f, 1.0f, 1.0f, 0.22f * a);
     return;
   }
   GFX_TR_RECT(t.x, t.y, t.w, t.h);
@@ -4042,7 +4412,7 @@ void gfx_vidro(GfxRect r, float raio, int tipo, float cinza, float dens, float a
   // A layer over the page (sidebar) frosts even where page glass (pills, cards)
   // sits under it: it reads the blurred backdrop, not those glasses.
   for (i = 0; !chapado && !gfx_vidro_camada && i < vidroNVidros; i++) chapado = vidroCruza(vidroVidros[i], tela);
-  video = !gfx_vidro_liso && vidroSobreVideo(tela);
+  video = !gfx_vidro_liso && vidroVideoVivo(tela);
   // Flat glass: over live video (the video is a hardware plane behind the GL
   // surface: no blur is possible, but the glass is translucent, alpha < 1 over
   // the alpha-0 hole, so the video shows through) — translucent by design
@@ -4057,6 +4427,8 @@ void gfx_vidro(GfxRect r, float raio, int tipo, float cinza, float dens, float a
   if (vidroNVidros < VID_N) memcpy(vidroVidros[vidroNVidros++], tela, sizeof tela);
   memset(&vidPend, 0, sizeof vidPend);
   vidPend.tipo = tipo; vidPend.raio = raio;
+  memcpy(vidPend.tinto, vidTintoProx, sizeof vidPend.tinto);
+  memcpy(vidPend.brilho, vidBrilhoProx, sizeof vidPend.brilho);
   vidRuidoPreparar();   // the dither also applies to the flat fill
   if (vidroFonteFixa) vidPend.fonte = vidroFonteFixa;
   else if (!chapado) {
@@ -4094,18 +4466,39 @@ void gfx_vidro(GfxRect r, float raio, int tipo, float cinza, float dens, float a
     else if (fumaca && !gfx_vidro_liso) d = d < 0.50f ? 0.50f : d > 0.86f ? 0.86f : d;   // smoked glass: tinted, see-through
     vidPend.scrT[0] = vidPend.scrT[1] = vidPend.scrT[2] = c; vidPend.scrT[3] = vidPend.fonte ? d * 0.85f : d;
     vidPend.scrB[0] = vidPend.scrB[1] = vidPend.scrB[2] = c; vidPend.scrB[3] = d;
+    // Casa (2026-12-19): CLEAR GLASS for buttons, circles and chips (button-sized pills). The approved preview
+    // draws them with Liquid Glass UI's `clear` material, tint 0.2 (glass-layer.tsx), and on the TV they came out
+    // DARKER than the picture behind them (the dark panel scrim plus the text density solve), so the owner did not
+    // recognise the glass. Here they take a white tint over the blurred backdrop, a little stronger at the top
+    // (the light), and the solve only dims a bright backdrop (shader). Over live video the dark smoked glass stays.
+    // Casa (2026-12-19, later): measured on the approved preview itself (frames of its title page): over the dark page
+    // the engine picks the DARK tone (glass-layer.tsx: surface luminance < 0.5 -> black tint), so the clear glass is
+    // the backdrop under a BLACK tint of 0.2 (0.45 on the primary button, vidClaroK), even top to bottom, with its
+    // bright rim: not the white wash of the morning, which made the TV buttons milky grey.
+    if (tipo == GFX_VIDRO_PAINEL && raio >= 0.49f && r.h <= 130.0f && !video) {
+      vidPend.scrT[0] = vidPend.scrT[1] = vidPend.scrT[2] = 0.0f; vidPend.scrT[3] = vidClaroK;
+      vidPend.scrB[0] = vidPend.scrB[1] = vidPend.scrB[2] = 0.0f; vidPend.scrB[3] = vidClaroK;
+      claro = 1;
+    }
   }
   // The density resolved by the background: the text #cdd3dd with contrast 4 requires luminance <= 0.125 behind it;
   // ceilings of 0.72 at the top and 0.82 at the bottom.
   vidPend.dens[0] = 0.125f; vidPend.dens[1] = 0.72f; vidPend.dens[2] = 0.82f; vidPend.dens[3] = 1.0f;
+  if (claro) { vidPend.dens[0] = 0.09f; vidPend.dens[1] = vidPend.dens[2] = 0.60f; }   // y = the most a bright backdrop is dimmed
   // A27 chrome: the same solve, scaled by "Opacidade do vidro" (gfx_chrome_dens).
   if (tipo == GFX_VIDRO_BARRA) gfx_chrome_dens(vidPend.dens);
-  vidPend.aro = 0.14f + (contorno ? 0.0f : video ? 0.04f : 0.0f);
-  vidPend.aroLuz = 0.28f;
+  // Casa (2026-12-26): the shader draws its own hairline (all around, brighter on top). It stayed with "Glass outline"
+  // off, a thin line on "Reset this group" and on every panel without a shadow: the option now removes it too.
+  vidPend.aro = contorno ? 0.14f : 0.0f;
+  vidPend.aroLuz = contorno ? 0.28f : 0.0f;
+  // Casa (2026-12-18): every glass surface takes the faint iridescent rim (owner: "una punta di
+  // iridescenza sui pulsanti glass"). A rim tint only: no extra pass, no extra fill.
+  vidPend.iris = GFX_VIDRO_IRIS;
   gfx_vidro_com_fonte += vidPend.fonte != 0;
   gfx_vidro_chapados += vidPend.fonte == 0;
   gfx_vidro_area += (int)(r.w * r.h);
   gfx_rect(r, vidPend.fonte, GFX_VIDRO, 0, 0, 0, raio, 1, 1, 1, a);
+  if (vidPend.tinto[3] > 0.5f) return;   // Casa (2026-12-19): tinted glass has its own light, in the shader
   gfx_vidro_matiz(r, raio, a);
   if (tipo == GFX_VIDRO_PAINEL) gfx_vidro_luz(r, raio, a);
 }
@@ -4169,6 +4562,7 @@ void gfx_luz_canal_desenhar(GLuint tex, float a, const float *veu, int pontilhar
   GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
   float aspAnt = gfx_tex_aspect_atual, deslAnt = gfx_desliza_atual, coverAnt = gfx_card_forcar_cover_atual;
   if (!tex || a <= 0.003f) return;
+  if (gfxDeslFundo) tela.x = gfxDeslX;   // Casa (2026-12-22): it goes with its page
   gfx_tex_aspect_atual = 0.0f; gfx_desliza_atual = 0.0f; gfx_card_forcar_cover_atual = 0.0f;
   { ESC_REAL_INI();
     if (veu) gfx_rect(tela, tex, GFX_SNAP, veu[3], pontilhar ? 1.0f : 0.0f, 1.0f, 0.0f, veu[0], veu[1], veu[2], a);
@@ -4282,7 +4676,7 @@ void gfx_vidro_chip(GfxRect r, float raio, float fundo, float a) {
   GFX_TR_RECT(t.x, t.y, t.w, t.h);
   if (escAtiva != 1.0f) { t.x *= escAtiva; t.y *= escAtiva; t.w *= escAtiva; t.h *= escAtiva; }
   tela[0] = t.x; tela[1] = t.y; tela[2] = t.x + t.w; tela[3] = t.y + t.h;
-  if (vidroSobreVideo(tela)) d = vidroVideoAlfa();   // over video: light tint
+  if (vidroVideoVivo(tela)) d = vidroVideoAlfa();   // over video: light tint
   gfx_cor(r, raio, c, c, c, (d > 1.0f ? 1.0f : d) * a);
   gfx_vidro_aro(r, raio, 1.0f, 1, 1, 1, 0.14f * a);
   gfx_vidro_luz(r, raio, a);
@@ -4306,21 +4700,103 @@ void gfx_chrome_dens(float out[3]) {
   if (k < 1.0f) k = 1.0f;
   out[0] = 0.125f / (k * k); out[1] = 0.72f * k; out[2] = 0.82f * k;
 }
+// Casa (2026-12-26): "GLASS OPACITY" ON THE NEW GLASS. Over a page the Pearl, the Bubble and the library's glass never
+// looked at it: from 60% to 92% nothing moved. The surface keeps its own material at 60% (the default, no veil at all)
+// and above it takes a dark veil that covers as much as the old glass would have: with d = 0.80 * opacity / 0.78, the
+// veil is what is missing from d(60%) to d(chosen). Over live video those glasses already follow it (lgCobre).
+// Casa (2026-12-26, later): `painel`: a menu or a window (not the bar, not a card). What already follows the setting
+// takes no veil: any glass over live video, and the bar and the cards smoked by the setting (their tint is the
+// video's). A menu or a window smoked ON A PAGE does not follow it: its cover is fixed, so that it hides the page
+// (lgFumePiso, lgBolhaFumoJanela); nor does the flat side panel anywhere (gfx_vidro_liso, LG_LISO_COBRE). Those take
+// the veil too: on the TV the side menu was the same picture at 60% and at 92% with "Frosted glass" off.
+static void vidroVeuOpac(GfxRect r, float raio, int painel, float a) {
+  const float o = ajustes_vidro_opacidade(), d0 = GFX_VIDRO_DENS * 0.60f / 0.78f, d = GFX_VIDRO_DENS * o / 0.78f;
+  float t[4], x = r.x, y = r.y, w = r.w, h = r.h;
+  if (o <= 0.601f || r.w <= 4.0f || r.h <= 4.0f) return;
+  GFX_TR_RECT(x, y, w, h);
+  if (escAtiva != 1.0f) { x *= escAtiva; y *= escAtiva; w *= escAtiva; h *= escAtiva; }
+  t[0] = x; t[1] = y; t[2] = x + w; t[3] = y + h;
+  if (!gfx_vidro_liso && (vidroVideoVivo(t) || (vidroFume() && !painel))) return;
+  // 1 px inside, so the line of the edge stays (the setting "Glass outline" decides about that one).
+  gfx_cor((GfxRect){ r.x + 1.0f, r.y + 1.0f, r.w - 2.0f, r.h - 2.0f }, raio >= 0.5f ? 0.5f : (raio * r.h - 1.0f > 0 ? raio * r.h - 1.0f : 0) / (r.h - 2.0f),
+          0.05f, 0.052f, 0.06f, (1.0f - (1.0f - d) / (1.0f - d0)) * a);
+}
 void gfx_chrome(GfxRect r, float raio, float a) {
+  // Casa (2026-12-20): the bars and islands of the homes are Liquid Glass UI's GlassCard glass (they lie on the
+  // page); the old bar glass only without their shader or over live video.
+  if (ajustes_vidro() && lgSuperficie(r, raio, 3, 0.0f, a)) { vidroVeuOpac(r, raio, 0, a); return; }
   if (ajustes_vidro()) { gfx_vidro(r, raio, GFX_VIDRO_BARRA, 0.0f, 0.0f, a); return; }
   gfx_cor(r, raio, 0x1a / 255.0f, 0x1c / 255.0f, 0x21 / 255.0f, a);
   gfx_anel(r, raio, 1.0f, 1.0f, 1.0f, 1.0f, 0.22f * a);
 }
 void gfx_vidro_material(GfxRect r, float raio, float dens, float a) {
+  // Casa (2026-12-19): every panel, sheet and dialog that opens over the page is Liquid Glass UI's GlassDialog glass
+  // (gfx_lg.inc); a card that lies on the page is gfx_vidro_material_cartao.
+  if (lgSuperficie(r, raio, 1, 0.0f, a)) { vidroVeuOpac(r, raio, 1, a); return; }
   gfx_vidro(r, raio, GFX_VIDRO_PAINEL, 0.06f, dens * gfx_vidro_opacidade(), a);
+}
+// Casa (2026-12-19): a card on the page (Liquid Glass UI's GlassCard glass, gfx_lg.inc), else the standard material.
+// Casa (2026-12-20): Liquid Glass UI's GlassCard where their shader runs; 0 = not drawn, the caller keeps its own.
+// Square corners (the guide's full-width column focus) keep the caller's own: their bevel is 0 there.
+int gfx_lg_cartao(GfxRect r, float raio, float a) {
+  return ajustes_vidro() && raio * r.h >= 2.0f && lgSuperficie(r, raio, 0, 0.0f, a);   // no vidroVeuOpac: it is the plate of a focused row, one step lighter than its panel
+}
+void gfx_vidro_material_cartao(GfxRect r, float raio, float a) {
+  if (lgSuperficie(r, raio, 0, 0.0f, a)) { vidroVeuOpac(r, raio, 0, a); return; }
+  gfx_vidro(r, raio, GFX_VIDRO_PAINEL, 0.06f, GFX_VIDRO_DENS * gfx_vidro_opacidade(), a);
+}
+// Casa (2026-12-19): a list or popup that opens from a trigger gatilhoH px tall (Liquid Glass UI's popup glass).
+void gfx_vidro_material_popup(GfxRect r, float raio, float gatilhoH, float a) {
+  if (lgSuperficie(r, raio, 2, gatilhoH, a)) { vidroVeuOpac(r, raio, 1, a); return; }
+  gfx_vidro(r, raio, GFX_VIDRO_PAINEL, 0.06f, GFX_VIDRO_DENS * gfx_vidro_opacidade(), a);
 }
 void gfx_vidro_ou_solido(GfxRect r, float raio, float dens, float a,
                          float sr, float sg, float sb, float sa) {
   if (ajustes_vidro()) gfx_vidro_material(r, raio, dens, a);
   else gfx_cor(r, raio, sr, sg, sb, sa * a);
 }
+// Casa (2026-12-22): A ROW OF BUTTONS WITH ONE LENS (iOS look, the preview the owner approved on 22/12). The focus of
+// the row is one lens that slides from the button that had it to the one that takes it (lgLenteViaja, gfx_lg.inc), and
+// it lies over the glass of every button and under every label. A button draws its glass, its focus and its label in
+// one go, so the row is drawn twice (gfx_vidro_grupo, below vidroBotaoFoco):
+//   phase 1, the glass alone: the group opacity is held at 0, which shows nothing (gfx_rect: "draw without showing"),
+//     and only the pieces that are a button's body lift it back while they draw (vidroGrupoCorpo). The focus is not
+//     drawn: vidroBotaoFoco writes down where it would be;
+//   between the two, the lens;
+//   phase 2, the rest: the bodies return at once, the focus does its bookkeeping and draws nothing.
+static struct {
+  int id, fase, fundo, temAnc, temAlvo;
+  float op;                    // the caller's group opacity, while it is held at 0
+  float ax, ay, aAnc;          // the first button of the row: the point the lens is kept from, and its opacity
+  GfxRect alvo;                // the button with the focus, its corner, its opacity and the colour of its lens
+  float raio, a, cor[3];
+} vidGrp;
+// Around the drawing of a body: vidroGrupoCorpo(1) says whether to draw it at all, vidroGrupoCorpo(0) ends it.
+static int vidroGrupoCorpo(int ini) {
+  if (!vidGrp.fase) return 1;
+  if (vidGrp.fase == 2) return 0;
+  if (ini) { if (vidGrp.fundo++ == 0) gfx_opacidade_grupo = vidGrp.op; }
+  else if (--vidGrp.fundo == 0) gfx_opacidade_grupo = 0.0f;
+  return 1;
+}
 void gfx_vidro_painel(GfxRect r, float raio, float fundo, float a) {
+  if (!vidroGrupoCorpo(1)) return;
   gfx_vidro(r, raio, GFX_VIDRO_PAINEL, VIDRO_MIOLO, fundo * gfx_vidro_opacidade(), a);
+  vidroGrupoCorpo(0);
+}
+// Casa (2026-12-19): Liquid Glass UI's TINTED material (engine.ts FRAGMENT, the last branch: `glass = mix(uSurface,
+// uColor, 1.0 - edge * uEdgeClear)` with edgeClear 0.2, then the same light stack as the clear glass; MIT, (c) 2026
+// Bilal Abdullah Gursen). Their uSurface is what the glass lies on: here the blurred backdrop, so it is read as a
+// layer (gfx_vidro_camada) even over the button's own glass. Without the glass program: the flat colour.
+void gfx_vidro_tinto(GfxRect r, float raio, float cr, float cg, float cb, float a) {
+  int camada = gfx_vidro_camada;
+  if (r.w <= 0.0f || r.h <= 0.0f || a <= 0.001f) return;
+  if (!vidroPronto()) { gfx_cor(r, raio, cr, cg, cb, a); return; }
+  vidTintoProx[0] = cr; vidTintoProx[1] = cg; vidTintoProx[2] = cb; vidTintoProx[3] = 1.0f;
+  gfx_vidro_camada = 1;
+  gfx_vidro(r, raio, GFX_VIDRO_PAINEL, VIDRO_MIOLO, 1.0f, a);
+  gfx_vidro_camada = camada;
+  memset(vidTintoProx, 0, sizeof vidTintoProx);
 }
 // Casa: GLASS FIGURE (ranking numeral). The ring has `aro` layout units at any size of number.
 void gfx_texto_vidro(GfxRect r, GLuint tex, float aro, float a) {
@@ -4443,9 +4919,626 @@ void gfx_vidro_cartao(GfxRect r, float raio, float foco, float a) {
   }
   gfx_anel_fora(r, raio, 2.0f, 3.0f, cr, cg, cb, 0.96f * f * a);
 }
+// Casa (2026-12-18): LIQUID GLASS FOCUS AND SELECTION of buttons, pills and menu items. The light lens with white ink
+// of 18/12 was replaced on 19/12 by the solid pill of the approved preview (see vidroBotaoFoco); the selection step
+// (gfx_vidro_botao_sel) stays.
+// Casa (2026-12-19): THE PRESS of Liquid Glass UI (glass-layer.tsx PRESS_SCALE 1.08 and PULSE 0.16 s, engine.ts
+// SPRINGS.press omega 16 zeta 0.6; MIT, (c) 2026 Bilal Abdullah Gursen, see the GFX_VIDRO shader), which the owner
+// asked for with the preview ("Quando si clicca o le animazioni"): OK down swells the focused glass button 8 % with a
+// little bounce, OK up lets it settle back. A tap holds the swell at least PULSE, as theirs does, so a quick press
+// still shows. Closed form between the events (their stepSpring), so it needs no step per frame.
+#define VID_PRESS_W 16.0f
+#define VID_PRESS_Z 0.6f
+#define VID_PRESS_PULSO 160u
+#define PRESS_ESCALA 1.08f
+// Casa (2026-12-22): their MAX_GROW_PX (glass-layer.tsx maxScale): hover and press scale a glass by no more than 6 px on
+// each side, so a wide one does not swell by 20 px and more. It was missing here: a wide button jumped when pressed.
+static float vidroTeto(float w, float escala) {
+  float m = 1.0f + 12.0f / (w > 1.0f ? w : 1.0f);
+  return escala < m ? escala : m;
+}
+static struct { float x0, v0, alvo; Uint32 t0, baixoEm, soltarEm; } vidPress;
+static void vidroPressEm(Uint32 agora, float *x, float *v) {
+  float t = (float)(Uint32)(agora - vidPress.t0) / 1000.0f, d = vidPress.x0 - vidPress.alvo;
+  float wd = VID_PRESS_W * sqrtf(1.0f - VID_PRESS_Z * VID_PRESS_Z), b, e, c, sn;
+  if (t > 2.0f) { *x = vidPress.alvo; *v = 0.0f; return; }
+  b = (vidPress.v0 + VID_PRESS_Z * VID_PRESS_W * d) / wd;
+  e = expf(-VID_PRESS_Z * VID_PRESS_W * t); c = cosf(wd * t); sn = sinf(wd * t);
+  *x = vidPress.alvo + e * (d * c + b * sn);
+  *v = e * wd * (b * c - d * sn) - VID_PRESS_Z * VID_PRESS_W * (*x - vidPress.alvo);
+}
+static void vidroPressAlvo(Uint32 agora, float alvo) {
+  float x, v;
+  vidroPressEm(agora, &x, &v);
+  vidPress.x0 = x; vidPress.v0 = v; vidPress.alvo = alvo; vidPress.t0 = agora;
+}
+// Casa (2026-12-19): on the TV the OK action runs on key DOWN (the engine waits for the pointer up), so the focus
+// usually leaves the button in the same frame and the swell above is never seen (filmed on the Mi Box: menu Home,
+// hero Dettagli, the detail "..."). So OK down also leaves a PULSE where the focus was: the Liquid Glass rim ring
+// grows out of the pressed pill and fades, drawn at the end of the frame (gfx_vidro_press_desenhar), whatever the
+// key does next. The pill is the last solid focus drawn in the previous frame (the topmost one: dialogs come later).
+#define VID_PULSO_MS 420u
+static struct { GfxRect r; float raio; unsigned quadro; } vidUltFoco;
+static struct { GfxRect r; float raio; Uint32 t0; int ativo; } vidPulso;
+// Casa (2026-12-19): THE GLOW OF A PRESS, ported from Liquid Glass UI (engine.ts flash/stepFlash/flashOf, GLOW and
+// GLOW_SMALL; MIT, (c) 2026 Bilal Abdullah Gursen). Enter on a focused button lets light in at its centre: `glow`
+// rises on a critically damped spring (omega riseSpeed) to the press level while the key is held and for at least
+// `hold` 0.2 s, then fades (fadeSpeed 5.5); `spread` widens it (spreadSpeed 5). Presses before the last has faded add
+// up, to 3. Radius = height x (reach + spread x far), amount = glow x 3.55 (shader: L^(1/(1+amount))). Small (round)
+// buttons take GLOW_SMALL: reach 0.7, spread 0.7, riseSpeed 24 (mixed by `small` = 1 - smooth(2, 2.4, w / h)).
+static struct { float glow, glowV, spread, spreadV, hold, level, pequeno; int tecla; Uint32 ult; } vidBrilho;
+// The free-standing focused button of this frame (its resting rect, before the swell) and its springs (vidHover).
+static struct { GfxRect r; int serie; unsigned quadro; } vidConteudo;
+// Casa (2026-12-21): the button the last OK landed on (its vidHover series, 0 = none): the swell and the light of the
+// press belong to it alone, wherever the focus goes next, as in their engine.
+static int vidPressDono;
+static float vidroBrilhoAfinar(float pequeno, int qual) {
+  // qual 0 = reach, 1 = spread, 2 = riseSpeed
+  static const float G[3] = { 1.65f, 3.0f, 60.0f }, P[3] = { 0.7f, 0.7f, 24.0f };
+  return G[qual] + (P[qual] - G[qual]) * pequeno;
+}
+// Their stepSpring for zeta = 1 (critically damped), closed form over dt.
+static void vidroMolaCritica(float *x, float *v, float alvo, float w, float dt) {
+  float d = *x - alvo, b = *v + w * d, e = expf(-w * dt);
+  *x = alvo + (d + b * dt) * e;
+  *v = (*v - w * b * dt) * e;
+}
+static void vidroBrilhoPasso(void) {
+  Uint32 agora = vidroMs();
+  float dt = (float)(Uint32)(agora - vidBrilho.ult) / 1000.0f;
+  int aceso;
+  if (vidBrilho.ult == agora) return;
+  vidBrilho.ult = agora;
+  if (vidBrilho.glow <= 0.0005f && vidBrilho.hold <= 0.0f && !vidBrilho.tecla) { vidBrilho.glow = vidBrilho.glowV = 0.0f; return; }
+  if (dt > 0.05f) dt = 0.05f;
+  aceso = vidBrilho.tecla || vidBrilho.hold > 0.0f;
+  vidBrilho.hold -= dt; if (vidBrilho.hold < 0.0f) vidBrilho.hold = 0.0f;
+  vidroMolaCritica(&vidBrilho.glow, &vidBrilho.glowV, aceso ? vidBrilho.level : 0.0f,
+                   aceso ? vidroBrilhoAfinar(vidBrilho.pequeno, 2) : 5.5f, dt);
+  vidroMolaCritica(&vidBrilho.spread, &vidBrilho.spreadV, aceso || vidBrilho.glow > 0.004f ? 1.0f : 0.0f, 5.0f, dt);
+}
+void gfx_vidro_premir(int baixo) {
+  Uint32 agora = vidroMs();
+  if (anim_politica_reduzida) { memset(&vidPress, 0, sizeof vidPress); vidPulso.ativo = 0; memset(&vidBrilho, 0, sizeof vidBrilho); return; }
+  if (baixo) vidPressDono = vidConteudo.quadro + 1u >= gfx_quadro_n ? vidConteudo.serie : 0;
+  if (baixo && ajustes_vidro() && vidConteudo.quadro == gfx_quadro_n && vidConteudo.r.h > 0.0f) {
+    GfxRect b = vidConteudo.r;
+    float q = b.w / b.h, t = (q - 2.0f) / 0.4f;
+    vidroBrilhoPasso();
+    t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+    if (vidBrilho.glow < 0.08f) vidBrilho.spread = vidBrilho.spreadV = 0.0f;
+    vidBrilho.pequeno = 1.0f - t * t * (3.0f - 2.0f * t);
+    vidBrilho.level = (vidBrilho.glow > 0.0f ? vidBrilho.glow : 0.0f) + 1.0f;
+    if (vidBrilho.level > 3.0f) vidBrilho.level = 3.0f;
+    vidBrilho.hold = 0.2f; vidBrilho.tecla = 1;
+  }
+  if (!baixo) vidBrilho.tecla = 0;
+  if (baixo) { vidPress.baixoEm = agora; vidPress.soltarEm = 0; vidroPressAlvo(agora, 1.0f); return; }
+  if (vidPress.alvo <= 0.0f) return;
+  if ((Uint32)(agora - vidPress.baixoEm) < VID_PRESS_PULSO) vidPress.soltarEm = vidPress.baixoEm + VID_PRESS_PULSO;
+  else { vidPress.soltarEm = 0; vidroPressAlvo(agora, 0.0f); }
+}
+// How swollen the pressed glass is now: 0 at rest, 1 held, a little past it on the bounce.
+static float vidroPressAgora(void) {
+  Uint32 agora = vidroMs();
+  float x, v;
+  if (anim_politica_reduzida) return 0.0f;
+  // A key up that never came (OK opened the player or the app went to the background) must not leave the next
+  // focused button swollen: after 2 s held the swell lets go by itself.
+  if (vidPress.alvo > 0.0f && !vidPress.soltarEm && (Uint32)(agora - vidPress.baixoEm) > 2000u)
+    vidroPressAlvo(agora, 0.0f);
+  if (vidPress.soltarEm && (int)(agora - vidPress.soltarEm) >= 0) {
+    Uint32 em = vidPress.soltarEm;
+    vidPress.soltarEm = 0;
+    vidroPressAlvo(em, 0.0f);
+  }
+  vidroPressEm(agora, &x, &v);
+  return x;
+}
+// Casa (2026-12-19): THE HOVER SWELL of Liquid Glass UI (glass-layer.tsx HOVER_SCALE 1.04, HOVER_GROW 0.08 of the
+// height, engine.ts SPRINGS.hoverX omega 17 zeta 0.42, hoverY omega 12 zeta 0.34, scale on SPRINGS.press; MIT, (c) 2026
+// Bilal Abdullah Gursen). On the TV the focus is the hover: when it lands on a free-standing button the glass swells
+// with the same wobbly springs (wider first, then taller), and stays swollen while focused. Step response from rest,
+// closed form, keyed to the moment the focus arrived.
+// Casa (2026-12-21): the springs are now kept per button, as theirs are, so the way OUT is theirs too: when the focus
+// leaves, the glass goes back in on the same springs with its small bounce (glass-layer.tsx: hov 1 -> 0). Before, only
+// the arrival followed them: under half of its fade the button jumped back to its size in one frame.
+// f = the caller's focus (eased by the screen): it grows = the focus is here, it falls = it has left.
+#define VID_HOVER_N 8
+static struct { GfxRect r; float f, gx, gxV, gy, gyV, s, sV; int serie, alvo, seco; unsigned quadro; Uint32 t; } vidHover[VID_HOVER_N];
+static int vidHoverSerie;
+static int vidroHoverAchar(GfxRect r, float f) {
+  float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+  int i, passo, livre = 0;
+  // Casa (2026-12-22): "carried along" reached 160 px, so the focus moving to the next button of the same size (the
+  // round ones of the title page are 120 px apart) took the springs of the one it left: the new focus was there at once
+  // and the old one gone at once, with no movement at all. In the iOS look a button is the same one only if it moved by
+  // less than 3/4 of its shorter side, which no neighbour can be (two buttons do not overlap).
+  const float longe = gfx_lg_glisse() ? 0.75f * fminf(r.w, r.h) : 160.0f;
+  // First where it was; then the same button carried along by a page that scrolls (same size, about the same focus).
+  for (passo = 0; passo < 2; passo++)
+    for (i = 0; i < VID_HOVER_N; i++) {
+      float dx = fabsf(cx - (vidHover[i].r.x + vidHover[i].r.w * 0.5f)), dy = fabsf(cy - (vidHover[i].r.y + vidHover[i].r.h * 0.5f));
+      if (!vidHover[i].serie || gfx_quadro_n - vidHover[i].quadro > 2u) continue;
+      if (passo == 0 ? dx <= 6.0f && dy <= 6.0f
+                     : vidHover[i].quadro != gfx_quadro_n && fabsf(vidHover[i].r.w - r.w) < 0.6f && fabsf(vidHover[i].r.h - r.h) < 0.6f &&
+                       fabsf(vidHover[i].f - f) < 0.25f && dx < longe && dy < longe) return i;
+    }
+  for (i = 0; i < VID_HOVER_N; i++) {
+    if (!vidHover[i].serie) { livre = i; break; }
+    if ((int)(vidHover[i].quadro - vidHover[livre].quadro) < 0) livre = i;
+  }
+  memset(&vidHover[livre], 0, sizeof vidHover[livre]);
+  vidHover[livre].serie = ++vidHoverSerie; vidHover[livre].alvo = 1; vidHover[livre].t = vidroMs();
+  return livre;
+}
+// Casa (2026-12-22): the springs of the button at r if it has any (where vidroHoverAchar finds it first), or -1.
+static int vidroHoverSo(GfxRect r) {
+  float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+  int i;
+  for (i = 0; i < VID_HOVER_N; i++)
+    if (vidHover[i].serie && gfx_quadro_n - vidHover[i].quadro <= 2u && fabsf(cx - (vidHover[i].r.x + vidHover[i].r.w * 0.5f)) <= 6.0f &&
+        fabsf(cy - (vidHover[i].r.y + vidHover[i].r.h * 0.5f)) <= 6.0f) return i;
+  return -1;
+}
+// Steps the springs of the button at r once per frame and swells r by them; returns its place in vidHover.
+static int vidroHover(GfxRect *r, float f) {
+  int i = vidroHoverAchar(*r, f);
+  Uint32 agora = vidroMs();
+  float dt = lgClamp((float)(Uint32)(agora - vidHover[i].t) / 1000.0f, 0.0f, 1.0f / 30.0f), g = r->h * 0.08f, alvo;
+  if (f > vidHover[i].f + 0.002f || f > 0.985f) vidHover[i].alvo = 1;
+  else if (f < vidHover[i].f - 0.002f) vidHover[i].alvo = 0;
+  vidHover[i].f = f; vidHover[i].r = *r; vidHover[i].quadro = gfx_quadro_n; vidHover[i].t = agora;
+  if (anim_politica_reduzida) { vidHover[i].gx = vidHover[i].gy = vidHover[i].s = 0.0f; return i; }
+  alvo = (float)vidHover[i].alvo;
+  lgMola(&vidHover[i].gx, &vidHover[i].gxV, alvo, 17.0f, 0.42f, dt);
+  lgMola(&vidHover[i].gy, &vidHover[i].gyV, alvo, 12.0f, 0.34f, dt);
+  lgMola(&vidHover[i].s, &vidHover[i].sV, alvo, 16.0f, 0.6f, dt);
+  r->x -= g * vidHover[i].gx; r->w += 2.0f * g * vidHover[i].gx;
+  r->y -= g * vidHover[i].gy; r->h += 2.0f * g * vidHover[i].gy;
+  return i;
+}
+// The scale of a button's content: 1.04 focused, 1.08 held.
+static float vidroConteudoEscala(int i) {
+  float w = vidHover[i].r.w, s = 1.0f + (vidroTeto(w, 1.04f) - 1.0f) * vidHover[i].s;
+  float p = vidHover[i].serie == vidPressDono ? vidroPressAgora() : 0.0f;
+  return s + (vidroTeto(w, PRESS_ESCALA) - s) * (p < 0.0f ? 0.0f : p);
+}
+// Casa (2026-12-19): LIQUID GLASS UI's DROP SHADOW under a button (github.com/bilalgursen/liquid-glass, MIT, (c) 2026
+// Bilal Abdullah Gursen). Their values (glass-layer.tsx): amount 0.12 x lerp(0.55, 1, press), softness 34 x
+// lerp(0.6, 1, press), offset 22 x lerp(0.5, 1, press), in design units of 1/120 of the glass height; the shape is
+// GFX_SOMBRA's glass branch (uPar.y < 0). The quad is the glass grown by the room the far copy needs (1.5 x softness
+// + 1.6 x offset, plus their 14-unit edge fade), so the shadow ends before the quad does. `quanto` scales the amount:
+// 1 at rest; vidroBotaoFoco adds the press share on top.
+static void vidroSombra(GfxRect r, float raio, float press, float quanto, float a) {
+  float p = press < 0.0f ? 0.0f : (press > 1.0f ? 1.0f : press);
+  float soft = 34.0f * (0.6f + 0.4f * p), off = 22.0f * (0.5f + 0.5f * p), u, M;
+  GfxRect q;
+  if (r.w <= 0.0f || r.h <= 0.0f || a <= 0.001f || quanto <= 0.0f || !vidroPronto()) return;
+  u = r.h / 120.0f;
+  M = (soft * 1.5f + off * 1.6f + 16.0f) * u;
+  q.x = r.x - M; q.y = r.y - M; q.w = r.w + 2.0f * M; q.h = r.h + 2.0f * M;
+  if (raio > 0.5f) raio = 0.5f;
+  gfx_rect(q, 0, GFX_SOMBRA, 0.12f * 0.55f * quanto, 0.0f, -M / q.h, raio * r.h / q.h, soft, off, 0.0f, a);
+}
+void gfx_vidro_sombra(GfxRect r, float raio, float a) {
+  if (!ajustes_vidro() || !vidroGrupoCorpo(1)) return;   // Casa (2026-12-22): part of a button's body (vidGrp)
+  // Casa (2026-12-19): their glass draws its own shadow (gfx_lg.inc)
+  if (!lgSombraAnunciar(r, raio, a)) vidroSombra(r, raio, 0.0f, 1.0f, a);
+  vidroGrupoCorpo(0);
+}
+// Casa (2026-12-22, second preview): ONE FOCUS AT A TIME. With a window open over the page the focus is the window's
+// button; the lens of the page's own button stayed lit under the veil, and there were two. gfx_lg_foco_sob_janela is the
+// weight of a page's focus, eased by the glass's clock: out in 0.12 s when the window comes, back in 0.24 s (their
+// LIGHT.rise) when it has gone. gfx_lg_foco_peso lays a weight on every lens drawn from then on and gives back the one
+// before, as gfx_lg_estilo does: the page sets it around its drawing, the window sets 1 around its own. iOS look only.
+static float vidFocoPeso = 1.0f;
+float gfx_lg_foco_peso(float k) {
+  const float era = vidFocoPeso;
+  vidFocoPeso = k < 0.0f ? 0.0f : (k > 1.0f ? 1.0f : k);
+  return era;
+}
+float gfx_lg_foco_sob_janela(int coberta) {
+  static float k = 1.0f;
+  static Uint32 ult;
+  static unsigned quadro;
+  const Uint32 agora = vidroMs();
+  const float alvo = coberta ? 0.0f : 1.0f, dt = lgClamp((float)(Uint32)(agora - ult) / 1000.0f, 0.0f, 1.0f / 30.0f);
+  // A page first seen, or seen again, is already where it should be.
+  if (gfx_quadro_n - quadro > 2u || anim_politica_reduzida || !gfx_lg_glisse()) k = alvo;
+  else if (k > alvo) k = fmaxf(alvo, k - dt / 0.12f);
+  else if (k < alvo) k = fminf(alvo, k + dt / 0.24f);
+  ult = agora; quadro = gfx_quadro_n;
+  return k;
+}
+// Casa (2026-12-22): cor = the fill of the focused glass, NULL = the highlight colour of the theme.
+static void vidroBotaoFoco(GfxRect r, float raio, float foco, float a, int halo, const float *cor) {
+  float f = foco < 0.0f ? 0.0f : (foco > 1.0f ? 1.0f : foco), cr, cg, cb, pLg = 0.0f;
+  GfxRect repLg = r;
+  int luzLg = 0, hLg = -1, dono = 0;
+  // Casa (2026-12-22): in the iOS look (gfx_lg.inc, LgMat) the focus is Glisse's lens on the button's own glass, and
+  // nothing grows: not the glass on focus, not the glass nor its label on OK. The owner's rule is that while one
+  // navigates no box and no text changes its size, and the preview he was sent keeps the lens the size of its button;
+  // of a press only the library's LIGHT is left. What moves is the lens itself: it comes in and goes out on the
+  // library's hover spring (SPRINGS.press, the `s` of vidroHover) as its opacity, also where the screen switches the
+  // focus at once (1 -> 0 in a frame): there the lens used to appear and vanish with no movement. A lens that only
+  // fades keeps the canvas it was drawn in (lgDesenhaCache), so a focus change draws no glass again.
+  const int ios = gfx_lg_glisse();
+  float op = f;
+  // Casa (2026-12-19): `halo` marks the free-standing buttons, the only ones that swell (the clipped ones would be cut
+  // by their strip).
+  if (a <= 0.001f || r.w <= 0.0f || r.h <= 0.0f) return;
+  // Casa (2026-12-22): in a row with one lens (vidGrp), first pass: nothing is drawn, the row's lens is told where
+  // the focus is. The first button seen is the point the lens is kept from.
+  if (vidGrp.fase == 1) {
+    if (!vidGrp.temAnc) { vidGrp.temAnc = 1; vidGrp.ax = r.x; vidGrp.ay = r.y; vidGrp.aAnc = a; }
+    if (f >= 0.5f && !vidGrp.temAlvo) {
+      vidGrp.temAlvo = 1; vidGrp.alvo = r; vidGrp.raio = raio; vidGrp.a = a;
+      if (cor) memcpy(vidGrp.cor, cor, sizeof vidGrp.cor);
+      else ajustes_acento(&vidGrp.cor[0], &vidGrp.cor[1], &vidGrp.cor[2]);
+    }
+    return;
+  }
+  if (f <= 0.01f) {
+    int h;
+    if (!ios || !halo || anim_politica_reduzida || (h = vidroHoverSo(r)) < 0) return;
+    if (vidHover[h].f >= 0.9f) vidHover[h].seco = 1;   // dropped at once: the way out is the spring's
+    if (!vidHover[h].seco) { vidHover[h].serie = 0; return; }   // eased out by its screen: nothing more to show
+  }
+  if (cor) { cr = cor[0]; cg = cor[1]; cb = cor[2]; }
+  else ajustes_acento(&cr, &cg, &cb);
+  // Casa (2026-12-19): THE FOCUS OF LIQUID GLASS UI, ported (github.com/bilalgursen/liquid-glass, MIT, (c) 2026 Bilal
+  // Abdullah Gursen). The approved preview turns focus into hover (main.tsx) and draws the focused TvButton with
+  // material 'tinted', white, dark label: their tinted glass is NOT a flat fill but the colour thinning a little
+  // towards the rim, with the whole light stack of the engine (top reflection, inner shading, rim light, caustic):
+  // gfx_vidro_tinto, the TINTED branch of the GFX_VIDRO shader. On a free-standing button it swells with their hover
+  // springs (vidroHover) and with their press scale 1.08 on OK. The owner rejected the invented "reflective" focus
+  // ("Devi seguire le linee guida della libreria e adattare il loro codice"): nothing here is our own effect.
+  if (halo) {
+    GfxRect r0 = r;
+    float p, k;
+    hLg = vidroHover(&r, f);
+    dono = vidHover[hLg].serie == vidPressDono;
+    p = dono ? vidroPressAgora() : 0.0f; k = p * (vidroTeto(r0.w, PRESS_ESCALA) - 1.0f);
+    pLg = p;
+    if (ios) {
+      r = r0; pLg = 0.0f;
+      if (f > 0.01f) vidHover[hLg].seco = 0;
+      if (!anim_politica_reduzida) op = (f > 0.01f ? f : 1.0f) * lgClamp(vidHover[hLg].s, 0.0f, 1.0f);
+      if (f <= 0.01f && vidHover[hLg].s <= 0.004f) { vidHover[hLg].serie = 0; return; }   // gone
+    }
+    else if (k > 0.0005f || k < -0.0005f) {
+      float dx = r0.w * k * 0.5f, dy = r0.h * k * 0.5f;
+      r.x -= dx; r.y -= dy; r.w += 2.0f * dx; r.h += 2.0f * dy;
+    }
+    if (f >= 0.5f && vidHover[hLg].alvo) { vidConteudo.r = r0; vidConteudo.serie = vidHover[hLg].serie; vidConteudo.quadro = gfx_quadro_n; }
+    vidroBrilhoPasso();
+    lgLuzPasso(vidBrilho.tecla);
+    luzLg = dono;
+    if (dono && vidBrilho.glow > 0.004f) {
+      float tr = vidroBrilhoAfinar(vidBrilho.pequeno, 0), te = vidroBrilhoAfinar(vidBrilho.pequeno, 1);
+      float sp = vidBrilho.spread < 0.0f ? 0.0f : vidBrilho.spread > 1.0f ? 1.0f : vidBrilho.spread;
+      vidBrilhoProx[0] = r0.h * (tr + te * sp);
+      vidBrilhoProx[1] = vidBrilho.glow * 3.55f;
+    }
+  }
+  if (ios) op *= vidFocoPeso;   // Casa (2026-12-22): one focus at a time (gfx_lg_foco_peso)
+  // Casa (2026-12-22): fully handed over to the window above: nothing of the focus is drawn, not even the rest shadow
+  // the fallback below would bring back under a lens that is not there.
+  if (ios && vidFocoPeso <= 0.001f) { vidBrilhoProx[0] = vidBrilhoProx[1] = 0.0f; return; }
+  // Casa (2026-12-22): in a row with one lens (vidGrp), second pass: the lens is already there, under the labels. What
+  // is above (the hover and press springs, the key's LIGHT) was kept going as for a button that draws its own.
+  if (vidGrp.fase == 2) {
+    vidBrilhoProx[0] = vidBrilhoProx[1] = 0.0f;
+    if (f > 0.01f) gfx_vidro_foco_visto(r, raio, f * a);
+    return;
+  }
+  // Casa (2026-12-19): with their shader the focused button is ONE glass of theirs, tinted (the approved preview's
+  // focus), with its own shadow, GLOW and LIGHT (gfx_lg.inc); the old drawing below is the fallback.
+  if (ajustes_vidro() && !efeitosMinimos) {
+    LgBotao b;
+    memset(&b, 0, sizeof b);
+    b.repouso = repLg; b.corpo = r; b.raio = raio; b.tinto = 1;
+    b.lente = 1;   // Casa (2026-12-22): where the iOS look is on this is the lens in `cor`; elsewhere the tinted glass
+    b.cor[0] = cr; b.cor[1] = cg; b.cor[2] = cb;
+    b.press = pLg; b.escala = hLg >= 0 && !ios ? vidroConteudoEscala(hLg) : 1.0f;
+    b.brilho[0] = vidBrilhoProx[0]; b.brilho[1] = vidBrilhoProx[1];
+    b.luz = luzLg; b.a = op * a;
+    b.luzRepouso = ios && halo;   // Casa (2026-12-22, second preview): a free-standing button's lens keeps its light at rest
+    // Casa (2026-12-22): the lens lies on the button's glass and casts nothing: the body under it keeps its own shadow
+    // (lgFoco is not told), so the shadow does not dip while the lens fades in.
+    b.semSombra = ios;
+    if (lgBotao(&b)) {
+      if (!ios) { lgFoco.r = repLg; lgFoco.f = f; lgFoco.quadro = gfx_quadro_n; }
+      vidBrilhoProx[0] = vidBrilhoProx[1] = 0.0f;
+      gfx_vidro_foco_visto(r, raio, op * a);
+      return;
+    }
+    // Not drawn by theirs: the rest shadow it promised comes back under the old pill.
+    if (lgSombra.quadro == gfx_quadro_n && !lgSombra.usado && lgIgual(repLg, lgSombra.r)) vidroSombra(repLg, raio, 0.0f, 1.0f, lgSombra.a);
+  }
+  // Casa (2026-12-22): the iOS look where their shader does not draw (a capture, a mini, its first frames): a light
+  // wash of the lens's colour on the body, never the full pill, because the label on it stays white (gfx_vidro_tinta).
+  if (ios) {
+    gfx_cor(r, raio, cr, cg, cb, 0.2f * op * a);
+    vidBrilhoProx[0] = vidBrilhoProx[1] = 0.0f;
+    gfx_vidro_foco_visto(r, raio, op * a);
+    return;
+  }
+  // Casa (2026-12-19): pressed, their shadow grows (amount 0.55 -> 1, softer, further): the share above the rest
+  // shadow the button already cast (gfx_vidro_sombra), under the swollen glass.
+  if (dono) {
+    float pp = vidroPressAgora();
+    if (pp > 0.01f) vidroSombra(r, raio, pp, (0.45f / 0.55f) * pp, f * a);
+  }
+  gfx_vidro_tinto(r, raio, cr, cg, cb, f * a);
+  vidBrilhoProx[0] = vidBrilhoProx[1] = 0.0f;
+  gfx_vidro_foco_visto(r, raio, f * a);
+}
+int gfx_vidro_conteudo_ini(GfxRect r) {
+  float k = 1.0f, cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
+  int i;
+  if (gfx_lg_glisse()) return 0;   // Casa (2026-12-22): iOS look: the label keeps its size (see vidroBotaoFoco)
+  for (i = 0; i < VID_HOVER_N; i++)
+    if (vidHover[i].serie && vidHover[i].quadro == gfx_quadro_n && fabsf(cx - (vidHover[i].r.x + vidHover[i].r.w * 0.5f)) <= 2.0f &&
+        fabsf(cy - (vidHover[i].r.y + vidHover[i].r.h * 0.5f)) <= 2.0f) { k = vidroConteudoEscala(i); break; }
+  if (anim_politica_reduzida || (k > 0.9995f && k < 1.0005f)) return 0;
+  vidConteudoAnt = gfxTr;
+  // Composed with the group transform the caller may be under (p -> o + (p - o) s + d), as one transform about the
+  // button centre: s' = s k, d' = o + (c - o) s + d - c.
+  { float s0 = gfxTr.on ? gfxTr.s : 1.0f, ox = gfxTr.on ? gfxTr.ox : cx, oy = gfxTr.on ? gfxTr.oy : cy;
+    float dx = gfxTr.on ? gfxTr.dx : 0.0f, dy = gfxTr.on ? gfxTr.dy : 0.0f;
+    gfxTr.on = 1; gfxTr.s = s0 * k;
+    gfxTr.dx = ox + (cx - ox) * s0 + dx - cx; gfxTr.dy = oy + (cy - oy) * s0 + dy - cy;
+    gfxTr.ox = cx; gfxTr.oy = cy; }
+  return 1;
+}
+void gfx_vidro_conteudo_fim(int ini) { if (ini) gfxTr = vidConteudoAnt; }
+void gfx_vidro_foco_visto(GfxRect r, float raio, float f) {
+  if (f < 0.9f || r.w <= 0.0f || r.h <= 0.0f || giroOn || miniAtiva) return;
+  // Kept in REAL screen pixels (the menu and the minis draw through a transform and a scale): the pulse is
+  // drawn later, outside them.
+  GFX_TR_RECT(r.x, r.y, r.w, r.h);
+  if (escAtiva != 1.0f) { r.x *= escAtiva; r.y *= escAtiva; r.w *= escAtiva; r.h *= escAtiva; }
+  // Only a pill seen whole: one cut by its list's clip or by the screen edge would get a ring around the hidden part.
+  { const float sub[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+    double inteiro = (double)r.w * r.h * ((double)telaW / NV_TELA_W) * ((double)telaH / NV_TELA_H) /
+                     ((double)telaRealW * (double)telaRealH);
+    if (inteiro <= 0.0 || fillGpuArea(r, sub) < 0.97 * inteiro) return; }
+  vidUltFoco.r = r; vidUltFoco.raio = raio; vidUltFoco.quadro = gfx_quadro_n;
+}
+// The press pulse (see gfx_vidro_premir): once per frame, after the app and before the overlays of main.c.
+void gfx_vidro_press_desenhar(void) {
+  // Casa (2026-12-19): the ring was our own effect, not the library's (Enter there is the press scale and the GLOW
+  // light inside the glass): the owner wants their code only, so no ring is drawn. What is left is to keep the glow's
+  // springs moving once per frame even when the pressed button is no longer drawn.
+  vidPulso.ativo = 0;
+  vidroBrilhoPasso();
+  lgLuzPasso(vidBrilho.tecla);   // Casa (2026-12-19): their LIGHT goes on fading when the button is gone (gfx_lg.inc)
+}
+void gfx_vidro_botao_foco(GfxRect r, float raio, float foco, float a) { vidroBotaoFoco(r, raio, foco, a, 1, NULL); }
+void gfx_vidro_botao_foco_cor(GfxRect r, float raio, float foco, const float cor[3], float a) { vidroBotaoFoco(r, raio, foco, a, 1, cor); }
+// Casa (2026-12-22): THE HIGHLIGHT OF A COLUMN OF ROWS in the iOS look (a menu): one lens of the accent that slides from
+// the row that had the focus to the one that takes it (lgLenteViaja, gfx_lg.inc: the preview the owner approved on
+// 22/12, where the menu's rows share a lens). Call it once, after the menu's glass and BEFORE the icons and the names
+// of every row: the lens lies under what is written. `tem`: a row has the focus, and it is `linha`; (ax, ay): a point
+// that moves with the rows (the menu's corner). On its way it swells by 35 % of its height and 3 % of its width.
+void gfx_vidro_lente_linhas(int id, int tem, GfxRect linha, float raio, float ax, float ay, float a) {
+  float cor[3];
+  ajustes_acento(&cor[0], &cor[1], &cor[2]);
+  lgLenteViaja(id, tem, linha, raio, ax, ay, 1, 0.03f, cor, a, 0.0f, NULL);
+}
+// Casa (2026-12-22): THE LENS OF A STRIP OF TABS in the iOS look (the Home's bar in the preview the owner approved on
+// 22/12, renderHome): one lens of the accent that marks a tab and slides to the next one, swelling by 35 % of its height
+// and 12 % of its width on the way. Call it after the strip's glass and BEFORE its labels, outside the strip's clip (on
+// its way it is taller than the strip). `tem`: there is a tab to mark, and it is `aba`; (ax, ay): a point that moves
+// with the strip; `fraco`: 0 while the focus is on the strip, 1 while the lens only marks the chosen tab (dimmer).
+// `onde` gets where the lens is now (unchanged while there is none); gives back how much of it is there, 0..1: what
+// the labels are inked by, so the word under the lens is the bright one wherever the lens is.
+float gfx_vidro_lente_tira(int id, int tem, GfxRect aba, float raio, float ax, float ay, float fraco, float a, GfxRect *onde) {
+  float cor[3];
+  ajustes_acento(&cor[0], &cor[1], &cor[2]);
+  return lgLenteViaja(id, tem, aba, raio, ax, ay, 0, 0.12f, cor, a, fraco, onde);
+}
+// Casa (2026-12-22): a row of buttons with one lens (see vidGrp). The caller draws its row twice:
+//   if (gfx_vidro_grupo(id, 1)) { ...the row...; gfx_vidro_grupo(id, 2); }
+//   ...the row...; gfx_vidro_grupo(id, 0);
+// 1 gives back 0 where the row is to be drawn once, as before (no iOS look, glass off, already drawing unseen). The
+// first pass shows the buttons' glass alone and must leave everything else as it found it: what a row does besides
+// drawing (pointer targets, what it keeps for the next frame) is the caller's to hold back until the second.
+// The lens swells by 35 % of its height and 12 % of its width on its way (the preview's TRAVEL_H and TRAVEL_W), in the
+// colour and with the opacity the focused button asked for, times the weight of a page's focus (gfx_lg_foco_peso).
+int gfx_vidro_grupo(int id, int fase) {
+  if (fase == 1) {
+    if (vidGrp.fase || !gfx_lg_glisse() || gfx_opacidade_grupo <= 0.0f) return 0;
+    memset(&vidGrp, 0, sizeof vidGrp);
+    vidGrp.id = id; vidGrp.fase = 1; vidGrp.op = gfx_opacidade_grupo;
+    gfx_opacidade_grupo = 0.0f;
+    lgFusaoAbre();   // Casa (2026-12-25): the Bubble's liquid selection: the row's bodies wait for the lens (gfx_lg.inc, lgFusao)
+    return 1;
+  }
+  if (fase == 2 && vidGrp.fase == 1 && vidGrp.id == id) {
+    gfx_opacidade_grupo = vidGrp.op;
+    vidGrp.fase = 2; vidGrp.fundo = 0;
+    if (vidGrp.temAnc)
+      lgLenteViaja(id, vidGrp.temAlvo, vidGrp.alvo, vidGrp.raio, vidGrp.ax, vidGrp.ay, 0, 0.12f, vidGrp.cor,
+                   (vidGrp.temAlvo ? vidGrp.a : vidGrp.aAnc) * vidFocoPeso, 0.0f, NULL);
+    lgFusaoFecha();   // Casa (2026-12-25): whatever body still waits (no lens was drawn) is drawn now, under the labels
+    return 1;
+  }
+  if (vidGrp.fase == 1) gfx_opacidade_grupo = vidGrp.op;   // never left at 0
+  lgFusaoFecha();   // Casa (2026-12-25)
+  vidGrp.fase = 0;
+  return 0;
+}
+// Casa (2026-12-25): THE FOCUS OF A LIST AS ONE LIQUID SELECTION. The owner, after the row of buttons of the title
+// page: "the drop movement though will have to be everywhere, also when one goes up and down through the settings and
+// so on". Until now a list drew its focus on each row by that row's own `f`: it faded out on one row and in on the
+// next. Between gfx_foco_grupo and gfx_foco_grupo_fim the rows only SAY where their focus is and how strong
+// (gfx_foco_viaja), and the list has one selection, drawn by gfx_foco_grupo before the rows from what they said on
+// the frame before: it goes to the row whose focus is rising (else it stays on the one it was on), as strong as all
+// of them together, and it moves as the buttons' liquid selection does (lgFocoGota, gfx_lg.inc). What it looks like is
+// the row's own drawing (`des`), laid in the box of the selection: no row, no text and no icon moves or changes size.
+// (ax, ay) is a point that scrolls with the rows; the rows are kept from it, so the selection goes with the list.
+// On a frame the list had no selection to draw (the first one, a list without the Bubble's liquid movement, motion
+// reduced) gfx_foco_viaja gives 0 and each row draws its own focus where it is, as before.
+typedef struct { GfxRect r; float raioPx, f, a; GfxFocoDesenho des; int sobe; } FocoNota;
+#define FOCO_NOTAS 16
+#define FOCO_GRUPOS 12
+static struct {
+  int id, usado, nAnt, nCur, temAlvo, desenhou, repete;
+  unsigned quadro;
+  float ax, ay;
+  FocoNota ant[FOCO_NOTAS], cur[FOCO_NOTAS], alvo;
+} focoGrp[FOCO_GRUPOS];
+static int focoGrpAtual = -1;
+// The same row on two frames: each centre inside the other box (a row that grows or slides a little is still itself).
+static int focoMesma(const GfxRect *a, const GfxRect *b) {
+  return fabsf(a->x + a->w * 0.5f - b->x - b->w * 0.5f) < 0.5f * fminf(a->w, b->w) &&
+         fabsf(a->y + a->h * 0.5f - b->y - b->h * 0.5f) < 0.5f * fminf(a->h, b->h);
+}
+void gfx_foco_grupo(int id, float ax, float ay) {
+  int i, k, livre = 0;
+  focoGrpAtual = -1;
+  if (!id || !lgFocoGotaOk()) return;
+  for (i = 0; i < FOCO_GRUPOS; i++) {
+    if (focoGrp[i].usado && focoGrp[i].id == id) break;
+    if (focoGrp[livre].usado && (!focoGrp[i].usado || (int)(focoGrp[i].quadro - focoGrp[livre].quadro) < 0)) livre = i;
+  }
+  if (i == FOCO_GRUPOS) { i = livre; memset(&focoGrp[i], 0, sizeof focoGrp[i]); focoGrp[i].id = id; }
+  k = i;
+  // A list drawn twice on one frame (a capture, a transition): the second time it is laid again as it was, and what
+  // its rows say is not counted twice.
+  focoGrp[k].repete = focoGrp[k].usado && focoGrp[k].quadro == gfx_quadro_n;
+  if (!focoGrp[k].repete) {
+    float soma = 0.0f;
+    int sobe = -1, mesma = -1, maior = -1;
+    if (!focoGrp[k].usado || focoGrp[k].quadro + 1u != gfx_quadro_n) { focoGrp[k].nCur = 0; focoGrp[k].temAlvo = 0; }   // not on the last frame
+    memcpy(focoGrp[k].ant, focoGrp[k].cur, sizeof focoGrp[k].ant);
+    focoGrp[k].nAnt = focoGrp[k].nCur; focoGrp[k].nCur = 0;
+    for (i = 0; i < focoGrp[k].nAnt; i++) {
+      const FocoNota *n = &focoGrp[k].ant[i];
+      soma += n->f;
+      if (n->sobe && (sobe < 0 || n->f < focoGrp[k].ant[sobe].f)) sobe = i;   // the newest of those rising
+      if (focoGrp[k].temAlvo && mesma < 0 && focoMesma(&n->r, &focoGrp[k].alvo.r)) mesma = i;
+      if (maior < 0 || n->f > focoGrp[k].ant[maior].f) maior = i;
+    }
+    i = sobe >= 0 ? sobe : mesma >= 0 ? mesma : maior;
+    focoGrp[k].temAlvo = i >= 0;
+    if (i >= 0) { focoGrp[k].alvo = focoGrp[k].ant[i]; focoGrp[k].alvo.f = soma > 1.0f ? 1.0f : soma; }
+  }
+  focoGrp[k].usado = 1; focoGrp[k].quadro = gfx_quadro_n; focoGrp[k].ax = ax; focoGrp[k].ay = ay; focoGrp[k].desenhou = 0;
+  if (focoGrp[k].temAlvo && focoGrp[k].alvo.f > 0.01f) {
+    const FocoNota *n = &focoGrp[k].alvo;
+    GfxRect c;
+    if (lgFocoGota(id, 1, (GfxRect){ ax + n->r.x, ay + n->r.y, n->r.w, n->r.h }, ax, ay, &c)) {
+      n->des(c, fminf(n->raioPx, 0.5f * fminf(c.w, c.h)), n->f, n->a);
+      focoGrp[k].desenhou = 1;
+    }
+  } else lgFocoGota(id, 0, (GfxRect){ 0, 0, 0, 0 }, ax, ay, NULL);
+  focoGrpAtual = k;   // Casa (2026-12-26): only now: what `des` draws is the selection, not a row that speaks
+}
+void gfx_foco_grupo_fim(void) { focoGrpAtual = -1; }
+int gfx_foco_viaja(GfxRect r, float raioPx, float f, float a, GfxFocoDesenho des) {
+  int j;
+  // Casa (2026-12-26): a list that was opened on an earlier frame and never closed (an early return) is not this one.
+  if (focoGrpAtual >= 0 && focoGrp[focoGrpAtual].quadro != gfx_quadro_n) focoGrpAtual = -1;
+  if (focoGrpAtual < 0 || !des) return 0;
+  if (f > 1.0f) f = 1.0f;
+  if (f <= 0.01f || a <= 0.001f) return focoGrp[focoGrpAtual].desenhou;
+  if (!focoGrp[focoGrpAtual].repete && focoGrp[focoGrpAtual].nCur < FOCO_NOTAS) {
+    FocoNota *n = &focoGrp[focoGrpAtual].cur[focoGrp[focoGrpAtual].nCur++];
+    n->r = (GfxRect){ r.x - focoGrp[focoGrpAtual].ax, r.y - focoGrp[focoGrpAtual].ay, r.w, r.h };
+    n->raioPx = raioPx; n->f = f; n->a = a; n->des = des; n->sobe = 1;
+    for (j = 0; j < focoGrp[focoGrpAtual].nAnt; j++)
+      if (focoMesma(&focoGrp[focoGrpAtual].ant[j].r, &n->r)) { n->sobe = f > focoGrp[focoGrpAtual].ant[j].f + 0.0005f; break; }
+  }
+  return focoGrp[focoGrpAtual].desenhou;
+}
+// A screen that already keeps one focus surface for its rows (the settings' index) only asks where it is.
+int gfx_foco_gota(int id, int tem, GfxRect alvo, float ax, float ay, GfxRect *corpo) {
+  return id && lgFocoGotaOk() && lgFocoGota(id, tem, alvo, ax, ay, corpo);
+}
+// The same pill without the press swell, for pieces clipped inside a bar (the swell would end on a hard edge).
+void gfx_vidro_botao_lente(GfxRect r, float raio, float foco, float a) { vidroBotaoFoco(r, raio, foco, a, 0, NULL); }
+// Casa (2026-12-22): THE BODY OF A GROUP OF BUTTONS (Liquid Glass UI's GlassButtonGroup: "the buttons share a single lens:
+// point at any of them and the whole body swells, press one and it grows"). The springs are kept by id, not by place:
+// the body changes its width while an item shows its word. Same springs and same limits as a button (vidroHover); a
+// group first seen, or seen again, is already where its focus says. Their content scale is left out: on a body this wide
+// it is under 2 % and it would leave the icons and the words off the pixel grid for as long as the row has the focus.
+#define VID_GRUPO_N 4
+#define VID_GRUPO_SERIE 0x40000000
+static struct { int id; float gx, gxV, gy, gyV; unsigned quadro; Uint32 t; } vidGrupo[VID_GRUPO_N];
+static int vidroGrupoAchar(int id) {
+  int i, livre = 0;
+  for (i = 0; i < VID_GRUPO_N; i++) {
+    if (vidGrupo[i].id == id) return i;
+    if (!vidGrupo[i].id || (vidGrupo[livre].id && (int)(vidGrupo[i].quadro - vidGrupo[livre].quadro) < 0)) livre = i;
+  }
+  memset(&vidGrupo[livre], 0, sizeof vidGrupo[livre]);
+  vidGrupo[livre].id = id; vidGrupo[livre].quadro = gfx_quadro_n - 100u;
+  return livre;
+}
+GfxRect gfx_lg_grupo_corpo(int id, GfxRect r, int foco) {
+  int i = vidroGrupoAchar(id);
+  Uint32 agora = vidroMs();
+  float alvo = foco ? 1.0f : 0.0f, dt = lgClamp((float)(Uint32)(agora - vidGrupo[i].t) / 1000.0f, 0.0f, 1.0f / 30.0f), k, dx, dy;
+  if (gfx_quadro_n - vidGrupo[i].quadro > 2u || anim_politica_reduzida) {
+    vidGrupo[i].gx = vidGrupo[i].gy = anim_politica_reduzida ? 0.0f : alvo; vidGrupo[i].gxV = vidGrupo[i].gyV = 0.0f;
+  } else {
+    lgMola(&vidGrupo[i].gx, &vidGrupo[i].gxV, alvo, 17.0f, 0.42f, dt);
+    lgMola(&vidGrupo[i].gy, &vidGrupo[i].gyV, alvo, 12.0f, 0.34f, dt);
+  }
+  vidGrupo[i].quadro = gfx_quadro_n; vidGrupo[i].t = agora;
+  if (foco) { vidConteudo.r = r; vidConteudo.serie = VID_GRUPO_SERIE + id; vidConteudo.quadro = gfx_quadro_n; }
+  k = vidPressDono == VID_GRUPO_SERIE + id ? vidroPressAgora() * (vidroTeto(r.w, PRESS_ESCALA) - 1.0f) : 0.0f;
+  dx = r.w * k * 0.5f + r.h * 0.08f * vidGrupo[i].gx;
+  dy = r.h * k * 0.5f + r.h * 0.08f * vidGrupo[i].gy;
+  return (GfxRect){ r.x - dx, r.y - dy, r.w + 2.0f * dx, r.h + 2.0f * dy };
+}
+// luzX = where the pressed item is, from the middle of the body: their LIGHT is on the control that was pressed.
+int gfx_lg_grupo(int id, GfxRect r, GfxRect corpo, float raio, float luzX, float a) {
+  LgBotao b;
+  if (!lgLigado()) return 0;
+  memset(&b, 0, sizeof b);
+  b.repouso = r; b.corpo = corpo; b.raio = raio; b.escala = 1.0f; b.a = a;
+  if (id && vidPressDono == VID_GRUPO_SERIE + id) { b.press = vidroPressAgora(); b.luz = 1; b.luzX = luzX; }
+  return lgBotao(&b);
+}
+int gfx_lg_ok(void) { return lgLigado(); }
+// Selected but not focused (current tab, chosen season, open settings group): a quiet white step and a faint ring.
+static void vidroBotaoSel(GfxRect r, float raio, float sel, float a);
+void gfx_vidro_botao_sel(GfxRect r, float raio, float sel, float a) {
+  if (!vidroGrupoCorpo(1)) return;   // Casa (2026-12-22): part of a button's body (vidGrp)
+  vidroBotaoSel(r, raio, sel, a);
+  vidroGrupoCorpo(0);
+}
+static void vidroBotaoSel(GfxRect r, float raio, float sel, float a) {
+  float s = sel < 0.0f ? 0.0f : (sel > 1.0f ? 1.0f : sel);
+  if (s <= 0.01f || a <= 0.001f || r.w <= 0.0f || r.h <= 0.0f) return;
+  // Casa (2026-12-20): with glass on, the chosen item at rest is Liquid Glass UI's clear GlassButton body (the
+  // buttons' rest glass), fading in with the selection; the flat step only without their shader.
+  if (ajustes_vidro() && lgLigado()) {
+    LgBotao b;
+    memset(&b, 0, sizeof b);
+    b.repouso = b.corpo = r; b.raio = raio; b.escala = 1.0f; b.a = s * a;
+    if (lgBotao(&b)) return;
+  }
+  gfx_cor(r, raio, 1, 1, 1, (ajustes_vidro_contorno() ? 0.12f : 0.16f) * s * a);
+  if (ajustes_vidro_contorno()) gfx_anel(r, raio, 1.5f, 1, 1, 1, 0.35f * s * a);
+}
 void gfx_vidro_pilula_cheia(GfxRect r, float raio, float foco, float a) {
   float f = foco < 0.0f ? 0.0f : (foco > 1.0f ? 1.0f : foco), cr, cg, cb;
+  // Casa (2026-12-26): in a row with one selection (vidGrp), first pass, the pill is told to the row also without the
+  // focus: the first button seen is the point the selection is kept from, and it has to be the same button every frame.
+  if (vidGrp.fase == 1 && a > 0.001f) { vidroBotaoFoco(r, raio, f, a, 0, NULL); return; }
   if (f <= 0.01f || a <= 0.001f) return;
+  // Casa (2026-12-18): with glass on, the full pill becomes the Liquid Glass lens (every screen that used it
+  // inherits it: seasons, shuffle, detail buttons, Library tabs, comments...). Since 19/12 that is the solid pill
+  // with the contrast ink of gfx_vidro_tinta.
+  // The lens WITHOUT the halo here: many callers sit in clipped strips and panels, where it would end on a hard
+  // edge. The big free-standing buttons (detail, hero, botoes.c) call gfx_vidro_botao_foco themselves.
+  if (ajustes_vidro()) { gfx_vidro_botao_lente(r, raio, f, a); return; }
   ajustes_acento(&cr, &cg, &cb);
   // Coloured accents supply their own frost, including Library tabs/chips
   // without a glass backing. 0.92 preserves >= 90 % of solid accent chroma.
@@ -4467,6 +5560,10 @@ void gfx_vidro_pilula_cheia(GfxRect r, float raio, float foco, float a) {
 // outside focus, the usual light gray.
 int gfx_vidro_tinta(float foco) {
   if (foco < 0.5f) return 235;
+  // Casa (2026-12-22): iOS look: the focus is a lens, lightly tinted glass and not a filled pill, so the label stays white.
+  if (gfx_lg_glisse()) return 255;
+  // Casa (2026-12-19): the glass focus is Liquid Glass UI's tinted glass in the accent colour (vidroBotaoFoco), with
+  // the dark label of the approved preview (text-neutral-900) on white: the accent's contrast ink.
   return ajustes_acento_tinta(NULL, NULL, NULL) < 0.5f ? 20 : 255;
 }
 // Surface of a panel/pill IN THE HIGHLIGHT COLOR (main action at rest): the ordinary glass with a wash of the highlight
@@ -4474,7 +5571,16 @@ int gfx_vidro_tinta(float foco) {
 void gfx_vidro_painel_acento(GfxRect r, float raio, float fundo, float a) {
   float cr, cg, cb;
   if (r.w <= 0.0f || r.h <= 0.0f || a <= 0.001f) return;
+  // Casa (2026-12-22): in the iOS look every button at rest is the same glass of the library (the preview's
+  // MAT.control), the main action too: the wash and the coloured rim were ours, laid over their glass.
+  if (gfx_lg_glisse()) { gfx_vidro_painel(r, raio, fundo, a); return; }
   ajustes_acento(&cr, &cg, &cb);
+  // Casa (2026-12-19): with a white or grey highlight the main action is the preview's primary TvButton: the same
+  // clear glass with a stronger tint (0.45), no wash, no coloured rim. Only where gfx_vidro really draws the clear
+  // pill (same size test, not over video): elsewhere vidClaroK is not read and the old wash and rim stay.
+  if (raio >= 0.49f && r.h <= 130.0f && (gfx_vidro_liso || !gfx_vidro_ha_video(r))) { float mx = cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb);
+    float mn = cr < cg ? (cr < cb ? cr : cb) : (cg < cb ? cg : cb);
+    if (mx - mn <= 0.1f) { vidClaroK = 0.45f; gfx_vidro_painel(r, raio, fundo, a); vidClaroK = 0.20f; return; } }
   gfx_vidro_painel(r, raio, fundo, a);
   gfx_cor(r, raio, cr, cg, cb, 0.20f * a);
   gfx_vidro_aro(r, raio, 1.5f, cr, cg, cb, 0.55f * a);
@@ -4531,6 +5637,7 @@ void gfx_furo(GfxRect r) {
   if (ambPendente) { if (cheia) ambPendente = 0; else gfx_ambiente_descarregar(); }
   ambIntacta = 0;
   gfx_n_rect++;
+  gfx_furo_reto = 1; gfx_furo_ret = r;
   vidroDesenho(r, 0, GFX_COR, 0, 0, 0, -1.0f, 0, 0, 0, 0);
   vidroFuro(r);
   { float area = (r.w * r.h) / (NV_TELA_W * NV_TELA_H) *
@@ -4812,13 +5919,79 @@ static GLuint smartphoneObter(void) {
   return smartphoneTex;
 }
 
+// Casa (2026-12-18): UI icons are RESIDENT. Through the art cache (tex_obter_larg) they competed with the
+// backdrops: on the Mi Box the cache lives at its ceiling (120/128 MB), each carousel slide evicted the
+// small icons and they came back a few frames after the labels, so "Resume" showed without its play
+// triangle and the "more" button showed empty (owner photo of the Opera hero, 18/12). Now each icon
+// is read once from the local package (a 128 px PNG, about 1 ms) and kept for the whole GL context,
+// so an icon is drawn in the same frame as its label. 64 KiB of texture each; the app uses a few dozen.
+#define ICONES_FIXAS_MAX 96
+typedef struct { char nome[40]; GLuint tex; } IconeFixa;
+static IconeFixa iconesFixas[ICONES_FIXAS_MAX];
+static int nIconesFixas;
+
+static GLuint iconeFixaObter(const char *nome, int *cheia) {
+  char cam[600];
+  SDL_Surface *s, *rgba;
+  IconeFixa *f;
+  int i, pot;
+  *cheia = 0;
+  for (i = 0; i < nIconesFixas; i++)
+    if (!strcmp(iconesFixas[i].nome, nome)) return iconesFixas[i].tex;
+  if (nIconesFixas >= ICONES_FIXAS_MAX || strlen(nome) >= sizeof iconesFixas[0].nome) { *cheia = 1; return 0; }
+  f = &iconesFixas[nIconesFixas++];
+  snprintf(f->nome, sizeof f->nome, "%s", nome);
+  f->tex = 0;   // one attempt per context: a missing file does not become per-frame disk work
+  snprintf(cam, sizeof cam, "%s/%s.png", dirIcones, nome);
+  s = IMG_Load(cam);
+  if (!s) { printf("[icone] not found: %s\n", nome); return 0; }
+  rgba = SDL_ConvertSurfaceFormat(s, SDL_PIXELFORMAT_ABGR8888, 0);
+  SDL_FreeSurface(s);
+  if (!rgba) return 0;
+  // Power-of-two icons get mipmaps: a 128 px file drawn at 26 px with plain LINEAR sampling aliases
+  // (the art cache used to shrink it to the drawing width instead).
+  pot = rgba->w > 0 && rgba->h > 0 && !(rgba->w & (rgba->w - 1)) && !(rgba->h & (rgba->h - 1));
+  glGenTextures(1, &f->tex);
+  if (f->tex) {
+    glBindTexture(GL_TEXTURE_2D, f->tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, rgba->w, rgba->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba->pixels);
+    if (pot) {   // the pyramid is built on the CPU, as the art cache does on Android (see "CPU PYRAMID" in tex_cache.c)
+      SDL_Surface *ant = rgba, *niv;
+      int lv = 1, w = rgba->w, h = rgba->h;
+      while ((w > 1 || h > 1) && (niv = tex_reduzir(ant, w > 1 ? w / 2 : 1, h > 1 ? h / 2 : 1)) != NULL) {
+        w = niv->w; h = niv->h;
+        glTexImage2D(GL_TEXTURE_2D, lv++, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, niv->pixels);
+        if (ant != rgba) SDL_FreeSurface(ant);
+        ant = niv;
+      }
+      if (ant != rgba) SDL_FreeSurface(ant);
+      if (w > 1 || h > 1) pot = 0;   // incomplete pyramid: sample level 0 only
+    }
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, pot ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    gfx_tex_esquecer(0);
+  }
+  SDL_FreeSurface(rgba);
+  return f->tex;
+}
+
 static void iconesEncerrar(void) {
+  int i;
   if (smartphoneTex) {
     gfx_tex_esquecer(smartphoneTex);
     glDeleteTextures(1, &smartphoneTex);
   }
   smartphoneTex = 0;
   smartphoneTentou = 0;
+  for (i = 0; i < nIconesFixas; i++)
+    if (iconesFixas[i].tex) {
+      gfx_tex_esquecer(iconesFixas[i].tex);
+      glDeleteTextures(1, &iconesFixas[i].tex);
+    }
+  nIconesFixas = 0;
 }
 
 void gfx_icones_dir(const char *dirArte) {
@@ -4828,9 +6001,12 @@ void gfx_icones_dir(const char *dirArte) {
 void gfx_icone(GfxRect r, const char *nome, float cr, float cg, float cb, float ca) {
   char cam[600];
   GLuint t;
+  int cheia = 0;
   if (!nome || !nome[0] || ca <= 0.0f || r.w <= 0.0f || r.h <= 0.0f) return;
   if (!strcmp(nome, "aj_smartphone")) t = smartphoneObter();
-  else {
+  else if (dirIcones[0] && ((t = iconeFixaObter(nome, &cheia)) != 0 || !cheia)) {
+    // resident icon (see iconeFixaObter); a name that failed once stays absent, as before
+  } else {
     if (!dirIcones[0]) return;
     // ABSOLUTE path: the app's working directory is not the art folder, and with a relative path IMG_Load fails and the icon
     // disappears with no error. The same trap is already documented in extras_caminho_marca.
@@ -4841,7 +6017,9 @@ void gfx_icone(GfxRect r, const char *nome, float cr, float cg, float cb, float 
   }
   if (!t) return;
   gfx_tex_aspect_atual = 0.0f;   // o arquivo ja e quadrado
+  gfx_tinta_sob_lente = 1;   // Casa (2026-12-24): an icon is ink, dark under the Pearl's selection (FS_TINTA)
   gfx_rect(r, t, GFX_MARCA, 0, 0, 0, 0.0f, cr, cg, cb, ca);
+  gfx_tinta_sob_lente = 0;
 }
 
 void gfx_recorte(float x, float y, float w, float h) {
@@ -4858,6 +6036,11 @@ void gfx_recorte(float x, float y, float w, float h) {
   float ex = (float)telaW / NV_TELA_W, ey = (float)telaH / NV_TELA_H;
   GFX_TR_RECT(x, y, w, h);
   if (escAtiva != 1.0f) { x *= escAtiva; y *= escAtiva; w *= escAtiva; h *= escAtiva; }
+  if (gfxMoldura.on && !miniAtiva) {   // Casa (2026-12-22)
+    float x1 = fminf(x + w, gfxMoldura.x1), y1 = fminf(y + h, gfxMoldura.y1);
+    x = fmaxf(x, gfxMoldura.x0); y = fmaxf(y, gfxMoldura.y0);
+    w = fmaxf(x1 - x, 0.0f); h = fmaxf(y1 - y, 0.0f);
+  }
   int yy = (int)((NV_TELA_H - (y + h)) * ey);
   if (miniAtiva) {   // layout -> pixel of the thumbnail target
     ex = ey = miniEsc;
@@ -4871,7 +6054,64 @@ void gfx_recorte(float x, float y, float w, float h) {
   recorteBox[2] = (int)(w * ex); recorteBox[3] = (int)(h * ey);
   GFX_OUTRO_FIM();
 }
-void gfx_sem_recorte(void) { glDisable(GL_SCISSOR_TEST); recorteAtivo = 0; }
+void gfx_sem_recorte(void) {
+  if (gfxMoldura.on && !miniAtiva) {   // Casa (2026-12-22): inside a growing menu the cut goes back to its glass
+    float ex = (float)telaW / NV_TELA_W, ey = (float)telaH / NV_TELA_H;
+    recorteBox[0] = (int)(gfxMoldura.x0 * ex); recorteBox[1] = (int)((NV_TELA_H - gfxMoldura.y1) * ey);
+    recorteBox[2] = (int)((gfxMoldura.x1 - gfxMoldura.x0) * ex); recorteBox[3] = (int)((gfxMoldura.y1 - gfxMoldura.y0) * ey);
+    recorteAtivo = 1; glEnable(GL_SCISSOR_TEST);
+    glScissor(recorteBox[0], recorteBox[1], recorteBox[2], recorteBox[3]);
+    return;
+  }
+  glDisable(GL_SCISSOR_TEST); recorteAtivo = 0;
+}
+// Casa (2026-12-22): the quad of gfx_rect, r in screen layout units, cut to the round corners of gfxMoldura.
+static void molduraDesenhar(GfxRect r) {
+  const float ra = gfxMoldura.raio, y0 = gfxMoldura.y0, y1 = gfxMoldura.y1, ex = (float)telaW / NV_TELA_W, ey = (float)telaH / NV_TELA_H;
+  float a = fmaxf(r.y, y0), b = fminf(r.y + r.h, y1);
+  if (b <= a || r.x >= gfxMoldura.x1 || r.x + r.w <= gfxMoldura.x0) return;
+  if (giroOn || (r.x >= gfxMoldura.x0 + ra && r.x + r.w <= gfxMoldura.x1 - ra) || (a >= y0 + ra && b <= y1 - ra)) {
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    return;
+  }
+  while (a < b) {
+    float f = a < y0 + ra ? fminf(a + 6.0f, y0 + ra) : a < y1 - ra ? y1 - ra : a + 6.0f, meio, perto, dentro = 0.0f;
+    int e, d, c, t;
+    if (f > b) f = b;
+    meio = (a + f) * 0.5f; perto = fminf(meio - y0, y1 - meio);
+    if (perto < ra) { float q = ra - fmaxf(perto, 0.0f); dentro = ra - sqrtf(fmaxf(ra * ra - q * q, 0.0f)); }
+    e = (int)((gfxMoldura.x0 + dentro) * ex); d = (int)((gfxMoldura.x1 - dentro) * ex);
+    c = telaH - (int)(f * ey + 0.5f); t = telaH - (int)(a * ey + 0.5f);
+    if (e < recorteBox[0]) e = recorteBox[0];
+    if (d > recorteBox[0] + recorteBox[2]) d = recorteBox[0] + recorteBox[2];
+    if (c < recorteBox[1]) c = recorteBox[1];
+    if (t > recorteBox[1] + recorteBox[3]) t = recorteBox[1] + recorteBox[3];
+    if (d > e && t > c) { glScissor(e, c, d - e, t - c); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4); }
+    a = f;
+  }
+  glScissor(recorteBox[0], recorteBox[1], recorteBox[2], recorteBox[3]);
+}
+void gfx_recorte_dentro(GfxRect r, int antes[5]) {
+  int k;
+  antes[4] = recorteAtivo;
+  for (k = 0; k < 4; k++) antes[k] = recorteBox[k];
+  gfx_recorte(r.x, r.y, r.w, r.h);
+  if (!antes[4]) return;
+  for (k = 0; k < 2; k++) {
+    int e = recorteBox[k] > antes[k] ? recorteBox[k] : antes[k];
+    int d = recorteBox[k] + recorteBox[k + 2] < antes[k] + antes[k + 2] ? recorteBox[k] + recorteBox[k + 2]
+                                                                       : antes[k] + antes[k + 2];
+    recorteBox[k] = e; recorteBox[k + 2] = d > e ? d - e : 0;
+  }
+  glScissor(recorteBox[0], recorteBox[1], recorteBox[2], recorteBox[3]);
+}
+void gfx_recorte_volta(const int antes[5]) {
+  int k;
+  if (!antes[4]) { gfx_sem_recorte(); return; }
+  for (k = 0; k < 4; k++) recorteBox[k] = antes[k];
+  recorteAtivo = 1; glEnable(GL_SCISSOR_TEST);
+  glScissor(recorteBox[0], recorteBox[1], recorteBox[2], recorteBox[3]);
+}
 
 static int criaAlvo(int i, int w, int h) {
   glGenTextures(1, &borTex[i]);
@@ -4936,6 +6176,7 @@ void gfx_borrao_gerar(int via, unsigned int tex, float texAspecto) {
   glBindFramebuffer(GL_FRAMEBUFFER, borFbo[a0]);
   gpun_descartar_cor(0);
   gfx_rect(cheio, borTex[a1], GFX_BLUR, 0, 0.0f, py, 0.0f, 0, 0, 0, 1.0f);
+  lgMundo++;   // Casa (2026-12-22): the same texture, another picture (lgAnota)
 
   gfxBlend(1);
   // Goes back to the target from BEFORE (the window, or the internal target of level 2), not to 0.
@@ -5063,12 +6304,17 @@ GLuint gfx_desfocado(GLuint src, const char *chave) {
   { static int nLog;   // #318: idem, a copia desfocada de um cartaz
     if (nLog < 40) { nLog++; printf("[transicao] copia desfocada (FBO) t=%u\n", (unsigned)SDL_GetTicks()); } }
   // Victim: the first one without a source, otherwise the one used longest ago.
+  // Casa (2026-12-24): never the slot whose texture is the source itself (a copy of a copy: the Bubble blurs the Home's
+  // next title, already one of these, and reading and writing one texture in a pass is undefined), nor one the
+  // bubbles read on these frames (lgBolhaAmbUsa: their light would jump for a frame).
   for (i = 0; i < NV_DESF_N; i++)
-    if (!desf[i].src) { vago = i; break; }
+    if (!desf[i].src && desf[i].tex != src && !lgBolhaAmbUsa(desf[i].tex)) { vago = i; break; }
   if (vago < 0) {
-    vago = 0;
-    for (i = 1; i < NV_DESF_N; i++)
-      if (desf[i].uso < desf[vago].uso) vago = i;
+    for (i = 0; i < NV_DESF_N; i++) {
+      if (desf[i].tex == src || lgBolhaAmbUsa(desf[i].tex)) continue;
+      if (vago < 0 || desf[i].uso < desf[vago].uso) vago = i;
+    }
+    if (vago < 0) return 0;   // three kept out of sixteen at most: it does not happen
   }
   {
     GLint fboAnt = 0, vp[4];
@@ -5097,6 +6343,12 @@ GLuint gfx_desfocado(GLuint src, const char *chave) {
     // 3-4: Gaussian blur, horizontal and then vertical, on the 96x54 target.
     desfPasso(desfTmp, desfTmp2, NV_DESF_W, NV_DESF_H, NV_DESF_PASSO / (float)NV_DESF_W, 0.0f);
     desfPasso(desfTmp2, dst, NV_DESF_W, NV_DESF_H, 0.0f, NV_DESF_PASSO / (float)NV_DESF_H);
+    lgMundo++;   // Casa (2026-12-22): the same texture, another picture (lgAnota)
+    // Casa (2026-12-24): and its version with it: the Bubble keeps a copy of the big picture of the page by texture
+    // and version (lgBolhaAmbAnota), and a copy drawn as that picture (the Home's next title) may be made again here.
+    // Not when the two share a place in that table of 1024 (ids past 1023): making the copy would read as a new
+    // source, and the Bubble would ask for another copy of it for ever.
+    if ((dst & 1023u) != (src & 1023u)) lgTexVer[dst & 1023u]++;
     gfx_tex_aspect_atual = aspAnt;
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fboAnt);
     glViewport(vp[0], vp[1], vp[2], vp[3]);
@@ -5190,7 +6442,7 @@ void gfx_mini_comecar(GfxMini *m, float x0, float y0, float esc) {
   glClear(GL_COLOR_BUFFER_BIT);
   // The thumbnail is a REAL 1920x1080 screen reduced: inside it there is no enlarged layer (escala.h), whoever draws it.
   miniEscAnt = escAtiva; escAtiva = 1.0f;
-  miniTrAnt = gfxTr; gfxTr.on = 0; miniDeslAnt = gfxDeslX; gfxDeslX = 0.0f; miniDeslAntY = gfxDeslY; gfxDeslY = 0.0f;
+  miniTrAnt = gfxTr; gfxTr.on = 0; miniJanAnt = gfxTrJan; gfxTrJan.on = 0; miniMolAnt = gfxMoldura; gfxMoldura.on = 0; miniDeslAnt = gfxDeslX; gfxDeslX = 0.0f; miniDeslAntY = gfxDeslY; gfxDeslY = 0.0f;
   miniAtiva = 1; miniPxW = m->w; miniPxH = m->h;
   miniX0 = x0; miniY0 = y0; miniEsc = esc;
   uTelaW = x0 + (float)m->w / esc;
@@ -5203,7 +6455,7 @@ void gfx_mini_terminar(void) {
   GFX_OUTRO_INI();
   miniAtiva = 0;
   escAtiva = miniEscAnt;
-  gfxTr = miniTrAnt; gfxDeslX = miniDeslAnt; gfxDeslY = miniDeslAntY;
+  gfxTr = miniTrAnt; gfxTrJan = miniJanAnt; gfxMoldura = miniMolAnt; gfxDeslX = miniDeslAnt; gfxDeslY = miniDeslAntY;
   uTelaW = NV_TELA_W; uTelaH = NV_TELA_H;
   glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)miniFboAnt);
   glViewport(miniVpAnt[0], miniVpAnt[1], miniVpAnt[2], miniVpAnt[3]);

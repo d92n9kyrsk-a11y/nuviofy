@@ -5,7 +5,7 @@ typedef struct {
   int op;
   char titulo[160];
   char caminho[160];
-  char valor[160];
+  union { char valor[160]; char valorTxt[160]; };   /* Casa (2026-12-26): the same text; inside ajustes.c `valor` is the settings vector */
   int avancado;
   int bloqueado;
   char icone[40];     /* o icone da secao (aj_*) */

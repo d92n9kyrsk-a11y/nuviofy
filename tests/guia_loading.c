@@ -23,6 +23,8 @@ int stalker_fonte_canais_cb(unsigned id,StalkerCb cb,void *u,uint64_t sessao) {
 int ajustes_livetv_sugerir(void){return 0;}
 const char *livecat_secao(const char *n,int *r){(void)n;*r=0;return NULL;}
 int xtream_e_id(const char *id){return id && !strncmp(id,"xtream:",7);}
+int m3u_arquivo_local(const char *s) { (void)s;return 0; }   // Casa (2026-12-26)
+int m3u_arquivo_fluxo(const char *u,int (*cb)(const char *,size_t,void *),void *x,long long *b) { (void)u;(void)cb;(void)x;(void)b;return 0; }
 int m3u_fonte_urls(unsigned id,char *url,unsigned n,char *epg,unsigned ne) {
  (void)id;snprintf(url,n,"https://playlist.invalid/shared.m3u8");snprintf(epg,ne,"https://epg.invalid/schedule.xml.gz");return 1;
 }

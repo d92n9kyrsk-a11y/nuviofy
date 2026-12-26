@@ -76,6 +76,24 @@ void celular_campos(const char *const *rotulos, int n);
 #define CEL_VALIDADE_LIGACAO_S 600
 void celular_ligacao(const char *url, const char *rotulo);
 
+// Casa (2026-12-22): THE SOURCES GUIDE (guiafontes.h) needs the page to say what to paste, and to
+// help who does not have it at hand. For the NEXT celular_abrir calls with fields: `texto` replaces
+// the intro line and turns on the "hold to paste" hint in the empty fields; `url` (https, optional)
+// is a grey button BELOW the send one, labelled `rotulo`. Unlike celular_ligacao it is not a step of
+// the flow, so the address keeps its CEL_VALIDADE_S. Literals only; NULL removes it.
+void celular_ajuda(const char *texto, const char *url, const char *rotulo);
+
+// Casa (2026-12-26): RECEIVE A FILE (GitHub issue 30: an M3U list that exists only as a file). A TV has no file
+// picker worth the name, a phone and a computer do. With `destino` set, the page of the NEXT celular_abrir calls
+// has a file input instead of a text field, and the file (at most `max` bytes) is written to `destino` as it
+// arrives, never whole in memory. celular_pegar then delivers only the file's NAME, without folders. A file nobody
+// picked up is deleted when the server closes; one that was delivered belongs to the caller. NULL goes back to
+// text. Same threading rule as celular_campos; same security rules (one token, one use, name and content never in
+// the log).
+void celular_arquivo(const char *destino, long long max);
+// 0..100 while a file is arriving, -1 otherwise. Any thread.
+int  celular_progresso(void);
+
 // --- testes ---
 int  celular_porta(void);
 #endif

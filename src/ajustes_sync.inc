@@ -26,7 +26,10 @@ static int ajustePortavel(int op) {
     case AJ_EPG_MEMORIA:
     case AJ_ENVIO_AUTO: case AJ_MEDIDOR: case AJ_ESTAT_TAMANHO: case AJ_ESTAT_LADO:
     case AJ_VIDRO_QUALIDADE: case AJ_ICONE_APP: case AJ_LOGO_APP: case AJ_ABERTURA:
+    case AJ_NATAL:     // Casa (2026-12-26): of this TV, like the opening above
     case AJ_SEGNALA:   // Casa (2026-12-15): an action of this TV, never synced
+    case AJ_COPIAR_TV: // Casa (2026-12-21): R44, idem
+    case AJ_GUIA_FONTES: // Casa (2026-12-22): idem
       return 0;
     default: return 1;
   }
@@ -55,6 +58,7 @@ unsigned long long ajustes_sync_hash(void) {
     ajustesHashBytes(&h, &v, sizeof v);
   }
   ajustesHashBytes(&h, notaFontes, sizeof notaFontes);
+  { char b[PLRB_N * 4 + 16]; plrBotEscrever(b, sizeof b); ajustesHashBytes(&h, b, strlen(b)); }   // Casa (2026-12-24): R76
   int extra[] = {memoriaEscolhida, bibliotecaFonteEscolhida, idiomaFonteGravada};
   ajustesHashBytes(&h, extra, sizeof extra);
   for (int k = 0; k < 4 + AJ_DEVICE_FILES; k++) {
@@ -123,7 +127,7 @@ static int ajustesExtrasAplicar(const char *json, const char *web) {
       !acharValor(a, b, "values", &v, &f) || *v != '{') return mudou;
   int idiomaAntes = ajustes_idioma();
   ajustesSnapshotAtual();
-  for (int i = 0; i < AJ_N; i++) if (ajustePortavel(i) && !ajusteAparelho(i)) {
+  for (int i = 0; i < AJ_N; i++) if (ajustePortavel(i) && !ajusteAparelho(i) && !ajTocado[i]) {   // Casa (2026-12-26): see ajTocado
     const char *p, *end;
     char key[96];
     snprintf(key, sizeof key, "c_%s", CHAVE[i]);
@@ -176,8 +180,14 @@ static int ajustesExtrasAplicar(const char *json, const char *web) {
   return mudou;
 }
 
+// Casa (2026-12-21): 1 when the last ajustes_mesclar_blob found the account blob already equal to this TV (the 0 it
+// returns also covers errors); sync.c clears the badge guard (B4) only then.
+static int mesclaIgual;
+int ajustes_mescla_igual(void) { return mesclaIgual; }
+
 int ajustes_mesclar_blob(const char *base, char **saida) {
   char *web = NULL, *ext;
+  mesclaIgual = 0;
   if (saida) *saida = NULL;
   if (!base || !*base || !saida || *base != '{') return 0;
   int n = ajustesMesclarWeb(base, &web);
@@ -198,7 +208,7 @@ int ajustes_mesclar_blob(const char *base, char **saida) {
   char *merged = p ? ajJsonMergeScoped(src, fim, p, p + strlen(p), *id ? id : NULL, 0) : NULL;
   jsw_livre(&patch);
   if (!merged) { free(web); return 0; }
-  if (!strcmp(merged, src)) { free(merged); *saida = web; return n; }
+  if (!strcmp(merged, src)) { free(merged); *saida = web; mesclaIgual = !web; return n; }
   *saida = merged; free(web);
   return n + 1;
 }

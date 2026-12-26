@@ -30,7 +30,9 @@ int mdb_scrobble_corpo(char *dst, size_t n, const char *id, double pct) {
 #include <stdlib.h>
 #include <unistd.h>
 
-typedef struct { int tem, acao; double pct; char id[64]; } MdbPedido;
+// Casa (2026-12-22): the key travels with the request. It was read when sending, so a stop still waiting on a slow
+// network while the person changed profile was marked as watched on the MDBList account of the NEW profile.
+typedef struct { int tem, acao; double pct; char id[64], chave[80]; } MdbPedido;
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 static ScrobbleEstado estado;
 static MdbPedido pend;
@@ -42,12 +44,11 @@ static int recusada;   // the key was refused (401/403): quiet until the app res
 static char chaveRecusada[80];
 
 static void enviar(const MdbPedido *p) {
-  char chave[80], url[200], corpo[200], *r;
+  char url[200], corpo[200], *r;
   const char *cab[3];
   int st = 0;
-  extras_mdblist_chave_copiar(chave, sizeof chave);
-  if (!chave[0] || !mdb_scrobble_corpo(corpo, sizeof corpo, p->id, p->pct)) { memset(chave, 0, sizeof chave); return; }
-  snprintf(url, sizeof url, "https://api.mdblist.com/scrobble/%s?apikey=%s", scrobble_nome(p->acao), chave);
+  if (!p->chave[0] || !mdb_scrobble_corpo(corpo, sizeof corpo, p->id, p->pct)) return;
+  snprintf(url, sizeof url, "https://api.mdblist.com/scrobble/%s?apikey=%s", scrobble_nome(p->acao), p->chave);
   cab[0] = "Content-Type: application/json"; cab[1] = "Accept: application/json"; cab[2] = NULL;
   r = rede_postar_st(url, 20, cab, corpo, &st);
   memset(url, 0, sizeof url);
@@ -58,10 +59,9 @@ static void enviar(const MdbPedido *p) {
   if (st == 401 || st == 403) {
     pthread_mutex_lock(&trava);
     recusada = 1;
-    snprintf(chaveRecusada, sizeof chaveRecusada, "%s", chave);
+    snprintf(chaveRecusada, sizeof chaveRecusada, "%s", p->chave);
     pthread_mutex_unlock(&trava);
   }
-  memset(chave, 0, sizeof chave);
 }
 
 static void *fio(void *u) {
@@ -75,6 +75,7 @@ static void *fio(void *u) {
     memset(&pend, 0, sizeof pend);
     pthread_mutex_unlock(&trava);
     enviar(&p);
+    memset(&p, 0, sizeof p);
   }
 }
 
@@ -87,12 +88,12 @@ int mdb_scrobble(int evento, const char *id, double posSeg, double durSeg, doubl
   pthread_mutex_lock(&trava);
   mesma = recusada && !strcmp(chave, chaveRecusada);
   if (recusada && !mesma) { recusada = 0; memset(chaveRecusada, 0, sizeof chaveRecusada); }
-  memset(chave, 0, sizeof chave);
-  if (!ajustes_mdb_visto() || !extras_mdblist_tem_chave() || mesma || !id || strncmp(id, "tt", 2) ||
+  if (!ajustes_mdb_visto() || !chave[0] || mesma || !id || strncmp(id, "tt", 2) ||
       !isfinite(posSeg) || !isfinite(durSeg) || !isfinite(assistidoSeg) ||
       durSeg < 120.0 || assistidoSeg < 5.0) {
     if (evento == SCR_EV_SAIU) estado.ativo = 0;
     pthread_mutex_unlock(&trava);
+    memset(chave, 0, sizeof chave);
     return SCR_NADA;
   }
   pct = 100.0 * posSeg / durSeg;
@@ -100,6 +101,7 @@ int mdb_scrobble(int evento, const char *id, double posSeg, double durSeg, doubl
   if (evento == SCR_EV_SAIU && pct >= SCR_STOP_PCT && assistidoSeg < 30.0) {
     estado.ativo = 0;
     pthread_mutex_unlock(&trava);
+    memset(chave, 0, sizeof chave);
     return SCR_NADA;
   }
   // A stop still waiting is never replaced: losing it loses the watched mark.
@@ -110,15 +112,18 @@ int mdb_scrobble(int evento, const char *id, double posSeg, double durSeg, doubl
       if (acao != SCR_NADA) {
         prox.tem = 1; prox.acao = acao; prox.pct = pct;
         snprintf(prox.id, sizeof prox.id, "%s", id);
+        snprintf(prox.chave, sizeof prox.chave, "%s", chave);
       }
     }
     pthread_mutex_unlock(&trava);
+    memset(chave, 0, sizeof chave);
     return acao;
   }
   acao = scrobble_decidir(&estado, evento, id, pct);
   if (acao != SCR_NADA) {
     pend.tem = 1; pend.acao = acao; pend.pct = pct;
     snprintf(pend.id, sizeof pend.id, "%s", id);
+    snprintf(pend.chave, sizeof pend.chave, "%s", chave);
     if (!fioVivo) {
       fioVivo = 1;
       if (pthread_create(&th, NULL, fio, NULL) != 0) { fioVivo = 0; memset(&pend, 0, sizeof pend); acao = SCR_NADA; }
@@ -126,6 +131,7 @@ int mdb_scrobble(int evento, const char *id, double posSeg, double durSeg, doubl
     }
   }
   pthread_mutex_unlock(&trava);
+  memset(chave, 0, sizeof chave);
   return acao;
 }
 

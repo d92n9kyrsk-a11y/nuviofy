@@ -1,5 +1,8 @@
 // Ver audsync.h. Nucleo sem SDL/GL; a ponte Android fica em video_android.c.
 #include "audsync.h"
+#ifdef NV_ANDROID
+#include "android.h"   // Casa (2026-12-22): android_fio_herdar
+#endif
 #include <ctype.h>
 #include <math.h>
 #include <pthread.h>
@@ -309,6 +312,11 @@ uint64_t audsync_pedir(uint64_t sessao, LegendaDocumento *prim, int alvoSeg, int
   pthread_mutex_lock(&M);
   if (!S.fio) {
     S.parar = 0;
+#ifdef NV_ANDROID
+    // Casa (2026-12-22): it listens to the audio in a bounded window: it keeps the priority it
+    // always had, not the background one of the other workers (android.c).
+    android_fio_herdar();
+#endif
     if (pthread_create(&S.thread, NULL, trabalhar, NULL) == 0) S.fio = 1;
   }
   soltarSessao(&a, &b, &c);

@@ -134,7 +134,9 @@ PtvCache ptv_cache(PtvPlataforma p, long mem) {
     c.decodeMb = ptv_tex_auto_mb(p, mem) / 2;
     if (c.decodeMb < 64) c.decodeMb = 64;
     if (c.decodeMb > 96) c.decodeMb = 96;
-    c.discoMb = 64;
+    // Casa (2026-12-22): 64 MB did not hold the art of one Home with many rows and collections, so part of it was
+    // downloaded again at every start (#26). tetoDisco() still caps this at 15% of the free space and keeps 128 MB free.
+    c.discoMb = 256;
   } else if (p == PTV_TIZEN) c.discoMb = 48;
   return c;
 }

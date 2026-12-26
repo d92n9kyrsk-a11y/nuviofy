@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include "horafmt.h"   // Casa (2026-12-26): hora_tela came in through social.h, removed with the dead code
 
 static struct {
   MusAlbum a;
@@ -200,8 +201,10 @@ void musicaui_desenhar(Uint32 agora) {
     TxtLinha l = txt_linha(TXT_G22M,crumbs[i],243,242,239,255);
     txt_desenhar_alpha(l,bx,64,i==2?1:.66f); bx+=l.w+22;
   }
-  time_t now = time(NULL); struct tm tm; localtime_r(&now,&tm); strftime(buf,sizeof buf,"%H:%M",&tm);
-  ilha((GfxRect){1740,48,108,56}); texto(TXT_G20M,buf,1764,65,80,1);
+  time_t now = time(NULL); struct tm tm; localtime_r(&now,&tm); hora_tela(buf,sizeof buf,&tm);
+  // Casa (2026-12-26): "Clock format" rules here too; "12:30 PM" gets a longer pill, still ending at 1848.
+  { const float wh = ajustes_relogio_12h() ? 148.0f : 108.0f;
+    ilha((GfxRect){1848-wh,48,wh,56}); texto(TXT_G20M,buf,1848-wh+24,65,wh-28,1); }
   if (ui.foco == 0) gfx_cor((GfxRect){72,48,56,56},.5f,1,1,1,.13f);
   gfx_rect((GfxRect){cx-25,cy+10,500,520},0,GFX_SOMBRA,.36f,0,0,.052f,0,0,0,ent);
   if (capa) gfx_rect((GfxRect){cx,cy,450,450},capa,GFX_ARTE,0,0,0,26.0f/450,0,0,0,ent);

@@ -111,6 +111,9 @@ void telemetria_desenhar(Uint32 agora) {
   telemetria_desenharCorpo_(agora);
   ESCALA_SE_COUBER_FIM();
 }
+// Casa (2026-12-19): the card opens and closes with Liquid Glass UI's GlassDialog motion (scale 0.92 to 1 on their
+// spring, 30% backdrop), in place of the old slide and veil.
+static GfxJanela telemetriaJan;
 static void telemetria_desenharCorpo_(Uint32 agora) {
   static const char *const IC[3] = { "aj_activity", "aj_shield-check", "aj_clock" };
   static const char *const K[3] = { "Vai", "Não vai", "Quando" };
@@ -121,12 +124,9 @@ static void telemetria_desenharCorpo_(Uint32 agora) {
                       "Se você deixar, o app manda esse registro sozinho: o da sessão anterior ao abrir "
                       "e o desta a cada minuto. Vai sem senhas nem chaves; tem só o que o app fez e quanto demorou. "
                       "Dá para desligar a qualquer hora em Ajustes › Sobre › Enviar registros sozinho.";
-  float a = anim_suave(entrada), dy, x, y, w = 1260, cw = w - 116, th, h, cartW, cartH = 0;
+  float a = anim_suave(entrada), x, y, w = 1260, cw = w - 116, th, h, cartW, cartH = 0, ji;
   int i;
   (void)agora;
-  if (entrada < 0.002f) return;
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, (ajustes_vidro() ? 0.40f : 0.42f) * entrada);
-  dy = (1.0f - a) * 36.0f;
   th = txt_bloco(TXT_DET_META2, i18n(texto), 0, 0, 0, 0, -4000, cw, 31.5f, 0, 6);
   cartW = (cw - 32) / 3.0f;
   for (i = 0; i < 3; i++) {
@@ -137,7 +137,10 @@ static void telemetria_desenharCorpo_(Uint32 agora) {
   h = 52 + 18 + 8 + 48 + 14 + th + 30 + cartH + 34 + 60 + 48;
   // Centred on the screen of the active factor (escala.h); 330, 228 at 100%.
   x = (NV_TELA_W - w) * 0.5f;
-  y = (gfx_escala() == 1.0f ? 228.0f : (NV_TELA_H - h) * 0.5f) + dy;
+  y = (gfx_escala() == 1.0f ? 228.0f : (NV_TELA_H - h) * 0.5f);
+  gfx_janela_veu(&telemetriaJan, aberto);
+  ji = gfx_janela_ini(&telemetriaJan, (GfxRect){ x, y, w, h }, aberto, &a);
+  if (!ji) return;
   { GfxRect r = { x, y, w, h };
     gfx_rect((GfxRect){ r.x - 20, r.y - 6, r.w + 40, r.h + 46 }, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f, 0, 0, 0, (ajustes_vidro() ? 0.36f : 0.45f) * a);
     if (ajustes_vidro()) {
@@ -164,6 +167,7 @@ static void telemetria_desenharCorpo_(Uint32 agora) {
     tlBotao(i18n("Agora não"), bx, y, 1, a);
     { TxtLinha l = tlT(TXT_ILHA_GENERO, i18n("pergunta uma vez por instalação"));
       txt_desenhar_alpha(l, x + cw - l.w, y + 30 - l.h * 0.5f, 0.45f * a); } }
+  gfx_janela_fim(ji);
 }
 
 #ifdef TELEMETRIA_TESTE

@@ -1,4 +1,5 @@
 #include "posterprov.h"
+#include "artespera.h"
 #include "rede.h"
 #include <pthread.h>
 #include <stdint.h>
@@ -261,7 +262,46 @@ int posterprov_modelo_cabe(const char *modelo) {
   return modelo_sintaxe(modelo, &pior) && pior < PP_URL_MAX;
 }
 
+// Casa (2026-12-22): R13. A space id is a UUID; asking for its exact shape keeps a wrong paste from becoming a template
+// that fails on every card.
+static int uuid_em(const char *p) {
+  int i;
+  for (i = 0; i < 36; i++) {
+    const char ch = p[i];
+    if (i == 8 || i == 13 || i == 18 || i == 23) { if (ch != '-') return 0; }
+    else if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) return 0;
+  }
+  return !p[36] || p[36] == '/' || p[36] == '?' || p[36] == '#';
+}
+int posterprov_pictorium_modelo(const char *entrada, char *out, size_t n) {
+  char host[PP_INSTANCIA_MAX];
+  const char *id = entrada, *u;
+  int w;
+  if (out && n) out[0] = 0;
+  if (!entrada || !entrada[0] || !out || !n) return 0;
+  snprintf(host, sizeof host, "%s", PP_PICTORIUM_PADRAO);
+  if (posterprov_modelo_valido(entrada)) {        // the finished template
+    if (!posterprov_modelo_cabe(entrada) || strlen(entrada) >= n) return 0;
+    snprintf(out, n, "%s", entrada);
+    return 1;
+  }
+  if ((u = strstr(entrada, "/u/")) != NULL) {     // the address of the space
+    char h[PP_INSTANCIA_MAX];
+    if ((size_t)(u - entrada) >= sizeof h) return 0;
+    memcpy(h, entrada, (size_t)(u - entrada));
+    h[u - entrada] = 0;
+    if (!posterprov_normalizar_instancia(h, host, sizeof host)) return 0;
+    id = u + 3;
+  } else if (entrada[strcspn(entrada, "/?#")]) return 0;
+  if (!uuid_em(id)) return 0;
+  w = snprintf(out, n, "%s%s{type}/{tmdb_id|imdb_id}?u=%.36s&live=1&shape={shape}", host, "/api/poster/", id);
+  if (w < 0 || (size_t)w >= n) { out[0] = 0; return 0; }
+  return 1;
+}
+
 // ---------------------------------------------------------------- assembly
+// Casa (2026-12-22): R13: both providers that are a template.
+static int usa_modelo(int prov) { return prov == PP_MODELO || prov == PP_PICTORIUM; }
 // Path of the SpatialPosters endpoint. The part is constant, and not inside the
 // snprintf format: tools/varredura-i18n.py takes "poster" as Portuguese.
 #define PP_CAMINHO_API "/api/poster/"
@@ -339,6 +379,7 @@ static int montar_formato(const PosterProvCfg *c, const char *imdb, long tmdb,
         w = snprintf(out, n, "https://api.ratingposterdb.com/%s/tmdb/poster-default/%s-%ld.jpg?fallback=true",
                      c->chave, d.serie ? "series" : "movie", d.tm);
       break;
+    case PP_PICTORIUM:   // Casa (2026-12-22): R13
     case PP_MODELO: {
       char decoded[PP_MODELO_MAX];
       const char *p = decoded;
@@ -417,6 +458,9 @@ static char prefixo[PP_INSTANCIA_MAX + 8];      // esquema://host do provedor
 #define PP_FALHAS 4096
 static uint32_t falhou[PP_FALHAS];
 static int nFalhou, seguidas;
+#define PP_URL_FALHAS 64
+static uint32_t urlFalhas[PP_URL_FALHAS];
+static int urlFalhasPos;
 static long disjuntorAte;
 
 #define PP_SLOTS 256
@@ -437,6 +481,7 @@ static void prefixo_de(const PosterProvCfg *c) {
     case PP_RPDB:
       snprintf(prefixo, sizeof prefixo, "https://api.ratingposterdb.com");
       break;
+    case PP_PICTORIUM:   // Casa (2026-12-22): R13
     case PP_MODELO:
       m = c->modelo;
       e = strstr(m, "://");
@@ -463,10 +508,11 @@ void posterprov_configurar(const PosterProvCfg *c) {
   prefixo_de(&cfg);
   // Casa (2026-12-15): issue #6, see posterprov_hook_imdb.
   { char d[PP_MODELO_MAX];
-    precisaImdb = cfg.prov == PP_MODELO && modelo_decodificar(cfg.modelo, d) && strstr(d, "{imdb") && !strstr(d, "tmdb"); }
+    precisaImdb = usa_modelo(cfg.prov) && modelo_decodificar(cfg.modelo, d) && strstr(d, "{imdb") && !strstr(d, "tmdb"); }
   memset(falhou, 0, sizeof falhou);
   memset(slots, 0, sizeof slots);
   nFalhou = seguidas = 0;
+  memset(urlFalhas, 0, sizeof urlFalhas);   // Casa (2026-12-26): see posterprov_download_falhou
   disjuntorAte = 0;
   pthread_mutex_unlock(&trava);
 }
@@ -522,6 +568,38 @@ static void falhou_poe(uint32_t k) {
 #define PP_SEGUIDAS_MAX 6
 #define PP_DISJUNTOR_S  300
 
+// Casa (2026-12-26): MobLand stayed a grey card on the Mi Box. The provider answered with no body, tex_cache marked
+// the texture FALHOU only until its backoff, and with the art cache full (127/128 MB) the slot was recycled before a
+// frame asked hookEstado: posterprov never saw the failure and kept handing out the provider URL. The failure is now
+// pushed from the download itself and remembered by item, like the ones hookEstado finds.
+// Remembered by URL as well (a small ring of hashes): the slot that built the URL may have been taken by another item
+// with the same remainder during the download (up to 20 s), and then the scan below finds nothing.
+static uint32_t hash_url(const char *u) { uint32_t h = 2166136261u; while (*u) { h ^= (unsigned char)*u++; h *= 16777619u; } return h ? h : 1; }
+static int url_falhou(const char *u) {
+  uint32_t h = hash_url(u);
+  for (int i = 0; i < PP_URL_FALHAS; i++) if (urlFalhas[i] == h) return 1;
+  return 0;
+}
+void posterprov_download_falhou(const char *url) {
+  char l[80];
+  int pausa = 0, novo = 0;
+  if (!url || !*url) return;
+  pthread_mutex_lock(&trava);
+  if (!url_falhou(url)) {
+    novo = 1;
+    urlFalhas[urlFalhasPos] = hash_url(url); urlFalhasPos = (urlFalhasPos + 1) % PP_URL_FALHAS;
+    for (int i = 0; i < PP_SLOTS; i++)
+      if (slots[i].chave && !slots[i].ok && !strcmp(slots[i].url, url)) falhou_poe(slots[i].chave);
+    // The same breaker as the failures hookEstado finds: with the provider down, stop after PP_SEGUIDAS_MAX.
+    if (++seguidas >= PP_SEGUIDAS_MAX && !disjuntorAte) { disjuntorAte = agora() + PP_DISJUNTOR_S; pausa = seguidas; }
+  }
+  pthread_mutex_unlock(&trava);
+  if (!novo) return;
+  printf("[poster] download vazio, usando o cartaz normal: %s\n", posterprov_redigir(url, l, sizeof l));
+  if (pausa) printf("[poster] %d falhas seguidas: provedor em pausa por %d s\n", pausa, PP_DISJUNTOR_S);
+  fflush(stdout);
+}
+
 // "POSTERES DO ADDON" (Ajustes, desligado de fabrica). Ver posterprov.h.
 static int preferirAddon;
 void posterprov_preferir_addon(int sim) { preferirAddon = sim ? 1 : 0; }
@@ -548,7 +626,7 @@ const char *posterprov_card_formato(const char *origem, const char *imdb, long t
   if (cfg.prov == PP_DESLIGADO || posterprov_addon_vence(origem, orig)) return orig;
   if (landscape) {
     char decoded[PP_MODELO_MAX];
-    if (cfg.prov != PP_MODELO || !modelo_decodificar(cfg.modelo, decoded) ||
+    if (!usa_modelo(cfg.prov) || !modelo_decodificar(cfg.modelo, decoded) ||
         (!strstr(decoded, "{shape}") && !strstr(decoded, "{shape?}"))) return orig;
   }
   char ttResolvido[16];
@@ -556,7 +634,10 @@ const char *posterprov_card_formato(const char *origem, const char *imdb, long t
     Ident d;
     if (ident(imdb, tmdb, tipo, &d) && !d.tt[0] && d.tm > 0) {
       int st = hookImdb(d.tm, d.serie, ttResolvido, sizeof ttResolvido);
-      if (st == 0) return orig;
+      // Casa (22/12/2026, B40): while the IMDb id is on its way, a skeleton rather than the stock poster:
+      // returning orig drew the TMDB poster and swapped it for the custom one a moment later. Only on the
+      // first lookup; ppimdb answers -1 (keep the stock poster) while a later retry is in flight.
+      if (st == 0) return orig && orig[0] ? TEX_URL_ESPERA : orig;
       if (st > 0) { imdb = ttResolvido; tmdb = d.tm; }
     }
   }
@@ -575,6 +656,8 @@ const char *posterprov_card_formato(const char *origem, const char *imdb, long t
     if (!montar_formato(&cfg, imdb, tmdb, tipo, landscape, s->url, sizeof s->url)) s->url[0] = 0;
   }
   if (!s->url[0]) { pthread_mutex_unlock(&trava); return orig; }   // provedor nao entende o item
+  // Casa (2026-12-26): an empty download reported by tex_cache (see posterprov_download_falhou).
+  if (!s->ok && url_falhou(s->url)) { falhou_poe(k); pthread_mutex_unlock(&trava); return orig; }
   if (!s->ok && hookEstado) {
     int st = hookEstado(s->url);
     if (st < 0) {

@@ -202,7 +202,6 @@ typedef struct { int usenet, item, arquivo; double pos; } PartesPonto;
 void partes_ponto_guardar(const char *alvo, const char *conta, int perfil, const PartesPonto *p);
 int  partes_ponto_pegar(const char *alvo, const char *conta, int perfil, PartesPonto *p);
 void partes_ponto_esquecer(const char *alvo, const char *conta, int perfil);
-void partes_ponto_zerar(void);   // testes: o proximo acesso rele o disco
 
 // The TorBox file that plays now (drawing thread): app.c sets it when opening a file
 // from the list, a part or Resume; player.c reads it on close to save its point.

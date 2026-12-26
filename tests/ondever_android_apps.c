@@ -24,11 +24,20 @@ char *android_listar_apps(void) {
 }
 int android_abrir_app(const char *id) { (void)id;return 1; }
 int android_abrir_loja(const char *id,const char *name) { (void)id;(void)name;return 1; }
-const char *desc_chave_tmdb_reserva(void) { return ""; }
+// Casa (2026-12-22): R35, opening on the title.
+static int titleCalls, titleOk=1;static char titlePkg[96],titleUrl[160];
+int android_abrir_titulo(const char *id,const char *url) { titleCalls++;snprintf(titlePkg,sizeof titlePkg,"%s",id);snprintf(titleUrl,sizeof titleUrl,"%s",url);return titleOk; }
+static int waitTitle(const char *imdb,const char *name) { for(int i=0;i<2000;i++) { if(ondever_titulo(imdb,name))return 1;usleep(1000); } return 0; }
+const char *desc_chave_tmdb_reserva(void) { return "test-only"; }
 const char *ajustes_tmdb_idioma(void) { return "pt-BR"; }
 char *dados_ler(const char *name) { (void)name;return NULL; }
 int dados_gravar_leve(const char *name,const char *body) { (void)name;(void)body;return 1; }
-char *rede_baixar(const char *url,int timeout) { (void)url;(void)timeout;return NULL; }
+char *rede_baixar(const char *url,int timeout) {
+  (void)timeout;
+  if(strstr(url,"/tv/7/external_ids"))return strdup("{\"wikidata_id\":\"Q7\"}");
+  if(strstr(url,"entity=Q7&property=P1874"))return strdup("{\"claims\":{\"P1874\":[{\"mainsnak\":{\"snaktype\":\"value\",\"datavalue\":{\"value\":\"777\"}},\"rank\":\"normal\"}]}}");
+  return NULL;
+}
 static void start(void) {
   pthread_mutex_lock(&gate);entered=releaseQuery=0;pthread_mutex_unlock(&gate);
   // Must return even though the callback cannot complete until finish().
@@ -51,6 +60,14 @@ int main(void) {
   assert(calls==1);finish();
   assert(ondever_estado("Netflix")==ONDE_ABRIR);assert(ondever_estado("Disney+")==ONDE_ABRIR);
   char id[96];assert(appDo("Netflix",id,sizeof id)&&!strcmp(id,"installed.netflix"));
+  // R35: the title of the published list, inside the installed package; refused = the app as before.
+  snprintf(publicado,sizeof publicado,"tt77");publicadoTmdb=7;publicadoSerie=1;
+  assert(waitTitle("tt77:1:2","Netflix"));
+  assert(ondever_abrir_titulo("tt77:1:2","Netflix")==ONDE_ABRIR && titleCalls==1);
+  assert(!strcmp(titlePkg,"installed.netflix") && !strcmp(titleUrl,"https://www.netflix.com/title/777"));
+  titleOk=0;assert(ondever_abrir_titulo("tt77","Netflix")==ONDE_ABRIR && titleCalls==2);
+  assert(!ondever_titulo("tt78","Netflix") && !ondever_titulo("tt77","Mubi"));
+  assert(ondever_abrir_titulo("tt78","Netflix")==ONDE_ABRIR && titleCalls==2);
   fail=1;start();assert(ondever_estado("Netflix")==ONDE_ABRIR);finish();
   assert(ondever_estado("Netflix")==ONDE_ABRIR);assert(calls==2);
   fail=0;response="new.prime\tPrime Video\n";start();

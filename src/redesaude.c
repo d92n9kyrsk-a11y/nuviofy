@@ -10,8 +10,11 @@ static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 static RedeSaude global;
 
 static int avaliar(RedeSaude *s, unsigned agora) {
-  if (!s->offline && s->falhas >= REDE_SAUDE_FALHAS && s->nHosts >= REDE_SAUDE_HOSTS &&
-      agora - s->primeira >= REDE_SAUDE_JANELA &&
+  // Casa (2026-12-18): a sequence of timeouts only needs more failures over a longer window (GitHub #13, redesaude.h).
+  int duro = s->duras > 0;
+  if (!s->offline && s->nHosts >= REDE_SAUDE_HOSTS &&
+      s->falhas >= (duro ? REDE_SAUDE_FALHAS : REDE_SAUDE_FALHAS_LENTO) &&
+      agora - s->primeira >= (duro ? REDE_SAUDE_JANELA : REDE_SAUDE_JANELA_LENTO) &&
       !(s->voltouOk && agora - s->voltou < REDE_SAUDE_CARENCIA)) {
     s->offline = 1; s->seq++;
     return 1;
@@ -20,15 +23,17 @@ static int avaliar(RedeSaude *s, unsigned agora) {
 }
 
 static int passoDesde(RedeSaude *s, int ok, unsigned host, unsigned primeira, unsigned agora) {
-  int i;
+  int i, lento = 0;
   if (!host) return 0;
   if (!s->temInicio) { s->inicio = agora; s->temInicio = 1; }
-  if (ok < 0) {   // DNS timeout: at startup, before any success, says nothing
+  if (ok == -1) {   // DNS timeout: at startup, before any success, says nothing
     if (!s->temOk && agora - s->inicio < REDE_SAUDE_ARRANQUE) return 0;
-    ok = 0;
+    ok = 0; lento = 1;   // Casa (2026-12-18): after that it is a timeout like any other (GitHub #13)
+  } else if (ok == -2) {
+    ok = 0; lento = 1;   // Casa (2026-12-18): CURLcode 28, a slow link rather than no link
   }
   if (ok) {
-    s->falhas = 0; s->nHosts = 0;
+    s->falhas = 0; s->nHosts = 0; s->duras = 0;
     s->ultimoOk = agora; s->temOk = 1;
     if (s->offline) {
       s->offline = 0; s->voltou = agora; s->voltouOk = 1; s->seq++;
@@ -41,6 +46,7 @@ static int passoDesde(RedeSaude *s, int ok, unsigned host, unsigned primeira, un
   if (s->temOk && (int)(primeira - s->ultimoOk) < 0) primeira = s->ultimoOk;
   if (!s->falhas || (int)(primeira - s->primeira) < 0) s->primeira = primeira;
   s->falhas++;
+  if (!lento) s->duras++;
   for (i = 0; i < s->nHosts; i++) if (s->hosts[i] == host) break;
   if (i == s->nHosts && s->nHosts < 4) s->hosts[s->nHosts++] = host;
   return avaliar(s, agora);
@@ -52,6 +58,10 @@ int rede_saude_passo(RedeSaude *s, int ok, unsigned host, unsigned agora) {
 
 int rede_saude_passo_dns(RedeSaude *s, unsigned host, unsigned agora) {
   return passoDesde(s, -1, host, agora, agora);
+}
+
+int rede_saude_passo_lento(RedeSaude *s, unsigned host, unsigned agora) {
+  return passoDesde(s, -2, host, agora, agora);
 }
 
 // Called with a lock; stdout is part of the record sent.
@@ -96,7 +106,8 @@ void rede_saude_nota_desde(int codigo, const char *url, unsigned primeiraMs) {
   switch (codigo) {
     case 0: ok = 1; break;
     case REDE_CURL_DNS_LENTO: ok = -1; break;
-    case 6: case 7: case 28: case 35: case 52: case 55: case 56: ok = 0; break;
+    case 28: ok = -2; break;   // Casa (2026-12-18): timeout, counted apart (GitHub #13)
+    case 6: case 7: case 35: case 52: case 55: case 56: ok = 0; break;
     default: return;   // cancelled (42), ceiling (23), wrong use: says nothing about the network
   }
   h = hostHash(url);
@@ -130,12 +141,14 @@ unsigned rede_saude_seq(void) {
 }
 
 // --- pedidos por host (ver redesaude.h) ----------------------------------------
-typedef struct { char host[64]; int pedidos, falhas; unsigned ms[16]; int nMs, kMs; } HostConta;
+// Casa (2026-12-21): semNomeMs = when the host name last failed to resolve (curl 6), 0 = it resolved since.
+typedef struct { char host[64]; int pedidos, falhas; unsigned ms[16]; int nMs, kMs; unsigned semNomeMs, semNomeSeq; } HostConta;
 static HostConta hostsC[REDE_HOSTS_MAX];
 static int nHostsC;
 static char ultOkHost[64];
 static unsigned ultOkMs;
 static int temUltOk;
+static unsigned notaSeq, ultOkSeq;   // Casa (2026-12-21): order of the notes (same-ms safe)
 
 void rede_hosts_nota(const char *url, int codigo, int http, unsigned ms) {
   const char *p = url ? strstr(url, "://") : NULL, *f;
@@ -162,13 +175,46 @@ void rede_hosts_nota(const char *url, int codigo, int http, unsigned ms) {
   }
   hostsC[i].pedidos++;
   if (codigo != 0 || http >= 400) hostsC[i].falhas++;
-  if (codigo == 0) { memcpy(ultOkHost, h, n + 1); ultOkMs = agoraMs(); temUltOk = 1; }
+  ++notaSeq;
+  if (codigo == 0) { memcpy(ultOkHost, h, n + 1); ultOkMs = agoraMs(); temUltOk = 1; ultOkSeq = notaSeq; }
+  // Casa (2026-12-21): a name that does not resolve (the domain is gone) is remembered per host, so
+  // autoplay stops trying that host's other links (21/12: two Flusso links on a dead domain in a row).
+  // Casa (2026-12-22): was agoraMs() | 1u, which is 1 ms in the future on an even millisecond: a check in that same
+  // millisecond got (unsigned)-1 as the age and said "not dead" (flaky tests/redesaude). 0 still means "resolved".
+  if (codigo == 6) { unsigned t = agoraMs(); hostsC[i].semNomeMs = t ? t : 1u; hostsC[i].semNomeSeq = notaSeq; }
+  else if (codigo == 0) hostsC[i].semNomeMs = 0;
   if (ms) {
     hostsC[i].ms[hostsC[i].kMs] = ms;
     hostsC[i].kMs = (hostsC[i].kMs + 1) % 16;
     if (hostsC[i].nMs < 16) hostsC[i].nMs++;
   }
   pthread_mutex_unlock(&trava);
+}
+
+// Casa (2026-12-21): see redesaude.h. Off while the whole network is down (then every name fails).
+int rede_host_sem_nome(const char *url) {
+  const char *p = url ? strstr(url, "://") : NULL, *f;
+  char h[64];
+  size_t n;
+  int i, r = 0;
+  if (!p) return 0;
+  p += 3;
+  f = p + strcspn(p, "/:?#");
+  n = (size_t)(f - p);
+  if (!n || n >= sizeof h) return 0;
+  memcpy(h, p, n); h[n] = 0;
+  if (rede_saude_offline()) return 0;
+  pthread_mutex_lock(&trava);
+  for (i = 0; i < nHostsC; i++)
+    if (hostsC[i].semNomeMs && !strcmp(hostsC[i].host, h)) {
+      // Only once another host has answered AFTER the failure: a short network drop makes
+      // every name fail at once, and that must not empty the autoplay queue (review).
+      r = agoraMs() - hostsC[i].semNomeMs < REDE_SEM_NOME_MS && temUltOk &&
+          (int)(ultOkSeq - hostsC[i].semNomeSeq) > 0 && strcmp(ultOkHost, h) != 0;
+      break;
+    }
+  pthread_mutex_unlock(&trava);
+  return r;
 }
 
 static int cmpU(const void *a, const void *b) {

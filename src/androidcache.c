@@ -7,7 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include <utime.h>
 
@@ -33,6 +35,7 @@ int nv_android_cache_name(const char *n) {
   if (!strcmp(n,"cache") || !strcmp(n,"atualizacao") || !strcmp(n,"trailer") || !strcmp(n,"extras") ||
       !strcmp(n,"fontes") || !strcmp(n,"legendas") || !strcmp(n,"tendencia") ||
       !strcmp(n,"negcache.txt") || !strcmp(n,"corviva.txt") ||
+      !strcmp(n,"cartazcor.txt") ||   /* Casa (2026-12-18): poster colours, rebuilt by every decode */
       !strcmp(n,"loc-texto.txt") || !strcmp(n,"queda.txt") ||
       !strcmp(n,"queda-nativa.txt")) return 1;
   const char *subdirs[]={"atualizacao/","trailer/","extras/","fontes/","legendas/","tendencia/"};
@@ -132,6 +135,40 @@ static int cachePath(const char *p) {
   const char *root=nv_android_cache_dir(); size_t n=strlen(root);
   return n && !strncmp(p,root,n) && p[n]=='/';
 }
+/* Casa (2026-12-22): every cache write used to run a full trim, that is a walk of the whole cache tree (about 1000
+ * files on the Mi Box, one lstat each) under the global lock. A burst of small writes (the trend files: up to 120 on a
+ * new day) meant 120 full walks, and every other writer queued behind them; on the Mi Box that step took 57 s. After a
+ * write the trim now runs at most once every 2 s, and a writer never waits for another thread's walk (trylock). The
+ * cache may go a few writes over the cap until the next trim; the explicit nv_android_cache_trim calls are unchanged. */
+/* Casa (2026-12-23): Reddit "stops working after a day, clearing the cache fixes it". The walk itself (about half a
+ * second on the Mi Box) still ran on whoever wrote, the main thread included. It now has its own short-lived thread at
+ * low priority; one at a time, and if the thread cannot start the next write tries again. */
+static pthread_mutex_t trimGate = PTHREAD_MUTEX_INITIALIZER;
+static struct timespec trimLast;
+static int trimRunning;
+static void *trimWorker(void *u) {
+  (void)u;
+  setpriority(PRIO_PROCESS, (id_t)gettid(), 10);
+  nv_android_cache_trim(NV_ANDROID_CACHE_BYTES);
+  pthread_mutex_lock(&trimGate);
+  clock_gettime(CLOCK_MONOTONIC, &trimLast);
+  trimRunning = 0;
+  pthread_mutex_unlock(&trimGate);
+  return NULL;
+}
+static void trimAfterWrite(void) {
+  struct timespec now;
+  pthread_t t;
+  pthread_mutex_lock(&trimGate);   /* never held during the walk */
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  if (!trimRunning && (!trimLast.tv_sec ||
+      (now.tv_sec - trimLast.tv_sec) * 1000L + (now.tv_nsec - trimLast.tv_nsec) / 1000000L >= 2000) &&
+      !pthread_create(&t, NULL, trimWorker, NULL)) {
+    trimRunning = 1;
+    pthread_detach(t);
+  }
+  pthread_mutex_unlock(&trimGate);
+}
 int __wrap_fclose(FILE *f) {
   char fd[64],p[1200];
   snprintf(fd,sizeof fd,"/proc/self/fd/%d",fileno(f));
@@ -141,13 +178,13 @@ int __wrap_fclose(FILE *f) {
   int rc=__real_fclose(f);
   if (cached && !rc) {
     nv_android_cache_touch(p);
-    if (writing) nv_android_cache_trim(NV_ANDROID_CACHE_BYTES);
+    if (writing) trimAfterWrite();
   }
   return rc;
 }
 int __wrap_rename(const char *a,const char *b) {
   int rc=__real_rename(a,b);
-  if (!rc && cachePath(b)) nv_android_cache_trim(NV_ANDROID_CACHE_BYTES);
+  if (!rc && cachePath(b)) trimAfterWrite();
   return rc;
 }
 #endif

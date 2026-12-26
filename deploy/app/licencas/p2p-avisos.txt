@@ -17,8 +17,11 @@ this folder. The Samsung Tizen 4/5 .tpk and the .wgt do not carry the engine.
    GPL-3.0-or-later. Full text: nuvio-engine-LICENSE.txt.
    Nuvio itself is GPL-3.0 (LICENSE at the root of the Nuvio source). The
    complete corresponding source of the engine is available at the address
-   above, at that commit, and of Nuvio at https://github.com/iqui27/nuvio-native-legacy
-   (see the repository's LICENSE).
+   above, at that commit, plus the streaming-window patch and the build script
+   in tools/p2p-motor/ (janela-334.patch, build-android.sh) of the app source.
+   Nuviofy, the build in this package, is at https://github.com/jyan1992/nuviofy;
+   it is a fork of https://github.com/iqui27/nuvio-native-legacy (see the
+   repository's LICENSE).
 
 2. libtorrent-rasterbar 2.0.12 (commit 740a0b9aeabe00e762cc0efe4a0f27593db2550b)
    https://github.com/arvidn/libtorrent

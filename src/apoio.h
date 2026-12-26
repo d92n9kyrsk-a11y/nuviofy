@@ -2,7 +2,7 @@
 //
 // Owner's request (06/10): "put the patreon and ko-fi qr code at the end [of what's
 // new] and in settings too". They appear in two places, both discreet and optional:
-// the last page of the 2.0.1 what's new card (novidades201.c) and Settings › About
+// the last page of the what's new card (novidades_cartao.c) and Settings › About
 // and help › Support the project.
 //
 // ONE PLACE ONLY FOR THE ADDRESSES: changing it here changes both. An empty address
@@ -17,7 +17,7 @@
 #define NV_URL_DISCORD "https://discord.gg/9NWr6SHyzJ"
 
 // Discord compartilha so o desenho; APOIO_N/apoio_qual continuam so doacoes.
-// Casa (2026-12-14): Nuviofy's own Ko-fi page (Gianluca: "anche sull'app metterei ... fai una donazione"). It sits
+// Casa (2026-12-14): Nuviofy's own Ko-fi page (the owner: "anche sull'app metterei ... fai una donazione"). It sits
 // AFTER Discord so that apoio_n/apoio_qual keep meaning the original author's two addresses: the what's new cards
 // of the old versions lay those out by count and must not change. Only Settings draws this one, first.
 #define NV_URL_NUVIOFY "https://ko-fi.com/nuviofy"
@@ -46,6 +46,4 @@ void apoio_dir(const char *dirArte);
 // 1 centers on x, otherwise x is the left edge.
 float apoio_rotulo(int qual, float x, float y, float h, int centro, float a);
 
-// Frees the textures (when switching GL context; the app does not need to call it).
-void apoio_soltar(void);
 #endif

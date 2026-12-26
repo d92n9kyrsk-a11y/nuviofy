@@ -32,7 +32,5 @@ void enquete_perfil_trocado(void);
 // Settings > Receive polls changed (ajustes.c): carries the choice to the account.
 // `sair` 1 = stop receiving.
 void enquete_definir_optout(int sair);
-// 1 while there is an open poll waiting for an answer (the dot on the clock).
-int  enquete_aberta(void);
 
 #endif

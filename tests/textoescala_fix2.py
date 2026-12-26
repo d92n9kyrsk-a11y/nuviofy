@@ -33,11 +33,11 @@ def ccheck(code):
 
 def settings():
     text = source('ajustes_ux_tela.inc')
-    # Casa (07/12/2026): five sections; the text scale sits with the other
-    # sizes ("Tamanhos") in "Tela inicial e aparência", before the MAIS() line.
-    appearance = text.split('SEC("Tela inicial e aparência"', 1)[1].split('SEC(', 1)[0]
-    assert 'OPC(AJ_ESCALA_TEXTO)' in appearance, 'AJ_ESCALA_TEXTO missing from Appearance navigation'
-    assert appearance.index('ROTA("Tamanhos"') < appearance.index('OPC(AJ_ESCALA_TEXTO)') < appearance.index('MAIS()')
+    # Casa (26/12/2026): eight categories; the text scale sits with the font and
+    # the interface size, in "Aparência" ("Texto e tamanho").
+    appearance = text.split('SEC("Aparência"', 1)[1].split('SEC(', 1)[0]
+    assert re.search(r'OPCA?\(AJ_ESCALA_TEXTO\b', appearance), 'AJ_ESCALA_TEXTO missing from Appearance navigation'
+    assert appearance.index('AJ_FONTE_UI') < appearance.index('AJ_ESCALA_TEXTO')
 
 
 def artwork():

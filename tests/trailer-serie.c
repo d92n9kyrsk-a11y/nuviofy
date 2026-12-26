@@ -12,6 +12,7 @@ void extras_teste_url_ficha(char *dst, unsigned cap, int serie, long id,
 int extras_teste_trailers_ficha(const char *corpo, int serie, const char *idioma,
                                 char yt[][16], int max);
 int extras_teste_hero_serie(const char *corpo, const char *idioma, char *dst, unsigned cap);
+long extras_teste_find(const char *corpo, int *serie);
 void extras_teste_url_hero(char *dst, unsigned cap, int serie, long id, const char *idioma);
 
 void extras_teste_trailer_audio(const char *cod);
@@ -43,6 +44,17 @@ int main(void) {
   char *corpo = ler("tests/fixtures/tmdb_tv_videos_ptbr.json");
   int n, i, temEp = 0;
 
+  // Casa (2026-12-26): a series handed over as a film (Piedone, tt34482495) keeps its trailer.
+  { const char *tv = "{\"movie_results\":[],\"person_results\":[],\"tv_results\":[{\"id\":276021,\"name\":\"P\"}]}";
+    const char *fi = "{\"movie_results\":[{\"id\":1413097}],\"tv_results\":[]}";
+    int s = 0; long id = extras_teste_find(tv, &s);
+    check("find: serie consegnata come film", id == 276021 && s == 1);
+    s = 1; id = extras_teste_find(tv, &s);
+    check("find: serie giusta", id == 276021 && s == 1);
+    s = 1; id = extras_teste_find(fi, &s);
+    check("find: film consegnato come serie", id == 1413097 && s == 0);
+    s = 0; id = extras_teste_find("{\"movie_results\":[],\"tv_results\":[]}", &s);
+    check("find: titolo sconosciuto", id == 0 && s == 0); }
   extras_teste_url_ficha(url, sizeof url, 1, 1399, "pt-BR", 1);
   check("ficha de serie pede videos", strstr(url, "append_to_response=") &&
                                       strstr(url, "videos") != NULL);

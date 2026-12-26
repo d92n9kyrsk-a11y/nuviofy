@@ -9,7 +9,8 @@
 typedef enum { NESTE_NADA = 0, NESTE_CARREGANDO, NESTE_PRONTO, NESTE_VAZIO, NESTE_ERRO } NesteEstado;
 
 // Casa (2026-12-16): foto = TMDB profile image URL (w185), so the player's cast panel can show faces.
-typedef struct { int n; struct { char nome[64], personagem[64], foto[128]; } p[NESTE_MAX]; } NesteElenco;
+// Casa (2026-12-22): tmdb = person id (0 = unknown), so OK on a face can open that person (Reddit OkCycle853).
+typedef struct { int n; struct { char nome[64], personagem[64], foto[128]; long tmdb; } p[NESTE_MAX]; } NesteElenco;
 
 // Pede (idempotente) o elenco de imdb T`temp`E`ep`.
 void        neste_pedir(const char *imdb, int temp, int ep);

@@ -1,0 +1,46 @@
+NUVIOFY - CHRISTMAS OPENING: THIRD-PARTY NOTICES
+
+The pictures in app/art/natal/ (natal.pack, previa.png) and the animation in
+src/natal.c use, or are derived from, the works below.
+
+1. "SantaClausHat" by ayumi ikeda
+   https://sketchfab.com/3d-models/santaclaushat-d8d8fbb0db834cfbba56be4b2c41b38a
+   Author: https://sketchfab.com/rxf10240
+   Licence: Creative Commons Attribution 4.0 International (CC BY 4.0)
+   https://creativecommons.org/licenses/by/4.0/
+   Changes: the fur band and the pompon were rebuilt, the cloth was bent and
+   animated, and the model was rendered to pictures. The author does not
+   endorse this app.
+
+2. react-snowfall by Cahil Foley (the snow in the background)
+   https://github.com/cahilfoley/react-snowfall
+   Licence: MIT, text below. Copyright (c) 2018 Cahil Foley
+
+3. "Santa Hat Logo" by DHxWhy (the puff of snow when the hat lands)
+   https://21st.dev/@dhxwhy/components/santa-hat-logo
+   Licence: MIT, text below. Copyright (c) 2026 DHxWhy
+
+The mark and the name are Nuviofy's own.
+
+------------------------------------------------------------------------------
+MIT License
+
+Copyright (c) 2018 Cahil Foley
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

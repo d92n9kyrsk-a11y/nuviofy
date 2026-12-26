@@ -14,6 +14,10 @@ static int reportedDesktop(int display, SDL_DisplayMode *mode) {
 #undef SDL_GetDesktopDisplayMode
 #include <assert.h>
 #include "nvtmp.h"
+// Casa (2026-12-26): report every wrong default in one run instead of stopping at the first; main still fails if any did.
+static int falhas;
+#undef assert
+#define assert(x) ((x) ? (void)0 : (void)(falhas++, printf("FALHOU %s:%d: %s\n", __FILE__, __LINE__, #x)))
 #include <unistd.h>
 
 int main(void) {
@@ -21,15 +25,17 @@ int main(void) {
     for (int j = i + 1; CHAVE[i][0] != '-' && j < AJ_N; j++)
       assert(strcmp(CHAVE[i], CHAVE[j]));
   // Fresh settings and Restore default must select Automatic on every platform.
+  // Casa (2026-12-26): expected values follow ajustes_ux_padrao.inc (13/12, the owner's own setup: glass is On, not Automatic)
+  // and the three scopes (escopoDe): a local option that is not about the TV itself belongs to the profile.
   const int automatic[] = { AJ_AMPLIACAO_ALGO, AJ_AMPLIAR_UI, AJ_RESOLUCAO,
     AJ_GPU_EFEITOS, AJ_ANIM, AJ_VIDRO, AJ_VIDRO_FOSCO, AJ_VIDRO_QUALIDADE };
   for (unsigned i = 0; i < sizeof automatic / sizeof *automatic; i++) {
     int op = automatic[i];
     const char *label = OPCOES[op].valores[valor[op]];
-    assert(!strcmp(label, "Automático") || !strcmp(label, "Automática"));
+    assert(op == AJ_VIDRO ? valor[op] == 0 : !strcmp(label, "Automático") || !strcmp(label, "Automática"));
     assert(valor[op] == valorPadrao[op]);
     assert(uxValorPadrao(op) == valorPadrao[op]);
-    assert(somenteDesteAparelho(op) && !dePerfil(op));
+    assert(somenteDesteAparelho(op) && dePerfil(op) == (op == AJ_AMPLIACAO_ALGO || op == AJ_AMPLIAR_UI || op == AJ_VIDRO || op == AJ_VIDRO_FOSCO));
   }
   assert(valor[AJ_HDR_INTERFACE] == 0 && !ajustes_hdr_interface());
   assert(somenteDesteAparelho(AJ_HDR_INTERFACE) && !ajustePortavel(AJ_HDR_INTERFACE));
@@ -84,7 +90,7 @@ int main(void) {
     assert(!ajustes_abertura_detalhada());
     valor[ab] = 1; assert(ajustes_abertura_detalhada()); valor[ab] = 0;
     assert(ajCenaSecao(ab) == AJC_REP_DURANTE); }
-  assert(!ajustes_hero_sinopse_grande());
+  assert(ajustes_hero_sinopse_grande());
   assert(!strcmp(CHAVE[AJ_HERO_SINOPSE_TAM], "heroSynopsisSizeLocal"));
   assert(somenteDesteAparelho(AJ_HERO_SINOPSE_TAM));
   assert(!strcmp(OPCOES[AJ_HERO_SINOPSE_TAM].rotulo, "Tamanho da sinopse"));
@@ -94,7 +100,8 @@ int main(void) {
   assert(ajustes_hero_sinopse_grande());
   valor[AJ_HERO_SINOPSE_TAM] = 0;
   assert(!strcmp(CHAVE[AJ_HERO_TAMANHO], "heroSizeLocal") && somenteDesteAparelho(AJ_HERO_TAMANHO));
-  assert(OPCOES[AJ_HERO_TAMANHO].n == 3 && ajustes_hero_tamanho() == 0);
+  assert(OPCOES[AJ_HERO_TAMANHO].n == 3 && ajustes_hero_tamanho() == 2);
+  valor[AJ_HERO_TAMANHO] = 0;
   assert(ajustes_hero_escala_logo() == 1.0f && ajustes_hero_escala_info() == 1.0f);
   valor[AJ_HERO_TAMANHO] = 1;
   assert(ajustes_hero_escala_logo() == 1.25f && ajustes_hero_escala_info() == 1.15f && ajustes_hero_sinopse_grande());
@@ -109,20 +116,20 @@ int main(void) {
   assert(valor[AJ_HERO_TRAILER] == 1);        // Desligado de fabrica (30/09)
   // Sound and wait of the highlight trailer: muted, 2.2 s (tenths), on this device.
   assert(valor[AJ_HERO_TRAILER_SOM] == 1);
-  assert(valor[AJ_HERO_TRAILER_ESPERA] == 22);
-  assert(ajustes_trailer_hero_espera_ms() == 2200);
+  assert(valor[AJ_HERO_TRAILER_ESPERA] == 30);
+  assert(ajustes_trailer_hero_espera_ms() == 3000);
   assert(!strcmp(CHAVE[AJ_HERO_TRAILER_SOM], "trailerDestaqueSomLocal"));
   assert(!strcmp(CHAVE[AJ_HERO_TRAILER_ESPERA], "trailerDestaqueEsperaLocal"));
   assert(somenteDesteAparelho(AJ_HERO_TRAILER_SOM));
   assert(somenteDesteAparelho(AJ_HERO_TRAILER_ESPERA));
   // Decimal separator of the interface language: "2,2 s" or "2.2 s".
-  assert(!strcmp(textoValor(AJ_HERO_TRAILER_ESPERA), "2,2 s") ||
-         !strcmp(textoValor(AJ_HERO_TRAILER_ESPERA), "2.2 s"));
+  assert(!strcmp(textoValor(AJ_HERO_TRAILER_ESPERA), "3,0 s") ||
+         !strcmp(textoValor(AJ_HERO_TRAILER_ESPERA), "3.0 s"));
   // The stretch that moved one slot.
   assert(valor[AJ_RAIL] == 0);                // recolhida
   assert(valor[AJ_RAIL_MODERNA] == 1);        // desligada
   assert(valor[AJ_RAIL_BLUR] == 0);
-  assert(valor[AJ_ROTULOS] == 1);             // rotulos desligados
+  assert(valor[AJ_ROTULOS] == 0);             // rotulos ligados
   assert(valor[AJ_CW_LIGADO] == 0);
   assert(valor[AJ_DET_VEU] == 100);
   // Trailer source (trailerfonte.h): starts as Automatica, and on this device, and the key does not collide with anything in the account.
@@ -133,12 +140,12 @@ int main(void) {
   assert(!strcmp(CHAVE[AJ_TRAILER_FONTE + 1], "focusedPosterBackdropExpandEnabled"));
   assert(somenteDesteAparelho(AJ_TRAILER_FONTE));
   assert(valor[AJ_EXPANDIR] == 0);
-  assert(valor[AJ_EXPANDIR_ATRASO] == 3);
+  assert(valor[AJ_EXPANDIR_ATRASO] == 0);
   assert(valor[AJ_PROF] == 0);                // profundidade ligada (2.0.5: reflexo do foco)
-  assert(valor[AJ_PROF_BORDA] == 28);         // cardDepthEdgeStrength
-  assert(valor[AJ_PROF_BRILHO] == 100);       // cardDepthSheenStrength = intensidade
-  assert(valor[AJ_LARGURA_DP] == 126);
-  assert(valor[AJ_RAIO_DP] == 12);            // canto normal, nao pilula
+  assert(valor[AJ_PROF_BORDA] == 0);         // cardDepthEdgeStrength
+  assert(valor[AJ_PROF_BRILHO] == 26);       // cardDepthSheenStrength = intensidade
+  assert(valor[AJ_LARGURA_DP] == 160);
+  assert(valor[AJ_RAIO_DP] == 5);            // canto normal, nao pilula
   assert(valor[AJ_QUALIDADE_IMG] == 1);       // Padrao
   assert(valor[AJ_IDIOMA] == 0);              // Automatico
   assert(ajustes_idioma() == IDIOMA_EN);      // sem conta nem TV: English (release publico)
@@ -154,8 +161,8 @@ int main(void) {
   valor[AJ_SELO_VISTO] = 1; assert(!ajustes_selo_visto() && ajustes_selo_visto_modo() == 0);   // gravado antigo "Desligado" continua
   valor[AJ_SELO_VISTO] = 2; assert(ajustes_selo_visto() && ajustes_selo_visto_modo() == 2);    // Escrito
   valor[AJ_SELO_VISTO] = 0;
-  assert(valor[AJ_TEMA] == AJ_TEMA_DINAMICA && valor[AJ_FUNDO] == 2);   // 2.0 factory look: Da arte + Frost
-  assert(valor[AJ_COR_LOGO] == 0 && valor[AJ_VIDRO] == 2); // Logo color on, glass Automatic
+  assert(valor[AJ_TEMA] == 0 && valor[AJ_FUNDO] == 2);   // 2.0 factory look: white + Frost
+  assert(valor[AJ_COR_LOGO] == 0 && valor[AJ_VIDRO] == 0); // Logo color on, glass On
   // The "+" saves to Trakt. This assert passed BY CHANCE from 22/09 until #149: the vector was seven slots short (the Stalker and
   // Xtream lines), and the 1 that landed here was the automatic send one. Both ends of the stretch now.
   assert(valor[AJ_SALVOS_DEST] == 1);
@@ -197,9 +204,9 @@ int main(void) {
   assert(valor[AJ_MDB_MAL] == 0);
   assert(valor[AJ_PULAR_CREDITOS] == 1 && !ajustes_pular_creditos());
   assert(!strcmp(CHAVE[AJ_PULAR_CREDITOS], "pularCreditosLocal"));
-  assert(!somenteDesteAparelho(AJ_PULAR_CREDITOS) && ajustePortavel(AJ_PULAR_CREDITOS) && !dePerfil(AJ_PULAR_CREDITOS));
+  assert(!somenteDesteAparelho(AJ_PULAR_CREDITOS) && ajustePortavel(AJ_PULAR_CREDITOS) && dePerfil(AJ_PULAR_CREDITOS));
   assert(!strcmp(i18n(OPCOES[AJ_PULAR_CREDITOS].rotulo), "Skip the credits automatically"));
-  assert(!ajustes_proximo_auto() && ajustes_proximo_contagem() == 5);
+  assert(ajustes_proximo_auto() && ajustes_proximo_contagem() == 10);
   assert(AJ_INTERFACE_MODO == AJ_PROXIMO_CONTAGEM + 1);
   assert(AJ_MIC_BUSCA == AJ_INTERFACE_MODO + 1);
   assert(AJ_MENU_TOPO == AJ_MIC_BUSCA + 1 && AJ_ABAS_ESTILO == AJ_MENU_TOPO + 1 && AJ_TECLADO_ANDROID == AJ_ABAS_ESTILO + 1 && AJ_LEG_CONTORNO_COR == AJ_TECLADO_ANDROID + 1);
@@ -269,15 +276,15 @@ int main(void) {
   AJ_LOG_REDE == AJ_DV7 + 1 && AJ_N > AJ_LOG_REDE);
   assert(valor[AJ_LOG_REDE] == 1 && valorPadrao[AJ_LOG_REDE] == 1 &&
          uxValorPadrao(AJ_LOG_REDE) == 1 && !ajustes_log_rede()); // V_LIGA: 1 = Off
-  // Trakt comments on the pause panel: on by factory default; outside the web blob (like reacaoCreditosLocal).
-  assert(valor[AJ_PAUSA_COMENTARIOS] == 0 && valorPadrao[AJ_PAUSA_COMENTARIOS] == 0 && ajustes_pausa_comentarios());
-  assert(!strcmp(CHAVE[AJ_PAUSA_COMENTARIOS], "pausaComentariosLocal") && somenteDesteAparelho(AJ_PAUSA_COMENTARIOS) && !dePerfil(AJ_PAUSA_COMENTARIOS));
+  // Trakt comments on the pause panel: off by factory default; outside the web blob (like reacaoCreditosLocal).
+  assert(valor[AJ_PAUSA_COMENTARIOS] == 1 && valorPadrao[AJ_PAUSA_COMENTARIOS] == 1 && !ajustes_pausa_comentarios());
+  assert(!strcmp(CHAVE[AJ_PAUSA_COMENTARIOS], "pausaComentariosLocal") && somenteDesteAparelho(AJ_PAUSA_COMENTARIOS) && dePerfil(AJ_PAUSA_COMENTARIOS));
   // Each new option checks ITS position (after the existing ones), without fixing the end of the list: two options added in different PRs do not break each other.
   assert(AJ_PAUSA_COMENTARIOS > AJ_LOG_REDE && AJ_PAUSA_NOTAS == AJ_PAUSA_COMENTARIOS + 1 && AJ_PAUSA_ELENCO == AJ_PAUSA_NOTAS + 1 && AJ_N > AJ_PAUSA_ELENCO);
-  assert(valor[AJ_PAUSA_ELENCO] == 1 && valorPadrao[AJ_PAUSA_ELENCO] == 1 && !ajustes_pausa_elenco());   // V_LIGA: 1 = Off
-  assert(!strcmp(CHAVE[AJ_PAUSA_ELENCO], "pausaElencoLocal") && somenteDesteAparelho(AJ_PAUSA_ELENCO) && !dePerfil(AJ_PAUSA_ELENCO));
+  assert(valor[AJ_PAUSA_ELENCO] == 0 && valorPadrao[AJ_PAUSA_ELENCO] == 0 && ajustes_pausa_elenco());   // V_LIGA: 0 = On
+  assert(!strcmp(CHAVE[AJ_PAUSA_ELENCO], "pausaElencoLocal") && somenteDesteAparelho(AJ_PAUSA_ELENCO) && dePerfil(AJ_PAUSA_ELENCO));
   assert(valor[AJ_PAUSA_NOTAS] == 0 && valorPadrao[AJ_PAUSA_NOTAS] == 0 && ajustes_pausa_notas());
-  assert(!strcmp(CHAVE[AJ_PAUSA_NOTAS], "pausaNotasLocal") && somenteDesteAparelho(AJ_PAUSA_NOTAS) && !dePerfil(AJ_PAUSA_NOTAS));
+  assert(!strcmp(CHAVE[AJ_PAUSA_NOTAS], "pausaNotasLocal") && somenteDesteAparelho(AJ_PAUSA_NOTAS) && dePerfil(AJ_PAUSA_NOTAS));
   // #492: retomada morna e o prazo do video pronto
   assert(valor[AJ_RETOMADA_MORNA] == 0 && ajustes_retomada_morna());   // V_LIGA: 0 = Ligado
   assert(!strcmp(CHAVE[AJ_RETOMADA_MORNA], "retomadaMornaLocal") && somenteDesteAparelho(AJ_RETOMADA_MORNA) && !dePerfil(AJ_RETOMADA_MORNA));
@@ -318,7 +325,7 @@ int main(void) {
          !strcmp(OPCOES[AJ_ABERTURA_FUNDO].valores[1], "Arte") && !strcmp(OPCOES[AJ_ABERTURA_FUNDO].valores[2], "Arte borrada"));
   // #205: style of the opening screen: Centro (A3) by default, Canto (B3), local.
   assert(valor[AJ_ABERTURA_ESTILO] == 0 && ajustes_abertura_estilo() == 0);
-  assert(!strcmp(CHAVE[AJ_ABERTURA_ESTILO], "aberturaEstiloLocal") && somenteDesteAparelho(AJ_ABERTURA_ESTILO) && !dePerfil(AJ_ABERTURA_ESTILO));
+  assert(!strcmp(CHAVE[AJ_ABERTURA_ESTILO], "aberturaEstiloLocal") && somenteDesteAparelho(AJ_ABERTURA_ESTILO) && dePerfil(AJ_ABERTURA_ESTILO));
   valor[AJ_ABERTURA_ESTILO] = 1; assert(ajustes_abertura_estilo() == 1);
   valor[AJ_ABERTURA_ESTILO] = 0; assert(ajustes_abertura_estilo() == 0);
   assert(valor[AJ_VIDRO_QUALIDADE] == 0 && ajustes_vidro_qualidade() == 0 && OPCOES[AJ_VIDRO_QUALIDADE].n == 3);
@@ -326,12 +333,23 @@ int main(void) {
   valor[AJ_VIDRO_QUALIDADE] = 1; assert(ajustes_vidro_qualidade() == 1);
   valor[AJ_VIDRO_QUALIDADE] = 2; assert(ajustes_vidro_qualidade() == 2);
   valor[AJ_VIDRO_QUALIDADE] = 0;
+  // Casa (2026-12-24): the glass style: Pearl by default (a stored 0), kept on this TV (never in the account, one per profile as the rest of the glass), handed to gfx in its own numbering
+  // (0 Classic, 1 Pearl, 2 Bubble).
+  assert(valor[AJ_VIDRO_ESTILO] == 0 && ajustes_vidro_estilo() == 1 && OPCOES[AJ_VIDRO_ESTILO].n == 3);
+  assert(!strcmp(CHAVE[AJ_VIDRO_ESTILO], "vidroEstiloLocal") && somenteDesteAparelho(AJ_VIDRO_ESTILO));
+  valor[AJ_VIDRO_ESTILO] = 1; assert(ajustes_vidro_estilo() == 2);
+  // Casa (2026-12-26): the Bubble never blurs: the two rows about the blur are greyed and say why, the opacity is not.
+  assert(inativa(AJ_VIDRO_FOSCO) && inativa(AJ_VIDRO_QUALIDADE) && !inativa(AJ_VIDRO_OPAC) && !inativa(AJ_VIDRO_CONTORNO));
+  assert(uxRequisito(AJ_VIDRO_FOSCO) == AJ_VIDRO_ESTILO && uxRequisito(AJ_VIDRO_QUALIDADE) == AJ_VIDRO_ESTILO);
+  assert(strstr(ajudaOpcaoBase(AJ_VIDRO_FOSCO), "Bolha") && strstr(ajudaOpcaoBase(AJ_VIDRO_QUALIDADE), "Bolha"));
+  valor[AJ_VIDRO_ESTILO] = 2; assert(ajustes_vidro_estilo() == 0);
+  valor[AJ_VIDRO_ESTILO] = 0;
   assert(OPCOES[AJ_ABERTURA_ESTILO].n == 2 && !strcmp(OPCOES[AJ_ABERTURA_ESTILO].valores[0], "Centro") &&
          !strcmp(OPCOES[AJ_ABERTURA_ESTILO].valores[1], "Canto"));
   assert(!strcmp(i18n(OPCOES[AJ_ABERTURA_ESTILO].rotulo), "Opening screen style"));
   // #205: row titles: Classico by default (nothing changes until chosen), local, 4 values.
   assert(valor[AJ_TITULO_FIL] == 0 && ajustes_titulo_fil() == 0);
-  assert(!strcmp(CHAVE[AJ_TITULO_FIL], "rowTitleStyleLocal") && !somenteDesteAparelho(AJ_TITULO_FIL) && ajustePortavel(AJ_TITULO_FIL) && !dePerfil(AJ_TITULO_FIL));
+  assert(!strcmp(CHAVE[AJ_TITULO_FIL], "rowTitleStyleLocal") && !somenteDesteAparelho(AJ_TITULO_FIL) && ajustePortavel(AJ_TITULO_FIL) && dePerfil(AJ_TITULO_FIL));
   valor[AJ_TITULO_FIL] = 3; assert(ajustes_titulo_fil() == 3);
   valor[AJ_TITULO_FIL] = 9; assert(ajustes_titulo_fil() == 0);   // a broken file goes back to Classico
   valor[AJ_TITULO_FIL] = 0;
@@ -341,8 +359,8 @@ int main(void) {
   assert(!strcmp(i18n(OPCOES[AJ_TITULO_FIL].rotulo), "Row titles"));
   // #205: Dinamica background: Cinza by default, then Cor and Imersivo; the color is local.
   assert(valor[AJ_FUNDO_DIN] == 0 && ajustes_fundo_din() == 0);
-  assert(!strcmp(CHAVE[AJ_FUNDO_DIN], "fundoDinamicaLocal") && somenteDesteAparelho(AJ_FUNDO_DIN) && !dePerfil(AJ_FUNDO_DIN));
-  assert(!strcmp(CHAVE[AJ_FUNDO_DIN_COR], "fundoDinamicaCorLocal") && somenteDesteAparelho(AJ_FUNDO_DIN_COR) && !dePerfil(AJ_FUNDO_DIN_COR));
+  assert(!strcmp(CHAVE[AJ_FUNDO_DIN], "fundoDinamicaLocal") && somenteDesteAparelho(AJ_FUNDO_DIN) && dePerfil(AJ_FUNDO_DIN));
+  assert(!strcmp(CHAVE[AJ_FUNDO_DIN_COR], "fundoDinamicaCorLocal") && somenteDesteAparelho(AJ_FUNDO_DIN_COR) && dePerfil(AJ_FUNDO_DIN_COR));
   valor[AJ_FUNDO_DIN] = 2; assert(ajustes_fundo_din() == 2);
   valor[AJ_FUNDO_DIN] = 3; assert(ajustes_fundo_din() == 3);
   valor[AJ_FUNDO_DIN] = 9; assert(ajustes_fundo_din() == 0);   // arquivo de outra versao
@@ -350,7 +368,7 @@ int main(void) {
   assert(OPCOES[AJ_FUNDO_DIN].n == 4 && !strcmp(OPCOES[AJ_FUNDO_DIN].valores[0], "Cinza") &&
          !strcmp(OPCOES[AJ_FUNDO_DIN].valores[1], "Cor") && !strcmp(OPCOES[AJ_FUNDO_DIN].valores[2], "Imersivo") &&
          !strcmp(OPCOES[AJ_FUNDO_DIN].valores[3], "Cinza escuro"));
-  assert(!strcmp(i18n(OPCOES[AJ_FUNDO_DIN].rotulo), "Dynamic layout background"));
+  assert(!strcmp(i18n(OPCOES[AJ_FUNDO_DIN].rotulo), "Essential Home background"));
   assert(!strcmp(i18n(OPCOES[AJ_FUNDO_DIN].valores[0]), "Gray") && !strcmp(i18n(OPCOES[AJ_FUNDO_DIN].valores[2]), "Immersive"));
   assert(OPCOES[AJ_FUNDO_DIN_COR].n == 17 && !strcmp(OPCOES[AJ_FUNDO_DIN_COR].valores[valor[AJ_FUNDO_DIN_COR]], "Oceano"));
   { float a[3], b[3];   // the color follows the accent palette and the default is Oceano (#1276CE)
@@ -361,7 +379,7 @@ int main(void) {
   // #205: the size of the Moderna episode cards - Medio by factory default, local, in the title page section, with three values.
   assert(!strcmp(CHAVE[AJ_EP_TAMANHO], "epTamanhoLocal"));
   assert(valor[AJ_EP_TAMANHO] == 1 && ajustes_ep_tamanho() == 1);
-  assert(!somenteDesteAparelho(AJ_EP_TAMANHO) && ajustePortavel(AJ_EP_TAMANHO) && !dePerfil(AJ_EP_TAMANHO));
+  assert(!somenteDesteAparelho(AJ_EP_TAMANHO) && ajustePortavel(AJ_EP_TAMANHO) && dePerfil(AJ_EP_TAMANHO));
   assert(OPCOES[AJ_EP_TAMANHO].n == 3 && !strcmp(V_EP_TAMANHO[1], "Médio"));
   assert(!strcmp(i18n(OPCOES[AJ_EP_TAMANHO].rotulo), "Episode card size"));
   valor[AJ_EP_TAMANHO] = 0; assert(ajustes_ep_tamanho() == 0);
@@ -372,7 +390,7 @@ int main(void) {
   // #338: the size of the live statistics: "Lembrar o ultimo" by default, local, under Reproducao, with Lembrar + Completo/Compacto/Minimo.
   assert(!strcmp(CHAVE[AJ_ESTAT_TAMANHO], "estatTamanhoLocal"));
   assert(valor[AJ_ESTAT_TAMANHO] == 0 && ajustes_estat_tamanho() == -1);
-  assert(somenteDesteAparelho(AJ_ESTAT_TAMANHO) && !dePerfil(AJ_ESTAT_TAMANHO) && OPCOES[AJ_ESTAT_TAMANHO].n == 4);
+  assert(somenteDesteAparelho(AJ_ESTAT_TAMANHO) && dePerfil(AJ_ESTAT_TAMANHO) && OPCOES[AJ_ESTAT_TAMANHO].n == 4);
   valor[AJ_ESTAT_TAMANHO] = 1; assert(ajustes_estat_tamanho() == 0);
   valor[AJ_ESTAT_TAMANHO] = 3; assert(ajustes_estat_tamanho() == 2);
   valor[AJ_ESTAT_TAMANHO] = 0;
@@ -380,11 +398,11 @@ int main(void) {
   assert(valor[AJ_ESTAT_LADO] == 0 && ajustes_estat_lado() == 0);
   valor[AJ_ESTAT_LADO] = 1; assert(ajustes_estat_lado() == 1); valor[AJ_ESTAT_LADO] = 0;
   // 13/10: the "Apple TV" layout is called Dinamica; the stored value does not change.
-  assert(HOME_LAYOUT_DINAMICA == 2 && HOME_LAYOUT_CINEMA == 3 && HOME_LAYOUT_NUVIOFY == 4 && HOME_LAYOUT_N == 5 && OPCOES[AJ_HOME_LAYOUT].n == 5);
+  assert(HOME_LAYOUT_DINAMICA == 2 && HOME_LAYOUT_CINEMA == 3 && HOME_LAYOUT_NUVIOFY == 4 && HOME_LAYOUT_OPERA == 5 && HOME_LAYOUT_N == 6 && OPCOES[AJ_HOME_LAYOUT].n == 6);
   assert(!strcmp(V_HOME_LAYOUT[HOME_LAYOUT_NUVIOFY], "Nuviofy"));
   assert(!strcmp(V_HOME_LAYOUT[HOME_LAYOUT_CINEMA], "Cinema"));
-  assert(!strcmp(V_HOME_LAYOUT[HOME_LAYOUT_DINAMICA], "Dinâmica"));
-  assert(!strcmp(i18n(V_HOME_LAYOUT[HOME_LAYOUT_DINAMICA]), "Dynamic"));
+  assert(!strcmp(V_HOME_LAYOUT[HOME_LAYOUT_DINAMICA], "Essencial"));
+  assert(!strcmp(i18n(V_HOME_LAYOUT[HOME_LAYOUT_DINAMICA]), "Essential"));
   // Legacy manual choices migrate once; later choices survive repeated loads.
   char dir[1024], path[1200];
   snprintf(dir, sizeof dir, "%s/nuvio-perfauto-XXXXXX", nvt_dir());
@@ -461,7 +479,7 @@ int main(void) {
   assert(definirValorDireto(AJ_VIDRO_FOSCO, 2));
   assert(!gpun_fosco_vetado());
   // Player format: hidden by factory default (Casa, 2026-12-13); local (the web does not have it).
-  assert(AJ_PLR_FORMATO > AJ_LOG_REDE && AJ_PAUSA_COMENTARIOS == AJ_PLR_FORMATO + 1 && AJ_PLR_FORMATO_POS == AJ_PAUSA_ELENCO + 1 && AJ_N > AJ_PLR_FORMATO_POS);
+  assert(AJ_PLR_FORMATO > AJ_LOG_REDE && AJ_PERFIL_INFANTIL == AJ_PLR_FORMATO + 1 && AJ_PAUSA_COMENTARIOS == AJ_PERFIL_INFANTIL + 1 && AJ_PLR_FORMATO_POS == AJ_PAUSA_ELENCO + 1 && AJ_N > AJ_PLR_FORMATO_POS);
   assert(valor[AJ_PLR_FORMATO_POS] == PLR_POS_CANTO && ajustes_plr_formato_pos() == PLR_POS_CANTO);
   assert(!strcmp(CHAVE[AJ_PLR_FORMATO_POS], "plrFormatoPosLocal") && somenteDesteAparelho(AJ_PLR_FORMATO_POS));
   valor[AJ_PLR_FORMATO_POS] = 99; assert(ajustes_plr_formato_pos() == PLR_POS_CANTO);   // fora da lista: o canto
@@ -474,11 +492,12 @@ int main(void) {
   valor[AJ_PLR_FORMATO] = PLR_FMT_MARCAS;
   // The audio codec appears by factory default; the line disappears with the row turned off.
   assert(AJ_PLR_CODEC == AJ_PLR_FORMATO_POS + 1 && AJ_N > AJ_PLR_CODEC);
-  assert(valor[AJ_PLR_CODEC] == 0 && valorPadrao[AJ_PLR_CODEC] == 0 && ajustes_plr_codec());
+  assert(valor[AJ_PLR_CODEC] == 1 && valorPadrao[AJ_PLR_CODEC] == 1 && !ajustes_plr_codec());
   assert(!strcmp(CHAVE[AJ_PLR_CODEC], "plrCodecLocal") && somenteDesteAparelho(AJ_PLR_CODEC));
   valor[AJ_PLR_FORMATO] = PLR_FMT_OFF; assert(inativa(AJ_PLR_CODEC));
   valor[AJ_PLR_FORMATO] = PLR_FMT_MARCAS; assert(!inativa(AJ_PLR_CODEC));
   unlink(path);
+  if (falhas) { printf("ajustes_padroes: %d\n", falhas); return 1; }
   puts("ajustes_padroes: ok");
   return 0;
 }

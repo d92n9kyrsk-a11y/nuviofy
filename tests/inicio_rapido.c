@@ -112,6 +112,29 @@ static void abertura(void) {
   CHECK(!inicio_abre_vencida(&g));
   g.desdeMs = INICIO_ABRE_PESADO_MS + 1;
   CHECK(inicio_abre_vencida(&g));
+  // Casa (2026-12-23): Inception 4K on the Mi Box. 128 MB read, nothing in the sample queue: stuck, loses at 8 s even
+  // when heavy and with a worse next one.
+  memset(&g, 0, sizeof g);
+  g.pesado = 1; g.bytesLidos = INICIO_ABRE_PRESO_BYTES; g.amostrasBytes = 0; g.desdeMs = INICIO_ABRE_PRESO_MS + 1;
+  CHECK(inicio_abre_presa(&g));
+  CHECK(inicio_abre_prazo_ms(&g) == INICIO_ABRE_PRESO_MS);
+  CHECK(inicio_abre_vencida(&g));
+  g.desdeMs = INICIO_ABRE_PRESO_MS - 1;
+  CHECK(!inicio_abre_vencida(&g));
+  // Slow network (Interstellar: 3 MB in 10 s): not stuck, the 4K keeps its 60 s.
+  g.bytesLidos = 3 * 1024 * 1024; g.desdeMs = 20000;
+  CHECK(!inicio_abre_presa(&g) && !inicio_abre_vencida(&g));
+  // Samples arrived, or the player does not say: never stuck.
+  g.bytesLidos = INICIO_ABRE_PRESO_BYTES * 4; g.amostrasBytes = 2490368;
+  CHECK(!inicio_abre_presa(&g));
+  g.amostrasBytes = -1;
+  CHECK(!inicio_abre_presa(&g));
+  // Tracks or buffer already there: data reaches the player, not stuck.
+  g.amostrasBytes = 0; g.dadoChegando = 1;
+  CHECK(!inicio_abre_presa(&g));
+  // A frame already drawn still never loses.
+  g.dadoChegando = 0; g.quadro = 1;
+  CHECK(!inicio_abre_vencida(&g));
 }
 
 static void motivo(void) {

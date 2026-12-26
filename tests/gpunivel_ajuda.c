@@ -16,8 +16,8 @@ int main(void) {
     for (int n = 1; n <= 2; n++) {
       gpun_definir_nivel(n);
       const char *aviso = i18n(n == 2
-        ? "Efeitos visuais está em mínimos nesta TV; a opção tem pouco efeito. Ajuste em Esta TV › Efeitos visuais."
-        : "Efeitos visuais está em leves nesta TV; a opção tem pouco efeito. Ajuste em Esta TV › Efeitos visuais.");
+        ? "Efeitos visuais está em mínimos nesta TV; a opção tem pouco efeito. Ajuste em Sistema › Efeitos visuais."
+        : "Efeitos visuais está em leves nesta TV; a opção tem pouco efeito. Ajuste em Sistema › Efeitos visuais.");
       if (idioma != IDIOMA_PT) assert(strncmp(aviso, "Efeitos visuais está", 19));
       for (int off = 0; off <= 1; off++) {
         valor[AJ_VIDRO] = valor[AJ_PROF] = off;

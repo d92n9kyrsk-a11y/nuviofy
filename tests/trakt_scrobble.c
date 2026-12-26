@@ -6,7 +6,7 @@
 #include <string.h>
 
 int main(void) {
-  ScrobbleEstado s = { "", 0 };
+  ScrobbleEstado s = { "", 0, 0, 0.0 };
   char c[400];
   const char *ep = "tt0944947:5:3";
 
@@ -37,6 +37,20 @@ int main(void) {
   assert(scrobble_decidir(&s, SCR_EV_TOCANDO, ep, 0.3) == SCR_START);   // a pausa pulada tambem encerra o "tocando"
   assert(scrobble_decidir(&s, SCR_EV_PAUSOU, ep, 93.1) == SCR_NADA);
   assert(scrobble_decidir(&s, SCR_EV_TOCANDO, "", 0) == SCR_NADA);
+  // Casa (2026-12-24): Back sends PAUSOU and then SAIU; the second pause is not sent again at the same progress.
+  { ScrobbleEstado d = { "", 0, 0, 0.0 };
+    const char *f = "tt0816692";
+    assert(scrobble_decidir(&d, SCR_EV_TOCANDO, f, 5.2) == SCR_START);
+    assert(scrobble_decidir(&d, SCR_EV_PAUSOU, f, 6.5) == SCR_PAUSE);
+    assert(scrobble_decidir(&d, SCR_EV_SAIU, f, 6.5) == SCR_NADA);
+    assert(scrobble_decidir(&d, SCR_EV_TOCANDO, f, 6.5) == SCR_START);
+    assert(scrobble_decidir(&d, SCR_EV_PAUSOU, f, 10.0) == SCR_PAUSE);
+    assert(scrobble_decidir(&d, SCR_EV_SAIU, f, 30.0) == SCR_PAUSE);    // moved while paused: the new progress goes
+    assert(scrobble_decidir(&d, SCR_EV_TOCANDO, f, 30.0) == SCR_START);
+    assert(scrobble_decidir(&d, SCR_EV_PAUSOU, f, 50.0) == SCR_PAUSE);
+    assert(scrobble_decidir(&d, SCR_EV_SAIU, f, 85.0) == SCR_STOP);     // completion always goes
+    assert(scrobble_decidir(&d, SCR_EV_TOCANDO, f, 1.0) == SCR_START);
+    assert(scrobble_decidir(&d, SCR_EV_SAIU, f, 40.0) == SCR_PAUSE); }  // no pause before: exit pauses
 
   scrobble_corpo(c, sizeof c, ep, 42.456);
   assert(!strcmp(c, "{\"show\":{\"ids\":{\"imdb\":\"tt0944947\"}},"

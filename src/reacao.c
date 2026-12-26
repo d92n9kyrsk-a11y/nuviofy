@@ -198,10 +198,12 @@ static void mesclarNotasSimkl(const SimklNota *src, int n) {
 
 // Per frame from the main loop. Cheap: no network here (the thread is in simkl.c).
 // WHEN: right after Simkl is linked or the profile changes, then every 6 h while the app stays open.
+static void avisoNotaSoltar(void);   // Casa (2026-12-18): see avisoNota
 void reacao_simkl_passo(unsigned agoraMs) {
   static int perfilVisto = -999, ligado, pedindo;
   static unsigned proximoMs, inicioMs;
   static SimklNota lote[SIMKL_NOTAS_MAX];
+  avisoNotaSoltar();   // Casa (2026-12-18): every frame, main thread; see avisoNota
   if (!simkl_ativo()) { ligado = 0; pedindo = 0; return; }
   // Casa (2026-12-14): on a profile change wait a few seconds before asking, so the previous profile's batch
   // has been dropped (simkl_esquecer) and can never land in the new profile's file.
@@ -372,6 +374,10 @@ static struct {
   int    foco;
   int    estrelas;               // focus on the star row (UP); DOWN goes back to the pills
   int    nota;                   // 1 to 10 in half stars; 0 = no choice yet
+  // Casa (2026-12-18): the "Rating saved" card (step 2) draws the stars, so the arrows must move them (the owner pressed a
+  // thumb at the end of a film and then could not change the stars). Moved there, the new value waits here until OK, Back
+  // or the count, so each half-star press does not send a rating to Trakt/Simkl.
+  int    notaPend;
   // 0 = liked / did not like; 1 = "send a message?" (only with a source rec).
   int    passo;
   int    escrevendo;             // the on-screen keyboard is open because of this card
@@ -396,9 +402,16 @@ static int reacaoTelefoneGeracao;
 
 int reacao_aberta(void) { return c.aberto; }
 
+// Casa (2026-12-22): Liquid Glass UI's motion for the card. Over a page or a panel it asks for an answer, as their
+// GlassDialog; in the player's corner it comes and goes by itself, as their GlassToaster.
+static GfxJanela notaJan;
+static float notaJanIni(GfxRect r, float *a) {
+  return c.modoPainel || c.modoDetalhe ? gfx_janela_ini(&notaJan, r, c.aberto, a) : gfx_aviso_ini(&notaJan, r, c.aberto, a);
+}
 static void abrir(const char *imdb, const char *midia, const char *titulo,
                   const char *poster, int detalhe, Uint32 agora) {
   memset(&c, 0, sizeof c);
+  memset(&notaJan, 0, sizeof notaJan);
 #ifdef NV_TOUCH_UI
   telefonecartao_limpar(&reacaoTelefone); reacaoTelefoneGeracao++;
 #endif
@@ -437,8 +450,10 @@ static void fecharTeclado(void) {
   c.escrevendo = 0;
 }
 
+static void salvarNotaPendente(void);
 void reacao_fechar(void) {
   fecharTeclado();
+  salvarNotaPendente();   // Casa (2026-12-18): the player closing the card keeps stars moved on it, like Back does
   c.aberto = 0;
   oferecido[0] = 0;
   durVista = durEstavel = 0.0;
@@ -489,6 +504,20 @@ static float notaMola(float atual, float alvo, float dt, float rigidez) {
   return atual + (alvo - atual) * (1.f - expf(-rigidez * dt));
 }
 
+// Casa (2026-12-18): the "Rating saved" pill waits for the card to close. Shown with the card open it sat on top of
+// the card's key hints (bottom right, where the clock lives), and the card already says "Rating saved" with its own
+// Undo. Kept outside `c`, which abrir() clears; a profile switch drops it.
+static struct { int tem; uint64_t sessao; char titulo[160]; } avisoNota;
+static void avisoNotaSoltar(void) {
+  IlhaAcao acao = {0};
+  if (!avisoNota.tem || c.aberto) return;
+  avisoNota.tem = 0;
+  if (!perfis_sessao_atual(avisoNota.sessao)) return;
+  acao.icone = "aj_star"; acao.frase = i18n("Avaliação salva"); acao.titulo = avisoNota.titulo;
+  acao.tipo = ILHA_INFO; acao.desfazer = desfazerNota;
+  ilhaacao_feita(&acao);
+}
+
 static void confirmarNota(int nota) {
   snprintf(anterior.id, sizeof anterior.id, "%s", c.alvo);
   snprintf(anterior.tipo, sizeof anterior.tipo, "%s", c.midia);
@@ -497,11 +526,18 @@ static void confirmarNota(int nota) {
   reacao_nota_definir(c.alvo, nota);
   // Preserve the direct reply to a recommendation, even for an episode score.
   if (strchr(c.alvo, ':') && c.rec > 0) recresp_responder(c.rec, reacao_nota_para_reacao(nota), NULL);
-  IlhaAcao acao = {0};
   c.nota = nota; c.notaA = nota; c.varredura = 0;
-  acao.icone = "aj_star"; acao.frase = i18n("Avaliação salva"); acao.titulo = c.titulo;
-  acao.tipo = ILHA_INFO; acao.desfazer = desfazerNota;
-  ilhaacao_feita(&acao);
+  avisoNota.tem = 1; avisoNota.sessao = c.sessao;
+  snprintf(avisoNota.titulo, sizeof avisoNota.titulo, "%s", c.titulo);
+  avisoNotaSoltar();   // right away when the card is already closed (Back, countdown, player closing)
+}
+
+// Casa (2026-12-18): see notaPend.
+static void salvarNotaPendente(void) {
+  if (!c.notaPend) return;
+  c.notaPend = 0;
+  if (!c.aberto || !perfis_sessao_atual(c.sessao)) return;   // a profile switch drops it: never rate on the wrong profile
+  if (c.nota >= 1 && c.nota <= 10 && c.nota != reacao_nota(c.alvo)) confirmarNota(c.nota);
 }
 
 static void responder(const char *imdb, int v, int nota);
@@ -595,7 +631,7 @@ void reacao_player_atualizar(float dt, Uint32 agora, const CatItem *ci, int ehSe
   // THE COUNT: 8 s since opening or the last key. Only in the player.
   if (c.escrevendo) { teclado_atualizar(dt, agora); c.desde = agora; }
   if (c.aberto && !perfis_sessao_atual(c.sessao)) c.aberto = 0;
-  if (c.aberto && !c.modoDetalhe && agora - c.desde >= REACAO_TIMEOUT_MS) c.aberto = 0;
+  if (c.aberto && !c.modoDetalhe && agora - c.desde >= REACAO_TIMEOUT_MS) { salvarNotaPendente(); c.aberto = 0; }   // Casa (2026-12-18)
   // STABLE DURATION, the same guard as posplay: the provisional duration of the first
   // instant must not let "half the film" reach 15 s.
   if (dur - durVista > 2.0 || durVista - dur > 2.0) { durVista = dur; durEstavel = 0.0; }
@@ -632,6 +668,27 @@ void reacao_player_atualizar(float dt, Uint32 agora, const CatItem *ci, int ehSe
   printf("[reacao] pergunta de %s em %.0fs de %.0fs%s\n", id, pos, dur,
          c.rec ? " (veio de recomendacao)" : "");
   fflush(stdout);
+}
+
+// Casa (2026-12-22): R30, see reacao.h. The person asked for the card, so none of the automatic guards apply
+// (already rated, end of season, half of the runtime): an episode rated before opens again to be changed.
+// No marcarPendente: a card she opened and let go is not a question waiting on the title page.
+int reacao_player_abrir(const CatItem *ci, int ehSerie, Uint32 agora) {
+  char id[24];
+  if (!ci || !ci->imdb[0] || c.aberto) return 0;
+  atividade_id_puro(id, sizeof id, ci->imdb);
+  if (strncmp(id, "tt", 2)) return 0;
+  abrir(id, ehSerie ? "series" : "movie", ci->titulo, ci->poster, 0, agora);
+  if (ehSerie && playerE > 0) {
+    Nota *n;
+    snprintf(c.alvo, sizeof c.alvo, "%s:%d:%d", id, playerT, playerE);
+    n = achaNota(c.alvo); c.tags = n ? n->tags : 0;
+  }
+  snprintf(oferecido, sizeof oferecido, "%s", id);
+  ultimoAgora = agora;
+  printf("[reacao] pergunta de %s pelo botao Avaliar\n", c.alvo);
+  fflush(stdout);
+  return 1;
 }
 
 // The step 2 keyboard answered. Called by whoever animates the card.
@@ -678,14 +735,26 @@ int reacao_evento(const SDL_Event *e, int controlesVisiveis) {
   if (e->key.repeat && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) return 1;
   if (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == SDLK_BACKSPACE ||
       e->key.keysym.scancode == NV_SCANCODE_BACK) {
+    salvarNotaPendente();       // Casa (2026-12-18): stars moved on the saved card are kept, as the hint "Close" implies
     c.aberto = 0;               // pula; a pendencia fica
     return 1;
   }
   if (c.passo == 2) {
     c.desde = ultimoAgora;
     if (!strchr(c.alvo, ':')) {
-      if (k == SDLK_LEFT) c.desfazerFoco = 1;
-      if (k == SDLK_RIGHT) c.desfazerFoco = 0;
+      // Casa (2026-12-18): LEFT/RIGHT move the stars this card shows (half a star a press); they used to only move the
+      // focus off and on "Undo", the card's one button. The button turns into "Save" while a change is waiting.
+      if (k == SDLK_LEFT || k == SDLK_RIGHT) {
+        if (!c.nota) c.nota = reacao_nota(c.alvo);
+        c.notaA = notaVisivel();
+        if (k == SDLK_LEFT && c.nota > 1) c.nota--;
+        if (k == SDLK_RIGHT && c.nota < 10) c.nota++;
+        c.varredura = ultimoAgora;
+        c.notaPend = c.nota != reacao_nota(c.alvo);
+        c.desfazerFoco = 1;
+        return 1;
+      }
+      if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && c.notaPend) { salvarNotaPendente(); return 1; }
       if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
         if (c.desfazerFoco) ilhaacao_botao(1);
         c.aberto = 0;
@@ -939,7 +1008,8 @@ static float notaBotao(float x, float y, const char *rotulo, const char *icone, 
   // Selection remains visible after focus moves away; glass belongs to the island.
   if (icone && !strcmp(icone, "aj_check")) gfx_cor(r, .5f, ar, ag, ab, .22f * a);
   if (f > .005f) gfx_cor(r, .5f, ar, ag, ab, f * a);
-  int cor = f > .5f ? plrui_tinta() : 239;
+  // Casa (2026-12-22): a fill of its own, not the lens: the accent's ink also in the iOS look (plrui_tinta is the lens's).
+  int cor = f > .5f ? ajustes_tinta_foco() : 239;
   if (icone) gfx_icone((GfxRect){x + 20, r.y + 16, 24, 24}, icone, cor / 255.f, cor / 255.f, cor / 255.f, a);
   float dx = icone ? 54 : 24;
   TxtLinha l = txt_linha_corta(TXT_ILHA_ITEM, rotulo, cor, cor, cor, 255, w - dx - 18);
@@ -951,7 +1021,12 @@ static void painelNota(GfxRect r, float a) {
   float ar, ag, ab;
   corNota(&ar, &ag, &ab);
   plrui_material(r, 32, 0, a);
-  gfx_cor(r, 32 / r.h, .055f, .059f, .071f, (ajustes_vidro() ? .78f : .98f) * a);
+  // Casa (2026-12-22): their glass as it is; the dark base stays only over the running video, which it cannot blur.
+  if (ajustes_vidro()) {
+    if (gfx_vidro_ha_video(r)) gfx_cor(r, 32 / r.h, .055f, .059f, .071f, .62f * a);   // vidro-ok: live video cannot be blurred
+    return;
+  }
+  gfx_cor(r, 32 / r.h, .055f, .059f, .071f, .98f * a);   // vidro-ok: glass off
   gfx_luz_canto(r, 32 / r.h, 48, -80, r.w * 1.1f, ar, ag, ab, .16f * a);
 }
 
@@ -964,7 +1039,7 @@ static void textoNota(TxtEstilo estilo, const char *s, float x, float y, float a
 static void ilhaNotaDesenhar(float baseY, float a) {
   const int ep = strchr(c.alvo, ':') != NULL, salvo = c.passo == 2;
   float w = 710, h = ep ? 574 : salvo ? 474 : c.estrelas ? 545 : 509;
-  float x = NV_TELA_W - 48 - w, y = baseY - h + (1 - a) * 24;
+  float x = NV_TELA_W - 48 - w, y = baseY - h, ji;
   float tx = x + 34, ty = y + 30, ar, ag, ab;
   static const char *const icons[] = {"pl_thumbs-down", "pl_thumbs-up", NULL};   // NULL: two thumbs, "Loved it"
   corNota(&ar, &ag, &ab);
@@ -973,6 +1048,8 @@ static void ilhaNotaDesenhar(float baseY, float a) {
     y = (NV_TELA_H - h) * .5f; tx = x + 34; ty = y + 30;
   }
   if (c.aberto && (c.modoDetalhe || c.modoPainel)) ponteiro_camada();
+  ji = notaJanIni((GfxRect){x, y, w, h}, &a);
+  if (!ji) return;
   painelNota((GfxRect){x, y, w, h}, a);
   GfxRect thumb = {tx, ty + 10, 65, 76};
   GLuint tex = c.poster[0] ? tex_obter_larg(c.poster, 76) : 0;
@@ -1006,7 +1083,7 @@ static void ilhaNotaDesenhar(float baseY, float a) {
       float f = c.estrelas || (c.modoDetalhe && !c.interagiu) ? 0 : anim_clamp(c.focoA[i], 0, 1);
       float d = 84 + 4 * f;
       GfxRect r = {cx - d * .5f, ty - 2 * f, d, d};
-      if (f > .01f) gfx_luz_canto((GfxRect){cx - 64, ty - 20, 128, 128}, .5f, 64, 64, 85, ar, ag, ab, .18f * f * a);
+      if (f > .01f && !ajustes_vidro()) gfx_luz_canto((GfxRect){cx - 64, ty - 20, 128, 128}, .5f, 64, 64, 85, ar, ag, ab, .18f * f * a);
       gfx_cor(r, .5f, 1, 1, 1, .08f * a);
       if (f > .01f) gfx_cor(r, .5f, ar, ag, ab, f * a);
       float ink = f > .5f ? .13f : .82f;
@@ -1077,9 +1154,11 @@ static void ilhaNotaDesenhar(float baseY, float a) {
   float fy = y + h - (salvo || ep ? 106 : 76);
   gfx_cor((GfxRect){tx, fy, 642, 1}, 0, 1, 1, 1, .08f * a);
   if (salvo && !ep) {
-    float dw = notaBotao(tx, fy + 21, "Desfazer", "pl_rotate-ccw", c.desfazerFoco, a, 0);
+    // Casa (2026-12-18): with stars moved and not yet saved, the one button saves them (see notaPend).
+    const char *acao = c.notaPend ? "Salvar" : "Desfazer";
+    float dw = notaBotao(tx, fy + 21, acao, c.notaPend ? "aj_check" : "pl_rotate-ccw", c.desfazerFoco, a, 0);
     if (c.aberto && a > .99f && a < 1.01f) ponteiro_alvo(tx, fy + 21, dw, 56, ponteiroDesfazer, NULL, 1, 0);
-    const char *keys[] = {"OK", "Voltar"}, *labels[] = {"Desfazer", "Fechar"};
+    const char *keys[] = {"OK", "Voltar"}, *labels[] = {acao, "Fechar"};
     plrui_dicas(keys, labels, 2, tx + 642, fy + 49, 1, a);
   } else if (ep && salvo) {
     float sw = notaBotao(tx, fy + 21, "Salvar avaliação", NULL, c.tagFoco == TAG_N, a, 0);
@@ -1110,6 +1189,7 @@ static void ilhaNotaDesenhar(float baseY, float a) {
   }
   if (!c.modoDetalhe && c.aberto)
     plrui_trilho((GfxRect){tx, y + h - 5, 642, 3}, fmaxf(0, 1.f - (float)(ultimoAgora - c.desde) / REACAO_TIMEOUT_MS), ar, ag, ab, .4f * a);
+  gfx_janela_fim(ji);
 }
 
 static void reacao_desenharCorpo_(Uint32 agora, float baseY);
@@ -1122,7 +1202,7 @@ void reacao_desenhar(Uint32 agora, float baseY) {
   if (c.aberto && c.escrevendo && teclado_aberto()) teclado_desenhar(agora);
 }
 static void reacao_desenharCorpo_(Uint32 agora, float baseY) {
-  float a = c.anim, w = 800.0f, h, x, y, lead, hp, pw = 0.0f;
+  float a = c.anim, w = 800.0f, h, x, y, lead, hp, pw = 0.0f, ji;
   char perg[256], orig[160], ver[160];
   static const char *const ICONE[3] = { "pl_thumbs-down", "pl_thumbs-up", "pl_thumbs-up" };
   int i;
@@ -1146,19 +1226,21 @@ static void reacao_desenharCorpo_(Uint32 agora, float baseY) {
   hp = txt_bloco_corta(TXT_ILHA_PERGUNTA, perg, 0, 0, 0, -4000.0f, -4000.0f, w - 72.0f, lead, 0.0f, 2);
   h = 66.0f + (orig[0] ? 30.0f + 12.0f : 0.0f) + hp + 28.0f + 56.0f + 28.0f + 22.0f + 30.0f + (c.passo == 0 ? ESTRELA_LINHA : 0.0f);
   x = NV_TELA_W - RX_MARGEM - w;
-  y = baseY - h + (1.0f - a) * 24.0f;
+  y = baseY - h;
   if (c.modoPainel) {
     // Over the panel: centered on it and at the screen's height, like the poster menu
     // opened from the panel (ctx_centro_dica).
     x = (c.cx >= 0.0f ? c.cx : NV_TELA_W * 0.5f) - w * 0.5f;
     if (x + w > NV_TELA_W - 24.0f) x = NV_TELA_W - 24.0f - w;
     if (x < 24.0f) x = 24.0f;
-    y = (NV_TELA_H - h) * 0.5f + (1.0f - a) * 24.0f;
+    y = (NV_TELA_H - h) * 0.5f;
   }
   // On the title's page and the Saved panel the card is modal (the keys do not leak):
   // layer, the targets behind it stop counting. On the player it is not a layer: with
   // the controls on screen the keys belong to the player.
   if (c.aberto && (c.modoDetalhe || c.modoPainel)) ponteiro_camada();
+  ji = notaJanIni((GfxRect){ x, y, w, h }, &a);
+  if (!ji) return;
   painelNota((GfxRect){ x, y, w, h }, a);
   plrui_kicker("Sua nota", x + 36, y + 28, 174, 179, 186, a);
   { float ty = y + 66.0f, tx = x + 36.0f;
@@ -1192,6 +1274,7 @@ static void reacao_desenharCorpo_(Uint32 agora, float baseY) {
         if (resta < 0.0f) resta = 0.0f;
         plrui_trilho((GfxRect){ tx + tw, yc - 2.0f, w - 72.0f - tw, 4.0f }, resta, 0.953f, 0.949f, 0.937f, a * 0.55f);
       } } }
+  gfx_janela_fim(ji);
 }
 
 // --- title page --------------------------------------------------------------
@@ -1261,7 +1344,8 @@ void reacao_detalhe_dica(const CatItem *ci, float a) {
   float x, y, w;
   // The open card (from the page) draws above everything, with its own spring.
   if (c.aberto && !perfis_sessao_atual(c.sessao)) c.aberto = 0;
-  if (c.aberto && c.modoDetalhe && !c.modoPainel) {
+  if (!c.aberto && (!c.imdb[0] || !perfis_sessao_atual(c.sessao))) memset(&notaJan, 0, sizeof notaJan);
+  if ((c.aberto || notaJan.viva) && c.modoDetalhe && !c.modoPainel) {   // Casa (2026-12-22): also while the card leaves
     ultimoAgora = SDL_GetTicks();
     if (c.escrevendo) { teclado_atualizar(1.0f / 60.0f, SDL_GetTicks()); tecladoResultado(); }
     c.anim = notaMola(c.anim, 1.0f, 1.0f / 60.0f, NV_MOLA_TELA);
@@ -1387,8 +1471,7 @@ void reacao_painel_atualizar(float dt, Uint32 agora) {
 
 void reacao_painel_desenhar(Uint32 agora) {
   if (!c.modoPainel || c.anim < 0.01f) return;
-  { GfxRect tela = { 0, 0, 1920.0f, 1080.0f };
-    gfx_cor(tela, 0.0f, 0, 0, 0, 0.55f * c.anim); }
+  gfx_janela_veu(&notaJan, c.aberto);
   reacao_desenhar(agora, NV_TELA_H);
 }
 

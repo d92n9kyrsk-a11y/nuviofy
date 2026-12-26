@@ -1029,6 +1029,8 @@ static void desenharCanais(GfxRect r, float ar, float ag, float ab) {
   gfx_recorte(r.x, r.y + 90.0f, r.w, r.h - 106.0f);
   }
 #endif
+  // Casa (2026-12-26): one liquid selection: the mark of the source being tested glides to the next one.
+  gfx_foco_grupo(GFX_FOCO_TVDIAG, r.x, r.y);
   for (i = 0; i < L.n; i++) {
     const LtdItem *it = &L.it[i];
     GfxRect ln = { r.x + 32.0f, r.y + 90.0f + (float)i * (LTD_LINHA + 4.0f), r.w - 64.0f, LTD_LINHA };
@@ -1066,6 +1068,7 @@ static void desenharCanais(GfxRect r, float ar, float ag, float ab) {
       gfx_cor((GfxRect){ px, yc - 4.5f, 9, 9 }, 0.5f, ar, ag, ab, 1);
     }
   }
+  gfx_foco_grupo_fim();
 #ifdef NV_TOUCH_UI
   if (layout_modo_mobile()) gfx_sem_recorte();
 #endif
@@ -1101,7 +1104,7 @@ static void desenharTeste(GfxRect r, float ar, float ag, float ab, Uint32 agora)
       snprintf(a, sizeof a, "%s  \xe2\x86\x92  %s", letraModo(mc), letraModo(L.recModo));
       metrica(r, r.y + 189.5f, "Modo do player da Live TV", a, mc == L.recModo ? 190 : 255, mc == L.recModo ? 189 : 255, mc == L.recModo ? 187 : 255);
     }
-    txt_bloco(TXT_ILHA_HORA, i18n("Ficam em Ajustes › TV ao vivo › Se o canal não abre, e dá para mudar à mão depois."),
+    txt_bloco(TXT_ILHA_HORA, i18n("Ficam em Ajustes › TV ao vivo › Canais, e dá para mudar à mão depois."),
               243, 242, 239, r.x + 32.0f, r.y + r.h - 28.0f - 44.0f, r.w - 64.0f, 22.0f, 0.45f, 2);
     return;
   }
@@ -1353,7 +1356,7 @@ static float ltdPhoneCorpo(float x, float y, float w, float a) {
         snprintf(val, sizeof val, "%s → %s", letraModo(ajustes_livetv_modo()), letraModo(L.recModo));
         y += ltdPhoneCampo("Modo do player da Live TV", val, x, y, w, a);
       }
-      y += ltdPhoneTexto(TXT_CAPTION, i18n("Ficam em Ajustes › TV ao vivo › Se o canal não abre, e dá para mudar à mão depois."), x, y, w, a) + 18;
+      y += ltdPhoneTexto(TXT_CAPTION, i18n("Ficam em Ajustes › TV ao vivo › Canais, e dá para mudar à mão depois."), x, y, w, a) + 18;
     }
     y += ltdPhoneSecao("Recomendações", x, y, w, a);
     y += ltdPhoneRec(x, y, w, a);

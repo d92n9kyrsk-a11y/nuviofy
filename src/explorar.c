@@ -235,7 +235,7 @@ static void cartaz(const MapaObra *obra, GfxRect r, float f, float a) {
   if(telefoneui_ativo())largura=fmaxf(largura,r.w*gfx_escala());
 #endif
   GLuint t = url && url[0] ? tex_obter_larg(url, largura) : 0;
-  float raio = 10.0f / r.w;
+  float raio = fminf(ajustes_raio_poster_px() / r.w, 0.5f);   // Casa (2026-12-26): "Poster corners" (10 px from the factory) rules here too
   if (f > 0.01f)
     gfx_rect((GfxRect){ r.x - 40.0f, r.y - 20.0f, r.w + 80.0f, r.h + 80.0f }, 0,
              GFX_SOMBRA, 1.0f, 0, 0, 0.5f, 0, 0, 0, 0.5f * f * a);

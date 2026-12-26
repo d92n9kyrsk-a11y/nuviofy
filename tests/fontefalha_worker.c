@@ -3,6 +3,10 @@
 #define SDL_MAIN_HANDLED
 #include "../src/streams.c"
 #include "stub_player_source_actions.h"
+// Casa (2026-12-18): streams.c now reads the original language (extras.c) and marks out-of-cache sources by type
+// (fontesmortas.c); neither file is linked here and the worker never reaches them for real.
+const char *extras_idioma_original(void) { return ""; }
+void fontesmortas_marcar_tipo(const Stream *s, int tipo) { (void)s; (void)tipo; }
 #include <assert.h>
 
 typedef struct { int servico, arquivo; char hash[48]; } Pedido;
@@ -52,6 +56,15 @@ int p2p_ultimo_erro(void) { return 0; }
 int p2pmotor_e_url(const char *url) { return url && strstr(url, "/embedded/") != NULL; }
 int debrid_servico_disponivel(int s) { return !!(disponiveis & (1u << s)); }
 AddEstado addons_estado(void) { return estadoAddons; }
+// Casa (2026-12-22): the single TorBox question. Hashes starting with "fora" are known to be absent.
+static int nLotes, nLoteHashes;
+void debrid_tb_conferir_lote(const char *const *h, int nh) { nLotes++; nLoteHashes = nh; assert(!nh || h[0][0]); }
+static int nEsquecidos;
+void debrid_tb_esquecer(const char *h) { if (h && *h) nEsquecidos++; }
+int debrid_sabido_fora(const char *h) { return nLotes && !strncmp(h, "fora", 4); }
+// Casa (2026-12-23): the early question runs on its own thread only with a usable TorBox key; none here.
+void debrid_tb_conferir_cedo(const char *const *h, int nh) { (void)h; (void)nh; }
+int debrid_tb_pronto(void) { return 0; }
 int debrid_resolver_servico_cache(int s, const char *hash, int arq,
                                  char *url, unsigned tam, int *fora) {
   assert(nPedidos < (int)(sizeof pedidos / sizeof pedidos[0]));
@@ -95,6 +108,13 @@ int ajustes_fonte_regex_modo(void) { return 0; }
 int ajustes_fonte_usar_outros(void) { return 0; }
 int ajustes_fonte_prioridade(void) { return prioridadeTeste; }
 int ajustes_fonte_hdr(void) { return 1; }
+// Casa (2026-12-23): the "Wait for add-ons" time (stream_falha_prazo_passou). -1 = wait for all, as before.
+static int prazoTeste = -1; static unsigned buscaMsTeste;
+int ajustes_fonte_prazo_ms(void) { return prazoTeste; }
+int ajustes_home_nuviofy(void) { return 0; }
+unsigned addons_busca_ms(void) { return buscaMsTeste; }
+// Casa (2026-12-23): streams.c now asks fontesmortas.c whether a channel source lies about its audio; this test does not link that file.
+int fontecanais_enganosa(const Stream *s) { (void)s; return 0; }
 int ajustes_fonte_manual(void) { return 0; }
 int ajustes_fonte_idioma_audio(void) { return 0; }
 int ajustes_fonte_preparar(void) { return 1; }
@@ -115,6 +135,7 @@ int ajustes_fonte_primeira(void) { return prioridadeTeste == 3 || primeiraTeste;
 int ajustes_fonte_ordem_uso(void) { return 0; }
 int ajustes_dolby_vision(void) { return 0; }
 int ajustes_dolby_atmos(void) { return 0; }
+int ajustes_imax(void) { return 0; }   // Casa (2026-12-21): R48 stub
 int ajustes_dv_mkv(void) { return 0; }
 int ajustes_tamanho_max_gb(void) { return 0; }
 int ajustes_tamanho_min_gb(void) { return 0; }
@@ -168,6 +189,7 @@ static Stream fonte(const FonteFalhaConfig *c, int addon, const char *hash, int 
 }
 static void resetar(void) {
   prioridadeTeste = 1; primeiraTeste = 0; qualidadeTeste = "Automatica";
+  nLotes = nLoteHashes = nEsquecidos = 0;
   nPedidos = nHttp = cancelar = trocar = errar = duplicar = recusar = bloquearManual = 0;
   disponiveis = 15; estadoAddons = ADD_PRONTO;
   falharServico = -1;
@@ -208,7 +230,11 @@ static void identidadeEDedup(void) {
   resetar(); FonteFalhaConfig c = cfg(1, 0, 2);
   Stream l[] = {fonte(&c, 0, "hash-a", 0), fonte(&c, 1, "hash-a", 0),
                 fonte(&c, 0, "hash-a", 1), fonte(&c, 0, "hash-b", 0)};
-  stream_definir_lista(l, 4); duplicar = 1;
+  // Casa (2026-12-18): the normal entry now drops the same hash/file from another addon (Debrid Stream
+  // duplicate rule); the exact entry keeps every row, so the worker's own skip/refund stays covered.
+  stream_definir_lista(l, 4); assert(stream_n() == 3);
+  stream_definir_lista_idade_exata(l, 4, 0); assert(stream_n() == 4);
+  duplicar = 1;
   FonteFalhaSessao *s = fontefalha_sessao_nova(&c, 1, -1); assert(s);
   int idx, serv; char url[4096]; unsigned ger = stream_lista_geracao();
   assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_PROXIMA && idx == 0);
@@ -259,7 +285,10 @@ static void cachePertenceAoServico(void) {
 static void hashCanonicoEAplicacaoSobreposta(void) {
   resetar(); FonteFalhaConfig c = cfg(1, 0, 2);
   Stream l[] = {fonte(&c, 0, "AABBCC", 4), fonte(&c, 1, "aabbcc", 4), fonte(&c, 0, "AABBCC", 5)};
-  stream_definir_lista(l, 3);
+  // Casa (2026-12-18): the normal entry drops the case-only duplicate from the other addon; the exact entry
+  // keeps it, so the worker's canonical-hash check is still the one under test.
+  stream_definir_lista(l, 3); assert(stream_n() == 2);
+  stream_definir_lista_idade_exata(l, 3, 0); assert(stream_n() == 3);
   FonteFalhaSessao *s = fontefalha_sessao_nova(&c, 1, -1); assert(s);
   int idx, serv; char url[4096]; unsigned ger = stream_lista_geracao();
   assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_PROXIMA && idx == 0);
@@ -383,6 +412,35 @@ static void buscaParcial(void) {
   // Final completion permits provider advance, retaining the already tried RD pair.
   estadoAddons = ADD_PRONTO; errar = 0;
   assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_PROXIMA && serv == 1 && nPedidos == 2);
+  fontefalha_sessao_liberar(s);
+}
+// Casa (2026-12-23): Inception on the Mi Box. The first provider has nothing and add-ons are still answering, but the
+// person's wait (5 s) has passed: the policy goes on to the next provider instead of waiting for the slowest add-on.
+static void buscaParcialPrazoPassou(void) {
+  resetar(); FonteFalhaConfig c = cfg(1, 0, 2);
+  Stream l = fonte(&c, 0, "hash-a", 0); stream_definir_lista(&l, 1);
+  FonteFalhaSessao *s = fontefalha_sessao_nova(&c, 3, -1); assert(s);
+  int idx, serv; char url[4096]; unsigned ger = stream_lista_geracao();
+  estadoAddons = ADD_BUSCANDO; errar = 1; prazoTeste = 5000; buscaMsTeste = 4000;
+  assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_ESPERAR && nPedidos == 1);
+  buscaMsTeste = 5100; errar = 0;
+  assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_PROXIMA && serv == 1 && nPedidos == 2);
+  // The phase did not move: a slow add-on now brings a new torrent and the first provider gets its turn again.
+  Stream l2[] = {fonte(&c, 0, "hash-a", 0), fonte(&c, 0, "hash-b", 0)};
+  stream_definir_lista(l2, 2); ger = stream_lista_geracao(); estadoAddons = ADD_PRONTO;
+  assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_PROXIMA && serv == 0 && idx == 1 && nPedidos == 3);
+  prazoTeste = -1; buscaMsTeste = 0;
+  fontefalha_sessao_liberar(s);
+  // Past the wait with nothing usable yet (only torrents TorBox does not have): keep waiting, never the end.
+  resetar(); c = cfg(1, 1, 2);
+  Stream f[] = {fonte(&c, 0, "fora-1", 0), fonte(&c, 0, "fora-2", 0)};
+  stream_definir_lista(f, 2); ger = stream_lista_geracao();
+  s = fontefalha_sessao_nova(&c, 2, -1); assert(s);
+  estadoAddons = ADD_BUSCANDO; prazoTeste = 5000; buscaMsTeste = 6000;
+  assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_ESPERAR && !nPedidos);
+  estadoAddons = ADD_PRONTO;
+  assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_FIM && !nPedidos);
+  prazoTeste = -1; buscaMsTeste = 0;
   fontefalha_sessao_liberar(s);
 }
 static void escolhaManual(void) {
@@ -550,15 +608,48 @@ static void ordemSemPrioridade(void) {
   resetar();
   puts("add-on order worker: PASS (soft cap bypass, existing priorities, manual pick, add-on eligibility)");
 }
+static void loteTiraForaDeCache(void) {
+  resetar(); FonteFalhaConfig c = cfg(1, 1, 2);
+  Stream l[] = {fonte(&c, 0, "fora-1", 0), fonte(&c, 0, "fora-2", 0), fonte(&c, 0, "fora-3", 0),
+                fonte(&c, 0, "pronto", 0), fonte(&c, 1, "", 0)};
+  strcpy(l[4].url, "https://addon.invalid/direct.mp4");
+  stream_definir_lista(l, 5);
+  // Limit of two attempts: before, the three absent torrents used them up and "pronto" was never reached.
+  FonteFalhaSessao *s = fontefalha_sessao_nova(&c, 2, -1); assert(s);
+  int idx, serv; char url[4096]; unsigned ger = stream_lista_geracao();
+  assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_PROXIMA && idx == 3 && serv == 1);
+  assert(nPedidos == 1 && nLotes == 1 && nLoteHashes == 4 && fontefalha_tentativas(s) == 1);
+  fontefalha_marcar_aberta(s);
+  assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_PROXIMA && idx == 4 && nPedidos == 1);
+  fontefalha_sessao_liberar(s);
+  // Picked by the person: tried all the same, and without asking first.
+  resetar(); stream_definir_lista(l, 5); ger = stream_lista_geracao();
+  s = fontefalha_sessao_nova(&c, 2, 1); assert(s);
+  assert(stream_falha_verificar(s, ger, 1, foiCancelado, NULL, &idx, &serv, url, 4096) == FONTEFALHA_PROXIMA);
+  assert(idx == 1 && nPedidos == 1 && !nLotes && nEsquecidos == 1);
+  fontefalha_sessao_liberar(s);
+  // All absent, no other source: the end, without a single request to the resolver.
+  resetar(); stream_definir_lista(l, 3); ger = stream_lista_geracao();
+  s = fontefalha_sessao_nova(&c, 2, -1); assert(s);
+  assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_FIM && !nPedidos && nLotes == 1);
+  fontefalha_sessao_liberar(s);
+  // Next episode, prepared in the background.
+  resetar(); disponiveis = 2;
+  StreamPreparo *p = stream_preparo_criar_alvo(l, 4, -1, "tt123:1:2"); assert(p);
+  Stream pronta;
+  assert(stream_preparo_resolver(p, foiCancelado, NULL, &pronta, &idx, NULL) == 1);
+  assert(!strcmp(pronta.infoHash, "pronto") && nPedidos == 1 && nLotes == 1);
+  stream_preparo_liberar(p); resetar();
+}
 int main(int argc, char **argv) {
   assert(argc == 2 && "runner supplies an isolated preference directory");
   ordemETotal(); identidadeEDedup(); missNaoExcluiOutroServico(); semTetosAntigos();
   limiteNativoIndependente(); decoderAprendido();
   cachePertenceAoServico(); hashCanonicoEAplicacaoSobreposta();
-  geracaoECancelamento(); addonIndependente(); buscaParcial(); escolhaManual();
+  geracaoECancelamento(); addonIndependente(); buscaParcial(); buscaParcialPrazoPassou(); escolhaManual();
   resolvedorManual(argv[1]);
   canalIgnoraFiltros(argv[1]);
-  ordemSemPrioridade();
+  ordemSemPrioridade(); loteTiraForaDeCache();
   stream_definir_lista(NULL, 0);
   puts("fontefalha worker: PASS (provider order, total limits, dedup, identity, generation, cancellation, addon order, partial search, manual selection, cached winner, P2P isolation)");
   return 0;

@@ -33,7 +33,8 @@ void detmais_fechar(void);
 // Closes without animating (the page opened another title).
 void detmais_zerar(void);
 int  detmais_aberto(void);      // tem o teclado
-float detmais_visivel(void);    // 0..1, segue animando depois de fechar
+// Casa (2026-12-22): opacity of the "..." itself: the menu is that button grown, so the button goes as it opens.
+float detmais_gatilho(void);
 int  detmais_n(void);
 int  detmais_acao(int linha);   // DMAIS_* da linha, -1 fora
 int  detmais_foco(void);

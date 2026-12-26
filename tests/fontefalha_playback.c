@@ -79,6 +79,8 @@ double video_buffer_fim(void) { return bufferFim; }
 const char *video_url_atual(void) { return ""; }
 #ifndef I613_APP
 const char *video_erro_texto(void) { return "fixture playback error"; }
+// Casa (2026-12-23): aberturaVencida reads the byte counters for the stuck-opening check; unknown here (-1).
+void video_estatisticas(VideoStats *s) { video_stats_vazio(s); }
 #endif
 int stream_atual(void) { return 0; }
 unsigned stream_lista_geracao(void) { return lista; }
@@ -175,6 +177,7 @@ int ajustes_fonte_tocar_conferindo(void) { return 0; }
 int ajustes_dolby_vision(void) { return 0; }
 int ajustes_dv_mkv(void) { return 0; }
 int ajustes_dolby_atmos(void) { return 0; }
+int ajustes_imax(void) { return 0; }   // Casa (2026-12-21): R48 stub
 int ajustes_tamanho_min_gb(void) { return 0; }
 int ajustes_tamanho_max_gb(void) { return 0; }
 int ajustes_buffer_preset(void) { return 0; }
@@ -226,6 +229,11 @@ void stream_falha_identidade(const Stream *s, char *dst, unsigned tam) {
   assert(s == &fontes[0] || s == &fontes[1]);
   snprintf(dst, tam, "%s", s == &fontes[0] ? "hash-a:0" : "hash-b:0");
 }
+// Casa (2026-12-23): app.c now calls these (short warning clip from the debrid service, and the "is there a
+// next route" check of the slow-network switch); none of the cases below reaches either path.
+int player_fonte_fora_cache(void) { return 0; }
+int stream_automatico_excluir_aviso(int i) { (void)i; return 0; }
+int stream_falha_tem_proxima(const FonteFalhaSessao *s, unsigned ger) { (void)s; (void)ger; return 0; }
 
 static void resetar(void) {
   assert(!worker && !fioFonteVivo);
@@ -359,31 +367,9 @@ static void listaParcialPreservaEspera(void) {
   assert(fonteFalhaEsperando && fonteEscolhida == -2 && aguardandoFonte == 2);
   assert(!aplicacoes && !aberturas && fontefalha_tentativas(fonteFalha) == 1);
 }
-static void escolhaManualContaPrimeiroLink(void) {
-  resetar();
-  assert(!fontefalha_ativa());
-  assert(!armarPoliticaFonteAberta(0, 0, fontes[0].url));
-  assert(fontefalha_definir_provedores(1));
-  assert(armarPoliticaFonteAberta(0, 0, fontes[0].url));
-  assert(fonteVODAutomatica && fonteVODTentativas == 1 && fonteFalhaManual == 0);
-  assert(fontefalha_tentativas(fonteFalha) == 1 && fontes[0].debridServico == 1);
-  assert(aplicacoes == 1 && !paradas && !aberturas && !worker);
-  // The link already opened by manual resolution is consumed once; failure
-  // advances to another distinct route instead of reopening that first URL.
-  falhou = 1; tentarProximaFonteVOD(); concluirWorker(); processarFonteJob();
-  assert(fonteEscolhida == 1 && fontefalha_tentativas(fonteFalha) == 2);
-  assert(!strcmp(fontes[0].url, "https://resolved.invalid/first.mp4"));
-  // Ordinary manual selection uses the enabled policy worker too, preserving
-  // the explicitly selected source as first and enabling later failover.
-  resetar();
-  assert(iniciarPoliticaFonte(1, 1)); assert(fontefalha_tentativas(fonteFalha) == 0);
-  aguardandoFonte = 2;
-  assert(pedirFonteJob(FJOB_FALHA, fontePedidoGeracao, NULL, 0) == 0);
-  concluirWorker(); processarFonteJob();
-  assert(workerEscolhida == 1 && fonteEscolhida == 1 && aplicacoes == 1);
-  assert(fontefalha_tentativas(fonteFalha) == 1 && !aberturas && !legadas);
-  assert(fontefalha_definir_provedores(0));
-}
+// Casa (2026-12-23): escolhaManualContaPrimeiroLink tested armarPoliticaFonteAberta, which the upstream
+// commit e6544a115 ("Honor exact manual source picks") removed together with that behaviour: a manual pick
+// no longer arms the fallback policy. The case had no function left to call and kept the file from linking.
 static void autoplayPostOpenRetry(void) {
   resetar(); fontefalha_sessao_liberar(fonteFalha); fonteFalha = NULL;
   fonteVODTentativas = 1; tocou = 1; posicao = 42.0; falhou = 1;
@@ -404,7 +390,7 @@ int main(int argc, char **argv) {
   amostrasInvalidasNaoSubstituemQuadro(); prazoDeAbertura();
   sinaisQueNaoTrocamFonte(); respostaObsoletaNaoGastaSessaoAtual();
   cancelarNaoPublicaWorker(); pedidoNovoEsperaSlotSemHerdarOrcamento();
-  listaParcialPreservaEspera(); escolhaManualContaPrimeiroLink();
+  listaParcialPreservaEspera();
   limparFonteVOD(); puts("fontefalha playback: trigger, resume and stale-worker regressions passed");
   return 0;
 }

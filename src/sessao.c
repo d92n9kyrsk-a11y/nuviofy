@@ -121,7 +121,9 @@ static int b64url(const char *s, size_t n, char *dst, size_t tam) {
 // and must not pass through "" in the middle.
 static void lerJwt(const char *token) {
   const char *p1, *p2;
-  char payload[2200], s[sizeof sub];
+  // Casa (2026-12-18): 2200 was smaller than the payload a TOKMAX token can carry (~2250 bytes decoded): a big JWT
+  // gave no `sub`, and sessao_iniciar then deleted a valid saved session at boot.
+  char payload[TOKMAX], s[sizeof sub];
   long exp = 0;
   s[0] = 0;
   if (token && *token && (p1 = strchr(token, '.')) && (p2 = strchr(p1 + 1, '.')) &&
@@ -413,9 +415,14 @@ static int renovarToken(const char *visto, long folga, int *stOut) {
   if (strcmp(renovar, r)) {
     rodadaRes = 1;   // quem esperava reavalia contra a sessao nova
   } else if (ok) {
-    gravarTokensL(a2, r2, ehAnon);
+    // Casa (2026-12-18): an answer without refresh_token kept only the access token and stored an empty refresh
+    // token, so the session died at the next expiry. The old one is kept in that case.
+    gravarTokensL(a2, r2[0] ? r2 : r, ehAnon);
     rodadaRes = 1;
-  } else if (falhaServidor(st)) {
+  } else if (falhaServidor(st) || (st >= 200 && st < 400) || st == 408 || st == 425) {
+    // Casa (2026-12-18): a 2xx whose body does not parse (captive portal, proxy, truncated answer), a 3xx redirect
+    // or a request timeout is not the server ending the session: transient, the saved session stays. Every other
+    // 4xx (400 invalid grant, 401, 403 session expired, 404 session not found...) still logs out below.
     rodadaRes = -1;
   } else {
     // A refused renewal is the end of the session, not a transient error: insisting with an
@@ -506,13 +513,6 @@ char *sessao_tabela(const char *tabela, const char *consulta, int *status) {
   return pedir(1, tabela, consulta, status);
 }
 
-char *sessao_funcao(const char *nome, const char *corpoJson, int *status) {
-  char caminho[300];
-  if (!nome || !*nome) return NULL;
-  snprintf(caminho, sizeof caminho, "/functions/v1/%s", nome);
-  return chamar(caminho, corpoJson, status);
-}
-
 // ---------------------------------------------------------------- login
 
 // Steps 1+2, in the thread: anonymous session and code request.
@@ -559,7 +559,12 @@ static void *fioPedir(void *u) {
   jsw_obj_ini(&w);
   jsw_cs(&w, "p_device_nonce", nonce);
   jsw_cs(&w, "p_redirect_base_url", nuvem_base_login());
+#ifdef NV_NUVIOFY
+  // Casa (2026-12-22): the account page listed this Android TV box as an LG television.
+  jsw_cs(&w, "p_device_name", "Nuviofy (Android TV)");
+#else
   jsw_cs(&w, "p_device_name", "LG webOS (Nuvio nativo)");
+#endif
   jsw_obj_fim(&w);
   resp = loginRpc("start_tv_login_session", jsw_texto_final(&w), tok, &st);
 

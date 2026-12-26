@@ -150,6 +150,7 @@ static void ajcHMenuItem(int op, const char *ico) {
   const char *its[5];
   int i, j;
   its[0] = "aj_house"; its[1] = "aj_search"; its[2] = ico; its[3] = "aj_library"; its[4] = "aj_settings-2";
+  if (op == AJ_MENU_BIBLIOTECA) its[3] = "aj_compass";   // Casa (2026-12-24): not the same icon twice
   ajcHTela(40, 24, 560, 280, 1);
   ajc_painel(50, 32, 168, 264, 14, 1);
   for (i = 0; i < 5; i++) {
@@ -161,7 +162,7 @@ static void ajcHMenuItem(int op, const char *ico) {
   }
   // a tela do item: so existe (clara) quando a barra tem o item
   { float a = 0.18f + 0.82f * k, x0 = 238, y0 = 44;
-    if (op == AJ_MENU_EXPLORAR) {   // filtros + grade de cartazes
+    if (op == AJ_MENU_EXPLORAR || op == AJ_MENU_FILMES || op == AJ_MENU_SERIES || op == AJ_MENU_BIBLIOTECA) {   // filtros + grade de cartazes
       for (i = 0; i < 3; i++) ajc_neutro(x0 + i * 60, y0, 52, 18, 9, a);
       ajc_acento_ret(x0, y0, 52, 18, 9, a * 0.9f);
       for (j = 0; j < 2; j++) for (i = 0; i < 4; i++) ajcHBloco(x0 + i * 84, y0 + 34 + j * 108, 74, 98, j * 4 + i, a);
@@ -185,6 +186,18 @@ static void ajcHMenuItem(int op, const char *ico) {
         if (est) ajcHBloco(cx, cy, 40, 54, i + j, a);
         else ajc_neutro(cx, cy, 40, 54, 8, a * 0.7f);
         if (est && i == 3 && j == 1) ajc_foco(cx, cy, 40, 54, 8, a);
+      }
+    } else if (op == AJ_MENU_SPORT) {   // Casa (2026-12-22): R38, match rows: two crests around a score, one being played
+      for (j = 0; j < 4; j++) {
+        float yy = y0 + j * 60;
+        ajc_neutro(x0, yy, 300, 48, 12, a * 0.7f);
+        ajc_barra(x0 + 14, yy + 20, 34, (j == 1 ? 0.8f : 0.4f) * a);
+        ajc_barra(x0 + 62, yy + 20, 56, 0.55f * a);
+        ajc_bolinha(x0 + 134, yy + 24, 22, 0.30f, 0.38f, 0.52f, a);
+        if (j == 1) ajc_acento_ret(x0 + 152, yy + 14, 30, 20, 6, a);
+        else ajc_ret(x0 + 152, yy + 14, 30, 20, 6, 0.9f, 0.9f, 0.92f, 0.28f * a);
+        ajc_bolinha(x0 + 200, yy + 24, 22, 0.52f, 0.34f, 0.30f, a);
+        ajc_barra(x0 + 222, yy + 20, 56, 0.55f * a);
       }
     } else {   // perfil: avatar, numeros e colunas de grafico
       ajc_bolinha(x0 + 40, y0 + 46, 70, 0.30f, 0.38f, 0.52f, a);
@@ -391,20 +404,19 @@ static void ajcHNaoLancados(int op) {
   ajc_icone("aj_eye-off", 330, 250, 30, 0.3f + 0.7f * p);
   ajcChaveCanto(k);
 }
-// Nota do IMDb: a etiqueta amarela no canto do cartaz.
+// IMDb rating. Casa (2026-12-26): on the Continue watching cards, bottom right, the only place that draws it.
 static void ajcHNotas(int op) {
   float k = ajcLig(op);
-  static const char *const N[3] = { "7.8", "8.4", "6.9" };
+  static const char *const N[2] = { "7.8", "8.4" };
   int i;
-  ajcHTela(60, 24, 520, 280, 1);
-  for (i = 0; i < 3; i++) {
-    float x = 90 + i * 158;
-    ajcHBloco(x, 46, 140, 220, i, 1);
-    ajc_ret(x + 10, 56, 62, 26, 7, 0.96f, 0.77f, 0.18f, 0.95f * k);
-    ajc_icone("aj_star", x + 24, 69, 14, k);
-    ajTextoMini(N[i], ajc_px(14), 1, ajc_x(x + 36), ajc_y(62), 26, 26, 26, k);
+  ajcHTela(24, 60, 592, 200, 1);
+  for (i = 0; i < 2; i++) {
+    float x = 48 + i * 282;
+    ajcHCw(x, 84, 262, 148, 3 + i * 2, 0.35f + 0.3f * i, 1);
+    ajc_ret(x + 184, 186, 66, 26, 7, 0.96f, 0.77f, 0.18f, 0.95f * k);
+    ajc_icone_tinta("aj_star", x + 200, 199, 14, k);
+    ajTextoMini(N[i], ajc_px(14), 1, ajc_x(x + 212), ajc_y(192), 26, 26, 26, k);
   }
-  ajcTexto("IMDb", 14, 1, 288, 276, 0.4f + 0.6f * k);
   ajcChaveCanto(k);
 }
 // Selo de assistido: o check no canto de cima dos que voce ja viu.
@@ -522,12 +534,12 @@ static void ajcHCwOk(int op) {
     for (i = 0; i < 3; i++) ajcHBloco(420 + i * 56, 200, 48, 48, 4 + i, 0.8f);
   }
 }
-// Estilo: as tres formas do card; a atual em foco.
+// Style. Casa (2026-12-26): two shapes, not three: "Card" and "Wide" draw the same landscape card.
 static void ajcHCwEstilo(void) {
-  static const float W[3] = { 112, 196, 76 };
-  int i, at = valor[AJ_CW_ESTILO] < 0 || valor[AJ_CW_ESTILO] > 2 ? 0 : valor[AJ_CW_ESTILO];
-  float x = 92;
-  for (i = 0; i < 3; i++) {
+  static const float W[2] = { 199, 76 };
+  int i, at = valor[AJ_CW_ESTILO] == 2;
+  float x = 162;
+  for (i = 0; i < 2; i++) {
     float on = i == at ? 1.0f : 0.4f;
     ajcHBloco(x, 124, W[i], 112, 3 + i * 2, on);
     ajc_progresso(x + 8, 124 + 100, W[i] - 16, 0.25f + 0.2f * i, on);
@@ -868,6 +880,10 @@ static int ajcNovaHome(int sec, int op) {
     case AJ_MENU_GUIA: ajcHMenuItem(op, "aj_tv-minimal-play"); return 1;
     case AJ_MENU_AGENDA: ajcHMenuItem(op, "aj_calendar"); return 1;
     case AJ_MENU_PERFIL: ajcHMenuItem(op, "aj_user-round"); return 1;
+    case AJ_MENU_FILMES: ajcHMenuItem(op, "aj_film"); return 1;         // Casa (2026-12-24)
+    case AJ_MENU_SERIES: ajcHMenuItem(op, "aj_clapperboard"); return 1; // Casa (2026-12-24)
+    case AJ_MENU_BIBLIOTECA: ajcHMenuItem(op, "aj_library"); return 1;  // Casa (2026-12-24)
+    case AJ_MENU_SPORT: ajcHMenuItem(op, "aj_trophy"); return 1;   // Casa (2026-12-22): R38
     case AJ_RAIL_BLUR: ajcHRailBlur(op); return 1;
     case AJ_MIC_BUSCA: ajcHMicBusca(op); return 1;
     case AJ_RELOGIO: ajcHRelogio(op); return 1;

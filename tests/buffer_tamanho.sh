@@ -23,8 +23,8 @@ preload = source.split('private fun enfileirarPreparo(', 1)[1].split('private fu
 playback = re.search(r'fun buffer\(mb: Int\) \{ bufferPreset = mb\.coerceIn\((\d+), (\d+)\)', source)
 prepared = re.search(r'buffer\.coerceIn\((\d+), (\d+)\)', preload)
 assert playback and prepared, 'Missing Android buffer validation'
-for mb in (-1, 0, 1, 64, 128, 256, 257):
-    expected = min(max(mb, 0), 256)
+for mb in (-1, 0, 1, 64, 128, 256, 512, 1024, 1025):
+    expected = min(max(mb, 0), 1024)
     for name, validation in (('playback', playback), ('preload', prepared)):
         low, high = map(int, validation.groups())
         actual = min(max(mb, low), high)

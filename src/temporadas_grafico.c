@@ -221,7 +221,6 @@ float tgraf_altura_dados(const TgDados *d) {
   return TG_CAB + TG_CARD_H + TG_GAP + 52 + (d ? d->n : 0) * 46.0f +
          (d && d->nAmg > 0 ? TG_GAP + TG_CARD_H : 0);
 }
-float tgraf_altura(void) { return tgraf_altura_dados(&dados); }
 
 static float suaveSaida(float x) {
   if (x <= 0.0f) return 0.0f;

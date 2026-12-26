@@ -378,6 +378,7 @@ static void desenhaContinuaNuv(int r, float cardY, float corte, float grupoFil, 
       else cwnPe(&k, q, raio, aA, corte);
       cwnFechada(&k, vis, q, raio, aF, corte);
       cwnProgresso(q, raio, k.prog, 1.0f, corte);
+      veuFileira(r, q, raio / q.h);   // Casa (2026-12-17): row without the focus at 70% (home.c)
       if (aA > 0.004f) {
         cwnRecorte(q.x, q.y, q.w, q.h, corte);
         cwnAberta(&k, q, textoW, aA);
@@ -385,7 +386,7 @@ static void desenhaContinuaNuv(int r, float cardY, float corte, float grupoFil, 
       }
       { const int pil = vis == AJ_CW_VISUAL_PILULAS;
         const float an = animFoco[r][c];
-        if (an > 0.01f)
+        if (an > 0.01f && ajustes_borda_foco())   // Casa (2026-12-26): the outline setting holds here too; the card opens, and that marks it
           gfx_anel_fora(q, raio / q.h, pil ? 4.0f : 5.0f, pil ? 3.0f : 4.0f, 1, 1, 1, (pil ? 0.90f : 1.0f) * an); }
       if (emFoco && gfx_transformado()) { gfx_sem_transformar(); gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte); }
       if (emFoco && cliqueNoCard(r, c)) desenhaClique(cwnEncolhe(q, dip), raio * dip, corte);
@@ -450,7 +451,7 @@ static void desenhaContinuaNuv(int r, float cardY, float corte, float grupoFil, 
         if (t) (void)gfx_desfocado(t, u);
       }
     }
-    if (animFocoFil[r] > 0.01f) gfx_anel_fora(painel, raio / ph, 5.0f, 4.0f, 1, 1, 1, ab);
+    if (animFocoFil[r] > 0.01f && ajustes_borda_foco()) gfx_anel_fora(painel, raio / ph, 5.0f, 4.0f, 1, 1, 1, ab);
     if (gfx_transformado()) { gfx_sem_transformar(); gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte); }
     if (naFila && cliqueNoCard(r, foco.coluna)) desenhaClique(cwnEncolhe(painel, dip), raio * dip, corte);
     if (naFila && pressaoNoCard(r, foco.coluna)) desenhaAnelPressao(cwnEncolhe(painel, dip), raio * dip, corte);

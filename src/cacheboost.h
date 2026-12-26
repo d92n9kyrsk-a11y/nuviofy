@@ -84,11 +84,13 @@ void cacheboost_backend_titulo(const char *id);
 void cacheboost_backend_descartar(void);
 // #338: buffer size in MiB for the NEXT open (0 = Auto, the backend default).
 void cacheboost_backend_buffer(int mb);
-// Settings "Tamanho do buffer" index (0 Auto, 1 = 64, 2 = 128, 3 = 256 MiB)
-// -> MiB for the next open. Steps down the 256/128/64 ladder until free RAM
+// Settings "Tamanho do buffer" index (0 Auto, 1 = 64, 2 = 128, 3 = 256, 4 = 512, 5 = 1024 MiB)
+// -> MiB for the next open. Steps down the 1024/512/256/128/64 ladder until free RAM
 // (`livreMb`, MemAvailable; < 0 = unknown) keeps CB_BUFFER_PISO_MB after the
 // buffer plus the DTS active range (4 MiB); nothing fits or unknown -> 0 (Auto). Logs any cut.
 #define CB_BUFFER_PISO_MB 100
+// Casa (2026-12-22): above 256 MiB the box must keep 384 MiB free, the same margin NvPlayer asks for the native slots.
+#define CB_BUFFER_PISO_GRANDE_MB 384
 int cacheboost_buffer_mb(int opcao, long livreMb);
 // Off Android: the last cacheboost_backend_buffer value (webOS DTS/DV read-ahead).
 int cacheboost_backend_buffer_mb(void);

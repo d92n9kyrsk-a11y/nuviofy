@@ -302,17 +302,36 @@ static int notasEmpilhadas(void) { return telefoneui_ativo() && NV_TELA_W < 1500
 static int notasB2(void) { return ajustes_vidro() && !notasEmpilhadas(); }
 #define TILE_COLS    (notasB2() ? 4 : 2)
 #define SEC_W       (NV_TELA_W - 2.0f * NV_DETP_X)
-#define SCORE_W     (notasEmpilhadas() ? SEC_W : notasB2() ? 420.0f : 520.0f)
+// Casa (2026-12-22): 420 -> 460 with glass, so "critics x public" still fits on one line at the 24 px of the rules.
+#define SCORE_W     (notasEmpilhadas() ? SEC_W : notasB2() ? 460.0f : 520.0f)
 #define SCORE_MIN_H  448.0f
 #define COL_GAP      (28.0f + 8.0f * NV_DETP_ESP)
 #define TILE_GAP     (14.0f + 8.0f * NV_DETP_ESP)
 #define TILE_H       (notasB2() ? 217.0f : 104.0f)
-#define TILE_W     ((SEC_W - (notasEmpilhadas() ? 0 : SCORE_W + COL_GAP) - (TILE_COLS - 1) * TILE_GAP) / TILE_COLS)
+#define GRADE_W    (SEC_W - (notasEmpilhadas() ? 0 : SCORE_W + COL_GAP))
+#define LINHA_APOIO  36.0f    // Casa (2026-12-22): line step of TXT_R_APOIO, same px of the layer as its body
 #define TILE_PAD      24.0f
 #define TILE_LOGO_W   64.0f
 #define TILE_VAL_W   128.0f
 #define CARD_RAIO     30.0f
-#define TILE_RAIO     24.0f
+#define TILE_RAIO     NV_R_RAIO_CARD
+#define SCORE_RAIO    NV_R_RAIO_CARD   // CARD_RAIO stays only for the episode map, next to the cards of serieaud.c
+
+// Casa (2026-12-22): THE GRID HAS NO HOLES. It used to have fixed columns, so "Sua nota" could sit alone on the last
+// line with three empty places beside it. Now the blocks are shared out evenly between the lines (5 = 3 + 2,
+// 9 = 3 + 3 + 3) and every line fills the whole width. `n` counts the personal score too.
+// With glass the summary card is as tall as two lines, hence the floor of two from two sources up.
+static int gradeLinhas(int n) {
+  int l = (n + TILE_COLS - 1) / TILE_COLS;
+  return notasB2() && n > 2 && l < 2 ? 2 : l < 1 ? 1 : l;
+}
+static GfxRect gradeCelula(int n, int i, float x, float y) {
+  int linhas = gradeLinhas(n), base = n / linhas, sobra = n % linhas, lin = 0, nesta = base + (sobra > 0);
+  float w;
+  while (i >= nesta && lin + 1 < linhas) { i -= nesta; lin++; nesta = base + (lin < sobra); }
+  w = (GRADE_W - (float)(nesta - 1) * TILE_GAP) / (float)nesta;
+  return (GfxRect){ x + (float)i * (w + TILE_GAP), y + (float)lin * (TILE_H + TILE_GAP), w, TILE_H };
+}
 
 // --- COMMON COLOR SCALE for the scores and the charts ------------------------
 // Orange below 70, yellow from 70 to 82, green above: the same in the source
@@ -360,6 +379,28 @@ typedef struct {
 
 static float desenhaCartao(const Medidas *m, float x, float y, float h, float f, float a);
 
+// Casa (2026-12-22): R27 (Reddit ProcedureSoggy5193 / National-Floor-7182), the ONE-LINE Ratings section
+// ("Seção de notas: Uma linha"): one 72 px strip instead of the 448 px card and its grid. The average on
+// the left, then brand + score for every source that fits (the lowest priority ones drop out whole, nothing
+// is ever cut), and the personal score with the chevron pinned to the right in a width that never changes.
+// One focus stop; OK opens the same ratings sheet as the big card. Every measure and text style is a
+// constant here, on the house grid (row 72, corner 24, text 28 / 24), so a taste change is one line.
+#define NL_H          72.0f
+#define NL_RAIO       24.0f
+#define NL_PAD        28.0f
+#define NL_VAO        36.0f    // between one source and the next
+#define NL_GAP        10.0f    // brand -> score
+#define NL_LOGO_H     32.0f
+#define NL_LOGO_MAX   96.0f
+#define NL_ESTRELA    26.0f
+#define NL_PESSOAL_W  (telefoneui_ativo() ? 76.0f : 84.0f)   // room kept for "10.0", whatever the personal score is
+// Casa (2026-12-22): the styles of regras_ui.h, in REAL px: at the 85% out of the box the 28 / 24 typed here reached the
+// TV as 24 / 20, below the smallest text allowed. The phone keeps the sizes it had.
+#define NL_EST_MEDIA  (telefoneui_ativo() ? TXT_G28B : TXT_R_CORPO_B)        // 29 / 700: the average, the personal score
+#define NL_EST_VALOR  (telefoneui_ativo() ? TXT_ILHA_NOME : TXT_R_APOIO_B)   // 24 / 700: each source's score
+#define NL_EST_ROTULO (telefoneui_ativo() ? TXT_ILHA_CORPO : TXT_R_APOIO)    // 24 / 400: "de 100"
+static int notasLinha(void) { return ajustes_notas_secao() == 1; }
+
 static void medir(const NotasSecao *s, Medidas *m) {
   int pos;
   memset(m, 0, sizeof *m);
@@ -370,8 +411,9 @@ static void medir(const NotasSecao *s, Medidas *m) {
     m->norm[m->nFontes] = nf_norm100(f, s->cru[f]);
     m->nFontes++;
   }
-  if (m->nFontes) {
-    int linhas = (m->nFontes + 1 + TILE_COLS - 1) / TILE_COLS;
+  if (m->nFontes && notasLinha()) m->h = m->scoreH = NL_H;   // Casa (2026-12-22): R27, the strip has one height
+  else if (m->nFontes) {
+    int linhas = gradeLinhas(m->nFontes + 1);
     float hg = (float)linhas * TILE_H + (float)(linhas - 1) * TILE_GAP;
     // ONE source does not fill the summary card: without "Menor/Maior" and without the
     // critics x public bar (both need r.n > 1), a floor of 448 left the bottom half
@@ -379,13 +421,13 @@ static void medir(const NotasSecao *s, Medidas *m) {
     // so uma fonte" of TCL. 208 fits the number and the "de 100" line; with 2+ the
     // full summary needs the full height again.
     float minimo = m->nFontes == 1 ? 208.0f : SCORE_MIN_H;
-    if (notasB2()) minimo = fmaxf(minimo, desenhaCartao(m, 0, 0, 0, 0, 0));
+    // Casa (2026-12-22): measured on every layout: with the larger text the fixed floor alone is not a guarantee.
+    minimo = fmaxf(minimo, desenhaCartao(m, 0, 0, 0, 0, 0));
     m->scoreH = notasEmpilhadas() ? minimo : fmaxf(hg, minimo);
     m->h = notasEmpilhadas() ? m->scoreH + COL_GAP + hg : m->scoreH;
   }
 }
 
-int notasui_fontes_tem(const NotasSecao *s) { Medidas m; medir(s, &m); return m.nFontes > 0; }
 int notasui_fontes_n(const NotasSecao *s)   { Medidas m; medir(s, &m); return m.nFontes; }
 float notasui_fontes_altura(const NotasSecao *s) { Medidas m; medir(s, &m); return m.h; }
 
@@ -428,10 +470,10 @@ static float desenhaCartao(const Medidas *m, float x, float y, float h, float f,
   nf_resumo(m->fontes, m->norm, m->nFontes, &r);
   // The section's focus lives HERE, on the large number: the source blocks are not
   // D-pad stops (each one's detail is already in the grid next to it).
-  if (!ajustes_vidro()) foco_anel(box, CARD_RAIO / h, f, a);
-  if (a > 0) painel(box, CARD_RAIO, a);
-  if (f > 0.01f) gfx_cor(box, CARD_RAIO / h, 1, 1, 1, 0.07f * f * a);
-  if (ajustes_vidro() && a > 0) foco_anel(box, CARD_RAIO / h, f, a);
+  if (!ajustes_vidro()) foco_anel(box, SCORE_RAIO / h, f, a);
+  if (a > 0) painel(box, SCORE_RAIO, a);
+  if (f > 0.01f) gfx_cor(box, SCORE_RAIO / h, 1, 1, 1, 0.07f * f * a);
+  if (ajustes_vidro() && a > 0) foco_anel(box, SCORE_RAIO / h, f, a);
   // Casa (2026-12-15): item 25, OK on this card now opens the ratings sheet. A fixed chevron in the right
   // padding (it never moves, never fades) says the card leads somewhere; it sits outside `larg`, so the
   // text flow measured below is the same with or without it.
@@ -439,9 +481,9 @@ static float desenhaCartao(const Medidas *m, float x, float y, float h, float f,
                        0.75f, 0.76f, 0.80f, a);
   if (r.n == 0) {
     // Only the MDBList aggregate score (or none that counts): nothing to compare.
-    txt_bloco_corta(TXT_DET_META2, i18n("Só a nota agregada chegou; não há o que comparar."),
-                    180, 184, 192, px, py, larg, 32.0f, a, 3);
-    return 34.0f + 3.0f * 32.0f + 34.0f;
+    txt_bloco_corta(TXT_R_APOIO, i18n("Só a nota agregada chegou; não há o que comparar."),
+                    180, 184, 192, px, py, larg, LINHA_APOIO, a, 3);
+    return 34.0f + 3.0f * LINHA_APOIO + 34.0f;
   }
   // Large AVERAGE, with "de 100 / media de N fontes" on its baseline.
   { char n[8]; TxtLinha big, l1, l2;
@@ -455,15 +497,15 @@ static float desenhaCartao(const Medidas *m, float x, float y, float h, float f,
     else         snprintf(buf, sizeof buf, "%s", i18n("Só uma fonte tem nota"));
     // "media de N fontes" beside the number when it fits; otherwise on its own line
     // below it (long-word handling), never cut off.
-    l1 = texto(TXT_DET_META2, "de 100", 180);
-    if ((float)txt_largura(TXT_DET_META2, buf) <= larg - (float)big.w - 14.0f) {
-      l2 = texto(TXT_DET_META2, buf, 180);
+    l1 = texto(TXT_R_APOIO, "de 100", 180);
+    if ((float)txt_largura(TXT_R_APOIO, buf) <= larg - (float)big.w - 14.0f) {
+      l2 = texto(TXT_R_APOIO, buf, 180);
       txt_desenhar_alpha(l1, px + (float)big.w + 14.0f, base - (float)l2.h - (float)l1.h - 2.0f, a);
       txt_desenhar_alpha(l2, px + (float)big.w + 14.0f, base - (float)l2.h, a);
       py = base + 34.0f;
     } else {
       txt_desenhar_alpha(l1, px + (float)big.w + 14.0f, base - (float)l1.h, a);
-      l2 = txt_linha_corta(TXT_DET_META2, buf, 180, 184, 192, 255, larg);
+      l2 = txt_linha_corta(TXT_R_APOIO, buf, 180, 184, 192, 255, larg);
       txt_desenhar_alpha(l2, px, base + 14.0f, a);
       py = base + 14.0f + (float)l2.h + 26.0f;
     } }
@@ -476,8 +518,8 @@ static float desenhaCartao(const Medidas *m, float x, float y, float h, float f,
     nc = texto(TXT_G30B, buf, 245);
     snprintf(buf, sizeof buf, "%d", r.publico);
     np = texto(TXT_G30B, buf, 245);
-    lc = texto(TXT_G20M, "Crítica", 180);
-    lp = texto(TXT_G20M, "Público", 180);
+    lc = texto(TXT_R_APOIO, "Crítica", 180);
+    lp = texto(TXT_R_APOIO, "Público", 180);
     txt_desenhar_alpha(nc, px, py, a);
     txt_desenhar_alpha(lc, px + (float)nc.w + 10.0f, py + (float)nc.h - (float)lc.h - 3.0f, a);
     txt_desenhar_alpha(lp, px + larg - (float)lp.w, py + (float)np.h - (float)lp.h - 3.0f, a);
@@ -498,30 +540,32 @@ static float desenhaCartao(const Medidas *m, float x, float y, float h, float f,
       if (d <= 3) v = i18n("Crítica e público estão de acordo");
       else if (r.diff > 0) { snprintf(buf, sizeof buf, i18n("O público dá %d pontos a mais que a crítica"), d); v = buf; }
       else { snprintf(buf, sizeof buf, i18n("A crítica dá %d pontos a mais que o público"), d); v = buf; }
-      py += txt_bloco_corta(TXT_G20M, v, 180, 184, 192, px, py, larg, 29.0f, a, 2); }
+      py += txt_bloco_corta(TXT_R_APOIO, v, 180, 184, 192, px, py, larg, LINHA_APOIO, a, 3); }
   }
   // MENOR / MAIOR, pinned to the foot of the card.
   if (r.n > 1) {
     snprintf(buf, sizeof buf, i18n("Menor: %s %d  ·  Maior: %s %d"),
              nomeCurto(r.fonteMin), r.min, nomeCurto(r.fonteMax), r.max);
-    // Long source name: two lines, still pinned to the foot.
-    { int duas = (float)txt_largura(TXT_ILHA_SUB, buf) > larg;
-      float yl = y + h - 34.0f - (duas ? 52.0f : 26.0f);
+    // Long source name: two lines (three with two long names), still pinned to the foot. The words never fill a line
+    // to the end, hence the 1.8.
+    { float lt = (float)txt_largura(TXT_R_APOIO, buf);
+      int nl = lt <= larg ? 1 : lt <= 1.8f * larg ? 2 : 3;
+      float yl = y + h - 34.0f - (float)nl * LINHA_APOIO;
       if (yl < py + 8.0f) yl = py + 8.0f;
-      py = yl + txt_bloco_corta(TXT_ILHA_SUB, buf, 140, 144, 152, px, yl, larg, 26.0f, a, 2); }
+      py = yl + txt_bloco_corta(TXT_R_APOIO, buf, 160, 164, 172, px, yl, larg, LINHA_APOIO, a, 3); }
   }
   return py - y + 34.0f;
 }
 
 // UM BLOCO DE FONTE. `f` = foco 0..1 (mola de detail.c).
 static void desenhaBloco(const NotasSecao *s, int fonte, int norm, const NfResumo *r,
-                         float x, float y, float f, float a) {
-  GfxRect r0 = { x, y, TILE_W, TILE_H };
+                         float x, float y, float w, float f, float a) {
+  GfxRect r0 = { x, y, w, TILE_H };
   GfxRect rz = foco_zoom(r0, f);
   float raio = TILE_RAIO / TILE_H;
   float cr, cg, cb;
   float bx = notasB2() ? x + TILE_PAD : x + TILE_PAD + TILE_LOGO_W + 18.0f;
-  float bw = notasB2() ? TILE_W - 2 * TILE_PAD : x + TILE_W - TILE_PAD - TILE_VAL_W - 16.0f - bx;
+  float bw = notasB2() ? w - 2 * TILE_PAD : x + w - TILE_PAD - TILE_VAL_W - 16.0f - bx;
   float by = y + TILE_H - 30.0f;
   char v[24];
   TxtLinha ln, lv;
@@ -545,22 +589,26 @@ static void desenhaBloco(const NotasSecao *s, int fonte, int norm, const NfResum
   if (ajustes_vidro()) foco_anel(r0, raio, f, a);
   marcaCaixa(fonte, s->cru[fonte], x + TILE_PAD,
              y + (notasB2() ? 38.0f : TILE_H * 0.5f), TILE_LOGO_W, a);
-  ln = txt_linha_corta(TXT_DET_META2, rotulo(fonte), 190, 194, 202, 255, bw);
+  ln = txt_linha_corta(TXT_R_APOIO, rotulo(fonte), 190, 194, 202, 255, bw);
   txt_desenhar_alpha(ln, bx, y + (notasB2() ? 72.0f : 22.0f), a);
   // Value in the site's format and the difference from the average.
   nf_texto(fonte, s->cru[fonte], virgula(), 1, v, sizeof v);
   lv = texto(TXT_LOG_T34, v, 245);
   float valY = y + (notasB2() ? 110.0f : 14.0f);
-  txt_desenhar_alpha(lv, x + TILE_W - TILE_PAD - (float)lv.w, valY, a);
+  txt_desenhar_alpha(lv, x + w - TILE_PAD - (float)lv.w, valY, a);
   if (r->n > 1 && nf_grupo(fonte) != NF_AGREGADA) {
     int d = norm - r->media;
     char dl[12];
     TxtLinha ld;
     snprintf(dl, sizeof dl, d > 0 ? "+%d" : d < 0 ? "−%d" : "%d", d < 0 ? -d : d);
-    if (d > 0)      ld = txt_linha(TXT_G16B, dl, 67, 211, 158, 255);
-    else if (d < 0) ld = txt_linha(TXT_G16B, dl, 240, 138, 75, 255);
-    else            ld = texto(TXT_G16B, dl, 140);
-    txt_desenhar_alpha(ld, x + TILE_W - TILE_PAD - (float)ld.w, valY + (float)lv.h, a);
+    if (d > 0)      ld = txt_linha(TXT_R_APOIO_B, dl, 67, 211, 158, 255);
+    else if (d < 0) ld = txt_linha(TXT_R_APOIO_B, dl, 240, 138, 75, 255);
+    else            ld = texto(TXT_R_APOIO_B, dl, 160);
+    // Casa (2026-12-22): with glass the difference sits to the LEFT of the value: at 24 px it no longer fits between
+    // the value and the bar. Without glass it stays under the value, where the bar does not reach.
+    if (notasB2()) txt_desenhar_alpha(ld, x + w - TILE_PAD - (float)lv.w - 16.0f - (float)ld.w,
+                                      valY + ((float)lv.h - (float)ld.h) * 0.5f + 2.0f, a);
+    else txt_desenhar_alpha(ld, x + w - TILE_PAD - (float)ld.w, valY + (float)lv.h, a);
   }
   // 0..100 bar on the common scale, and the white brand at the average.
   gfx_cor((GfxRect){ bx, by, bw, 8.0f }, 0.5f, 1, 1, 1, 0.07f * a);
@@ -584,6 +632,102 @@ static float portao(TextoGate *g, float a, int *aberto) {
   return *aberto ? a * textogate_passo(g, 0, SDL_GetTicks()) : NV_TXTGATE_AQUECER;
 }
 
+// Casa (2026-12-22): R27, the brand of one source in the strip: the tile's logo (the round Trakt, the IMDb
+// plate), at the strip's height. Width first, so the fit below is decided before anything is drawn.
+static float nlMarcaLargura(int f, int cru) {
+  Png p;
+  float w;
+  if (marcaNativa(f)) return larguraNativa(f);
+  p = pngDe(f, cru, 0);
+  if (!p.nome) return 0.0f;
+  w = larguraPng(p.nome, p.asp, f == EX_IMDB ? 28.0f : NL_LOGO_H);
+  return w > NL_LOGO_MAX ? NL_LOGO_MAX : w;
+}
+static void nlMarca(int f, int cru, float x, float yc, float w, float a) {
+  Png p;
+  float h, wn;
+  if (marcaNativa(f)) {
+    const char *t; float r, g, b;
+    corNativa(f, &r, &g, &b, &t);
+    pilula(x, yc, w, 26.0f, t, r, g, b, a);
+    return;
+  }
+  p = pngDe(f, cru, 0);
+  if (!p.nome || w <= 0.0f) return;
+  h = f == EX_IMDB ? 28.0f : NL_LOGO_H;
+  wn = larguraPng(p.nome, p.asp, h);
+  if (wn > w) h = h * w / wn;   // capped width: keep the proportion
+  desenhaPng(p.nome, (GfxRect){ x, yc - h * 0.5f, w, h }, a);
+}
+
+// Casa (2026-12-22): R27, the strip itself. `f` = focus 0..1 (the same spring as the big card).
+static void desenhaLinha(const NotasSecao *s, const Medidas *m, float x, float y, float f, float a) {
+  GfxRect box = { x, y, SEC_W, NL_H };
+  NfResumo r;
+  float yc = y + NL_H * 0.5f, cx = x + NL_PAD, fim;
+  float larg[EX_NFONTES], comVao[EX_NFONTES], marca[EX_NFONTES];
+  int prio[EX_NFONTES], i;
+  unsigned char manter[EX_NFONTES];
+  char v[24];
+  nf_resumo(m->fontes, m->norm, m->nFontes, &r);
+  if (!ajustes_vidro()) foco_anel(box, NL_RAIO / NL_H, f, a);
+  painel(box, NL_RAIO, a);
+  if (f > 0.01f) gfx_cor(box, NL_RAIO / NL_H, 1, 1, 1, 0.07f * f * a);
+  if (ajustes_vidro()) foco_anel(box, NL_RAIO / NL_H, f, a);
+  // RIGHT, pinned: the chevron (OK opens the sheet) and the personal score in its fixed room.
+  gfx_icone((GfxRect){ x + SEC_W - NL_PAD - 24.0f, yc - 12.0f, 24.0f, 24.0f }, "aj_chevron-right",
+            0.75f, 0.76f, 0.80f, a);
+  fim = x + SEC_W - NL_PAD - 24.0f - 20.0f - NL_PESSOAL_W - 8.0f - NL_ESTRELA;
+  { float ar, ag, ab;
+    TxtLinha n;
+    ajustes_acento(&ar, &ag, &ab);
+    if (s->notaPessoal > 0) {
+      snprintf(v, sizeof v, "%d.%d", s->notaPessoal / 2, s->notaPessoal % 2 * 5);
+      plrui_decimal(v);
+    } else snprintf(v, sizeof v, "—");
+    gfx_icone((GfxRect){ fim, yc - NL_ESTRELA * 0.5f, NL_ESTRELA, NL_ESTRELA }, "pl_star-f", ar, ag, ab, a);
+    n = texto(NL_EST_MEDIA, v, 243);
+    txt_desenhar_alpha(n, fim + NL_ESTRELA + 8.0f, yc - (float)n.h * 0.5f, a); }
+  fim -= NL_VAO;
+  // LEFT: the average and "de 100" on one baseline (the digits sit at ~80% of the line box), then a rule.
+  if (r.n > 0) {
+    char n[8];
+    TxtLinha big, de;
+    float yb;
+    snprintf(n, sizeof n, "%d", r.media);
+    big = texto(NL_EST_MEDIA, n, 245);
+    de = texto(NL_EST_ROTULO, "de 100", 180);
+    yb = yc - (float)big.h * 0.5f;
+    txt_desenhar_alpha(big, cx, yb, a);
+    cx += (float)big.w + NL_GAP;
+    txt_desenhar_alpha(de, cx, yb + ((float)big.h - (float)de.h) * 0.80f, a);
+    cx += (float)de.w + NL_VAO * 0.5f;
+    gfx_cor((GfxRect){ cx, yc - 16.0f, 1.0f, 32.0f }, 0, 1, 1, 1, 0.14f * a);
+    cx += 1.0f + NL_VAO * 0.5f;
+  }
+  // MIDDLE: every source that fits whole, in the order of "Quais notas ver".
+  for (i = 0; i < m->nFontes; i++) {
+    int fo = m->fontes[i];
+    nf_texto(fo, s->cru[fo], virgula(), 1, v, sizeof v);
+    marca[i] = nlMarcaLargura(fo, s->cru[fo]);
+    larg[i] = marca[i] + NL_GAP + (float)txt_largura(NL_EST_VALOR, v);
+    comVao[i] = larg[i] + NL_VAO;
+    prio[i] = nf_prioridade_ord(fo, 0);
+  }
+  // nf_encaixar counts one gap per item; the first has none, so one gap goes back to the room.
+  nf_encaixar(comVao, prio, m->nFontes, fim - cx + NL_VAO, manter);
+  for (i = 0; i < m->nFontes; i++) {
+    int fo = m->fontes[i];
+    TxtLinha lv;
+    if (!manter[i]) continue;
+    nf_texto(fo, s->cru[fo], virgula(), 1, v, sizeof v);
+    nlMarca(fo, s->cru[fo], cx, yc, marca[i], a);
+    lv = texto(NL_EST_VALOR, v, 235);
+    txt_desenhar_alpha(lv, cx + marca[i] + NL_GAP, yc - (float)lv.h * 0.5f, a);
+    cx += larg[i] + NL_VAO;
+  }
+}
+
 float notasui_fontes_desenhar(const NotasSecao *s, float x, float y, float a,
                               const float *foco) {
   Medidas m;
@@ -594,33 +738,41 @@ float notasui_fontes_desenhar(const NotasSecao *s, float x, float y, float a,
   if (!m.nFontes) return 0.0f;
   if (y >= NV_TELA_H || y + m.h <= 0.0f) return m.h;
   aa = portao(&gateFontes, a, &aberto);
+  if (notasLinha()) {   // Casa (2026-12-22): R27, one strip in place of the card and the grid
+    desenhaLinha(s, &m, x, y, foco ? foco[0] : 0.0f, aa);
+    if (!aberto) textogate_passo(&gateFontes, txt_pendentes - pend0, SDL_GetTicks());
+    return m.h;
+  }
   nf_resumo(m.fontes, m.norm, m.nFontes, &r);
   desenhaCartao(&m, x, y, m.scoreH, foco ? foco[0] : 0.0f, aa);
+  const float gy = y + (notasEmpilhadas() ? m.scoreH + COL_GAP : 0);
   for (i = 0; i < m.nFontes; i++) {
-    float tx = gx + (float)(i % TILE_COLS) * (TILE_W + TILE_GAP);
-    float ty = y + (notasEmpilhadas() ? m.scoreH + COL_GAP : 0) + (float)(i / TILE_COLS) * (TILE_H + TILE_GAP);
-    if (ty > NV_TELA_H || ty + TILE_H < 0.0f) continue;
-    desenhaBloco(s, m.fontes[i], m.norm[i], &r, tx, ty, 0.0f, aa);
+    GfxRect c = gradeCelula(m.nFontes + 1, i, gx, gy);
+    if (c.y > NV_TELA_H || c.y + c.h < 0.0f) continue;
+    desenhaBloco(s, m.fontes[i], m.norm[i], &r, c.x, c.y, c.w, 0.0f, aa);
   }
   // Personal score shares the source grid, with a solid surface in both materials.
-  float px = gx + (m.nFontes % TILE_COLS) * (TILE_W + TILE_GAP);
-  float py = y + (notasEmpilhadas() ? m.scoreH + COL_GAP : 0) +
-             (m.nFontes / TILE_COLS) * (TILE_H + TILE_GAP);
-  GfxRect tile = {px, py, TILE_W, TILE_H};
-  if (py < NV_TELA_H && py + TILE_H > 0) {
+  // Casa (2026-12-22): laid out like every other block (mark, name, value on the right), only without the bar.
+  GfxRect tile = gradeCelula(m.nFontes + 1, m.nFontes, gx, gy);
+  if (tile.y < NV_TELA_H && tile.y + tile.h > 0) {
+    const float ic = 34.0f;
     float ar, ag, ab;
     char value[24];
     ajustes_acento(&ar, &ag, &ab);
-    gfx_cor(tile, 18 / TILE_H, .094f, .098f, .11f, aa);
-    TxtLinha label = txt_linha(TXT_G18M, "Sua nota", 174, 179, 186, 255);
-    txt_desenhar_alpha(label, px + 24, py + 16, aa);
+    gfx_cor(tile, TILE_RAIO / TILE_H, .094f, .098f, .11f, aa);
     if (s->notaPessoal > 0) {
       snprintf(value, sizeof value, "%d.%d", s->notaPessoal / 2, s->notaPessoal % 2 * 5);
       plrui_decimal(value);
     } else snprintf(value, sizeof value, "—");
-    TxtLinha number = txt_linha(TXT_ILHA_PERGUNTA, value, 243, 242, 239, 255);
-    gfx_icone((GfxRect){px + 24, py + 53, 26, 26}, "pl_star-f", ar, ag, ab, aa);
-    txt_desenhar_alpha(number, px + 60, py + 44, aa);
+    TxtLinha number = texto(TXT_LOG_T34, value, 245);
+    float bx = tile.x + TILE_PAD + (notasB2() ? 0.0f : TILE_LOGO_W + 18.0f);
+    float bw = tile.x + tile.w - TILE_PAD - bx - (notasB2() ? 0.0f : TILE_VAL_W + 16.0f);
+    TxtLinha label = txt_linha_corta(TXT_R_APOIO, i18n("Sua nota"), 190, 194, 202, 255, bw);
+    gfx_icone((GfxRect){ tile.x + TILE_PAD + (TILE_LOGO_W - ic) * 0.5f,
+                         tile.y + (notasB2() ? 38.0f : TILE_H * 0.5f) - ic * 0.5f, ic, ic }, "pl_star-f", ar, ag, ab, aa);
+    txt_desenhar_alpha(label, bx, notasB2() ? tile.y + 72.0f : tile.y + (TILE_H - (float)label.h) * 0.5f, aa);
+    txt_desenhar_alpha(number, tile.x + tile.w - TILE_PAD - (float)number.w,
+                       notasB2() ? tile.y + 110.0f : tile.y + (TILE_H - (float)number.h) * 0.5f, aa);
   }
   if (!aberto) textogate_passo(&gateFontes, txt_pendentes - pend0, SDL_GetTicks());
   return m.h;
@@ -636,16 +788,18 @@ float notasui_fontes_desenhar(const NotasSecao *s, float x, float y, float a,
 // the fixed order of the grid, with the logo, the name, critics/audience and the votes when known, a 0..100
 // bar with the average tick, and the score in the site's own format inside a square coloured by nf_cor_nota.
 // Rules kept on purpose: every width is fixed when the sheet opens (value square, columns), so nothing
-// changes size while it is in use; no opacity animation at all (the veil is a cut, the sheet and the focus
-// slide on critically damped springs); no text is cut (a long label drops to a smaller face, then wraps).
+// changes size while it is in use; the focus slides on a critically damped spring; no text is cut (a long label drops to a smaller face, then wraps).
+// Casa (2026-12-22): names and scores at the panel size on the TV; the narrow phone sheet keeps the plain body.
+#define NF_FOLHA_EST    (telefoneui_ativo() ? TXT_R_CORPO_B : TXT_R_PAINEL_B)
 #define NF_FOLHA_W      880.0f
 #define NF_FOLHA_MARGEM  48.0f
 #define NF_FOLHA_PAD     44.0f
-#define NF_FOLHA_RAIO    36.0f
-#define NF_FOLHA_CAB    176.0f   // header: title, average square, rule
-#define NF_FOLHA_LIN    116.0f   // one source row
+// Casa (2026-12-22): header 176 -> 190, row 116 -> 132, square 60 -> 64: the room of the 24 and 29 px of regras_ui.h.
+#define NF_FOLHA_RAIO    NV_R_RAIO_PAINEL
+#define NF_FOLHA_CAB    190.0f   // header: title, average square, rule
+#define NF_FOLHA_LIN    132.0f   // one source row
 #define NF_FOLHA_LOGO   112.0f   // logo box
-#define NF_FOLHA_QH      60.0f   // value square height
+#define NF_FOLHA_QH      64.0f   // value square height
 #define NF_FOLHA_QMIN   112.0f   // value square minimum width
 #define NF_FOLHA_MQW    124.0f   // average square in the header
 #define NF_FOLHA_MQH     76.0f
@@ -657,19 +811,19 @@ static struct {
   int fontes[EX_NFONTES], cru[EX_NFONTES], norm[EX_NFONTES], votos[EX_NFONTES];
   NfResumo r;
   float qw;                         // value square width, fixed at opening
-  float desl, deslVel;              // horizontal slide, 0 = in place
   float rol, rolVel;                // vertical scroll of the rows
   float focoY, focoVel;             // highlight position, slides between rows
   Uint32 ultimo;
-} folha = { .desl = 1.0e9f };   // starts far off screen: a zeroed offset would read as "visible" before the first open
+} folha;
+// Casa (2026-12-22): the sheet comes and goes as Liquid Glass UI's popups do (gfx_submenu_ini), from the edge it is held
+// by, like the notices and the friends of a title; it used to slide in from outside the screen.
+static GfxJanela folhaJan;
 
 // Narrow screens (phone layout) get the whole width minus the margins.
 static float folhaLarg(void) {
   float w = NV_TELA_W - 2.0f * NF_FOLHA_MARGEM;
   return w < NF_FOLHA_W ? w : NF_FOLHA_W;
 }
-static float folhaFora(void) { return folhaLarg() + NF_FOLHA_MARGEM + 40.0f; }
-static int folhaVisivel(void) { return folha.aberta || folha.desl < folhaFora() - 0.5f; }
 
 // "48.213" / "48,213": the thousands separator follows the decimal one of the interface.
 static void milhar(int v, char *dst, size_t cap) {
@@ -698,7 +852,7 @@ static void linhaGrupo(int i, char *dst, size_t cap) {
     milhar(folha.votos[i], num, sizeof num);
     snprintf(v, sizeof v, i18n("%s votos"), num);
   }
-  if (g[0] && v[0]) snprintf(dst, cap, "%s  ·  %s", g, v);
+  if (g[0] && v[0]) snprintf(dst, cap, "%s" NV_R_SEP "%s", g, v);
   else snprintf(dst, cap, "%s", g[0] ? g : v);
 }
 
@@ -719,13 +873,13 @@ void notasui_folha_abrir(const NotasSecao *s) {
     folha.norm[i] = m.norm[i];
     folha.votos[i] = m.fontes[i] == EX_TRAKT ? extras_votos_trakt() : 0;
     nf_texto(folha.fontes[i], folha.cru[i], virgula(), 1, v, sizeof v);
-    w = (float)txt_largura(TXT_G26B, v);
+    w = (float)txt_largura(NF_FOLHA_EST, v);
     if (w > maxw) maxw = w;
   }
   nf_resumo(m.fontes, m.norm, m.nFontes, &folha.r);
   // ONE width for every square, the widest value plus padding: the column does not breathe row by row.
   folha.qw = maxw + 36.0f > NF_FOLHA_QMIN ? maxw + 36.0f : NF_FOLHA_QMIN;
-  if (!folhaVisivel()) { folha.desl = folhaFora(); folha.deslVel = 0.0f; }
+  if (!folha.aberta) memset(&folhaJan, 0, sizeof folhaJan);
   folha.foco = 0;
   folha.rol = folha.rolVel = 0.0f;
   folha.focoY = folha.focoVel = 0.0f;
@@ -736,7 +890,7 @@ void notasui_folha_abrir(const NotasSecao *s) {
 int  notasui_folha_aberta(void) { return folha.aberta; }
 void notasui_folha_fechar(int ja) {
   folha.aberta = 0;
-  if (ja) { folha.desl = folhaFora(); folha.deslVel = 0.0f; }
+  if (ja) memset(&folhaJan, 0, sizeof folhaJan);
 }
 int  notasui_folha_teste_foco(void) { return folha.aberta ? folha.foco : -1; }
 
@@ -762,7 +916,7 @@ static void folhaPonteiro(int i, int b) {
   if (folha.aberta && i >= 0 && i < folha.n) folha.foco = i;
 }
 
-static void folhaLinha(int i, float x, float w, float ly) {
+static void folhaLinha(int i, float x, float w, float ly, float a) {
   int f = folha.fontes[i], norm = folha.norm[i];
   float qx = x + w - NF_FOLHA_PAD - folha.qw;
   float nx = x + NF_FOLHA_PAD + NF_FOLHA_LOGO + 24.0f;
@@ -770,68 +924,69 @@ static void folhaLinha(int i, float x, float w, float ly) {
   float cr, cg, cb, tinta;
   char v[24], g[96];
   const char *lab = rotulo(f);
-  marcaCaixa(f, folha.cru[i], x + NF_FOLHA_PAD, ly + NF_FOLHA_LIN * 0.5f, NF_FOLHA_LOGO, 1.0f);
-  // Name: the large face when it fits, the row face when not, and two lines as the last resort. Never cut.
-  if ((float)txt_largura(TXT_ILHA_NOME, lab) <= nw) {
-    TxtLinha l = txt_linha(TXT_ILHA_NOME, lab, 243, 242, 239, 255);
-    txt_desenhar_alpha(l, nx, ly + 18.0f, 1.0f);
-  } else if ((float)txt_largura(TXT_ILHA_SUB, lab) <= nw) {
-    TxtLinha l = txt_linha(TXT_ILHA_SUB, lab, 243, 242, 239, 255);
-    txt_desenhar_alpha(l, nx, ly + 22.0f, 1.0f);
-  } else txt_bloco(TXT_ILHA_HORA, lab, 243, 242, 239, nx, ly + 8.0f, nw, 19.0f, 1.0f, 2);
+  marcaCaixa(f, folha.cru[i], x + NF_FOLHA_PAD, ly + NF_FOLHA_LIN * 0.5f, NF_FOLHA_LOGO, a);
+  // Name: the large face when it fits, the support face when not, and two lines as the last resort (the narrow phone
+  // sheet only: on the TV the column is over 480 wide). Never cut.
+  if ((float)txt_largura(NF_FOLHA_EST, lab) <= nw) {
+    TxtLinha l = txt_linha(NF_FOLHA_EST, lab, 243, 242, 239, 255);
+    txt_desenhar_alpha(l, nx, ly + 14.0f, a);
+  } else if ((float)txt_largura(TXT_R_APOIO, lab) <= nw) {
+    TxtLinha l = txt_linha(TXT_R_APOIO, lab, 243, 242, 239, 255);
+    txt_desenhar_alpha(l, nx, ly + 17.0f, a);
+  } else txt_bloco(TXT_ILHA_HORA, lab, 243, 242, 239, nx, ly + 8.0f, nw, 19.0f, a, 2);
   linhaGrupo(i, g, sizeof g);
   if (g[0]) {
-    if ((float)txt_largura(TXT_ILHA_SUB, g) <= nw) {
-      TxtLinha l = txt_linha(TXT_ILHA_SUB, g, 160, 164, 172, 255);
-      txt_desenhar_alpha(l, nx, ly + 52.0f, 1.0f);
-    } else txt_bloco(TXT_ILHA_HORA, g, 160, 164, 172, nx, ly + 48.0f, nw, 18.0f, 1.0f, 2);
+    if ((float)txt_largura(TXT_R_APOIO, g) <= nw) {
+      TxtLinha l = txt_linha(TXT_R_APOIO, g, 170, 174, 182, 255);
+      txt_desenhar_alpha(l, nx, ly + 56.0f, a);
+    } else txt_bloco(TXT_ILHA_HORA, g, 160, 164, 172, nx, ly + 48.0f, nw, 18.0f, a, 2);
   }
   // 0..100 bar on the comparable scale, the white tick at the average (the same tick as in the header).
   nf_cor_nota(norm, NF_FOLHA_PISO, &cr, &cg, &cb, &tinta);
-  { float by = ly + NF_FOLHA_LIN - 30.0f;
+  { float by = ly + NF_FOLHA_LIN - 27.0f;
     float fw = nw * (float)norm / 100.0f;
     if (fw < NF_FOLHA_BARRA) fw = NF_FOLHA_BARRA;
-    gfx_cor((GfxRect){ nx, by, nw, NF_FOLHA_BARRA }, 0.5f, 1, 1, 1, 0.08f);
-    gfx_cor((GfxRect){ nx, by, fw, NF_FOLHA_BARRA }, 0.5f, cr, cg, cb, 1.0f);
+    gfx_cor((GfxRect){ nx, by, nw, NF_FOLHA_BARRA }, 0.5f, 1, 1, 1, 0.08f * a);
+    gfx_cor((GfxRect){ nx, by, fw, NF_FOLHA_BARRA }, 0.5f, cr, cg, cb, a);
     if (folha.r.n > 1)
       gfx_cor((GfxRect){ nx + nw * (float)folha.r.media / 100.0f - 1.0f, by - 5.0f, 2.0f, 18.0f },
-              0, 1, 1, 1, 0.80f); }
+              0, 1, 1, 1, 0.80f * a); }
   // The score in the site's own format, centred in the fixed-width square.
   { int c = tinta > 0.5f ? 250 : 20;
     TxtLinha l;
     float qy = ly + (NF_FOLHA_LIN - NF_FOLHA_QH) * 0.5f;
     nf_texto(f, folha.cru[i], virgula(), 1, v, sizeof v);
-    l = txt_linha(TXT_G26B, v, c, c, c, 255);
-    gfx_cor((GfxRect){ qx, qy, folha.qw, NF_FOLHA_QH }, 0.30f, cr, cg, cb, 1.0f);
-    txt_desenhar_alpha(l, qx + (folha.qw - (float)l.w) * 0.5f, qy + (NF_FOLHA_QH - (float)l.h) * 0.5f, 1.0f); }
+    l = txt_linha(NF_FOLHA_EST, v, c, c, c, 255);
+    gfx_cor((GfxRect){ qx, qy, folha.qw, NF_FOLHA_QH }, 0.30f, cr, cg, cb, a);
+    txt_desenhar_alpha(l, qx + (folha.qw - (float)l.w) * 0.5f, qy + (NF_FOLHA_QH - (float)l.h) * 0.5f, a); }
 }
 
 void notasui_folha_desenhar(Uint32 agora) {
-  float dt, w, x, y0, h, areaY, areaH, total, maxY, alvo;
+  float dt, w, x, y0, h, areaY, areaH, total, maxY, alvo, a, ji;
   int i;
-  if (!folhaVisivel()) { folha.ultimo = 0; return; }
+  ji = gfx_submenu_ini(&folhaJan, NV_TELA_W, NV_TELA_H * 0.5f, folha.aberta, &a);
+  if (ji < 0.5f) { folha.ultimo = 0; return; }
   dt = folha.ultimo ? (float)(Uint32)(agora - folha.ultimo) * 0.001f : 0.0f;
   folha.ultimo = agora;
   w = folhaLarg();
-  folha.desl = anim_mola2(&folha.deslVel, folha.desl, folha.aberta ? 0.0f : folhaFora(), dt, NV_MOLA2_SCROLL);
-  if (!folhaVisivel()) { folha.ultimo = 0; return; }
-  x = NV_TELA_W - NF_FOLHA_MARGEM - w + folha.desl;
+  x = NV_TELA_W - NF_FOLHA_MARGEM - w;
   // Casa (2026-12-16): start below the clock (108 like ajModalGrande); at 48 the clock pill sat on the sheet's corner on the TV.
   y0 = 108.0f;
   h = NV_TELA_H - y0 - NF_FOLHA_MARGEM;
 
-  // The veil is a cut, not a fade: on with the sheet, off once it has slid out.
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0.0f, 0.0f, 0.0f, 0.45f);
-  plrui_material((GfxRect){ x, y0, w, h }, NF_FOLHA_RAIO, 1, 1.0f);
+  // The veil is larger than the screen because it goes through the sheet's scale.
+  gfx_cor((GfxRect){ -80.0f, -80.0f, NV_TELA_W + 160.0f, NV_TELA_H + 160.0f }, 0.0f, 0.0f, 0.0f, 0.0f,
+          (ajustes_vidro() ? 0.30f : 0.45f) * a);
+  plrui_material((GfxRect){ x, y0, w, h }, NF_FOLHA_RAIO, 1, a);
 
   // --- header: "Notas", how many sources make the average, and the average square ---
   { float tx = x + NF_FOLHA_PAD, ty = y0 + 36.0f;
     float mx = x + w - NF_FOLHA_PAD - NF_FOLHA_MQW;
     float sw = (folha.r.n > 0 ? mx - 24.0f : x + w - NF_FOLHA_PAD) - tx;
     char b[96];
-    TxtLinha lt = txt_linha(TXT_ILHA_TITULO, "Notas", 243, 242, 239, 255);
-    txt_desenhar_alpha(lt, tx, ty, 1.0f);
-    ty += (float)lt.h + 14.0f;
+    TxtLinha lt = txt_linha(TXT_R_SECAO, "Notas", 243, 242, 239, 255);
+    txt_desenhar_alpha(lt, tx, ty, a);
+    ty += (float)lt.h + 10.0f;
     if (folha.r.n > 0) {
       float cr, cg, cb, tinta;
       int c;
@@ -839,25 +994,25 @@ void notasui_folha_desenhar(Uint32 agora) {
       if (folha.r.n > 1) snprintf(b, sizeof b, i18n("Média de %d fontes"), folha.r.n);
       else snprintf(b, sizeof b, "%s", i18n("Só uma fonte tem nota"));
       // The same white tick as on the bars: the legend of the mark is the sentence beside it.
-      if (folha.r.n > 1) gfx_cor((GfxRect){ tx, ty + 3.0f, 2.0f, 20.0f }, 0, 1, 1, 1, 0.80f);
-      txt_bloco(TXT_ILHA_SUB, b, 180, 184, 192, tx + (folha.r.n > 1 ? 14.0f : 0.0f), ty,
-                sw - 14.0f, 26.0f, 1.0f, 2);
+      if (folha.r.n > 1) gfx_cor((GfxRect){ tx, ty + 6.0f, 2.0f, 24.0f }, 0, 1, 1, 1, 0.80f * a);
+      txt_bloco(TXT_R_APOIO, b, 180, 184, 192, tx + (folha.r.n > 1 ? 14.0f : 0.0f), ty,
+                sw - 14.0f, LINHA_APOIO, a, 2);
       nf_cor_nota(folha.r.media, NF_FOLHA_PISO, &cr, &cg, &cb, &tinta);
       c = tinta > 0.5f ? 250 : 20;
       snprintf(b, sizeof b, "%d", folha.r.media);
       ln = txt_linha(TXT_LOG_T34, b, c, c, c, 255);
-      gfx_cor((GfxRect){ mx, y0 + 34.0f, NF_FOLHA_MQW, NF_FOLHA_MQH }, 0.28f, cr, cg, cb, 1.0f);
+      gfx_cor((GfxRect){ mx, y0 + 34.0f, NF_FOLHA_MQW, NF_FOLHA_MQH }, 0.28f, cr, cg, cb, a);
       txt_desenhar_alpha(ln, mx + (NF_FOLHA_MQW - (float)ln.w) * 0.5f,
-                         y0 + 34.0f + (NF_FOLHA_MQH - (float)ln.h) * 0.5f, 1.0f);
-      l100 = txt_linha(TXT_ILHA_HORA, "de 100", 160, 164, 172, 255);
+                         y0 + 34.0f + (NF_FOLHA_MQH - (float)ln.h) * 0.5f, a);
+      l100 = txt_linha(TXT_R_APOIO, "de 100", 170, 174, 182, 255);
       txt_desenhar_alpha(l100, mx + (NF_FOLHA_MQW - (float)l100.w) * 0.5f,
-                         y0 + 34.0f + NF_FOLHA_MQH + 8.0f, 1.0f);
+                         y0 + 34.0f + NF_FOLHA_MQH + 8.0f, a);
     } else {
-      txt_bloco(TXT_ILHA_SUB, i18n("Só a nota agregada chegou; não há o que comparar."),
-                180, 184, 192, tx, ty, sw, 26.0f, 1.0f, 3);
+      txt_bloco(TXT_R_APOIO, i18n("Só a nota agregada chegou; não há o que comparar."),
+                180, 184, 192, tx, ty, sw, LINHA_APOIO, a, 2);
     }
     gfx_cor((GfxRect){ x + NF_FOLHA_PAD, y0 + NF_FOLHA_CAB - 1.0f, w - 2.0f * NF_FOLHA_PAD, 1.0f },
-            0, 1, 1, 1, 0.09f); }
+            0, 1, 1, 1, 0.09f * a); }
 
   // --- rows: the focused one is kept in the middle of the area while there is room to scroll ---
   areaY = y0 + NF_FOLHA_CAB + 8.0f;
@@ -873,23 +1028,24 @@ void notasui_folha_desenhar(Uint32 agora) {
 
   gfx_recorte(x, areaY, w, areaH);
   plrui_linha_foco((GfxRect){ x + 16.0f, areaY + folha.focoY - folha.rol + 4.0f, w - 32.0f, NF_FOLHA_LIN - 8.0f },
-                   24.0f, 1.0f);
+                   24.0f, a);
   for (i = 0; i < folha.n; i++) {
     float ly = areaY + (float)i * NF_FOLHA_LIN - folha.rol;
     if (ly + NF_FOLHA_LIN < areaY || ly > areaY + areaH) continue;
-    if (folha.aberta && folha.desl < 1.0f)
+    if (folha.aberta)
       ponteiro_alvo_faixa(x + 16.0f, ly + 4.0f, w - 32.0f, NF_FOLHA_LIN - 8.0f,
                           areaY, areaY + areaH, folhaPonteiro, NULL, i, 0);
-    folhaLinha(i, x, w, ly);
+    folhaLinha(i, x, w, ly, a);
   }
   gfx_sem_recorte();
 
   // Scroll thumb in the right padding, fixed size, only when the rows do not all fit.
   if (maxY > 0.0f) {
     float th = areaH * areaH / total, tyy = areaY + (areaH - th) * folha.rol / maxY;
-    gfx_cor((GfxRect){ x + w - 20.0f, areaY, 4.0f, areaH }, 0.5f, 1, 1, 1, 0.06f);
-    gfx_cor((GfxRect){ x + w - 20.0f, tyy, 4.0f, th }, 0.5f, 1, 1, 1, 0.35f);
+    gfx_cor((GfxRect){ x + w - 20.0f, areaY, 4.0f, areaH }, 0.5f, 1, 1, 1, 0.06f * a);
+    gfx_cor((GfxRect){ x + w - 20.0f, tyy, 4.0f, th }, 0.5f, 1, 1, 1, 0.35f * a);
   }
+  gfx_janela_fim(ji);
 }
 
 // ---------------------------------------------------------------------------
@@ -910,10 +1066,10 @@ void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float
   TxtLinha lt;
   if (c.y >= NV_TELA_H || c.y + c.h <= 0.0f) return;
   painel(c, CARD_RAIO, aa);
-  lt = texto(TXT_G26B, "Notas por episódio", 245);
+  lt = texto(TXT_R_APOIO_B, "Notas por episódio", 245);
   txt_desenhar_alpha(lt, px, py, aa);
   py += (float)lt.h + 6.0f;
-  { TxtLinha l = txt_linha_corta(TXT_ILHA_SUB, "Cada quadrado é um episódio; a cor é a nota.",
+  { TxtLinha l = txt_linha_corta(TXT_R_APOIO, "Cada quadrado é um episódio; a cor é a nota.",
                                  180, 184, 192, 255, pw);
     txt_desenhar_alpha(l, px, py, aa); py += (float)l.h + 22.0f; }
   if (s && s->nTemp > 0 && s->nEps && s->epNota) {
@@ -932,7 +1088,7 @@ void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float
   }
   // Grid space: from the end of the subtitle down to the legend and the footer sentence.
   gx = px + MAPA_ROT_W; gw = pw - MAPA_ROT_W;
-  gy = py; gh = c.y + c.h - 30.0f - 100.0f - gy;
+  gy = py; gh = c.y + c.h - 30.0f - 140.0f - gy;   // Casa (2026-12-22): 100 -> 140, legend and footer at 24 px
   if (nt > 0 && maxEps > 0) {
     int ntD = nt;
     cw = (gw - MAPA_GAP * (float)(maxEps - 1)) / (float)maxEps;
@@ -956,7 +1112,9 @@ void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float
           char rot[12];
           TxtLinha l;
           snprintf(rot, sizeof rot, "T%d", s->tempNum(t));
-          l = texto(rotTodos ? TXT_G20M : TXT_ILHA_NUM, rot, 180);
+          // Casa (2026-12-22): the 24 px of the rules wherever the line is tall enough; below that (series with many
+          // seasons) the old small faces, or the labels would run into each other.
+          l = texto(ch >= 26.0f ? TXT_R_APOIO : rotTodos ? TXT_G20M : TXT_ILHA_NUM, rot, 180);
           txt_desenhar_alpha(l, px, ry + (ch - (float)l.h) * 0.5f, aa);
         }
         for (i = 0; i < maxEps; i++) {
@@ -972,7 +1130,7 @@ void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float
               char v[8];
               TxtLinha l;
               snprintf(v, sizeof v, virgula() ? "%d,%d" : "%d.%d", d / 10, d % 10);
-              l = txt_linha(TXT_LOG_19B, v, 13, 18, 16, 255);
+              l = txt_linha(cw >= 56.0f && ch >= 34.0f ? TXT_R_APOIO_B : TXT_LOG_19B, v, 13, 18, 16, 255);
               txt_desenhar_alpha(l, q.x + (cw - (float)l.w) * 0.5f, q.y + (ch - (float)l.h) * 0.5f, aa);
             }
           }
@@ -986,7 +1144,7 @@ void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float
   if (nt > 0 && maxEps > 0) { float ly = gy + 24.0f, lx = px;
     int k, seg = 16;
     float sw = 160.0f / (float)seg;
-    TxtLinha l0 = texto(TXT_ILHA_NUM, "6", 130), l1 = texto(TXT_ILHA_NUM, "9+", 130);
+    TxtLinha l0 = texto(TXT_R_APOIO, "6", 160), l1 = texto(TXT_R_APOIO, "9+", 160);
     txt_desenhar_alpha(l0, lx, ly, aa);
     lx += (float)l0.w + 10.0f;
     for (k = 0; k < seg; k++) {
@@ -1006,7 +1164,22 @@ void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float
                s->epNum(piorT, piorI), pior / 10.0f); idioma_decimal_texto(b2, ajustes_idioma());
       snprintf(b, sizeof b, "%s.   %s.", b1, b2);
     } else snprintf(b, sizeof b, "%s.", b1);
-    txt_bloco_corta(TXT_ILHA_SUB, b, 180, 184, 192, px, c.y + c.h - 30.0f - 52.0f,
-                    pw, 26.0f, aa, 2);
+    txt_bloco_corta(TXT_R_APOIO, b, 180, 184, 192, px, c.y + c.h - 30.0f - 2.0f * LINHA_APOIO,
+                    pw, LINHA_APOIO, aa, 2);
   }
+}
+
+// Casa (2026-12-18): the green thumb and percentage, the same mark as the title page and the home hero, sized for
+// the rating rows of the pause panel and of the long-press info (see notasui.h).
+float notasui_polegar(float x, float yc, int pct, float a) {
+  char v[8];
+  const float ic = 26.0f;
+  if (pct <= 0) return 0.0f;
+  snprintf(v, sizeof v, "%d%%", pct > 100 ? 100 : pct);
+  TxtLinha l = txt_linha(TXT_DET_META2, v, 46, 208, 122, 255);
+  if (a > 0.0f) {
+    gfx_icone((GfxRect){ x, yc - ic * 0.5f, ic, ic }, "pl_thumbs-up", 46 / 255.0f, 208 / 255.0f, 122 / 255.0f, a);
+    txt_desenhar_alpha(l, x + ic + 10.0f, yc - l.h * 0.5f, a);
+  }
+  return ic + 10.0f + l.w;
 }

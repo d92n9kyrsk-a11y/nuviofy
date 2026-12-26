@@ -1,6 +1,9 @@
 #include "nuviofyrepo.h"
 #include "assrender.h"
 #include "legfontes.h"
+#ifdef NV_ANDROID
+#include "android.h"   // Casa (2026-12-22): android_fio_herdar
+#endif
 
 #include <pthread.h>
 #include <limits.h>
@@ -779,6 +782,11 @@ static int ass_worker_iniciar(void) {
   pthread_mutex_lock(&assFilaTrava);
   if (!assWorkerCriado) {
     assWorkerParar = 0;
+#ifdef NV_ANDROID
+    // Casa (2026-12-22): it renders the subtitles to the clock of the video: it keeps the
+    // priority it always had, not the background one of the other workers (android.c).
+    android_fio_herdar();
+#endif
     if (pthread_create(&assWorker, NULL, ass_worker_loop, NULL) == 0) {
       pthread_detach(assWorker);
       __atomic_store_n(&assWorkerCriado, 1, __ATOMIC_RELEASE);
@@ -856,6 +864,7 @@ static GLuint ass_textura_locked(int slot, const AssCpuImage *im) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   gfx_tex_esquecer(0);
+  gfx_tex_esquecer(assTex[slot].tex);   // Casa (2026-12-22): the same name, another picture: a glass over it must know
   free(rgba);
   assTex[slot].w = im->w; assTex[slot].h = im->h;
   return assTex[slot].tex;

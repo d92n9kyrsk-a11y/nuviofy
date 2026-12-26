@@ -11,12 +11,17 @@
 #include "qrtex.h"
 #include "descoberta.h"
 #include "ponteiro.h"
+#include "ajustes.h"
+#include "canaisfil.h"
 
 #define HV_W 1240.0f
 #define HV_H 520.0f
 #define HV_QR 340.0f
 int homevazio_ativo(int fileiras) {
   if (sessao_logada() && sync_estado() != SYNC_PRONTO && !sync_ultimo_ok()) return 0;
+  // Casa (2026-12-22): R52: a Home with channels in its Live TV row is not empty, even without any add-on. The guide's own
+  // card alone does not count (canaisfil_n is 1 then): the invitation to add an add-on is more useful there.
+  if (ajustes_canais_home() && canaisfil_n() > 1) return 0;
   if (!addons_n()) return 1;
   if (fileiras || desc_montando()) return 0;
   for (int i = 0; i < addons_n(); i++)
@@ -49,7 +54,10 @@ void homevazio_desenhar(float alfa) {
                 200, 203, 210, tx, y, tw, 40, alfa, 3) + 14.0f;
   if (HOMEVAZIO_URL[0]) txt_bloco(TXT_CAPTION, "Aponte a câmera do celular para o QR code e siga o guia.",
             160, 163, 172, tx, y, tw, 34, alfa, 2);
-  l = txt_linha(TXT_BODY, rot, 24, 24, 26, 255);
+  // Casa (2026-12-22): the ink of the focus (it was a fixed dark one, right only on a light accent's filled pill): white
+  // under the lens of the iOS look and on a dark accent.
+  { const int ti = gfx_vidro_tinta(1.0f);
+    l = txt_linha(TXT_BODY, rot, ti == 255 ? 255 : 24, ti == 255 ? 255 : 24, ti == 255 ? 255 : 26, 255); }
   b = (GfxRect){ tx, p.y + p.h - 64.0f - 76.0f, (float)l.w + 88.0f, 76.0f };
   gfx_vidro_pilula_cheia(b, 0.5f, 1.0f, alfa);   // sempre focado: e o unico alvo
   txt_desenhar_alpha(l, b.x + (b.w - l.w) * 0.5f, b.y + (b.h - l.h) * 0.5f, alfa);

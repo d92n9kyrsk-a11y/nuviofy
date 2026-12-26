@@ -66,7 +66,6 @@ int contalib_ler_vistos(const char *json);
 int contalib_n(void);
 const ContaLibItem *contalib_item(int i);   // NULL fora da faixa
 int contalib_n_vistos(void);
-const ContaVisto *contalib_visto(int i);
 
 // 1 when the ACCOUNT has already answered with at least one library item. This is what decides the origin seal on the Library screen: without this the seal would say "CONTA" while the account has not yet answered, which is the same family of lie as the hard-coded "NUVIO" it had before.
 int contalib_tem_conta(void);

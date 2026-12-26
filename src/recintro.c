@@ -390,18 +390,19 @@ void recintro_desenhar(Uint32 agora) {
   recintro_desenharCorpo_(agora);
   ESCALA_SE_COUBER_FIM();
 }
+// Casa (2026-12-19): the card opens and closes with Liquid Glass UI's GlassDialog motion (scale 0.92 to 1 on their
+// spring, 30% backdrop), in place of the old slide and 72% veil. The page slide inside it is unchanged.
+static GfxJanela recJan;
 static void recintro_desenharCorpo_(Uint32 agora) {
-  float a = anim_suave(entrada), dy, y, ap, dx;
+  float a = anim_suave(entrada), y, ap, dx, ji;
   (void)agora;
-  if (entrada < 0.002f) return;
 
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0,
-          0.72f * entrada);
-
-  dy = (1.0f - a) * 36.0f;
-  { GfxRect p = { RI_X, RI_Y + dy, RI_W, RI_H };
+  gfx_janela_veu(&recJan, aberto);
+  ji = gfx_janela_ini(&recJan, (GfxRect){ RI_X, RI_Y, RI_W, RI_H }, aberto, &a);
+  if (!ji) return;
+  { GfxRect p = { RI_X, RI_Y, RI_W, RI_H };
     gfx_vidro_ou_solido(p, 0.030f, GFX_VIDRO_DENS_MODAL, a, 0.075f, 0.078f, 0.088f, 0.98f); }
-  gfx_recorte(RI_X, RI_Y + dy, RI_W, RI_H);
+  gfx_recorte(RI_X, RI_Y, RI_W, RI_H);
 
   // THE PAGE CHANGE IS A SHORT SLIDE, in the direction of the key: without it the three
   // pages look like the SAME screen flickering different text, and the person loses
@@ -417,17 +418,17 @@ static void recintro_desenharCorpo_(Uint32 agora) {
                                      : "Adicionar um amigo";
     { TxtLinha t = txt_linha(TXT_CAPTION2, i18n("NOVO NO NUVIO"),
                              150, 154, 165, 255);
-      txt_desenhar_alpha(t, fx, RI_Y + dy + 64.0f, ap * 0.92f); }
+      txt_desenhar_alpha(t, fx, RI_Y + 64.0f, ap * 0.92f); }
     { TxtLinha t = txt_linha_corta(TXT_TITULO3, i18n(titulo),
                                    246, 247, 252, 255, RI_FIG_W);
-      txt_desenhar_alpha(t, fx, RI_Y + dy + 96.0f, ap); }
-    if      (pagina == 0) figPainel(fx, RI_Y + dy + 176.0f, ap);
-    else if (pagina == 1) figEnviar(fx, RI_Y + dy + 192.0f, ap);
-    else                  figCodigo(fx, RI_Y + dy + 230.0f, ap);
+      txt_desenhar_alpha(t, fx, RI_Y + 96.0f, ap); }
+    if      (pagina == 0) figPainel(fx, RI_Y + 176.0f, ap);
+    else if (pagina == 1) figEnviar(fx, RI_Y + 192.0f, ap);
+    else                  figCodigo(fx, RI_Y + 230.0f, ap);
   }
 
   // --- coluna de recursos ----------------------------------------------------
-  y = RI_Y + dy + 96.0f;
+  y = RI_Y + 96.0f;
   if (pagina == 0) {
     y += feature(RI_TXT_X + dx, y, RI_TXT_W, "menu_library",
           // Casa (2026-12-15): CH+ is only named when the remote has it (teclach.h).
@@ -483,13 +484,14 @@ static void recintro_desenharCorpo_(Uint32 agora) {
   }
 
   // --- footer: where I am and what the key does -------------------------------
-  pontos(RI_TXT_X, RI_Y + dy + RI_H - 104.0f, a);
+  pontos(RI_TXT_X, RI_Y + RI_H - 104.0f, a);
   { const char *dica = pagina < RI_PAGINAS - 1
         ? "OK ou → para continuar · Voltar fecha"
         : "OK para começar";
     TxtLinha t = txt_linha_corta(TXT_CAPTION2, i18n(dica),
                                  140, 144, 154, 255, RI_TXT_W);
-    txt_desenhar_alpha(t, RI_TXT_X, RI_Y + dy + RI_H - 62.0f, a * 0.85f); }
+    txt_desenhar_alpha(t, RI_TXT_X, RI_Y + RI_H - 62.0f, a * 0.85f); }
 
   gfx_sem_recorte();
+  gfx_janela_fim(ji);
 }

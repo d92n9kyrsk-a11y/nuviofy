@@ -189,8 +189,50 @@ class NuvioActivity : SDLActivity() {
     external fun nativeEtapa(): String
     external fun nativeQuadros(): Long
     external fun nativeRecUrl(): String
+    // Casa (2026-12-19): "Publish on GitHub" from the stuck dialog (android.c, logpublica.c, qr.h).
+    external fun nativePublicar()
+    external fun nativePublicado(): String
+    external fun nativeQr(texto: String): ByteArray
+    // Casa (2026-12-19): also SDL's native state and the real window focus. SDL wakes its C thread only
+    // when surface, focus and resume are all true: the black screen of Reddit Confident_Area (Xiaomi TV
+    // S Pro, back from the background) needs to say which one was missing.
     fun estadoSdl() = "thread=${if (mSDLThread != null) "sim" else "nao"} foco=$mHasFocus " +
-        "retomada=$mIsResumedCalled superficie=${mSurface?.mIsSurfaceReady == true}"
+        "focoJanela=${hasWindowFocus()} retomada=$mIsResumedCalled superficie=${mSurface?.mIsSurfaceReady == true} " +
+        "nativo=$mCurrentNativeState->$mNextNativeState"
+
+    // Writes one line into nuvio.log (and logcat) from any thread, without waiting for the C loop (android.c).
+    external fun nativeRegistrar(linha: String)
+    // The file reaches logcat through the C's mirror (android.c, espelho): Log only when the C cannot write.
+    private fun registrar(linha: String) {
+        if (!mBrokenLibraries) try { nativeRegistrar(linha); return } catch (_: UnsatisfiedLinkError) {}
+        Log.i("nuvio", linha)
+    }
+
+    // Casa (2026-12-19): RETURN WATCHDOG NUDGE (ArranqueVigia.VOLTA_CUTUCAR_MS). Back in front, focused, and
+    // the C loop has not drawn a single frame: SDL is most likely still waiting for one of its three
+    // flags. A flag out of step with what the window really says is set again, a surface that never
+    // reported itself ready is rebuilt (hide and show the SurfaceView: Android destroys and recreates it,
+    // and SDL's surfaceChanged marks it ready), then SDL's own transition runs again. With SDL already
+    // RESUMED the C thread is stuck elsewhere and nothing is touched. Returns what it did, for the log.
+    fun cutucarSdl(): String {
+        if (mBrokenLibraries || mSDLThread == null || mSurface == null) return "nada(sem-sdl)"
+        if (mCurrentNativeState == SDLActivity.NativeState.RESUMED) return "nada(sdl-ja-retomado)"
+        val feito = StringBuilder()
+        if (!mHasFocus && hasWindowFocus()) { mHasFocus = true; feito.append("foco ") }
+        if (!mIsResumedCalled && trimResumida) {   // trimResumida: true between onResume and onPause
+            mIsResumedCalled = true; feito.append("retomada ")
+        }
+        if (!mSurface.mIsSurfaceReady) {
+            feito.append("superficie ")
+            // VISIBLE on the next turn: both in the same turn would never reach a layout pass.
+            val sup = mSurface
+            sup.visibility = View.GONE
+            sup.post { sup.visibility = View.VISIBLE; sup.requestFocus() }
+        }
+        mNextNativeState = SDLActivity.NativeState.RESUMED
+        SDLActivity.handleNativeState()
+        return feito.toString().trim().ifEmpty { "transicao" } + " -> $mCurrentNativeState"
+    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         registroDownload.salvar(outState)
@@ -214,7 +256,12 @@ class NuvioActivity : SDLActivity() {
             return
         }
         jaCriada = true
+        // Casa (2026-12-24): how long the Java side holds the main thread before SDL starts the C core. On the Mi Box a
+        // cold start spent 1.2 s from the tap to "nucleo C iniciando" and Android reported 48 skipped frames; this line
+        // says how much of it is ours.
+        val t0Ambiente = SystemClock.elapsedRealtime()
         prepararAmbiente()
+        Log.i("nuvio", "[arranque] prepararAmbiente ${SystemClock.elapsedRealtime() - t0Ambiente} ms")
         aplicarOrientacaoTouch()
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 28) cutoutModoTv = window.attributes.layoutInDisplayCutoutMode
@@ -246,6 +293,23 @@ class NuvioActivity : SDLActivity() {
         NvPlayer.iniciar(this, camada)
         NvPlayer.superficieDaInterface(mSurface.holder)
         NvPlayer.interfaceModo(interfaceMobile)
+        // Casa (2026-12-19): the UI surface's life in nuvio.log (black screen back from the background,
+        // Reddit Confident_Area). Added after SDL's own callback, so the line shows SDL's state after it.
+        mSurface.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(hd: SurfaceHolder) {
+                registrar("[android] superficie criada: ${estadoSdl()}")
+                // Casa (2026-12-21): GitHub #13, black screen after a power cut. The surface can come back while the
+                // activity stays resumed (no onResume follows), so the return watchdog is re-armed here as well.
+                if (trimResumida) vigia?.frente(true)
+            }
+            override fun surfaceDestroyed(hd: SurfaceHolder) { registrar("[android] superficie destruida: ${estadoSdl()}") }
+            override fun surfaceChanged(hd: SurfaceHolder, f: Int, w: Int, h: Int) {
+                registrar("[android] superficie ${w}x$h formato=$f: ${estadoSdl()}")
+            }
+        })
+        // Casa (2026-12-26): the mark with the Santa hat over the start, 8 December to 6 January. TV only.
+        if (!mBrokenLibraries && !interfaceMobile)
+            AberturaNatal.mostrar(mLayout, File(filesDir, "dados").path, File(filesDir, "res/art").path)
     }
 
     // SDL and video fill the window, including the camera cutout edges. Keeping
@@ -326,8 +390,44 @@ class NuvioActivity : SDLActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    // Casa (18/12/2026): GitHub #13 (Fire TV, Mali-G52). After some minutes in the background the
+    // system can drop the EGL context; SDL then makes a new, empty one (SDL_RENDER_DEVICE_RESET)
+    // and every texture, shader and buffer of the C core is gone: a black screen that ignores
+    // the remote. Rebuilding all GL state is not possible from here, so the app reopens in a new
+    // process (profile choice), as if launched again. Called from the SDL thread.
+    fun reabrirContextoPerdido(): Boolean {
+        Log.w("Nuvio", "contexto GL perdido ao voltar do segundo plano: reabrindo em processo novo")
+        try { despedida().writeText("fim\n") } catch (_: Exception) {}
+        marcarVoltaRuim()
+        runOnUiThread { reabrirEmProcessoNovo() }
+        return true
+    }
+
+    // Casa (2026-12-23): Back confirmed on the Home (app_sair_pela_home). Same path as the Home key:
+    // the task goes behind the launcher and the process stays, so the next opening skips the logo.
+    // Called from the SDL thread. false = not possible, the C side ends the app as before.
+    fun irParaTras(): Boolean {
+        if (isFinishing || isDestroyed || voltaRuim()) return false
+        return try { moveTaskToBack(true) } catch (e: Exception) {
+            Log.w("Nuvio", "moveTaskToBack: ${e.message}")
+            false
+        }
+    }
+
+    // Casa (2026-12-23): on a few devices the return from the background fails (GitHub #13: context lost or a black
+    // screen). Whoever left with Back always started clean there, so after ONE bad return Back really closes the app
+    // again. The mark holds the version: an update, which may have fixed the return, tries once more.
+    private fun voltaRuimArquivo() = File(filesDir, "dados/volta-ruim.txt")
+    private fun versaoApp(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+    fun marcarVoltaRuim() {
+        try { voltaRuimArquivo().writeText(versaoApp() + "\n") } catch (_: Exception) {}
+    }
+    private fun voltaRuim(): Boolean = try {
+        voltaRuimArquivo().readText().trim() == versaoApp()
+    } catch (_: Exception) { false }
+
     private fun reabrirEmProcessoNovo() {
-        Log.w("Nuvio", "segundo onCreate no mesmo processo: reabrindo em processo novo")
+        Log.w("Nuvio", "reabrindo em processo novo")
         try {
             packageManager.getLaunchIntentForPackage(packageName)?.let {
                 it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -670,6 +770,20 @@ class NuvioActivity : SDLActivity() {
         } catch (e: Exception) { false }
     }
 
+    // Casa (2026-12-22): R35, the page of a title inside the service's own app. The package is fixed, so the address
+    // never ends up in a browser. "source=30" is for Netflix: without it the app opens but goes back to the last
+    // title seen (Home Assistant's Android TV Remote docs); the others ignore it.
+    fun abrirTitulo(pacote: String, url: String): Boolean = try {
+        startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(pacote)
+                .putExtra("source", "30").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        true
+    } catch (e: Exception) { false }
+
+    // Casa (2026-12-22): the row on the TV's own home screen (src/canaistv.c). Only queues the work.
+    fun publicarCanalTv(texto: String): Boolean = CanaisTv.publicar(this, texto)
+
     // Installed video players that open an http(s) stream: "package\tname" per line.
     fun listarPlayers(): String? = try {
         val pm = packageManager
@@ -716,6 +830,7 @@ class NuvioActivity : SDLActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (jaComecou) registrar("[android] visivel de novo: ${estadoSdl()}")   // Casa (2026-12-19): see estadoSdl
         if (jaComecou) {
             val f = despedida()
             if (f.exists()) {
@@ -736,6 +851,7 @@ class NuvioActivity : SDLActivity() {
     }
 
     override fun onStop() {
+        NvPlayer.esquecerRetomadaSistema()   // Casa (2026-12-17): really left, the film stays paused
         checkpoint()
         val ini = SystemClock.elapsedRealtime()
         try {
@@ -747,7 +863,8 @@ class NuvioActivity : SDLActivity() {
         if (!instalando && !esperandoTela && !isChangingConfigurations &&
             !registroDownload.escolhendoArquivo && !fontImport.escolhendoArquivo) aplicarIconePendente()
         super.onStop()
-        Log.i("nuvio", "[android] parada: ${SystemClock.elapsedRealtime() - ini} ms no fio da interface")
+        // Casa (2026-12-19): lifecycle lines also go into nuvio.log (registrar), see estadoSdl.
+        registrar("[android] parada: ${SystemClock.elapsedRealtime() - ini} ms no fio da interface")
     }
 
     override fun onResume() {
@@ -756,10 +873,13 @@ class NuvioActivity : SDLActivity() {
         aplicarOrientacaoTouch()
         telaCheiaTouch()
         vigia?.frente(true)
+        NvPlayer.retomarPeloSistema()   // Casa (2026-12-17): only after an overlay, see NvPlayer
+        registrar("[android] retomada: ${estadoSdl()}")   // Casa (2026-12-19): see estadoSdl
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        registrar("[android] foco=$hasFocus: ${estadoSdl()}")   // Casa (2026-12-19): see estadoSdl
         if (hasFocus) telaCheiaTouch()
     }
 
@@ -774,7 +894,7 @@ class NuvioActivity : SDLActivity() {
         NvPlayer.pausarPeloSistema()
         val msPlayer = SystemClock.elapsedRealtime() - ini
         super.onPause()
-        Log.i("nuvio", "[android] pausa: ${SystemClock.elapsedRealtime() - ini} ms no fio da interface (player $msPlayer ms)")
+        registrar("[android] pausa: ${SystemClock.elapsedRealtime() - ini} ms no fio da interface (player $msPlayer ms)")
     }
 
     override fun onDestroy() {
@@ -871,7 +991,13 @@ class NuvioActivity : SDLActivity() {
         env("NUVIO_SAIDA_ANTERIOR", saidaAnterior())
         // Video decoders of the device, for the D1 log (#318): the MStar detection (NvPlayer.mstar) only
         // appeared in logcat, and we never knew whether it matched.
+        // Casa (2026-12-24): timed, to know whether the first MediaCodecList of the process (every codec's
+        // capabilities from the codec service, on the main thread before super.onCreate) is a real share of the
+        // 1.2 s from the tap to the C core in a Mi Box cold start. The list stays in the env: the C prints it into
+        // nuvio.log, the file users send.
+        val t0Dec = SystemClock.elapsedRealtime()
         env("NUVIO_DECODERS", decodersDeVideo())
+        Log.i("nuvio", "[arranque] lista de decoders ${SystemClock.elapsedRealtime() - t0Dec} ms")
         // Onde o crash nativo anterior aconteceu (Tombstone.kt); android.c imprime.
         env("NUVIO_QUEDA_ANDROID", quedaAnterior.joinToString("\n"))
     }

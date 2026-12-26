@@ -53,6 +53,10 @@ int col_carregar(const char *dir);
    Replaces the whole set (n=0 clears). Returns how many were kept. */
 #define COL_EXTRA_MAX 24
 int col_extra_definir(const ColFolder *v, int n);
+// Casa (2026-12-22): a SECOND set with the same rules, for the ready-made collections (prontas.c). Its own because
+// col_extra_definir replaces everything it was given before, and those belong to the lists.
+#define COL_PRONTAS_MAX 12
+int col_prontas_definir(const ColFolder *v, int n);
 // Account COLLECTIONS (sync_pull_collections), in the shape of the web's collectionsStore.js: collections[{id,title,backdropImageUrl,folders[{id,title,coverImageUrl,
 // heroBackdropUrl,titleLogoUrl,hideTitle,sources[{provider,addonBaseUrl,type,
 // catalogId,title,genre}]}]}]. Accepts the array, the {collections} object, the RPC row ({collections_json}) and collections_json as an ESCAPED STRING. An
@@ -81,8 +85,10 @@ unsigned col_hash_estrutura(void);
 // Identity-based grouping: two collections can have the same display title.
 void col_chave_pasta(const ColFolder *pasta, char *dst, unsigned n);
 int col_grupo_chave(const char *chave, int *indices, int max);
+// Casa (2026-12-17): kinds of content in a folder, from its sources: bit 1 = movies, bit 2 = series.
+// A source of unknown kind counts as both, so a folder is never hidden from a tab by mistake.
+int col_pasta_tipos(int i);
 int col_grupo_forma_chave(const char *chave);
-int col_grupo(const char *nome, int *indices, int max);
 // THE FOLDER ORDER of a group's row, by the row's choice (fil_ordem, fileiras.h): receives the indices as col_grupo_chave returns them and sorts them IN PLACE. FIL_ORD_LISTA does nothing. The YEAR is that of the folder's TITLE (nv_ano_meta): the folder has no date field, and without a year it goes to the end, in the order it already had. The seed fixes the shuffle: the home assembly uses its own and the test its own, so the random order is stable from one frame to the next and reproducible.
 void col_ordenar_pastas(int *indices, int n, int ordem, unsigned semente);
 // The group's dominant addonId (1), or "" when the sources are from different addons or are not from an addon (0). See the definition.
@@ -90,8 +96,6 @@ int col_grupo_addon(const char *nome, char *dst, unsigned n);
 const ColFolder *col_por_catalogo(const char *base, const char *type, const char *id);
 // Collection sources whose base is not yet resolved. See the note in colecoes.c: zero means every collection can already swallow its catalogue.
 int col_fontes_sem_base(void);
-// Dumps up to `max` sources with the base REDACTED, to compare both sides.
-void col_despejar_fontes(int max);
 // How far the row (base,type,id) got when looking for a collection: 0 no matching base, 1 only the base, 2 base+type, 3 all three (and then it is the group that is hidden). Fills `grupo` with the group name of the best match.
 int col_diagnostico(const char *base, const char *type, const char *id,
                     char *grupo, unsigned n);

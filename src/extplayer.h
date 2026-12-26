@@ -21,6 +21,9 @@ int extplayer_decidir(int modo, const char *cabs, int *avisar);
 #ifdef NV_ANDROID
 // Players de video instalados (nome ordenado). `atualizar` refaz a consulta.
 void        extplayer_atualizar_apps(void);
+// Casa (2026-12-23): asks again only after the app came back to the foreground (see extplayer.c).
+void        extplayer_atualizar_apps_se_preciso(void);
+void        extplayer_apps_envelhecer(void);
 int         extplayer_n_apps(void);
 const char *extplayer_app_pkg(int i);
 const char *extplayer_app_nome(int i);

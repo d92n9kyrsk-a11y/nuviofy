@@ -53,6 +53,10 @@ char *rede_baixar_st(const char *url, int seconds, const char *const *headers, i
 }
 char *rede_baixar(const char *url, int timeout) {
   (void)timeout;
+  // Casa (2026-12-23): an addon added without its manifest now fetches it before the first source search
+  // ("ainda sem manifesto" in addons.c); answer it without counting it as a source request.
+  if (strstr(url, "/manifest.json"))
+    return strdup("{\"id\":\"fixture\",\"name\":\"Fixture\",\"resources\":[\"stream\"],\"types\":[\"movie\",\"series\"]}");
   assert(strstr(url, "/stream/") && strstr(url, ".json"));
   atomic_fetch_add(&pedidos, 1);
   if (strstr(url, "erro.invalid")) return NULL;
@@ -81,6 +85,10 @@ int servidores_fontes_pedir(const char *alvo) { (void)alvo; return 0; }
 int servidores_fontes_colher(const char *alvo, Stream **l, int *n) {
   (void)alvo; if (l) *l = NULL; if (n) *n = 0; return JF_FONTES_FALHOU; }
 uint64_t badges_detectar(const char *m) { (void)m; return 0; }
+// Casa (2026-12-23): addons.c reads each manifest's watch_state declaration (watchstate.c, not linked here);
+// no addon in these cases declares one, so the zeroed declaration is the real answer.
+#include "watchstate.h"
+void ws_decl_ler(const char *corpo, WsDecl *d) { (void)corpo; memset(d, 0, sizeof *d); }
 void stream_definir_lista_idade(const Stream *l, int n, Uint32 idade) {
   free(listaAtiva);
   listaAtiva = n > 0 ? malloc(sizeof(Stream) * (size_t)n) : NULL;

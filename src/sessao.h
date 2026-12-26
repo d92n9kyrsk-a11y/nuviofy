@@ -105,9 +105,6 @@ void sessao_sair(void);
 // one, and whoever arrives during a renewal waits for its result.
 char *sessao_rpc(const char *funcao, const char *corpoJson, int *status);
 
-// Mesma coisa para /functions/v1/<nome>.
-char *sessao_funcao(const char *nome, const char *corpoJson, int *status);
-
 // Table READ as the user. It exists because not every surface has an RPC: the addon
 // list only comes from the `addons` table, and reading it with the anonymous key
 // returns 401 "permission denied for table addons". RLS needs the token of whoever is

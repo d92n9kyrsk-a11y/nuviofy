@@ -640,6 +640,12 @@ const char *artehero_url_card_fonte(const CatItem *item, int fonte, int diferent
   return artehero_url_card(item);
 }
 
+const char *artehero_url_paisagem(const CatItem *item, int fonte, int diferente) {
+  if (!item || !item->paisagem[0] || falhou(item->paisagem)) return NULL;
+  if (!fundoAddon && !diferente && fonte > ARTEHERO_AUTO && fonte != ARTEHERO_CATALOGO) return NULL;
+  return item->paisagem;
+}
+
 const char *artehero_url_destaque(const CatItem *item, int fonte, int diferente) {
   // Search order for "other art" when the chosen one does not fit: TMDB and Trakt first, because they are usually a
   // DIFFERENT photo from metahub/Cinemeta (Trakt's fanart comes from fanart.tv); metahub and the catalog last.

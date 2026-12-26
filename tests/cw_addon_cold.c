@@ -5,7 +5,8 @@
 #include <string.h>
 #include <time.h>
 
-static int cwTocarT, cwTocarE, cwEspera, requests, metadata;
+static int cwTocarT, cwTocarE, cwEspera, cwFontes, requests, metadata;
+static void detail_pedir_fontes(int t, int e) { (void)t; (void)e; assert(0 && "OK on the card must play"); }
 static CatItem cwEsperaItem;
 static unsigned cwEsperaDesde;
 #define CW_ESPERA_MS 15000u

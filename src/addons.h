@@ -93,6 +93,14 @@ int addons_consulta_consultar(const AddonsConsulta *consulta, const char *id, co
 int addons_consulta_filme(const AddonsConsulta *consulta, const char *id,
                           int (*cancelado)(void *), void *ctx);
 void addons_consulta_liberar(AddonsConsulta *consulta);
+// Casa (2026-12-18): tests ONE add-on of the snapshot with a known title (see addons.c). BLOCKS in the worker.
+// >= 0 sources parsed, -1 no usable response, -2 cancelled/session changed, -3 does not serve the test titles.
+// *ms = elapsed; *uteis = how many of the parsed sources the app would offer.
+int addons_consulta_teste(const AddonsConsulta *consulta, int i, int prazoS,
+                          int (*cancelado)(void *), void *ctx, unsigned *ms, int *uteis);
+// Add-ons of the snapshot itself: count, and whether i is on and serves streams (copies its address).
+int addons_consulta_n(const AddonsConsulta *consulta);
+int addons_consulta_stream(const AddonsConsulta *consulta, int i, char *base, unsigned tam);
 const char *addons_base(int i);   // URL base, sem /manifest.json
 void addons_catalogo_chave(const char *id, const char *base, const char *tipo,
                            const char *catalogo, char *dst, unsigned tam);
@@ -343,7 +351,7 @@ void addons_manifesto_lido_base(int i, const char *base, const char *destino,
 // guide to open. Returns how many it copied to `saida`; -1 when this addon's manifest has not been read yet (then the
 // guide downloads it itself, as before).
 typedef struct { char tipo[16], id[96], nome[96]; } AddCatCanal;
-#define ADD_CANAL_MAX 4
+#define ADD_CANAL_MAX 12   // Casa (2026-12-21): Reddit, Live TV add-ons with one tv catalog per country/category showed only the first 4
 int addons_catalogos_canal(int i, AddCatCanal *saida, int max);
 
 // WHY THE LAST SEARCH BROUGHT NO SOURCE, in a short sentence already translated ("4 add-ons responderam: nenhum tem

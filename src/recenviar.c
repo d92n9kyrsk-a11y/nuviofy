@@ -180,7 +180,11 @@ static int semServico(void) {
 
 int recenviar_aberto(void) { return aberto; }
 
+// Casa (2026-12-22): opens and closes with Liquid Glass UI's GlassDialog motion (scale 0.92 to 1 on their spring, 30 %
+// backdrop), in place of the slide and the heavier veil.
+static GfxJanela reJan;
 static void abrirComum(void) {
+  if (!aberto) memset(&reJan, 0, sizeof reJan);
   aberto = 1;
   foco = 0; topo = 0;
   alvoId[0] = 0; alvoNome[0] = 0; alvoAvatar[0] = 0; alvoIdCor[0] = 0;
@@ -733,6 +737,9 @@ static void desenhaLista(float x, float y, float w, float a) {
   int rola = n > jan;
   if (rola) gfx_recorte(x - 12.0f, y - 4.0f, w + 24.0f, visH + 8.0f);
   { float yy = y - (float)topo * passo - desl;
+    // Casa (2026-12-26): one liquid selection for the rows, that scrolls with them (the owner: "the drop movement
+    // though will have to be everywhere"). The rows speak through plrui_linha_foco.
+    gfx_foco_grupo(GFX_FOCO_RECENVIAR, x, yy);
     for (i = 0; i < n; i++) {
       float h = alturaLinha(i);
       if (pagina == RE_PAG_AMIGOS && i == 2 && nCtts > 0) {
@@ -745,7 +752,8 @@ static void desenhaLista(float x, float y, float w, float a) {
         desenhaLinha(i, x, yy, w, a);
       }
       yy += h + RE_L_GAP;
-    } }
+    }
+    gfx_foco_grupo_fim(); }
   if (rola) {
     float trilhoX = x + w + 14.0f;
     float frac = (float)jan / (float)n;
@@ -888,19 +896,20 @@ void recenviar_desenhar(Uint32 agora) {
 }
 
 static void recenviar_desenharCorpo_(Uint32 agora) {
-  float a = anim_suave(anim), ac, x, y, cx, cy, sx, sy;
+  float a, ac, x, y, cx, cy, sx, sy, ji;
   ReGeo g;
   if (anim < 0.01f) return;
   medir(&g);
   if (wAnim < 1.0f || hAnim < 1.0f) { wAnim = g.w; hAnim = g.h; }
 
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0,
-          (ajustes_vidro() ? 0.34f : 0.46f) * anim);
+  gfx_janela_veu(&reJan, aberto);
   gfx_vidro_cobrir();
-  // THE ISLAND at the spring's size, centred; it comes in rising 40 px.
+  // THE ISLAND at the spring's size, centred.
   cx = NV_TELA_W * 0.5f;
-  cy = NV_TELA_H * 0.5f + (1.0f - a) * 40.0f;
+  cy = NV_TELA_H * 0.5f;
   sx = cx - wAnim * 0.5f; sy = cy - hAnim * 0.5f;
+  ji = gfx_janela_ini(&reJan, (GfxRect){ sx, sy, wAnim, hAnim }, aberto, &a);
+  if (!ji) return;
   ilhaMaterial((GfxRect){ sx, sy, wAnim, hAnim }, a);
 
   // THE CONTENT follows the TARGET size, anchored at the centre of the island: during the spring the shape catches up with the content, which comes in with the swap (24 px from the side).
@@ -980,6 +989,7 @@ static void recenviar_desenharCorpo_(Uint32 agora) {
     plrui_dicas(teclas + i0, rotulos + i0, n, x + RE_PAD,
                 y + g.h - RE_PAD - 4.0f, 0, a); }
 
+  gfx_janela_fim(ji);
   // The keyboard sits ON TOP of this modal, not in its place: it is a short question about the screen that stays valid behind it.
   teclado_desenhar(agora);
 }

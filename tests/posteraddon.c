@@ -61,6 +61,29 @@ int main(void) {
     assert(!strcmp(d.poster, "https://btttr.cc/K/p.jpg")); }
   puts("ok  /meta do addon: mesma regra");
 
+  // 4b) Casa (2026-12-24): R40: `landscapePoster`, AIOMetadata's custom 16:9 poster.
+  { char js[2600], url[1500];
+    snprintf(url, sizeof url, "https://aio.exemplo/poster-cache/proxy?url=");
+    memset(url + strlen(url), 'a', 1173 - strlen(url)); url[1173] = 0;
+    snprintf(js, sizeof js, "{\"id\":\"tt1\",\"name\":\"X\",\"poster\":\"https://p/1.jpg\","
+             "\"_providerArt\":{\"landscapePoster\":\"https://p/aninhado.jpg\"},"
+             "\"background\":\"https://p/bg.jpg\",\"landscapePoster\":\"%s\"}", url);
+    assert(deMeta(js, js + strlen(js), "movie", &d));
+    assert(!strcmp(d.paisagem, url) && !strcmp(d.backdrop, "https://p/bg.jpg"));
+    snprintf(js, sizeof js, "{\"id\":\"tt1\",\"name\":\"X\",\"poster\":\"https://p/1.jpg\","
+             "\"_providerArt\":{\"landscapePoster\":\"https://p/aninhado.jpg\"},\"background\":\"https://p/bg.jpg\"}");
+    assert(deMeta(js, js + strlen(js), "movie", &d) && !d.paisagem[0]);
+    snprintf(js, sizeof js, "{\"id\":\"tt1\",\"name\":\"X\",\"poster\":\"https://p/1.jpg\","
+             "\"background\":\"https://p/bg.jpg\",\"landscapePoster\":\"https://p/bg.jpg\"}");
+    assert(deMeta(js, js + strlen(js), "movie", &d) && !d.paisagem[0]);
+    snprintf(js, sizeof js, "{\"id\":\"tt1\",\"name\":\"X\",\"poster\":\"https://p/1.jpg\","
+             "\"background\":\"https://image.tmdb.org/t/p/original/b.jpg\","
+             "\"landscapePoster\":\"https://image.tmdb.org/t/p/original/l.jpg\"}");
+    assert(deMeta(js, js + strlen(js), "movie", &d));
+    assert(!strcmp(d.paisagem, "https://image.tmdb.org/t/p/w1280/l.jpg"));
+    assert(!strcmp(d.backdrop, "https://image.tmdb.org/t/p/w1280/b.jpg")); }
+  puts("ok  landscapePoster: lungo ma intero, solo alla radice, mai lo sfondo ripetuto");
+
   // 5) LONG POSTERSPLUS URL (#200, second part). The person's template, filled in by AIOMetadata with the TMDB keys (32) and MDBList,
   // goes past 700 bytes; the `logo_language=ru` comes after byte 512. With the earlier poster[512] the URL was cut off silently there, and PostersPlus, with no language, drew the poster in English. The keys here are fake.
   { char url[900], js[1400];

@@ -11,9 +11,10 @@
 
 #define ARQUIVO "fontesmortas.txt"
 static char arquivo[80] = ARQUIVO;
-#define MAX_MORTAS 128
+// Casa (2026-12-18): 256, now that out-of-cache answers share the table with dead links.
+#define MAX_MORTAS 256
 #define VALIDADE_S (6 * 3600)
-typedef struct { uint64_t chave; time_t quando; } Morta;
+typedef struct { uint64_t chave; time_t quando; int tipo; } Morta;
 static Morta mortas[MAX_MORTAS];
 static int n, carregado;
 static unsigned versao;
@@ -81,11 +82,15 @@ static int valida(time_t quando, time_t agora) {
   return quando > 0 && (agora < quando || agora - quando < VALIDADE_S);
 }
 static void gravar(void) {
-  char buf[MAX_MORTAS * 40 + 32];
+  char buf[MAX_MORTAS * 44 + 32];
   size_t k = 0;
-  for (int i = 0; i < n; i++)
-    k += (size_t)snprintf(buf + k, sizeof buf - k, "%016llx %lld\n",
+  // Casa (2026-12-18): a third column only for the new kind, so an older build still reads the file.
+  for (int i = 0; i < n; i++) {
+    k += (size_t)snprintf(buf + k, sizeof buf - k, "%016llx %lld",
                           (unsigned long long)mortas[i].chave, (long long)mortas[i].quando);
+    if (mortas[i].tipo) k += (size_t)snprintf(buf + k, sizeof buf - k, " %d", mortas[i].tipo);
+    k += (size_t)snprintf(buf + k, sizeof buf - k, "\n");
+  }
   buf[k] = 0;
   dados_gravar(arquivo, buf);
 }
@@ -103,10 +108,12 @@ static void carregarSemTrava(void) {
   for (linha = b; linha && *linha && n < MAX_MORTAS; linha = p) {
     unsigned long long chave;
     long long quando;
+    int tipo = FM_FALHOU;
     p = strchr(linha, '\n');
     if (p) *p++ = 0;
-    if (sscanf(linha, "%16llx %lld", &chave, &quando) == 2 && chave &&
-        valida((time_t)quando, agora)) mortas[n++] = (Morta){(uint64_t)chave, (time_t)quando};
+    if (sscanf(linha, "%16llx %lld %d", &chave, &quando, &tipo) >= 2 && chave &&
+        valida((time_t)quando, agora))
+      mortas[n++] = (Morta){(uint64_t)chave, (time_t)quando, tipo == FM_FORA_CACHE ? FM_FORA_CACHE : FM_FALHOU};
   }
   carregado = 1;
   if (b) gravar();
@@ -159,7 +166,19 @@ long fontesmortas_idade(const Stream *s) {
   pthread_mutex_unlock(&trava);
   return idade;
 }
-void fontesmortas_marcar(const Stream *s) {
+void fontesmortas_marcar(const Stream *s) { fontesmortas_marcar_tipo(s, FM_FALHOU); }
+int fontesmortas_tipo(const Stream *s) {
+  uint64_t chave = identidade(s);
+  int tipo = -1;
+  time_t agora = time(NULL);
+  if (!chave) return -1;
+  pthread_mutex_lock(&trava);
+  garantirSemTrava();
+  for (int i = 0; i < n; i++) if (mortas[i].chave == chave && valida(mortas[i].quando, agora)) { tipo = mortas[i].tipo; break; }
+  pthread_mutex_unlock(&trava);
+  return tipo;
+}
+void fontesmortas_marcar_tipo(const Stream *s, int tipo) {
   uint64_t chave = identidade(s);
   time_t agora = time(NULL);
   if (!chave) return;
@@ -172,7 +191,7 @@ void fontesmortas_marcar(const Stream *s) {
     i = 0;
     for (int j = 1; j < n; j++) if (mortas[j].quando < mortas[i].quando) i = j;
   } else if (i == n) n++;
-  mortas[i] = (Morta){chave, agora};
+  mortas[i] = (Morta){chave, agora, tipo == FM_FORA_CACHE ? FM_FORA_CACHE : FM_FALHOU};
   versao++;
   gravar();
   pthread_mutex_unlock(&trava);
@@ -188,4 +207,81 @@ void fontesmortas_limpar(const Stream *s) {
     gravar(); break;
   }
   pthread_mutex_unlock(&trava);
+}
+
+// ---------------------------------------------------------------- announced 5.1, stereo inside (fontesmortas.h)
+#define ARQ_CANAIS "fontecanais.txt"
+#define MAX_CANAIS 256
+static uint64_t enganosas[MAX_CANAIS];   // oldest first
+static int nEng, engCarregado;
+
+static uint64_t chaveArquivo(const Stream *s) {
+  char v[512];
+  size_t k = 0;
+  if (!s) return 0;
+  // A short name ("video.mkv") says nothing about the release: the source's own identity then.
+  if (strlen(s->arquivo) < 16) return identidade(s);
+  for (const char *p = s->arquivo; *p && k + 1 < sizeof v; p++) v[k++] = (char)tolower((unsigned char)*p);
+  v[k] = 0;
+  return bytes(bytes(UINT64_C(14695981039346656037), "f:"), v);
+}
+static void engGarantirSemTrava(void) {
+  char *b, *p;
+  if (engCarregado) return;
+  engCarregado = 1; nEng = 0;
+  b = dados_ler(ARQ_CANAIS);
+  for (p = b; p && *p && nEng < MAX_CANAIS;) {
+    unsigned long long c = 0;
+    if (sscanf(p, "%16llx", &c) == 1 && c) enganosas[nEng++] = (uint64_t)c;
+    p = strchr(p, '\n');
+    if (p) p++;
+  }
+  free(b);
+}
+static void engGravar(void) {
+  char buf[MAX_CANAIS * 18 + 1];
+  size_t k = 0;
+  for (int i = 0; i < nEng; i++)
+    k += (size_t)snprintf(buf + k, sizeof buf - k, "%016llx\n", (unsigned long long)enganosas[i]);
+  buf[k] = 0;
+  dados_gravar(ARQ_CANAIS, buf);
+}
+static int engIndice(uint64_t chave) {
+  for (int i = 0; i < nEng; i++) if (enganosas[i] == chave) return i;
+  return -1;
+}
+const char *fontecanais_anuncia(const Stream *s) {
+  uint64_t v = s ? s->filtro.valores[FONTEFILTRO_CANAIS] : 0;
+  // Announcing 2.0 too ("5.1 + 2.0") is not a lie when the file has a stereo track.
+  if (v & fontefiltro_bit(FONTEFILTRO_CANAIS, 3)) return NULL;
+  for (int i = 0; i < 3; i++) if (v & fontefiltro_bit(FONTEFILTRO_CANAIS, i)) return fontefiltro_opcao(FONTEFILTRO_CANAIS, i);
+  return NULL;
+}
+int fontecanais_conferir(const Stream *s, int canaisMax) {
+  uint64_t chave;
+  int i, nova = 0;
+  if (canaisMax <= 0 || !fontecanais_anuncia(s) || s->filtro.naoVod || !(chave = chaveArquivo(s))) return 0;
+  pthread_mutex_lock(&trava);
+  engGarantirSemTrava();
+  i = engIndice(chave);
+  if (canaisMax <= 2 && i < 0) {
+    if (nEng == MAX_CANAIS) memmove(enganosas, enganosas + 1, (size_t)--nEng * sizeof *enganosas);
+    enganosas[nEng++] = chave; nova = 1;
+  } else if (canaisMax > 2 && i >= 0) {
+    memmove(enganosas + i, enganosas + i + 1, (size_t)(--nEng - i) * sizeof *enganosas);
+  } else i = -2;
+  if (i != -2) { versao++; engGravar(); }
+  pthread_mutex_unlock(&trava);
+  return nova;
+}
+int fontecanais_enganosa(const Stream *s) {
+  uint64_t chave;
+  int r;
+  // The cheap test first: this runs for every source of a list.
+  if (!fontecanais_anuncia(s) || !(chave = chaveArquivo(s))) return 0;
+  pthread_mutex_lock(&trava);
+  engGarantirSemTrava();
+  r = engIndice(chave) >= 0;
+  pthread_mutex_unlock(&trava);
+  return r;
 }

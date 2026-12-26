@@ -95,14 +95,15 @@
 #define NV_TXT_TELA   // NV_TELA_W/H = virtual screen size of the text scale (escala.h)
 #include "escala.h"
 #include "telefoneui.h"
+#include "foco_comando.h"
 #include "ponteiro.h"
 
 // Text ink over the focus: in glass the focus is only an outline over a dark
 // surface, so the text stays LIGHT even with the white highlight (which calls
 // for dark). GLASS UI (owner, 02/10, mockup "ilha" screen 9): the LINE focus is
 // a light surface in both materials, so the text of the focused line is always
-// light (255 / 205). Only the BUTTON focus (chips, tabs) is a full pill in the
-// accent, and there the ink is the one from ajustes_tinta_foco (tintaBotao).
+// light (255 / 205). Only the BUTTON focus (chips, tabs) is the command focus,
+// and there the ink is the one from foco_comando_tinta.
 static int bibTinta(void) { return 255; }
 static int bibTinta2(void) { return 205; }
 #include "catalogo.h"
@@ -227,10 +228,14 @@ static int bibTinta2(void) { return 205; }
 // Measured result on the 726 px of usable area: 726/156 = 4.6 rows of 5 = 20
 // visible cards, against 726/224 = 3.2 rows of 4 = 12. 67% more.
 #define BIB_LC_COLS       5
-#define BIB_LC_W        326.0f
-#define BIB_LC_H        132.0f
-#define BIB_LC_PASSO    350.0f
-#define BIB_LC_LINHA    156.0f
+// Casa (2026-12-22): on the TV the text comes from regras_ui.h (29 and 24 REAL px; it was drawn at 18 to 24), so the
+// card takes the whole fifth of the usable width (it stopped at 326 of the ~387 available at the 85% text scale) and
+// gains 24 of height for the taller lines: 16 + 2 x 40 + 8 + 35 + 16 = 155. The phone keeps its sizes.
+#define BIB_TV_OU(tv, tel) (telefoneui_ativo() ? (tel) : (tv))
+#define BIB_LC_W        BIB_TV_OU(390.0f, 326.0f)
+#define BIB_LC_H        BIB_TV_OU(156.0f, 132.0f)
+#define BIB_LC_PASSO    BIB_TV_OU(414.0f, 350.0f)
+#define BIB_LC_LINHA    BIB_TV_OU(180.0f, 156.0f)
 // 16 and not 20, and the number came from an ACCOUNT, not from taste: the
 // support line is anchored at the BOTTOM of the card to form a column with its
 // neighbors, and with pad 20 plus two title lines (2x32 of line height) the
@@ -239,7 +244,7 @@ static int bibTinta2(void) { return 205; }
 // line with the rest of the row.
 // 16 + 64 + 8 + 25 + 16 = 129 fits the 132 without the guard firing.
 #define BIB_LC_PAD       16.0f
-#define BIB_LC_ENTRE     32.0f    // line height of the two-line title
+#define BIB_LC_ENTRE     BIB_TV_OU(40.0f, 32.0f)    // line height of the two-line title
 
 // --- THE APPROVED MOCKUP (Glass UI "ilha", screen 9; out/2026) ---------------
 //
@@ -261,11 +266,11 @@ static int bibTinta2(void) { return 205; }
 // wider below 24 px than the static Inter used here.
 #define BIB_TOPO          64.0f
 #define BIB_FAIXA_Y      193.0f
-#define BIB_SEG_H         55.0f   // .seg: 5 + (23 + 2 x 11) + 5
+#define BIB_SEG_H         BIB_TV_OU(NV_R_ALT_FILTRO, 55.0f)   // .seg: 5 + (23 + 2 x 11) + 5
 #define BIB_SEG_PAD        5.0f
 #define BIB_SEG_ITEM_PADX 20.0f
 #define BIB_SEG_ITEM_GAP   4.0f
-#define BIB_CHIP_H        45.0f   // .vid dos filtros: 12 + 21 + 12
+#define BIB_CHIP_H        BIB_TV_OU(NV_R_ALT_FILTRO, 45.0f)   // Casa (2026-12-22): one height for selector and filters
 #define BIB_CHIP_PADX     20.0f
 #define BIB_FAIXA_GAP     16.0f   // entre seletor, fio e chips
 #define BIB_GRADE_Y      284.0f   // faixa + 36
@@ -276,7 +281,8 @@ static int bibTinta2(void) { return 205; }
 #define BIB_POSTER_H     (330.0f * gfx_poster_k())
 #define BIB_CARD_GAP      26.0f
 #define BIB_TIT_GAP       10.0f
-#define BIB_LINHA_PASSO  (BIB_POSTER_H * (1.0f + BIB_FOCO_ESCALA * 0.5f) + BIB_TIT_GAP + 14.0f + 52.0f + 2.8f)
+#define BIB_TIT_H        BIB_TV_OU(76.0f, 52.0f)   // Casa (2026-12-22): two title lines at 24 real px
+#define BIB_LINHA_PASSO  (BIB_POSTER_H * (1.0f + BIB_FOCO_ESCALA * 0.5f) + BIB_TIT_GAP + 14.0f + BIB_TIT_H + 2.8f)
 #define BIB_FOCO_ESCALA    0.08f
 // Where the grid starts in each state: the same y, with or without an open list:
 // the list's actions take the band of the filters.
@@ -434,14 +440,17 @@ static int estado(void) {
 static int gradeIni(void) { return estado() == EST_ITENS ? 1 : BIB_FIL_GRADE; }
 // THE USABLE AREA COMES OUT FROM THE RAIL (26/09, owner: "quando a sidebar ta no modo
 // pinned ela corta a interface" / "when the sidebar is in pinned mode it cuts off the
-// interface"). NV_BIB_X/NV_BIB_W are the web measurement with the bar COLLAPSED: an
+// interface"). BIB_X/NV_BIB_W are the web measurement with the bar COLLAPSED: an
 // inset of 96, 1728 usable. Pinned, the rail covers the first 144 px and the title,
 // the tabs and the first column were born under it. Now everything starts from bibX()
-// and the right side stays at NV_BIB_DIR: the screen shrinks from the left, and what
+// and the right side stays at BIB_DIR: the screen shrinks from the left, and what
 // does not fit is a COLUMN, not a pixel.
+// Casa (2026-12-22): the inset is the one side margin of regras_ui.h, not a second 96 of its own.
+#define BIB_X   NV_R_MARGEM_X
+#define BIB_DIR (NV_TELA_BASE_W - NV_R_MARGEM_X)
 static float bibX(void) {
   float x;
-  ajustes_area_conteudo(NV_BIB_X, NV_TELA_W - NV_BIB_DIR, &x, NULL);
+  ajustes_area_conteudo(BIB_X, NV_TELA_W - BIB_DIR, &x, NULL);
   return x;
 }
 // Right edge in text-layer units. NV_TELA_W changes with the active layer (the
@@ -451,13 +460,13 @@ static float bibX(void) {
 static float bibDireita(void) {
   float txtDx = NV_LAYOUT_REAL_W / gfx_escala_txt() - NV_LAYOUT_REAL_W;
 #ifdef NV_TOUCH_UI
-  if (NV_LAYOUT_REAL_W < NV_LAYOUT_REAL_H) return NV_LAYOUT_REAL_W / gfx_escala_txt() - NV_BIB_X;
+  if (NV_LAYOUT_REAL_W < NV_LAYOUT_REAL_H) return NV_LAYOUT_REAL_W / gfx_escala_txt() - BIB_X;
 #endif
-  return NV_BIB_DIR + txtDx;
+  return BIB_DIR + txtDx;
 }
 static float bibW(void) {
   float x;
-  ajustes_area_conteudo(NV_BIB_X, 0.0f, &x, NULL);
+  ajustes_area_conteudo(BIB_X, 0.0f, &x, NULL);
   return bibDireita() - x;
 }
 // THE TOP (modes, chips, buttons, title, summary and badge) IS BORN AT 120% AND FOLLOWS
@@ -528,7 +537,7 @@ static float alturaLinha(void) {
   if (exibicao == VIS_LISTA) return estado() == EST_LISTAS ? BIB_LL_H : BIB_LIN_H;
   if (estado() == EST_LISTAS) return BIB_LC_H;
   // poster + 10 + the title in up to two lines (the focused one opens the second)
-  return BIB_POSTER_H + BIB_TIT_GAP + 14.0f + 52.0f;
+  return BIB_POSTER_H + BIB_TIT_GAP + 14.0f + BIB_TIT_H;
 }
 static float passoLinha(void) {
   if (exibicao == VIS_LISTA) return estado() == EST_LISTAS ? BIB_LL_PASSO : BIB_LIN_PASSO;
@@ -890,7 +899,6 @@ int biblioteca_na_lista(int i) {
   const CatItem *c = cat_item(i);
   return c ? salvoNaFonte(c) || cat_imdb_na_lista_na_fonte(c->imdb, fonteSalvos) : 0;
 }
-int biblioteca_comprado(int i) { return (i >= 0 && i < CAT_MAX) ? comprado[i] : 0; }
 void biblioteca_alternar_lista(int i) {
   // It only reassembles the list. Whoever turns the mark is cat_definir_na_lista, at the
   // same point that talks to Trakt (app.c): having TWO owners of the same state was what
@@ -1003,6 +1011,9 @@ static int ctxListaIdx;   // the list the menu came from; "Abrir" goes back to i
 // the other side of the screen.
 static int colunaSobFaixa(void) {
   float cx, passo = passoColuna();
+  // Casa (2026-12-22): measure with the factor the band is DRAWN with. The TXT_R_* styles follow the active scale, so
+  // under the text scale alone the pills would measure wider than they are and Down would land one poster too far.
+  ESCALA_MIN_INI(BIB_TOPO_ESCALA_MIN);
   if (foco.fileira == BIB_FIL_MODO) {
     float x = hdrX() + BIB_SEG_PAD;
     for (int a = 0; a < foco.coluna && a < BIB_N_MODOS; a++) x += larguraModo(a) + BIB_SEG_ITEM_GAP;
@@ -1010,6 +1021,7 @@ static int colunaSobFaixa(void) {
   } else {
     cx = pickerX(foco.coluna) + pickerLargura(foco.coluna) * 0.5f;
   }
+  ESCALA_MIN_FIM();
   if (passo < 1.0f) return 0;
   return (int)((cx * bibRel() - bibX()) / passo);  // cx e virtual do topo
 }
@@ -1223,8 +1235,11 @@ static void biblioteca_evento_(const SDL_Event *e) {
           // the top of that file.
           fonte = FONTE_PUB;
           buscaAberta = 1;
-          teclado_abrir("Procurar listas públicas",
-                        "Listas de qualquer pessoa no Trakt", TECLADO_MAX);
+          // Casa (2026-12-19): explicit alphabet WITH space; the default one has none, so neither the grid
+          // nor the phone could type a list name of two words (Reddit, S4S3350Z).
+          teclado_abrir_com("Procurar listas públicas",
+                            "Listas de qualquer pessoa no Trakt", TECLADO_MAX,
+                            "abcdefghijklmnopqrstuvwxyz0123456789 ", NULL);
         }
       } else {
         if (pickSel == 0)      { tipo = (tipo + 1) % BIB_N_TIPOS;   reconstruir(); }
@@ -1285,14 +1300,16 @@ static void biblioteca_atualizar_(float dt, Uint32 agora) {
   if (contarCelulas() != nCelulas || colunas() != ncMapa) remapear(1);
 
   for (int a = 0; a < BIB_N_MODOS; a++) {
+    // Casa (2026-12-23): no focus look while the app bar holds the keys (Salvati or Raccolta stayed solid white next
+    // to the focused gear or Home on the Mi Box); the same rule as the TV page and Search (guia.c, busca.c).
     float alvo = (estado() != EST_ITENS && foco.fileira == BIB_FIL_MODO
-                  && foco.coluna == a) ? 1.0f : 0.0f;
+                  && foco.coluna == a && !menu_aberto()) ? 1.0f : 0.0f;
     animModo[a] = anim_mola(animModo[a], alvo, dt,
                             alvo > animModo[a] ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
   }
   for (int p = 0; p < 3; p++) {
     float alvo = (foco.fileira == (estado() == EST_ITENS ? 0 : BIB_FIL_PICK)
-                  && foco.coluna == p) ? 1.0f : 0.0f;
+                  && foco.coluna == p && !menu_aberto()) ? 1.0f : 0.0f;   // Casa (2026-12-23): see animModo
     animPick[p] = anim_mola(animPick[p], alvo, dt,
                             alvo > animPick[p] ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
   }
@@ -1300,7 +1317,7 @@ static void biblioteca_atualizar_(float dt, Uint32 agora) {
   if (linhas > BIB_MAX_LINHAS) linhas = BIB_MAX_LINHAS;
   for (r = 0; r < linhas; r++)
     for (c = 0; c < colunas() && c < BIB_COLUNAS_MAX; c++) {
-      float alvo = focus_indice(&foco, ini + r, c) ? 1.0f : 0.0f;
+      float alvo = focus_indice(&foco, ini + r, c) && !menu_aberto() ? 1.0f : 0.0f;   // Casa (2026-12-23): see animModo
       animFoco[r][c] = anim_mola(animFoco[r][c], alvo, dt,
                                  alvo > animFoco[r][c] ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
     }
@@ -1409,28 +1426,46 @@ static void brilhoFoco(GfxRect r, float folga, float f, float a) {
   gfx_rect(luz, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f, ar, ag, ab, 0.35f * f * a);
 }
 
+// Casa (2026-12-22): the focus of the tabs, the filters and the list actions is the command focus of the app
+// (foco_comando.h), no longer the theme colour. The phone keeps the glow and the accent.
+static void bibFoco(GfxRect r, float raio, float v) {
+  if (telefoneui_ativo()) brilhoFoco(r, 0.9f, v, 1.0f);
+  foco_comando(r, raio, v, 1.0f);
+}
+
 // CHIP (filter, list action): the chipFolha of the Fontes sheet. Resting in white at 8% (glass) or opaque
 // gray (solid); `escolhida` (on state: "Fixada", "Na Home") in the accent at 22% with the text in the accent;
-// FOCUS = full pill in the accent with the focus ink. Returns the ink of the text.
+// FOCUS = the command focus (bibFoco). Returns the ink of the text.
 static int pilula(GfxRect r, float raio, float f, int escolhida) {
   float ar, ag, ab, v = anim_clamp(f, 0.0f, 1.0f);
   ajustes_acento(&ar, &ag, &ab);
   if (escolhida) gfx_cor(r, raio, ar, ag, ab, .22f * (1.0f - v));
   else if (ajustes_vidro()) gfx_vidro_folha(r, raio, 1.0f - v);
   else gfx_cor(r, raio, .082f, .086f, .102f, 1.0f - v);
-  if (v > 0.01f) {
-    if (ajustes_vidro()) gfx_vidro_pilula_cheia(r, raio, v, 1.0f);
-    else { brilhoFoco(r, 0.9f, v, 1.0f); gfx_cor(r, raio, ar, ag, ab, v); }
-  }
-  if (v > 0.5f) return ajustes_tinta_foco();
+  bibFoco(r, raio, v);
+  if (v > 0.5f) return foco_comando_tinta();
   return escolhida ? 250 : 245;
 }
 
 // THE SURFACE OF ONE LINE OF THE LIST: at rest one step above the page (white at 5% in glass, 0.10/0.11/0.13
 // in solid); on focus the surface one step lighter (white 12% / opaque gray), with no highlight and no glow.
 // Returns the primary ink of the text (light in both states).
+// Casa (2026-12-26): what the focus adds over the resting line, apart from the line, for the list's liquid selection
+// (gfx_foco_grupo, gfx.c). The owner: "the drop movement though will have to be everywhere". It only runs with the
+// glass on. The white is the one that gives the same 12 % under the line's resting 5 % (.05 + .95 x = .12).
+static void bibFocoCru(GfxRect r, float raioPx, float f, float a) {
+  const float raio = raioPx / (r.h > 1.0f ? r.h : 1.0f);
+  if (ajustes_foco_acento()) gfx_foco_placa(r, raio, f, a);
+  else gfx_cor(r, raio, 1, 1, 1, .07f / .95f * f * a);
+}
 static int superficieLinha(GfxRect r, float raio, float f, float a) {
   float v = anim_clamp(f, 0.0f, 1.0f);
+  // Casa (2026-12-26): inside the list's liquid selection the line only says where its focus is and keeps its resting
+  // surface, over the selection the list has already drawn; no line is bare while the selection is on its way to it.
+  if (v > 0.01f && gfx_foco_viaja(r, raio * r.h, v, a, bibFocoCru)) {
+    gfx_cor(r, raio, 1, 1, 1, .05f * a);
+    return v > .5f ? bibTinta() : 235;
+  }
   if (ajustes_foco_acento()) {
     if (ajustes_vidro()) gfx_cor(r, raio, 1, 1, 1, .05f * a);
     else gfx_cor(r, raio, .10f, .11f, .13f, a);
@@ -1499,11 +1534,18 @@ static void txtEsc(TxtLinha l, float x, float y, float esc, float a) {
 // mode name 20.5 (19), count 17.5 (16), poster title 19.5 (18). The 600s of the CSS (chip value, mode name) come
 // out in BOLD, by the text.c rule for 600 over dark: Bold at 18 for the value and the Bold of 33 reduced for the
 // mode name. The Medium made the selector look thin next to the mockup.
-#define BIB_ESC_ROT  (18.5f / NV_FT_CAPTION2)
+//
+// Casa (2026-12-22): on the TV the band is 24 REAL px throughout (regras_ui.h), regular for the labels and the counts,
+// bold for the names and the values, rasterized at its own size and not reduced. The reductions above stay for the phone.
+#define BIB_ST_ROT   BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2)
+#define BIB_ST_VAL   BIB_TV_OU(TXT_R_APOIO_B, TXT_HERO_SEC)
+#define BIB_ST_MODO  BIB_TV_OU(TXT_R_APOIO_B, TXT_ROW_TITULO)
+#define BIB_ST_N     BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2)
+#define BIB_ESC_ROT  BIB_TV_OU(1.0f, 18.5f / NV_FT_CAPTION2)
 #define BIB_ESC_VAL  1.0f   /* TXT_HERO_SEC, 18 bold */
-#define BIB_ESC_MODO (20.5f / NV_FT_ROW_TITULO)
-#define BIB_ESC_N    (17.5f / NV_FT_CAPTION2)
-#define BIB_ESC_TIT  (19.5f / NV_FT_HERO_META)
+#define BIB_ESC_MODO BIB_TV_OU(1.0f, 20.5f / NV_FT_ROW_TITULO)
+#define BIB_ESC_N    BIB_TV_OU(1.0f, 17.5f / NV_FT_CAPTION2)
+#define BIB_ESC_TIT  (19.5f / NV_FT_HERO_META)   // phone only
 
 // THE SEGMENTED SELECTOR OF THE MODES (.seg of the mockup, the same as in Fontes and Social): a pill container
 // with 5 inset, each mode with 20 inset and the COUNT in gray beside it ("Salvos 14"), the open mode on a segment
@@ -1517,9 +1559,9 @@ static void textoModo(int a, char *num, size_t n) {
 }
 static float larguraModo(int a) {
   char num[16];
-  float w = (float)txt_linha(TXT_ROW_TITULO, ROT_MODO[a], 140, 140, 140, 255).w * BIB_ESC_MODO;
+  float w = (float)txt_linha(BIB_ST_MODO, ROT_MODO[a], 140, 140, 140, 255).w * BIB_ESC_MODO;
   textoModo(a, num, sizeof num);
-  if (num[0]) w += 9.0f + (float)txt_linha(TXT_CAPTION2, num, 93, 93, 93, 255).w * BIB_ESC_N;
+  if (num[0]) w += 9.0f + (float)txt_linha(BIB_ST_N, num, 93, 93, 93, 255).w * BIB_ESC_N;
   w += BIB_SEG_ITEM_PADX * 2.0f;
   return bibRetrato() ? fminf(w, (hdrW() - BIB_SEG_PAD * 2.0f - BIB_SEG_ITEM_GAP * (BIB_N_MODOS - 1)) / BIB_N_MODOS) : w;
 }
@@ -1567,8 +1609,7 @@ static void ponteiroCelula(int i, int b) {
 
 static void desenhaModos(void) {
   GfxRect c = { hdrX(), BIB_FAIXA_Y, larguraSeletor(), BIB_SEG_H };
-  float x = c.x + BIB_SEG_PAD, ar, ag, ab;
-  ajustes_acento(&ar, &ag, &ab);
+  float x = c.x + BIB_SEG_PAD;
   if (ajustes_vidro()) gfx_vidro_folha(c, 0.5f, 1.0f);
   else gfx_cor(c, 0.5f, .113f, .118f, .137f, 1.0f);          // #1d1e23
   for (int a = 0; a < BIB_N_MODOS; a++) {
@@ -1584,25 +1625,22 @@ static void desenhaModos(void) {
     }
     // THE FOCUS IS INDEPENDENT OF THE CHOICE: the tab with the focus lights up even when it is not the chosen
     // one (the arrow only moves the focus; OK chooses).
-    if (v > 0.01f) {
-      if (ajustes_vidro()) gfx_vidro_pilula_cheia(r, 0.5f, v, 1.0f);
-      else { brilhoFoco(r, 0.9f, v, 1.0f); gfx_cor(r, 0.5f, ar, ag, ab, v); }
-    }
-    t  = v > 0.5f ? ajustes_tinta_foco() : sel ? 255 : 140;
-    tn = v > 0.5f ? ajustes_tinta_foco2() : sel ? 118 : 93;
+    bibFoco(r, 0.5f, v);
+    t  = v > 0.5f ? foco_comando_tinta() : sel ? 255 : 140;
+    tn = v > 0.5f ? foco_comando_tinta2() : BIB_TV_OU(140, sel ? 118 : 93);   // Casa (2026-12-22): NV_R_TXT_A3
     textoModo(a, num, sizeof num);
     ln = (TxtLinha){0};
     if (bibRetrato()) {
       float util = r.w - BIB_SEG_ITEM_PADX * 2.0f;
-      if (num[0]) ln = txt_linha_corta(TXT_CAPTION2, num, tn, tn, tn, 255, util * .4f / BIB_ESC_N);
-      l = txt_linha_corta(TXT_ROW_TITULO, ROT_MODO[a], t, t, t, 255,
+      if (num[0]) ln = txt_linha_corta(BIB_ST_N, num, tn, tn, tn, 255, util * .4f / BIB_ESC_N);
+      l = txt_linha_corta(BIB_ST_MODO, ROT_MODO[a], t, t, t, 255,
                           (util - (num[0] ? 9.0f + (float)ln.w * BIB_ESC_N : 0.0f)) / BIB_ESC_MODO);
-    } else l = txt_linha(TXT_ROW_TITULO, ROT_MODO[a], t, t, t, 255);
+    } else l = txt_linha(BIB_ST_MODO, ROT_MODO[a], t, t, t, 255);
     txtEsc(l, r.x + BIB_SEG_ITEM_PADX, r.y + (r.h - (float)l.h * BIB_ESC_MODO) * 0.5f,
            BIB_ESC_MODO, 1.0f);
     if (num[0]) {
       // On the BASELINE of the name (align-items: baseline), not in the middle of it.
-      if (!bibRetrato()) ln = txt_linha(TXT_CAPTION2, num, tn, tn, tn, 255);
+      if (!bibRetrato()) ln = txt_linha(BIB_ST_N, num, tn, tn, tn, 255);
       txtEsc(ln, r.x + BIB_SEG_ITEM_PADX + (float)l.w * BIB_ESC_MODO + 9.0f,
              r.y + (r.h + (float)l.h * BIB_ESC_MODO) * 0.5f - (float)ln.h * BIB_ESC_N - 1.0f,
              BIB_ESC_N, 1.0f);
@@ -1627,11 +1665,34 @@ static void pickerTexto(int p, const char **rot, const char **val) {
 
 // THE FILTER CHIP (.vid of the mockup, radius 24, 12/20 inset): the label in gray and the value in white 600,
 // separated by a space: the "·" that existed here went away with the mockup. The width comes from the text.
+//
+// Casa (2026-12-22): AT 24 PX THE THREE GRAY LABELS MAY NOT FIT beside the selector in the longer languages. Then all
+// three go away together and the value stays, instead of the last chip leaving the screen. Decided on the LONGEST value
+// of each filter in both groups (titles and lists), so cycling a filter or changing tab never makes the labels come and
+// go. Measuring is cached by text.c.
+static float maiorValor(const char *const *v, int n) {
+  float m = 0.0f;
+  for (int i = 0; i < n; i++) m = fmaxf(m, (float)txt_largura(BIB_ST_VAL, v[i]));
+  return m;
+}
+static int pickerComRotulo(void) {
+  float livre, fixo, titulos, listas;
+  if (telefoneui_ativo()) return 1;
+  livre = hdrW() - larguraSeletor() - BIB_FAIXA_GAP * 2.0f - 1.0f;
+  fixo = 3.0f * (BIB_CHIP_PADX * 2.0f + 6.0f) + 2.0f * BIB_FAIXA_GAP;
+  titulos = (float)txt_largura(BIB_ST_ROT, "Tipo") + (float)txt_largura(BIB_ST_ROT, "Ordenar")
+          + (float)txt_largura(BIB_ST_ROT, "Exibição") + maiorValor(ROT_TIPO, BIB_N_TIPOS)
+          + maiorValor(ROT_ORD, BIB_N_ORD) + maiorValor(ROT_VIS, BIB_N_VIS);
+  listas = (float)txt_largura(BIB_ST_ROT, "Fonte") + (float)txt_largura(BIB_ST_ROT, "Exibição")
+         + (float)txt_largura(BIB_ST_ROT, "Listas públicas") + maiorValor(ROT_FONTE, BIB_N_FONTES)
+         + maiorValor(ROT_VIS, BIB_N_VIS) + (float)txt_largura(BIB_ST_VAL, "Procurar");
+  return fixo + fmaxf(titulos, listas) <= livre;
+}
 static float pickerLargura(int p) {
   const char *rot, *val;
   pickerTexto(p, &rot, &val);
-  float w = (float)txt_linha(TXT_CAPTION2, rot, 117, 117, 117, 255).w * BIB_ESC_ROT + 6.0f
-       + (float)txt_linha(TXT_HERO_SEC, val, 245, 245, 245, 255).w * BIB_ESC_VAL
+  float w = (pickerComRotulo() ? (float)txt_linha(BIB_ST_ROT, rot, 117, 117, 117, 255).w * BIB_ESC_ROT + 6.0f : 0.0f)
+       + (float)txt_linha(BIB_ST_VAL, val, 245, 245, 245, 255).w * BIB_ESC_VAL
        + BIB_CHIP_PADX * 2.0f;
   return bibRetrato() ? fminf(w, bibControleMax()) : w;
 }
@@ -1650,31 +1711,27 @@ static void desenhaPicker(int p, float f) {
   float v = anim_clamp(f, 0.0f, 1.0f);
   ponteiro_alvo(r.x, r.y, r.w, r.h, ponteiroPicker, NULL, p, 0);
   // Rest uses the shared frosted sheet; solid mode keeps #15161a.
-  // Focus keeps the full accent fill, like every app button.
   if (ajustes_vidro()) gfx_vidro_folha(r, 0.5f, 1.0f - v);
   else gfx_cor(r, 0.5f, .082f, .086f, .102f, 1.0f - v);
-  if (v > 0.01f) {
-    float ar, ag, ab;
-    ajustes_acento(&ar, &ag, &ab);
-    if (ajustes_vidro()) gfx_vidro_pilula_cheia(r, 0.5f, v, 1.0f);
-    else { brilhoFoco(r, 0.9f, v, 1.0f); gfx_cor(r, 0.5f, ar, ag, ab, v); }
-  }
-  { int valor = v > 0.5f ? ajustes_tinta_foco() : 245;
-    int rotulo = v > 0.5f ? ajustes_tinta_foco2() : 117;
+  bibFoco(r, 0.5f, v);
+  { int valor = v > 0.5f ? foco_comando_tinta() : 245;
+    int rotulo = v > 0.5f ? foco_comando_tinta2() : BIB_TV_OU(140, 117);
     TxtLinha tr, tv;
     float x = r.x + BIB_CHIP_PADX;
     pickerTexto(p, &rot, &val);
     if (bibRetrato()) {
       float util = r.w - BIB_CHIP_PADX * 2.0f;
-      tr = txt_linha_corta(TXT_CAPTION2, rot, rotulo, rotulo, rotulo, 255, util * .45f / BIB_ESC_ROT);
-      tv = txt_linha_corta(TXT_HERO_SEC, val, valor, valor, valor, 255,
+      tr = txt_linha_corta(BIB_ST_ROT, rot, rotulo, rotulo, rotulo, 255, util * .45f / BIB_ESC_ROT);
+      tv = txt_linha_corta(BIB_ST_VAL, val, valor, valor, valor, 255,
                            (util - (float)tr.w * BIB_ESC_ROT - 6.0f) / BIB_ESC_VAL);
     } else {
-      tr = txt_linha(TXT_CAPTION2, rot, rotulo, rotulo, rotulo, 255);
-      tv = txt_linha(TXT_HERO_SEC, val, valor, valor, valor, 255);
+      tr = txt_linha(BIB_ST_ROT, rot, rotulo, rotulo, rotulo, 255);
+      tv = txt_linha(BIB_ST_VAL, val, valor, valor, valor, 255);
     }
-    txtEsc(tr, x, r.y + (r.h - (float)tr.h * BIB_ESC_ROT) * 0.5f, BIB_ESC_ROT, 1.0f);
-    x += (float)tr.w * BIB_ESC_ROT + 6.0f;
+    if (pickerComRotulo()) {
+      txtEsc(tr, x, r.y + (r.h - (float)tr.h * BIB_ESC_ROT) * 0.5f, BIB_ESC_ROT, 1.0f);
+      x += (float)tr.w * BIB_ESC_ROT + 6.0f;
+    }
     txtEsc(tv, x, r.y + (r.h - (float)tv.h * BIB_ESC_VAL) * 0.5f, BIB_ESC_VAL, 1.0f); }
 }
 
@@ -1682,7 +1739,7 @@ static void desenhaPicker(int p, float f) {
 // CHIPS of the same body as those (the width comes from the text). They were three pills of 520/520/300 x 72,
 // twice the size of any button in the mockup.
 static float larguraAcao(const char *rot) {
-  float w = (float)txt_linha(TXT_HERO_SEC, rot, 245, 245, 245, 255).w * BIB_ESC_VAL
+  float w = (float)txt_linha(BIB_ST_VAL, rot, 245, 245, 245, 255).w * BIB_ESC_VAL
           + BIB_CHIP_PADX * 2.0f + 8.0f;
   return bibRetrato() ? fminf(w, bibControleMax()) : w;
 }
@@ -1706,8 +1763,8 @@ static void desenhaAcoes(void) {
     ponteiro_alvo(r.x, r.y, r.w, r.h, ponteiroAcao, NULL, a, 0);
     cor = pilula(r, 0.5f, animPick[a], ligada);
     { TxtLinha l = bibRetrato()
-        ? txt_linha_corta(TXT_HERO_SEC, rot, cor, cor, cor, 255, (r.w - BIB_CHIP_PADX * 2.0f) / BIB_ESC_VAL)
-        : txt_linha(TXT_HERO_SEC, rot, cor, cor, cor, 255);
+        ? txt_linha_corta(BIB_ST_VAL, rot, cor, cor, cor, 255, (r.w - BIB_CHIP_PADX * 2.0f) / BIB_ESC_VAL)
+        : txt_linha(BIB_ST_VAL, rot, cor, cor, cor, 255);
       txtEsc(l, r.x + (r.w - (float)l.w * BIB_ESC_VAL) * 0.5f,
              r.y + (r.h - (float)l.h * BIB_ESC_VAL) * 0.5f, BIB_ESC_VAL, 1.0f); }
     x += r.w + BIB_FAIXA_GAP;
@@ -1773,14 +1830,14 @@ static void desenhaVazio(void) {
           : "Abra um filme ou série e escolha Adicionar à lista para guardar.";
   }
   { TxtLinha t1 = txt_linha(TXT_TITULO2, l1, 255, 255, 255, 255);
-    TxtLinha t2 = txt_linha_corta(TXT_CALLOUT, l2, 150, 153, 162, 255, bibW());
+    TxtLinha t2 = txt_linha_corta(BIB_TV_OU(TXT_R_CORPO, TXT_CALLOUT), l2, 150, 153, 162, 255, bibW());
     float cx = bibX() + bibW() * 0.5f;
     float y = gradeY() + 190.0f;
     gfx_icone((GfxRect){cx - 32.0f, y - 100.0f, 64.0f, 64.0f},
                "menu_library", 0.70f, 0.70f, 0.72f, 1.0f);
     txt_desenhar_alpha(t1, cx - t1.w * 0.5f, y, 0.96f);
     txt_desenhar_alpha(t2, cx - t2.w * 0.5f, y + t1.h + 18.0f, 0.85f);
-    { TxtLinha d = txt_linha(TXT_CAPTION2, dica, 150, 153, 162, 255);
+    { TxtLinha d = txt_linha(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), dica, 150, 153, 162, 255);
       txt_desenhar(d, cx - d.w * 0.5f, y + t1.h + t2.h + 58.0f); } }
 }
 
@@ -1788,7 +1845,7 @@ static void desenhaVazio(void) {
 // LIFTS THE POSTER: scale 1.08 from the CENTER (CSS transform: scale) with the long shadow underneath (0 22 50 at
 // 55%), and the title brightens, gains weight and opens to up to two lines, pushing down the 14 that the poster grew.
 //
-// THE OUTLINE: the mockup does not have one. It only appears if Ajustes > Foco no cartaz ("Borda no cartaz em foco",
+// THE OUTLINE: the mockup does not have one. It only appears if Ajustes > Foco no cartaz ("Contorno no cartaz em foco",
 // outline on the poster in focus) is on, and that setting belongs to the person and is respected here as on the Home.
 // Its factory default is ON (ajustes.c, valor[]), so whoever wants the mockup's Glass UI turns it off there.
 static void desenhaCartaz(const CatItem *ci, GfxRect base, float f, float a,
@@ -1796,7 +1853,7 @@ static void desenhaCartaz(const CatItem *ci, GfxRect base, float f, float a,
   float esc = 1.0f + BIB_FOCO_ESCALA * f;
   float bw = base.w * esc, bh = base.h * esc;
   GfxRect card = { base.x - (bw - base.w) * 0.5f, base.y - (bh - base.h) * 0.5f, bw, bh };
-  float raio = raioPx(14.0f * esc, card.w, card.h);
+  float raio = raioPx(1.4f * ajustes_raio_poster_px() * esc, card.w, card.h);
   const char *arte = ci ? arteCartao(ci) : NULL;
   if (arte && !arte[0]) arte = NULL;
   // The decoding ceiling comes from the requested width: the one of the poster IN FOCUS (238), so the art does not
@@ -1836,7 +1893,13 @@ static void desenhaCartaz(const CatItem *ci, GfxRect base, float f, float a,
     badges_selo_visto(card.x, card.y, card.w, a * aArte);
   if (ci) {
     float ty = base.y + base.h + BIB_TIT_GAP + 14.0f * f;
-    if (f > 0.5f) {
+    if (!telefoneui_ativo()) {
+      // Casa (2026-12-22): 24 REAL px, two lines and the same weight with and without the focus: only the colour
+      // changes, so the title neither breaks differently nor opens a second line when the focus arrives.
+      int ct = f > 0.5f ? 255 : 156;
+      txt_bloco_corta(TXT_R_APOIO, ci->titulo, ct, ct, ct, base.x, ty, base.w,
+                      nv_r_medida(31.0f, gfx_escala()), a, 2);
+    } else if (f > 0.5f) {
       // In focus: 18/600 white (the Bold of 18, without reduction), in up to two lines: "Killers of the Flower Moon" whole,
       // as in the mockup.
       txt_bloco_corta(TXT_HERO_SEC, ci->titulo, 255, 255, 255, base.x, ty, base.w,
@@ -1917,7 +1980,7 @@ static void acrescentarMeta(char *dst, size_t n, size_t *k, const char *s) {
   int escreveu;
   if (!s || !s[0] || !n || *k >= n - 1) return;
   if (*k) {
-    escreveu = snprintf(dst + *k, n - *k, "   ·   ");
+    escreveu = snprintf(dst + *k, n - *k, NV_R_SEP);
     *k += (size_t)(escreveu > 0 ? escreveu : 0);
     if (*k >= n - 1) { *k = n - 1; dst[*k] = 0; return; }
   }
@@ -2031,7 +2094,7 @@ static void desenhaNota(const CatItem *ci, float xDir, float yCentro,
 // VISIBLE line gets here.
 static void desenhaLinhaTitulo(const CatItem *ci, float y, float f, float a) {
   GfxRect r = { bibX(), y, bibW(), BIB_LIN_H };
-  int cor = superficieLinha(r, raioPx(18.0f, r.w, r.h), f, a);
+  int cor = superficieLinha(r, raioPx(BIB_TV_OU(NV_R_RAIO_CARD, 18.0f), r.w, r.h), f, a);
   int sr, sg, sb;
   float yc = y + BIB_LIN_H * 0.5f;
   float xNotaDir = r.x + bibW() - BIB_COL_DIR;
@@ -2085,9 +2148,11 @@ static void desenhaLinhaTitulo(const CatItem *ci, float y, float f, float a) {
     linhaMeta(ci, sub, sizeof sub);
     if (larg < 80.0f) larg = 80.0f;
     t = txt_linha_corta(TXT_HEADLINE, ci->titulo, cor, cor, cor, 255, larg);
-    sl = txt_linha_corta(TXT_CAPTION2, sub, sr, sg, sb, 255, larg);
+    sl = txt_linha_corta(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), sub, sr, sg, sb, 255, larg);
     if (f > 0.5f && ci->sinopse[0])
-      ss = txt_linha_corta(sinopse_estilo(TXT_CAPTION), ci->sinopse, sr, sg, sb, 255, larg);
+      // Casa (2026-12-22): 24 REAL px, unless the person chose a size of their own for the synopses.
+      ss = txt_linha_corta(!telefoneui_ativo() && !ajustes_sinopse_tamanho()
+                             ? TXT_R_APOIO : sinopse_estilo(TXT_CAPTION), ci->sinopse, sr, sg, sb, 255, larg);
     { float hBloco = (float)t.h + 7.0f + (float)sl.h;
       if (ss.h) hBloco += 6.0f + (float)ss.h;
       // The block is centered on the line: the synopsis only appears when the line is really already in focus, without stealing
@@ -2123,7 +2188,7 @@ static void subtituloLista(const LstLista *l, char *dst, size_t n) {
   if (l->itens >= 0)
     snprintf(qt, sizeof qt, "%d %s", l->itens,
              i18n(l->itens == 1 ? "título" : "títulos"));
-  if (l->autor[0] && qt[0]) snprintf(dst, n, "%s   ·   %s", l->autor, qt);
+  if (l->autor[0] && qt[0]) snprintf(dst, n, "%s" NV_R_SEP "%s", l->autor, qt);
   else if (l->autor[0])     snprintf(dst, n, "%s", l->autor);
   else                      snprintf(dst, n, "%s", qt);
 }
@@ -2139,7 +2204,7 @@ static float seloFonte(const LstLista *l, float x, float y, float h,
     if (w > 0.0f) return w;
   }
   tintaSecundaria(tinta, &sr, &sg, &sb);
-  { TxtLinha t = txt_linha(TXT_CAPTION2, rotuloFonte(l->fonte), sr, sg, sb, 255);
+  { TxtLinha t = txt_linha(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), rotuloFonte(l->fonte), sr, sg, sb, 255);
     txt_desenhar_alpha(t, x, y + (h - (float)t.h) * 0.5f, a * 0.95f);
     return (float)t.w; }
 }
@@ -2147,7 +2212,7 @@ static float seloFonte(const LstLista *l, float x, float y, float h,
 // LIST CARD. See the note on the measures at the top for what went and why. What is left answers the only question the grid asks,
 // "is this it?": the NAME, in up to two lines, and the size of the list with the owner.
 static void desenhaCartaoLista(const LstLista *l, GfxRect r, float f, float a) {
-  int cor = pilula(r, raioPx(20.0f, r.w, r.h), f, 0);
+  int cor = pilula(r, raioPx(BIB_TV_OU(NV_R_RAIO_CARD, 20.0f), r.w, r.h), f, 0);
   int sr, sg, sb;
   char sub[220];
   float larg = r.w - BIB_LC_PAD * 2.0f;
@@ -2173,28 +2238,37 @@ static void desenhaCartaoLista(const LstLista *l, GfxRect r, float f, float a) {
     if (fixada) txt_desenhar_alpha(fx, r.x + r.w - BIB_LC_PAD - fx.w, rodapeY, a * .95f);
     return;
   }
-  { float wMarca = seloFonte(l, r.x + BIB_LC_PAD, y, 22.0f, cor, a);
-    if (wMarca > 0.0f) y += 28.0f; }
   // TITLE IN UP TO TWO LINES. With four cards of 414 the name already came out cut ("Harry Potter…"), and narrowing to five would
   // make that worse, so the density was only possible AFTER the title could break. `txt_bloco` returns the height used, so a one-line
   // name leaves no gap: the support line moves up with it.
-  y += txt_bloco(TXT_CALLOUT, l->titulo, cor, cor, cor,
+  y += txt_bloco_corta(TXT_R_CORPO_B, l->titulo, cor, cor, cor,
                  r.x + BIB_LC_PAD, y, larg, BIB_LC_ENTRE, a, 2);
   // FIXADA is a WORD to read, so it goes in TXT_CAPTION2 and not in the TXT_MINI of 15 px: the DESIGN.md is explicit: that size is for
   // a BADGE, not for text, and the reading floor of this base is 21/22 px.
-  { TxtLinha s2 = txt_linha_corta(TXT_CAPTION2, sub, sr, sg, sb, 255, larg);
-    float yBase = r.y + r.h - BIB_LC_PAD - (float)s2.h;
+  //
+  // Casa (2026-12-22): 24 REAL px, and everything on ONE bottom line, as the phone already does: the source mark first
+  // (above the title it no longer left room for two lines), then who and how many, then FIXADA. The middle one gives way
+  // so the three never overlap. In the Fixadas tab every card is pinned, so the word is left out there.
+  { int fixada = lst_fixada(l) && !gradeMista();
+    TxtLinha ref = txt_linha(TXT_R_APOIO, "Hg", sr, sg, sb, 255);
+    TxtLinha fx = fixada ? txt_linha_corta(TXT_R_APOIO, i18n("FIXADA"), cor, cor, cor, 255, larg * 0.45f)
+                         : (TxtLinha){0};
+    float yBase = r.y + r.h - BIB_LC_PAD - (float)ref.h;
+    float x = r.x + BIB_LC_PAD, dir = r.x + r.w - BIB_LC_PAD, wMarca;
     if (yBase < y + 4.0f) yBase = y + 4.0f;
-    txt_desenhar_alpha(s2, r.x + BIB_LC_PAD, yBase, a * 0.95f);
-    if (lst_fixada(l)) {
-      TxtLinha fx = txt_linha(TXT_CAPTION2, i18n("FIXADA"), cor, cor, cor, 255);
-      txt_desenhar_alpha(fx, r.x + r.w - BIB_LC_PAD - (float)fx.w, yBase, a * 0.95f);
-    } }
+    wMarca = seloFonte(l, x, yBase, (float)ref.h, cor, a);
+    if (wMarca > 0.0f) x += wMarca + 12.0f;
+    if (fixada) {
+      txt_desenhar_alpha(fx, dir - (float)fx.w, yBase, a * 0.95f);
+      dir -= (float)fx.w + 12.0f;
+    }
+    if (sub[0] && dir - x > 40.0f)
+      txt_desenhar_alpha(txt_linha_corta(TXT_R_APOIO, sub, sr, sg, sb, 255, dir - x), x, yBase, a * 0.95f); }
 }
 
 static void desenhaLinhaLista(const LstLista *l, float y, float f, float a) {
   GfxRect r = { bibX(), y, bibW(), BIB_LL_H };
-  int cor = superficieLinha(r, raioPx(14.0f, r.w, r.h), f, a);
+  int cor = superficieLinha(r, raioPx(BIB_TV_OU(NV_R_RAIO_CARD, 14.0f), r.w, r.h), f, a);
   int sr, sg, sb;
   char sub[220];
   float tx = r.x + 24.0f;
@@ -2203,7 +2277,7 @@ static void desenhaLinhaLista(const LstLista *l, float y, float f, float a) {
   subtituloLista(l, sub, sizeof sub);
   { float w = seloFonte(l, tx, y + (BIB_LL_H - 26.0f) * 0.5f, 26.0f, cor, a);
     if (w > 0.0f) tx += w + 26.0f; }
-  { TxtLinha s2 = txt_linha_corta(TXT_CAPTION2, sub, sr, sg, sb, 255, 340.0f);
+  { TxtLinha s2 = txt_linha_corta(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), sub, sr, sg, sb, 255, BIB_TV_OU(520.0f, 340.0f));
     float xDir = r.x + bibW() - 24.0f;
     if (telefoneui_ativo() && lst_fixada(l)) {
       TxtLinha fx = txt_linha_corta(TXT_CAPTION2, i18n("FIXADA"), cor, cor, cor, 255, (xDir - tx) * .25f);
@@ -2214,16 +2288,18 @@ static void desenhaLinhaLista(const LstLista *l, float y, float f, float a) {
       txt_desenhar_alpha(s2, xDir - s2.w, y + (BIB_LL_H - s2.h) * .5f, a * .95f);
       return;
     }
-    TxtLinha t = txt_linha_corta(TXT_CALLOUT, l->titulo, cor, cor, cor, 255,
-                                 xDir - (float)s2.w - 60.0f - tx);
+    // Casa (2026-12-22): the word FIXADA is measured BEFORE the title, which gives way to it; they used to overlap on a
+    // long name.
+    int fixada = lst_fixada(l);
+    TxtLinha fx = fixada ? txt_linha(TXT_R_APOIO, i18n("FIXADA"), cor, cor, cor, 255) : (TxtLinha){0};
+    TxtLinha t = txt_linha_corta(TXT_R_CORPO, l->titulo, cor, cor, cor, 255,
+                                 xDir - (float)s2.w - 60.0f - (fixada ? (float)fx.w + 32.0f : 0.0f) - tx);
     txt_desenhar_alpha(t, tx, y + (BIB_LL_H - (float)t.h) * 0.5f, a);
     txt_desenhar_alpha(s2, xDir - (float)s2.w,
                        y + (BIB_LL_H - (float)s2.h) * 0.5f, a * 0.95f);
-    if (lst_fixada(l)) {
-      TxtLinha fx = txt_linha(TXT_CAPTION2, i18n("FIXADA"), cor, cor, cor, 255);
+    if (fixada)
       txt_desenhar_alpha(fx, xDir - (float)s2.w - (float)fx.w - 32.0f,
-                         y + (BIB_LL_H - (float)fx.h) * 0.5f, a * 0.95f);
-    } }
+                         y + (BIB_LL_H - (float)fx.h) * 0.5f, a * 0.95f); }
 }
 
 // Header of the screen. With an open list it becomes the way back ("Listas › name"), and no longer the screen's title: whoever is three
@@ -2287,13 +2363,22 @@ static void desenhaCabecalho(void) {
     // GLASS UI (mockup screen 9): the badge is a discreet label (16/700, spacing .14em, white at 40%) on the BASELINE of the summary, and no
     // longer a 38 logo next to the title. The Trakt wordmark stays, at the size where its letters measure the same as those of the text
     // badge (box of 24 -> ~13 px of letter) and in the same faded ink.
-    { float yBase = BIB_TOPO + 81.0f;   // the end of the summary box
+    //
+    // Casa (2026-12-22): on the TV the badge is 24 REAL px like the summary beside it, without the letter spacing, and the
+    // wordmark goes from a 24 box to a 36 one so its letters stay level with the text.
+    { float yBase = BIB_TOPO + BIB_TV_OU(85.0f, 81.0f);   // the end of the summary box
+      float hMarca = BIB_TV_OU(36.0f, 24.0f);
       if (!strcmp(f, "TRAKT")) {
-        float w = marcaTraktLargura(24.0f);
+        float w = marcaTraktLargura(hMarca);
         if (w > 0.0f) {
-          marcaTrakt(hdrDir() - w, yBase - 24.0f + 3.0f, 24.0f, 255, 0.42f);
+          marcaTrakt(hdrDir() - w, yBase - hMarca + hMarca * 0.125f, hMarca, 255, BIB_TV_OU(NV_R_TXT_A3, 0.42f));
           return;
         }
+      }
+      if (!telefoneui_ativo()) {
+        TxtLinha m = txt_linha(TXT_R_APOIO_B, f, 140, 140, 140, 255);
+        txt_desenhar(m, hdrDir() - (float)m.w, yBase - (float)m.h);
+        return;
       }
       { TxtLinha m = txt_linha(TXT_HERO_SEC, "Hg", 104, 104, 104, 255);
         float w = txt_tracking(TXT_HERO_SEC, f, 104, 104, 104, -1.0f, 0.0f, 0.0f, 2.2f);
@@ -2307,7 +2392,7 @@ static void desenhaResumo(void) {
   const char *txt = resumo;
   if (recadoAte > 0.0f && recado[0]) txt = recado;
   else if (temAberta) {
-    snprintf(resumo, sizeof resumo, "%d %s   ·   %s", nCelulas,
+    snprintf(resumo, sizeof resumo, "%d %s" NV_R_SEP "%s", nCelulas,
              i18n(nCelulas == 1 ? "título" : "títulos"),
              i18n(lst_itens_carregando() ? "Carregando" : "Voltar: lista de listas"));
   } else if (modo == MODO_LISTAS) {
@@ -2316,7 +2401,7 @@ static void desenhaResumo(void) {
   } else {
     // THE PARTS go through i18n, not the ready-made sentence: the key of the table is the WHOLE Portuguese of a string, and "0 títulos
     //    ·   Sua lista para assistir" will never exist as a key. This was the defect seen in the library with the interface in English (issue #3).
-    snprintf(resumo, sizeof resumo, "%d %s   ·   %s", nFiltro,
+    snprintf(resumo, sizeof resumo, "%d %s" NV_R_SEP "%s", nFiltro,
              i18n(nFiltro == 1 ? "título" : "títulos"),
              i18n(modo == MODO_SALVOS ? "Sua lista para assistir"
                                       : "Sua coleção no Trakt"));
@@ -2325,7 +2410,7 @@ static void desenhaResumo(void) {
   // keeps saying how many exist, and this part says where the rest is.
   if (estado() != EST_ITENS && txt == resumo && nCelulas > BIB_MAX_LINHAS * colunas()) {
     size_t k = strlen(resumo);
-    snprintf(resumo + k, sizeof resumo - k, "   ·   %s",
+    snprintf(resumo + k, sizeof resumo - k, NV_R_SEP "%s",
              i18n("o resto na exibição em grade"));
   }
   // THE OK HINT, ONCE ONLY. It was repeated inside the three selector boxes; now it goes in front of the summary, and ONLY while
@@ -2333,7 +2418,7 @@ static void desenhaResumo(void) {
   // top of the top of the grid.
   if (!temAberta && foco.fileira == BIB_FIL_PICK && txt == resumo) {
     char comDica[260];
-    snprintf(comDica, sizeof comDica, "%s   ·   %s",
+    snprintf(comDica, sizeof comDica, "%s" NV_R_SEP "%s",
              i18n(modo == MODO_LISTAS && pickSel == 2 ? "OK: digitar" : "OK: alterar"),
              resumo);
     snprintf(resumo, sizeof resumo, "%s", comDica);
@@ -2342,7 +2427,7 @@ static void desenhaResumo(void) {
   // title) and no longer a squeezed text to the right of the filter band. 21 here, by the measure of BIB_TOPO. The ceiling leaves
   // the right margin for the origin badge.
   { TxtLinha t = txt_linha(TXT_TITULO2, "Hg", 255, 255, 255, 255);
-    TxtLinha info = txt_linha_corta(TXT_CAPTION2, txt, 140, 140, 140, 255,
+    TxtLinha info = txt_linha_corta(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), txt, 140, 140, 140, 255,
                                     hdrW() - 280.0f);
     txt_desenhar(info, hdrX(), BIB_TOPO + (float)t.h + 2.0f); }
 }
@@ -2361,6 +2446,16 @@ static void barraHold(GfxRect r, float a) {
     if (ajustes_vidro()) gfx_vidro_chip(trilho, 0.5f, 0.92f, a);
     else gfx_cor(trilho, 0.5f, 0.18f, 0.19f, 0.22f, 0.92f * a);
     gfx_cor((GfxRect){ bx, trilho.y, bw * h, trilho.h }, 0.5f, 0.92f, 0.93f, 0.96f, a);
+    // Casa (2026-12-22): 24 REAL px on the TV, on up to three lines rising from the track. Only over a poster, which has
+    // the room: on a list card or on a row the sentence fell on top of its own text, there the track alone answers.
+    if (!telefoneui_ativo()) {
+      const char *txt = h >= 1.0f ? "Solte para abrir opções" : "Segure para opções";
+      float le = nv_r_medida(31.0f, gfx_escala()), alt;
+      if (r.h < BIB_POSTER_H * 0.9f) return;
+      alt = txt_bloco_corta(TXT_R_APOIO, txt, 225, 228, 235, bx, 0.0f, bw, le, 0.0f, 3);
+      txt_bloco_corta(TXT_R_APOIO, txt, 225, 228, 235, bx, trilho.y - 8.0f - alt, bw, le, 0.92f * a, 3);
+      return;
+    }
     { TxtLinha dica = txt_linha(TXT_MINI, h >= 1.0f ? "Solte para abrir opções"
                                                      : "Segure para opções",
                                 225, 228, 235, 255);
@@ -2416,6 +2511,10 @@ static void biblioteca_desenhar_(Uint32 agora) {
   tex_grade_movendo(fabsf(velY) > 120.0f);
   tex_grade_velocidade(velY / passoL);
 
+  // Casa (2026-12-26): in the list view, one liquid selection for the lines, that scrolls with them. One per state, so
+  // it does not glide from a row of the lists to a row of the list just opened. The posters' grid has none (id 0).
+  gfx_foco_grupo(exibicao != VIS_LISTA ? 0 : estado() == EST_LISTAS ? GFX_FOCO_BIB_LISTAS
+                 : estado() == EST_ITENS ? GFX_FOCO_BIB_ITENS : GFX_FOCO_BIB, bibX(), gy - scrollY);
   // Two passes: the focused item scales 2% and has to be drawn LAST, otherwise the right-hand neighbor cuts off its edge.
   for (int passe = 0; passe < 2; passe++)
     for (r = 0; r < linhas; r++) {
@@ -2439,7 +2538,7 @@ static void biblioteca_desenhar_(Uint32 agora) {
         float f, entra, ac, ty;
         if (i >= nCelulas) break;
         f = (r < BIB_MAX_LINHAS && c < BIB_COLUNAS_MAX) ? animFoco[r][c]
-            : (float)focus_indice(&foco, gradeIni() + r, c);
+            : (float)(focus_indice(&foco, gradeIni() + r, c) && !menu_aberto());   // Casa (2026-12-23): see animModo
         tex_pedido_fora(fora && f <= 0.01f ? fora : 0);
         // The target is the cell at REST (without the focus scale or the wave), once per cell, clipped to the window of the grid.
         if (passe == 0) {
@@ -2490,6 +2589,7 @@ static void biblioteca_desenhar_(Uint32 agora) {
       }
       tex_pedido_fora(0);
     }
+  gfx_foco_grupo_fim();
   }
   tex_pedido_fora(0);
   gfx_sem_recorte();

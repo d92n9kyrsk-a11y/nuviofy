@@ -391,7 +391,14 @@ static void frostTela(GfxRect r, float raioPx, float a) {
     return;
   }
   frostLuzes(k);
-  k[12] = NV_COR_FUNDO_R; k[13] = NV_COR_FUNDO_G; k[14] = NV_COR_FUNDO_B;
+  // Casa (2026-12-23): the page colour is part of the key only when the bake reads it. pintarFrost starts
+  // with an opaque full-frame #0B0C0E, so the clear in the page colour never shows, and the colour itself
+  // is painted only with the immersive strength above 0. Without that, leaving the home eased the page
+  // colour back to its base for about half a second (home_fundo_quadro) and the Frost was baked again on
+  // every one of those frames, the same pixels each time: on the Mi Box the frame trace showed its five
+  // drawings (modes 2, 40 and three 26) on every frame of a title opening and of a section change.
+  if (nv_ambiente_forca > 0.0f) { k[12] = NV_COR_FUNDO_R; k[13] = NV_COR_FUNDO_G; k[14] = NV_COR_FUNDO_B; }
+  else k[12] = k[13] = k[14] = 0.0f;
   k[15] = nv_ambiente_forca;
   k[16] = nv_ambiente_forca > 0.0f ? floorf(nv_tempo_viva * 12.0f) : 0.0f;
   for (int i = 0; i < 3; i++) k[17 + i] = nv_ambiente_forca > 0.0f ? nv_ambiente_viva[3][i] : 0.0f;
@@ -425,7 +432,4 @@ void fundo_desenhar_modo(int modo, GfxRect r, float raioPx, const char *c, float
   // The flat part goes INSIDE the two halves (gfx_veu_css_base): a full-screen layer blended one less time per frame, the same pixel.
   gfx_veu_css_base((GfxRect){ r.x, r.y, r.w * 0.5f, r.h }, 2, 1.0f, 1.0f, 0.367f * a, 0.40f * a);
   gfx_veu_css_base((GfxRect){ r.x + r.w * 0.5f, r.y, r.w * 0.5f, r.h }, 3, 1.0f, 1.0f, 0.167f * a, 0.40f * a);
-}
-void fundo_desenhar(GfxRect area, const char *arteUrl, float a) {
-  fundo_desenhar_modo(fundo_modo(), area, 0.0f, arteUrl, a);
 }

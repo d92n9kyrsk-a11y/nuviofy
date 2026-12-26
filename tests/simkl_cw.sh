@@ -36,19 +36,19 @@ assert sv == esperado_sv, sv
 # e alcancavel pelas setas (e limita() o jogaria fora na leitura do arquivo).
 assert qtd("V_CW_FONTE") == len(cw), qtd("V_CW_FONTE")
 assert qtd("V_SALVOS") == len(sv), qtd("V_SALVOS")
-# As duas chaves continuam locais: nao sobem para a conta, que o app web nao
-# conhece "Simkl" aqui.
+# Casa (2026-12-26): since 5ab84289a the source of Continue watching follows the
+# profile (c_settings_v1), while the destination of the "+" stays on this TV.
 m = re.search(r'static int somenteDesteAparelho\(int op\) \{(.*?)\n\}', src, re.S)
-assert m and "case AJ_CW_FONTE:" in m.group(1) and "case AJ_SALVOS_DEST:" in m.group(1)
+assert m and "case AJ_CW_FONTE:" not in m.group(1) and "case AJ_SALVOS_DEST:" in m.group(1)
 # E a fonte do CW nao le literais do web (antes lia os de V_CW, por engano).
 m = re.search(r'static const char \*const \*literaisDe\(int op\) \{(.*?)\n\}', src, re.S)
 assert m and "case AJ_CW_FONTE:" not in m.group(1)
-print("ok  indices antigos de V_CW_FONTE e V_SALVOS com o mesmo rotulo; Simkl no fim; locais")
+print("ok  indices antigos de V_CW_FONTE e V_SALVOS com o mesmo rotulo; Simkl no fim; so o + e local")
 PY
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/nuvio-simkl-cw-XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 cc ${flags[@]+"${flags[@]}"} -O1 -g -Wall -Wextra -Isrc -I/opt/homebrew/include -I/opt/homebrew/include/SDL2 \
   -Wno-deprecated-declarations -Wno-macro-redefined \
-  src/simkl.c src/js.c src/traktscrobble.c src/metaep.c tests/simkl_cw.c -o "$tmp/simkl_cw" -lpthread
+  src/simkl.c src/js.c src/traktscrobble.c src/metaep.c tests/simkl_cw.c tests/stub_servicos.c -o "$tmp/simkl_cw" -lpthread
 "$tmp/simkl_cw"

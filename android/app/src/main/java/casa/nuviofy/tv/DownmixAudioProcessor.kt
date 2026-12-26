@@ -21,6 +21,8 @@ import kotlin.math.tanh
 @androidx.annotation.OptIn(UnstableApi::class)
 class DownmixAudioProcessor : BaseAudioProcessor() {
     private var matriz = FloatArray(0)   // [canal * 2 + saida]
+    // Casa (2026-12-22): R42, dialogue volume: extra gain of the centre channel in the mix. Read per buffer, so it is live.
+    @Volatile var falas = 1f
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val enc = inputAudioFormat.encoding
@@ -40,11 +42,14 @@ class DownmixAudioProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(quadros * 2 * bytesAmostra)
         val src = inputBuffer.duplicate().order(ByteOrder.nativeOrder())
         val m = matriz
+        val centro = canalCentral(canais)
+        val fala = falas
         for (q in 0 until quadros) {
             var l = 0f
             var r = 0f
             for (c in 0 until canais) {
-                val v = if (float) src.float else src.short / 32768f
+                var v = if (float) src.float else src.short / 32768f
+                if (c == centro) v *= fala
                 l += v * m[c * 2]
                 r += v * m[c * 2 + 1]
             }
@@ -59,6 +64,10 @@ class DownmixAudioProcessor : BaseAudioProcessor() {
     companion object {
         private const val K = 0.7071f
         private const val LIMIAR = 0.8f
+
+        // Casa (2026-12-22): R42, the centre channel (FL FR FC in both the Android and the FFmpeg order), -1 without one.
+        // Four channels are left out: nothing tells 3.1 from quad.
+        fun canalCentral(canais: Int): Int = when (canais) { 3, 5, 6, 7, 8 -> 2; else -> -1 }
 
         // null = nothing to do (mono, stereo) or a layout we do not know: the processor stays inactive.
         // 6.1 is left out on purpose: FFmpeg sends FL FR FC LFE BC SL SR, Android's mask FL FR FC LFE BL BR BC,

@@ -371,8 +371,6 @@ static void atualizarPonto(void) {
   if (p != ponto) { ponto = p; ilha_ponto_enquete(p); }
 }
 
-int enquete_aberta(void) { return ponto; }
-
 static void desfazerOptout(const void *c) {
   (void)c;
   ajustes_espelhar_enquetes(1);

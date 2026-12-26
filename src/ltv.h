@@ -119,7 +119,10 @@ void ltv_pref_definir_grupos(LtvPref *p, const char *const *v, int n);
 typedef struct {
   const char *nome, *url, *tvgId, *tvgNome, *logo, *grupo;
   const char *ua, *referer;              // |user-agent=, |referer= ou #EXTVLCOPT
-  const char *catchup, *catchupSrc;      // guardados para a v2 (catch-up)
+  // Casa (2026-12-23): the provider's archive (replay), read by iptvarq.h. Each one is the channel's own attribute
+  // or, without it, the playlist's (#EXTM3U line): catchup or catchup-type, catchup-source, catchup-days or tvg-rec
+  // or timeshift, catchup-correction (hours).
+  const char *catchup, *catchupSrc, *catchupCorr;
   int chno;                              // tvg-chno (0 = nao veio)
   int catchupDias;
 } LtvM3uCanal;
@@ -136,6 +139,8 @@ typedef struct {
   char ext[LTV_M3U_LINHA]; int temExt;
   char opUa[256], opRef[256];
   char urlTvg[1024];
+  // Casa (2026-12-23): the archive attributes of the #EXTM3U line, the default of every channel that has none of its own.
+  char cabTipo[32], cabFonte[1024], cabDias[16], cabCorr[16];
   int  nCanais, cabecalho, parou, nLinhas;
 } LtvM3u;
 void ltv_m3u_iniciar(LtvM3u *p, LtvM3uCb cb, void *u);

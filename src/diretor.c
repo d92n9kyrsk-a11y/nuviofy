@@ -2,6 +2,7 @@
 #include "idioma.h"
 #include "descoberta.h"
 #include "rede.h"
+#include "tmdbtit.h"
 #include "js.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -92,7 +93,7 @@ static void *buscar(void *arg) {
   codificar(f->nome, enc, sizeof enc);
   snprintf(url, sizeof url, "https://api.themoviedb.org/3/search/person?api_key=%s"
            "&language=%s&query=%s", chave, desc_tmdb_idioma(), enc);
-  corpo = rede_baixar(url, 15);
+  corpo = tmdb_baixar(url, 15);
   if (!corpo) goto falha;
   { const char *r = js_array(corpo, NULL, "results");
     while (r && !id) {
@@ -154,7 +155,7 @@ static void *buscar(void *arg) {
   for (int tent = 0; tent < 2 && !bio[0]; tent++) {
     snprintf(url, sizeof url, "https://api.themoviedb.org/3/person/%ld?api_key=%s&language=%s",
              id, chave, tent ? "en-US" : desc_tmdb_idioma());
-    corpo = rede_baixar(url, 15);
+    corpo = tmdb_baixar(url, 15);
     if (!corpo) continue;
     { char departamento[64] = "";
       js_texto(corpo, NULL, "known_for_department", departamento, sizeof departamento);

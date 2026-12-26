@@ -59,6 +59,11 @@ const char *artehero_url_fonte(const CatItem *item, int fonte);
 //
 // A portrait poster does not change: the choice is for the BACKGROUND, and the portrait has no counterpart among the background sources. A URL that has already failed (tex_falhou) is never returned when another exists: the drawing does not get stuck on a 404.
 const char *artehero_url_card_fonte(const CatItem *item, int fonte, int diferente);
+// Casa (2026-12-24): R40: the 16:9 poster the addon sent (CatItem.paisagem), title included, for the cards that show
+// one: the standing poster that opens and the landscape posters. NULL when the addon sent none, when it has already
+// failed (the card goes back to the background), or when the person chose another source for the cards by hand: then
+// that choice wins, as it does over the catalogue's background.
+const char *artehero_url_paisagem(const CatItem *item, int fonte, int diferente);
 const char *artehero_url_destaque(const CatItem *item, int fonte, int diferente);
 // "Fundo do destaque do addon" (Settings, off by default): 1 = in both functions above, the `background` that the addon sent in the catalogue comes before the source and the "other art" (only the manual choice, #142, comes before it). An item with no addon origin, with no background of its own, or with it already failed: the rule above.
 void artehero_fundo_addon(int sim);

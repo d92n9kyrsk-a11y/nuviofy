@@ -23,11 +23,7 @@
 
 // O modo escolhido nesta TV (ajustes_fundo).
 int  fundo_modo(void);
-// Paints the background in the chosen mode in `area` (layout coordinates; the full
-// screen is the normal case), with the art `arteUrl` (the same key as the texture
-// cache; NULL or "" = no art, only the background colour and the veil) and alpha `a`.
-void fundo_desenhar(GfxRect area, const char *arteUrl, float a);
-// The same, in a requested mode (the previews of Ajustes › Fundo). `raioPx` rounds the
+// Draws the background `arteUrl` in the requested mode. `raioPx` rounds the
 // corners (0 on full screen); outside full screen Borrada stretches the blurred copy
 // over the rectangle, without the bake, which is full-screen only.
 void fundo_desenhar_modo(int modo, GfxRect area, float raioPx, const char *arteUrl, float a);

@@ -3,6 +3,7 @@
 #include "buscanorm.h"
 #include "descoberta.h"
 #include "rede.h"
+#include "tmdbtit.h"
 #include "js.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -115,7 +116,7 @@ static void *fio(void *arg) {
     codificar(termo, enc, sizeof enc);
     snprintf(url, sizeof url, "https://api.themoviedb.org/3/search/person?api_key=%s"
              "&language=%s&include_adult=false&page=1&query=%s", chave, desc_tmdb_idioma(), enc);
-    corpo = baixarTeste ? baixarTeste(url) : rede_baixar(url, 10);
+    corpo = baixarTeste ? baixarTeste(url) : tmdb_baixar(url, 10);
     if (corpo) { n = spotpessoa_extrair(corpo, p, SPP_MAX); free(corpo); }
   }
   pthread_mutex_lock(&trava);

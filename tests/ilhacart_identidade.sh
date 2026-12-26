@@ -8,5 +8,5 @@ flags=(-O1 -g -Isrc -I/opt/homebrew/include -I/opt/homebrew/include/SDL2
        -Wall -Wno-deprecated-declarations -Wno-macro-redefined -ffunction-sections)
 if [ "${SANITIZE:-0}" = 1 ]; then flags+=(-fsanitize=address,undefined -fno-omit-frame-pointer); fi
 if [ "$(uname -s)" = Darwin ]; then flags+=(-Wl,-dead_strip); else flags+=(-Wl,--gc-sections -lm); fi
-cc "${flags[@]}" tests/ilhacart_identidade.c src/ilhacart.c -o "$dir/test"
+cc "${flags[@]}" tests/ilhacart_identidade.c tests/vidro_finto.c src/ilhacart.c -o "$dir/test"
 "$dir/test"

@@ -286,7 +286,7 @@ static void ajcSvGrade(void) {
   ajc_acento_ret(agora, 70, 3, 258, 1.5f, 1);
 }
 static void ajcSvEspera(void) {
-  static const char *T[3] = { "15 s", "25 s", "45 s" };
+  static const char *T[3] = { "15-25 s", "25 s", "45 s" };   // Casa (2026-12-26): Automatic = 15 s Xtream, 25 s add-ons
   int v = (int)(ajcValor(AJ_LIVETV_ESPERA) + 0.5f);
   float f = ajc_fase(4.0f), r = f < 0.8f ? f / 0.8f : 1.0f;
   ajc_tv(60, 64, 250, 140, 1);
@@ -326,7 +326,7 @@ static void ajcSvDiag(void) {
 }
 static void ajcSvRes(void) {
   static const char *Q[4] = { "4K", "1080p", "720p", "SD" };
-  int v = (int)(ajcValor(AJ_LIVETV_RES) + 0.5f), i, alvo = v > 0 ? v - 1 : 1;
+  int v = (int)(ajcValor(AJ_LIVETV_RES) + 0.5f), i, alvo = v > 0 ? v - 1 : ajc_passo(6.0f, 4);   // Casa (2026-12-26): Automatic prefers none
   float f = ajc_fase(3.0f);
   for (i = 0; i < 4; i++) {
     float y = 40 + i * 70;

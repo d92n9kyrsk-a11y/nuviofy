@@ -63,14 +63,12 @@ int  episodios_menu_painel(void);
 // drawn frame, the opening spring 0..1 and the focused line.
 int   episodios_menu_caixa(GfxRect *r);
 float episodios_menu_anim(void);
-int   episodios_menu_foco(void);
 int episodios_menu_trocou(int *temporada,int *episodio);
 float episodios_menu_transicao(int *direcao);
 // 1 with the menu open in season mode (for testing).
 int  episodios_menu_modo_temporada(void);
 // The batch that "whole season" applies: catalog + map, without what has not aired.
 // `saida` null counts. Public for the test.
-int  episodios_lote(int idxCat, int temporada, VistoPar *saida, int max);
 void episodios_fechar(void);
 // The title of the sheet, already checked by id. For testing (#190).
 int  episodios_titulo(void);

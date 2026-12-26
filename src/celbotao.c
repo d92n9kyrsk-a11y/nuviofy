@@ -81,6 +81,12 @@ static int camposN;
 // Casa (2026-12-14): link of the phone page for the next opening (celb_abrir_ligacao).
 static char ligUrl[700];
 static const char *ligRot;
+// Casa (2026-12-22): help of the phone page for the next opening (celb_abrir_guia).
+static const char *ajuTexto, *ajuUrl, *ajuRot;
+// Casa (2026-12-26): file of the phone page for the next opening (celb_abrir_arquivo).
+static char arqDest[1024];
+static long long arqMax;
+static int modoArquivo;
 int celb_abrir(int d, const char *t) {
   if (d <= CELB_NENHUM || d >= CELB_N || !celular_disponivel()) return 0;
   celular_fechar();
@@ -88,6 +94,11 @@ int celb_abrir(int d, const char *t) {
   celular_ligacao(ligUrl[0] ? ligUrl : NULL, ligRot);   // none unless celb_abrir_ligacao asked
   camposRot = NULL; camposN = 0;
   ligUrl[0] = 0; ligRot = NULL;
+  celular_ajuda(ajuTexto, ajuUrl, ajuRot);   // none unless celb_abrir_guia asked
+  ajuTexto = ajuUrl = ajuRot = NULL;
+  modoArquivo = arqDest[0] != 0;
+  celular_arquivo(modoArquivo ? arqDest : NULL, arqMax);   // none unless celb_abrir_arquivo asked
+  arqDest[0] = 0; arqMax = 0;
   snprintf(titulo, sizeof titulo, "%s", t ? t : "");
   dono = d;
   aberto = 1;
@@ -113,6 +124,14 @@ int celb_abrir_campos(int d, const char *t, const char *const *rotulos, int n) {
   return 0;
 }
 
+int celb_abrir_arquivo(int d, const char *t, const char *destino, long long max) {
+  if (!destino || !*destino || strlen(destino) >= sizeof arqDest) return 0;
+  snprintf(arqDest, sizeof arqDest, "%s", destino); arqMax = max;
+  if (celb_abrir_campos(d, t, NULL, 0)) return 1;
+  arqDest[0] = 0; arqMax = 0;
+  return 0;
+}
+
 int celb_abrir_ligacao(int d, const char *t, const char *const *rotulos, int n, const char *u, const char *rl) {
   if (!u || strlen(u) >= sizeof ligUrl) return 0;
   snprintf(ligUrl, sizeof ligUrl, "%s", u);
@@ -127,6 +146,15 @@ int celb_abrir_embutido(int d, const char *t) {
   embutido = 1;
   return 1;
 }
+int celb_abrir_guia(int d, const char *t, const char *const *rotulos, int n,
+                    const char *texto, const char *u, const char *ru) {
+  camposRot = rotulos; camposN = n;
+  ajuTexto = texto; ajuUrl = u; ajuRot = ru;
+  if (celb_abrir_embutido(d, t)) return 1;
+  camposRot = NULL; camposN = 0;
+  ajuTexto = ajuUrl = ajuRot = NULL;
+  return 0;
+}
 int celb_embutido(int d) { return aberto && embutido && dono == d; }
 
 void celb_fechar(void) {
@@ -136,6 +164,8 @@ void celb_fechar(void) {
   celular_fechar();
   celular_campos(NULL, 0);
   celular_ligacao(NULL, NULL);
+  celular_ajuda(NULL, NULL, NULL);
+  celular_arquivo(NULL, 0);
 }
 void celb_fechar_dono(int d) { if (aberto && dono == d) celb_fechar(); }
 
@@ -158,7 +188,7 @@ int celb_evento(const SDL_Event *e) {
   if (embutido) {
     // HOSTED: the QR is a piece of the owner's screen, not a layer on top: only Back is its own (it closes the QR,
     // not the screen); the rest goes to the owner, which stays navigable with the code in view.
-    if (e->type != SDL_KEYDOWN) return 0;
+    if (e->type != SDL_KEYDOWN || dono == CELB_GUIA) return 0;   // Casa (2026-12-22): the guide owns Back
     k = e->key.keysym.sym;
     if (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == SDLK_BACKSPACE || k == SDLK_DELETE ||
         e->key.keysym.scancode == NV_SCANCODE_BACK) {
@@ -302,7 +332,7 @@ static void celb_desenharCorpo_(void) {
     else gfx_cor(cartao, raio, .098f, .102f, .118f, .99f * a);
     if (!vid) gfx_luz_canto(cartao, raio, w * .25f, -h * .25f, w * .9f, ar, ag, ab, .08f * a); }
 
-  { TxtLinha t = txt_linha_corta(TXT_CALLOUT, i18n("Digitar pelo celular"), 245, 248, 255, 255,
+  { TxtLinha t = txt_linha_corta(TXT_CALLOUT, i18n(modoArquivo ? titulo : "Digitar pelo celular"), 245, 248, 255, 255,
                                  w - 2 * CB_PAD - 40.0f);
     float ty = y + CB_PAD + (CB_TITULO_H - t.h) * 0.5f;
     gfx_icone((GfxRect){ x + CB_PAD, y + CB_PAD + (CB_TITULO_H - 28.0f) * 0.5f, 28.0f, 28.0f }, "aj_smartphone",
@@ -322,6 +352,14 @@ static void celb_desenharCorpo_(void) {
   { TxtLinha t = txt_linha_corta(TXT_CAPTION, curta, 232, 236, 244, 255, w - 2 * CB_PAD);
     txt_desenhar_alpha(t, x + (w - t.w) * 0.5f, y, a); }
   y += 30.0f + 10.0f;
+  // Casa (2026-12-26): a big file takes a while; the card says it is arriving, in the place of the instruction.
+  { int pct = celular_progresso();
+    if (pct >= 0) {
+      char s[96];
+      snprintf(s, sizeof s, "%s %d%%", i18n("Enviando…"), pct);
+      txt_bloco(TXT_CAPTION2, s, 232, 236, 244, x + CB_PAD, y, w - 2 * CB_PAD, CB_LINHA_H, a, 3);
+      return;
+    } }
   txt_bloco(TXT_CAPTION2, i18n(FRASE_QR), 170, 174, 184, x + CB_PAD, y, w - 2 * CB_PAD, CB_LINHA_H, a * 0.9f, 3);
 }
 

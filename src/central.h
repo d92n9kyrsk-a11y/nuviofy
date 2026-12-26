@@ -46,14 +46,6 @@ int  central_tecla_ocupada(void);
 float central_segurar_progresso(Uint32 agora);
 void central_segurar_desenhar(GfxRect r, float raio, float a, Uint32 agora);
 
-// The preview of the news card: the panel open with the factory shortcuts,
-// at (x, y), width CENTRAL_PREVIA_W. `foco` = button in focus (-1 none);
-// `inverte` = button whose switch appears flipped (the OK of the animation), -1
-// none. The time, on the right of the top strip, is the caller's.
-#define CENTRAL_PREVIA_W 492.0f
-float central_previa_altura(void);
-void  central_previa_desenhar(float x, float y, float a, int foco, int inverte);
-
 // Largura util do nome num botao (tests/central_rotulos.sh).
 float central_rotulo_w(void);
 

@@ -131,6 +131,9 @@ int fil_origem_de(const char *chave) {
       !strcmp(chave, "social_activity") ||
       !strcmp(chave, "last_session") ||
       !strcmp(chave, "scout") ||   // Casa (05/12/2026): Scout
+      // Casa (2026-12-22): the Live TV row (R52) is drawn by home.c from this TV's own lists: as an "add-on catalog"
+      // the pruning took it out of the list in Settings and it used up a slot of the catalog limit.
+      !strcmp(chave, "live_channels") ||
       // Casa (2026-12-15): "Filmes em breve" (DESC_EM_BREVE_CHAVE, embreve.inc) is built by the app from TMDB, not an
       // addon catalog: it must not take a slot of the catalog limit, queue or quota, which only count network catalogs.
       !strcmp(chave, "upcoming_movies")) return FIL_ORIGEM_APP;

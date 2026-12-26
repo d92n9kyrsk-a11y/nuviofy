@@ -38,6 +38,8 @@ static const float MATIZ[AJC_NMATIZ][3] = {
   { 0.34f, 0.38f, 0.46f },   // ardosia
 };
 
+// Casa (2026-12-26): the demonstration of a setting (ajustes_ux_demo.inc) runs each scene from its own start.
+static float ajcDemoT = -1.0f;
 #ifdef AJUSTES_TESTE
 static float ajcTesteT = -1.0f;
 #endif
@@ -78,18 +80,19 @@ static float ajc_comecar(float x, float y, float w, float a) {
   C.x = x; C.y = y; C.w = w; C.s = w / AJC_W; C.h = w * AJC_H / AJC_W; C.a = a;
   C.red = ajustes_animacoes_reduzidas();
   C.t = C.red ? 0.0f : (float)(SDL_GetTicks() % 3600000u) / 1000.0f;
+  if (ajcDemoT >= 0.0f && !C.red) C.t = ajcDemoT;
 #ifdef AJUSTES_TESTE
   if (ajcTesteT >= 0.0f) { C.red = 0; C.t = ajcTesteT; }   // captura: a cena num instante fixo
 #endif
   ajustes_acento(&C.ar, &C.ag, &C.ab);
   C.tinta = (float)ajustes_tinta_foco() / 255.0f;
   q = (GfxRect){ x, y, w, C.h };
+  gfx_recorte(x, y, w, C.h);
   // The stage: a dark blue-grey, with the accent's light coming in from the top corner and a second
   // cold light below (depth without a photo).
   gfx_cor(q, 22.0f * C.s / C.h, 0.075f, 0.082f, 0.102f, a);
   gfx_luz_canto(q, 22.0f * C.s / C.h, w * 0.86f, -C.h * 0.25f, C.h * 1.05f, C.ar, C.ag, C.ab, 0.20f * a);
   gfx_luz_canto(q, 22.0f * C.s / C.h, w * 0.08f, C.h * 1.15f, C.h * 0.9f, 0.45f, 0.55f, 0.75f, 0.07f * a);
-  gfx_recorte(x, y, w, C.h);
   return C.h;
 }
 static void ajc_fim(void) { gfx_sem_recorte(); }

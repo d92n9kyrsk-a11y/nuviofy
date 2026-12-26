@@ -334,7 +334,6 @@ float rec_selo_imdb(float x, float y, int nota, int escuro, float alfa);
 // Genre ids accepted by the server (closed list). The label goes through i18n
 // in whoever draws; the id is what travels.
 #define REC_GENEROS_N 14
-const char *rec_genero_id(int i);
 const char *rec_genero_rotulo(int i);   // chave de i18n em portugues
 
 #define REC_APELIDO_MAX 20
@@ -345,7 +344,7 @@ typedef struct {
   int  publicado;             // 0 = ninguem me acha (padrao)
   char apelido[REC_APELIDO_MAX + 4];
   char bio[REC_BIO_MAX + 4];
-  unsigned generos;           // mascara: bit i = rec_genero_id(i)
+  unsigned generos;           // mascara: bit i = GENERO_ID[i] (recomenda.c)
   int  foto;                  // 1 = mostrar a foto da conta
   int  recentes;              // 1 = "vistos recentemente" no cartao publico
   int  ativ;                  // activity for FRIENDS: 0 nothing, 1 watched, 2 + now
@@ -606,7 +605,6 @@ typedef struct {
 
 // Requests GET /v1/feed now (ETag/304). The feed is also re-read every 10 min with
 // the contacts list and stays on disk: the screen opens with the last one on the 1st frame.
-void recomenda_feed_pedir(void);
 int  recomenda_feed_n(void);
 int  recomenda_feed_item(int i, RecEvento *saida);   // copia; mais novo primeiro
 
@@ -714,7 +712,6 @@ int  recomenda_identidade_letterboxd_declarar(const char *usuario);
 int  recomenda_identidade_letterboxd_separar(void);
 // Id of a person from another source ("trakt:<slug>") -> the id of the CONTACT
 // that proved to be them. 1 when it changed. Without server ids (old), always 0.
-int  recomenda_pessoa_canonica(const char *id, char *dst, size_t tam);
 int  rec_contatos_canonica(const RecContato *c, int n, const char *id, char *dst, size_t tam);
 // Reads "ids":["trakt:x",...] from a server contact in [p,f). Exposed for the test.
 int  rec_contato_ids(const char *p, const char *f, RecContato *c);

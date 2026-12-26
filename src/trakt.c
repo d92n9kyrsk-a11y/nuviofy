@@ -196,7 +196,6 @@ void trakt_sessao_morta(void) {
   }
   pthread_mutex_unlock(&travaCred);
 }
-int trakt_sessao_e_morta(void) { return sessaoMorta; }
 
 // Defined next to trakt_social; declared here because trakt_definir calls it.
 void trakt_social_reavaliar(void);
@@ -2651,10 +2650,6 @@ int trakt_assistido_tipo(const char *imdb, const char *tipo, int marcar) {
 }
 int trakt_watchlist_tipo(const char *imdb, const char *tipo, int adicionar) {
   return iniciarComando(imdb, tipo, adicionar, 0);
-}
-
-void trakt_assistido(const char *imdb, int marcar) {
-  (void)trakt_assistido_tipo(imdb, cat_tipo_por_imdb(imdb), marcar);
 }
 
 void trakt_watchlist(const char *imdb, int adicionar) {

@@ -18,5 +18,5 @@ if [ "${SANITIZE:-0}" = 1 ]; then
     flags+=(-no-pie)
   fi
 fi
-"${CC:-cc}" "${flags[@]}" "${includes[@]}" tests/visto_identidade512.c -o "$work/test"
+"${CC:-cc}" "${flags[@]}" "${includes[@]}" tests/visto_identidade512.c tests/stub_servicos.c -o "$work/test"
 "$work/test"

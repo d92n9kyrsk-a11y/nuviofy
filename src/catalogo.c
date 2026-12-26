@@ -54,6 +54,11 @@ double cat_relogio_ms(void) {
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
 }
+// Casa (2026-12-23): the draw thread's waits, SUMMED, for the frame trace (qdpasso.h). The line below only
+// speaks of one wait above 8 ms and at most once a second: thirty waits of 3 ms in the first frame of a
+// title page would stay invisible. Read and zeroed by main.c at the end of each frame's draw.
+static double catEsperaMs;
+double cat_espera_ms(void) { double v = catEsperaMs; catEsperaMs = 0.0; return v; }
 static void catTravar(void) {
   double t0, ms;
   static double ultimoLog;
@@ -61,6 +66,7 @@ static void catTravar(void) {
   t0 = cat_relogio_ms();
   pthread_mutex_lock(&pubTrava);
   ms = cat_relogio_ms() - t0;
+  if (catFioPrincipalOk && pthread_equal(pthread_self(), catFioPrincipal)) catEsperaMs += ms;
   if (ms > 8.0 && t0 - ultimoLog > 1000.0) {
     ultimoLog = t0;
     printf("[perf] cat: espera de %.0f ms pela trava de publicacao (%s)\n", ms,
@@ -165,6 +171,11 @@ static int nAlocado;
 // 1 while the catalog on screen came from the disk cache, and not from the network of this
 // session. See the note in catalogo.h.
 static int veioDoCache;
+// Casa (2026-12-18): 1 while the start-up cache is being published (main thread): cat_definir_tudo skips the trend files.
+// Thread-local: another thread publishing at the same moment (discovery) must not skip its trends.
+static _Thread_local int publicandoCache;
+// Casa (2026-12-22): set by cat_tendencia_registrar, so the next cat_definir_tudo on the same thread skips the trend files.
+static _Thread_local int tendenciaFeita;
 
 // Guarantees room for `quero` items. Returns 0 if it could not (and the caller keeps what it
 // already had, which is better than losing everything).
@@ -447,7 +458,8 @@ int cat_visto(const CatItem *c) {
 // possible; the episode suffix is the fallback for items that have not yet entered the vector.
 const char *cat_tipo_por_imdb(const char *imdb) {
   int i = cat_indice_por_imdb(imdb);
-  if (i >= 0 && cat_item(i)) return cat_item(i)->tipo;
+  // Casa (2026-12-18): one read only; a swap between the check and a second cat_item() call gave NULL.
+  { const CatItem *ci = i >= 0 ? cat_item(i) : NULL; if (ci) return ci->tipo; }
   return (imdb && strchr(imdb, ':')) ? "series" : "movie";
 }
 
@@ -770,7 +782,9 @@ static const char *cacheMetadataLanguage(void) {
 // keeps sizeof(CatItem) unchanged. Old shared marks cannot identify a source.
 // Version 9 records metadata language: cached poster URLs are localized too.
 // Version 10 adds exact remote episode identity, even if padding keeps sizeof stable.
-#define CACHE_VERSAO 10
+// Casa (2026-12-19): version 11, genres are now JSON-decoded when parsed (js_cadeia_curta). A version 10 file
+// keeps the raw copies ("Variet\u00e0" on the Dinamica carousel) until the network rewrites it: rejected once.
+#define CACHE_VERSAO 11
 // Same header, ENCODED items (zeros are run-length compressed). A CatItem is ~16 KB and almost all of it is
 // zero (URL buffers sized for the worst case): 1600 titles were 25.6 MB written to the MEMFS inside the
 // filesystem lock and taken to IndexedDB by syncfs, SYNCHRONOUSLY, on the main thread, and re-read in full on
@@ -1223,7 +1237,9 @@ int cat_ler_cache(const char *dirArte) {
   fclose(f);
   // Reuses the block swap path, which is already the safe one for the drawing thread, and it is what cuts the row windows
   // by their real size.
+  publicandoCache = 1;   // Casa (2026-12-18): see cat_definir_tudo, no trend files on the main thread at start-up
   cat_definir_tudo(novo, c.nItens, lidas, nLidas);
+  publicandoCache = 0;
   veioDoCache = 1;
   free(novo);
   printf("[cat] cache lido: %d titulos, %d fileiras\n", c.nItens, nLidas);
@@ -1257,7 +1273,7 @@ unsigned long cat_assinatura_de(const CatItem *lista, int qtd,
     MIX(lista[i].imdb); MIX(lista[i].tipo); MIX(lista[i].titulo);
     MIX(lista[i].poster); MIX(lista[i].backdrop); MIX(lista[i].logo);
     MIX(lista[i].backdropCatalogo); MIX(lista[i].backdropTmdb);
-    MIX(lista[i].backdropTrakt); MIX(lista[i].genero); MIX(lista[i].meta);
+    MIX(lista[i].backdropTrakt); MIX(lista[i].paisagem); MIX(lista[i].genero); MIX(lista[i].meta);
     MIX(lista[i].classificacao); MIX(lista[i].sinopse);
     h ^= lista[i].listaFontes; h *= 16777619UL;
   }
@@ -2179,6 +2195,23 @@ int cat_completar_basico(int i, const CatItem *c) {
     if (!itens[i].meta[0] && c->meta[0]) {
       snprintf(itens[i].meta, sizeof itens[i].meta, "%s", c->meta); ok = 1;
     }
+    // Casa (2026-12-19): poster and genres for an item that arrived bare (an add-on-only id on Continue Watching):
+    // only where the item has no poster, or a genre line that is just the type ("Serie TV").
+    if (!itens[i].poster[0] && c->poster[0]) {
+      snprintf(itens[i].poster, sizeof itens[i].poster, "%s", c->poster); ok = 1;
+    }
+    if (!strstr(itens[i].genero, "\xc2\xb7") && strstr(c->genero, "\xc2\xb7")) {
+      snprintf(itens[i].genero, sizeof itens[i].genero, "%s", c->genero); ok = 1;
+    }
+    // Casa (2026-12-19): a name that is only the type label (the account sent "Serie TV" for an Italian show) is
+    // replaced; the item's genre line starts with that same label, so it is compared with that.
+    if (c->titulo[0] && strcmp(itens[i].titulo, c->titulo) && itens[i].genero[0]) {
+      size_t lt = strlen(itens[i].titulo);
+      if (lt && !strncmp(itens[i].genero, itens[i].titulo, lt) &&
+          (itens[i].genero[lt] == 0 || !strncmp(itens[i].genero + lt, "  \xc2\xb7", 4))) {
+        snprintf(itens[i].titulo, sizeof itens[i].titulo, "%s", c->titulo); ok = 1;
+      }
+    }
     if (!itens[i].nota && c->nota > 0) { itens[i].nota = c->nota; ok = 1; }
     if (!itens[i].nElenco && c->nElenco > 0 && c->nElenco <= CAT_ELENCO_MAX) {
       itens[i].nElenco = c->nElenco;
@@ -2409,9 +2442,34 @@ void cat_republicar_fileiras(const CatFileira *novasFils, int nNovas) {
   pthread_mutex_unlock(&pubTrava);
 }
 
+// Casa (2026-12-22): the trend files (two reads, and on a new day two writes, per row) used to be written inside
+// cat_definir_tudo, which the discovery thread runs while holding the profile session lock. On the Mi Box, right after
+// midnight, that step took 57 s and the main thread, waiting for the same lock, froze the page for 57 s while the
+// trailer's sound already played. Called BEFORE taking any lock, on the caller's thread.
+void cat_tendencia_registrar(const CatItem *lista, int qtd, const CatFileira *fils, int nf) {
+  double t0 = cat_relogio_ms();
+  int k, novoN = qtd > CAT_MAX ? CAT_MAX : qtd;
+  if (!lista || novoN < 1 || !fils) return;
+  for (k = 0; k < nf && k < CAT_FIL_MAX; k++) {
+    CatFileira f = fils[k];
+    if (f.ini < 0 || f.ini > novoN || (f.n < 1 && !f.estado)) continue;
+    if (f.ini + f.n > novoN) f.n = novoN - f.ini;
+    if (f.n > 0) tend_registrar(&f, lista);
+  }
+  tendenciaFeita = 1;
+  printf("[perf] tendencia: %d fileira(s) em %.1f ms (fora de travas)\n", nf, cat_relogio_ms() - t0);
+  fflush(stdout);
+}
+
+// Casa (2026-12-22): for a caller that registered the trends but then could not publish (lock refused).
+void cat_tendencia_descartar(void) { tendenciaFeita = 0; }
+
 void cat_definir_tudo(const CatItem *lista, int qtd,
                       const CatFileira *novasFils, int nNovas) {
-  double tIni = cat_relogio_ms(), tFora = 0, tTrava = 0, tProg = 0;
+  double tIni = cat_relogio_ms(), tFora = 0, tTrava = 0, tProg = 0, tTend = 0;
+  // Casa (2026-12-22): consume the flag first, so an early return below cannot leave it set for a later call.
+  int tendJaFeita = tendenciaFeita;
+  tendenciaFeita = 0;
   if (qtd < 0 || qtd > CAT_MAX || (qtd > 0 && !lista)) return;
   // BLOCK SWAP, with no realloc in place.
   //
@@ -2428,7 +2486,13 @@ void cat_definir_tudo(const CatItem *lista, int qtd,
     { int k; for (k = 0; k < novoN; k++) {
         if (novo[k].poster[0])   arte_reserva_registrar(novo[k].poster,   novo[k].imdb, 1);
         if (novo[k].backdrop[0]) arte_reserva_registrar(novo[k].backdrop, novo[k].imdb, 0); } }
-    if (novasFils) {
+    // Casa (2026-12-18): not for the start-up cache. tend_registrar reads two files per row and, on the first start of a
+    // new day, writes two more: 31 rows = up to 124 file operations ON THE MAIN THREAD before the first frame. Measured on
+    // the Mi Box after a low-memory kill: this publication took 28 s, the start-up watchdog showed "Nuviofy didn't finish
+    // opening" over a profile picker that was ready. The cached rows are the last network ones, already registered; the
+    // network publication registers them again (with the day rotation) a few seconds later.
+    tTend = cat_relogio_ms();
+    if (novasFils && !publicandoCache && !tendJaFeita) {
       int k;
       for (k = 0; k < nNovas && k < CAT_FIL_MAX; k++) {
         CatFileira f = novasFils[k];
@@ -2437,6 +2501,7 @@ void cat_definir_tudo(const CatItem *lista, int qtd,
         if (f.n > 0) tend_registrar(&f, novo);
       }
     }
+    tTend = cat_relogio_ms() - tTend;
     // Progress is per imdb and lives in progresso.c, so it survives the swap, but it has to be reapplied, because the new items were born zeroed. This is where an account line that before matched nothing starts to match, when its title enters the catalog. On the NEW block, before publishing and outside the lock: see aplicarProgressoEm.
     tProg = cat_relogio_ms();
     { int k; ProgRegistro *regs = lerProgresso(&k);
@@ -2475,9 +2540,42 @@ void cat_definir_tudo(const CatItem *lista, int qtd,
     pthread_mutex_unlock(&pubTrava);
     tTrava = cat_relogio_ms() - tTrava;
   }
-  printf("[perf] cat_definir_tudo: %d itens, fora da trava %.1f ms, DENTRO da trava %.1f ms, progresso do disco %.1f ms (fora da trava), total %.1f ms\n",
-         qtd, tFora, tTrava, tProg, cat_relogio_ms() - tIni);
+  // Casa (2026-12-18): the trend files on their own, to tell disk from memory the next time start-up is slow.
+  printf("[perf] cat_definir_tudo: %d itens, fora da trava %.1f ms, DENTRO da trava %.1f ms, progresso do disco %.1f ms (fora da trava), tendencia %.1f ms%s, total %.1f ms\n",
+         qtd, tFora, tTrava, tProg, tTend, publicandoCache ? " (cache: pulada)" : "", cat_relogio_ms() - tIni);
   fflush(stdout);
+}
+
+// Casa (2026-12-24): THE TITLE PAGE LOST ITS DETAILS AFTER THE PLAYER. Interstellar on the Mi Box: leaving the
+// player rebuilt this row, the title moved to its front and the open page followed it (revalidarIdx, "saiu de 1 para
+// 0") onto the fresh copy montarContinuar makes, which has no genres and no streaming service: the meta line lost
+// "Avventura · Dramma · Fantascienza" and the Prime Video logo. Those fields were filled on the old item when the page
+// opened (/meta and TMDB) and nothing asks for them again. The new item inherits them from the old block, only where
+// it has none, from the same title and type; nothing it already carries is overwritten.
+#define HERDA_TXT(c) do { if (!d->c[0] && v->c[0]) memcpy(d->c, v->c, sizeof d->c); } while (0)
+static void herdarDetalhes(CatItem *d, const CatItem *v) {
+  HERDA_TXT(genero); HERDA_TXT(classificacao); HERDA_TXT(pais); HERDA_TXT(direcao); HERDA_TXT(sinopse);
+  // Name and logo travel as a pair: a logo of one service beside the name of another would be wrong.
+  if (!d->provNome[0] && !d->provLogo[0]) { memcpy(d->provNome, v->provNome, sizeof d->provNome); memcpy(d->provLogo, v->provLogo, sizeof d->provLogo); }
+  if (!d->alugNome[0] && !d->alugLogo[0]) { memcpy(d->alugNome, v->alugNome, sizeof d->alugNome); memcpy(d->alugLogo, v->alugLogo, sizeof d->alugLogo); }
+  if (!d->compNome[0] && !d->compLogo[0]) { memcpy(d->compNome, v->compNome, sizeof d->compNome); memcpy(d->compLogo, v->compLogo, sizeof d->compLogo); }
+  if (!d->nota && v->nota) d->nota = v->nota;
+  if (!d->nElenco && v->nElenco > 0) { memcpy(d->elenco, v->elenco, sizeof d->elenco); d->nElenco = v->nElenco; }
+}
+#undef HERDA_TXT
+// Under pubTrava, before `novo` is published: each new item takes what an old item of the same title still knows.
+static void herdarDoBloco(CatItem *novos, int qtd, const CatItem *velhos, int nVelhos) {
+  for (int k = 0; k < qtd; k++) {
+    if (!novos[k].imdb[0]) continue;
+    for (int j = 0; j < nVelhos; j++) {
+      const CatItem *v = &velhos[j];
+      if (!v->imdb[0] || !mesmoTitulo(v->imdb, novos[k].imdb) ||
+          strcmp(tipo_base(v->tipo), tipo_base(novos[k].tipo))) continue;
+      if (!v->genero[0] && !v->provNome[0] && !v->nElenco) continue;   // another shallow copy: keep looking
+      herdarDetalhes(&novos[k], v);
+      break;
+    }
+  }
 }
 
 // SWAPS ONLY THE WINDOW OF "CONTINUAR ASSISTINDO" (issue #38).
@@ -2511,6 +2609,7 @@ void cat_trocar_continuar(const CatItem *lista, int qtd) {
   if (!novo) { pthread_mutex_unlock(&pubTrava); free(regs); return; }
   if (cwIni) memcpy(novo, itens, sizeof(CatItem) * (size_t)cwIni);
   if (qtd) memcpy(novo + cwIni, lista, sizeof(CatItem) * (size_t)qtd);
+  if (qtd) herdarDoBloco(novo + cwIni, qtd, itens, n);   // Casa (2026-12-24): see herdarDetalhes
   if (n - cwIni - cwN > 0)
     memcpy(novo + cwIni + qtd, itens + cwIni + cwN,
            sizeof(CatItem) * (size_t)(n - cwIni - cwN));
@@ -2598,61 +2697,4 @@ void cat_definir_episodios(int indiceItem, const CatEp *lista, int qtd) {
   nEps += qtd;
   epVersaoSobe();   // conteudo novo (mesma contagem conta): caches derivados
   pthread_mutex_unlock(&epTrava);
-}
-
-// An item's genres, as a list of pieces separated by " · ". The first field is always "Filme"/"Programa de TV" and does not count as a genre.
-static int compartilhaGenero(const CatItem *a, const CatItem *b) {
-  const char *p = a->genero;
-  int primeiro = 1;
-  while (p && *p) {
-    const char *sep = strstr(p, "\xc2\xb7");
-    char termo[64];
-    size_t n;
-    if (!sep) break;
-    p = sep + 2;
-    while (*p == ' ') p++;
-    sep = strstr(p, "\xc2\xb7");
-    n = sep ? (size_t)(sep - p) : strlen(p);
-    while (n && (p[n - 1] == ' ')) n--;
-    if (n && n < sizeof termo) {
-      memcpy(termo, p, n);
-      termo[n] = 0;
-      if (strstr(b->genero, termo)) return 1;
-    }
-    primeiro = 0;
-    if (!sep) break;
-  }
-  (void)primeiro;
-  return 0;
-}
-
-int cat_similares(int indice, int *saida, int max) {
-  int m = cat_n(), i, k = 0;
-  const CatItem *base;
-  if (m < 1 || !saida || max < 1) return 0;
-  indice = ((indice % m) + m) % m;
-  base = &itens[indice];
-  for (i = 0; i < m && k < max; i++) {
-    if (i == indice) continue;
-    if (base->tipo[0] && itens[i].tipo[0] && strcmp(base->tipo, itens[i].tipo)) continue;
-    if (!compartilhaGenero(base, &itens[i])) continue;
-    saida[k++] = i;
-  }
-  // With no genre in common the row would be empty; in that case it is better to show the neighbors of the same type than to make the section disappear.
-  for (i = 0; i < m && k < max; i++) {
-    int j, ja = 0;
-    if (i == indice) continue;
-    for (j = 0; j < k; j++) if (saida[j] == i) { ja = 1; break; }
-    if (ja) continue;
-    if (base->tipo[0] && itens[i].tipo[0] && strcmp(base->tipo, itens[i].tipo)) continue;
-    saida[k++] = i;
-  }
-  // Nota alta primeiro.
-  { int a, b, t;
-    for (a = 0; a < k; a++)
-      for (b = a + 1; b < k; b++)
-        if (itens[saida[b]].nota > itens[saida[a]].nota) {
-          t = saida[a]; saida[a] = saida[b]; saida[b] = t;
-        } }
-  return k;
 }

@@ -60,6 +60,10 @@ static char    imdbAtual[24];
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 static char imdbPedido[24], imdbEmCurso[24];
 static int  fioVivo, abandonar;
+// Casa (2026-12-22): Reddit R28. 1 once the query for imdbPedido has been ANSWERED, by the cache (the negative
+// one included) or by Wikidata; a timeout does not count. It is what lets the page tell "this title has
+// nothing" from "nothing has arrived yet" (see seriefrases_vazio).
+static int  respondido;
 static pthread_t fio;
 
 // --- UTIL --------------------------------------------------------------------
@@ -651,6 +655,10 @@ static void *buscar(void *arg) {
     pthread_mutex_unlock(&trava);
     free(bruto);
     if (achou) {
+      // Casa (2026-12-22): R28, a valid cache is an answer.
+      pthread_mutex_lock(&trava);
+      if (!strcmp(imdb, imdbPedido)) respondido = 1;
+      pthread_mutex_unlock(&trava);
       printf("[frases] %s: cache (%d frases, %d fatos), 0 pedidos\n",
              imdb, nFrases, nFatos);
       fflush(stdout);
@@ -763,7 +771,7 @@ static void *buscar(void *arg) {
   // answered with failure 28 (timeout) for tt0468569, and the previous version
   // stored the empty result. Wikidata is a public service with a usage limit; this will
   // happen again.
-  if (!strcmp(imdb, imdbPedido) && respondeu) gravarCache();
+  if (!strcmp(imdb, imdbPedido) && respondeu) { gravarCache(); respondido = 1; }   // Casa (2026-12-22): R28
   printf("[frases] %s: %d frases, %d fatos\n", imdb, nFrases, nFatos);
   fflush(stdout);
   pthread_mutex_unlock(&trava);
@@ -781,6 +789,7 @@ void seriefrases_abrir(const char *imdb) {
   pthread_mutex_lock(&trava);
   if (!strcmp(id, imdbAtual)) { pthread_mutex_unlock(&trava); return; }
   nFrases = nFatos = selecionado = 0;
+  respondido = 0;   // Casa (2026-12-22): R28, a new title has no answer yet
   paginaWq[0] = 0;
   emPortugues = 0;
   snprintf(imdbAtual, sizeof imdbAtual, "%s", id);
@@ -805,6 +814,20 @@ void seriefrases_fechar(void) {
   pthread_mutex_unlock(&trava);
 }
 
+// Casa (2026-12-22): Reddit R28 ("Quotes and production sheet is often empty"). 1 only when the query for THIS
+// title was answered and brought neither a quote nor a fact. While it is in the air, after a timeout, or for
+// another title it is 0, so the caller never hides the section on a guess.
+int seriefrases_vazio(const char *imdb) {
+  char id[24];
+  int v;
+  soImdb(id, sizeof id, imdb);
+  if (!id[0]) return 0;
+  pthread_mutex_lock(&trava);
+  v = respondido && !fioVivo && (nFrases == 0 || !ajustes_det_frases()) && nFatos == 0 && !strcmp(id, imdbAtual);
+  pthread_mutex_unlock(&trava);
+  return v;
+}
+
 int seriefrases_carregando(void) {
   int v;
   pthread_mutex_lock(&trava);
@@ -813,13 +836,9 @@ int seriefrases_carregando(void) {
   return v;
 }
 
-int seriefrases_n(void) { return nFrases; }
-const char *seriefrases_quem(int i) {
-  return (i >= 0 && i < nFrases) ? frases[i].quem : "";
-}
-const char *seriefrases_texto(int i) {
-  return (i >= 0 && i < nFrases) ? frases[i].texto : "";
-}
+// Casa (2026-12-23): Reddit RedVladimir, with the quotes turned off there are none for whoever draws or moves the focus;
+// they stay in memory, so turning them back on needs no new request.
+int seriefrases_n(void) { return ajustes_det_frases() ? nFrases : 0; }
 const char *seriefrases_pagina(void) { return paginaWq; }
 int seriefrases_em_portugues(void) { return emPortugues; }
 int seriefrases_n_fatos(void) { return nFatos; }

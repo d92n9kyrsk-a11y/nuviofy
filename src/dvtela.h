@@ -82,7 +82,6 @@ int  dvtela_ativa(void);
 // pause nor the opening card while this is 1.
 int  dvtela_visivel(void);
 float dvtela_alfa(void);
-float dvtela_dica_alfa(void);
 // The title's art (the blurred background of the screen); "" or NULL = only the dark.
 void dvtela_definir_arte(const char *url);
 // The frame: step of the machine, spring of the entry/exit and the log. Returns

@@ -120,6 +120,7 @@ typedef struct {
 int fontepref_auto_guardar(const char *id, const Stream *s);
 // Like fontepref_escolher, but ONLY the person's own choice: for the sources sheet and for "choose the source when playing", where the automatic one must not appear as a choice or play by itself.
 int fontepref_escolher_manual(const char *id);
+int fontepref_e_escolha_manual(const char *id, const Stream *s);   // Casa (2026-12-24): fontepref.c
 
 // THE PLAYBACK SETTINGS. app.c passes "Prefer the same source group" in `reusar` AND in `preferirGrupo` (the owner, 16/10: remembering the manual choice for the whole title is part of it), 0 in `validadeS`, and "Reuse the group between sessions" in `grupoEntreSessoes`. The factory values are the behavior from before: 1, FONTEPREF_VALIDADE_S, 1, 1.
 //   reusar=0         fontepref_do_titulo/_tem/_escolher_manual do not see the manual choice (it stays saved, and still gets saved).

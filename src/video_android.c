@@ -26,6 +26,7 @@
 // MKV probe stays "no probe", as in the .tpk); MKV chapters for
 // video_creditos; fine passthrough of AC3/EAC3 through AudioCapabilities.
 #ifdef NV_ANDROID
+#include <sys/system_properties.h>   // Casa (2026-12-18): B13 test hook
 #include "marco.h"
 #include "streams.h"
 #include "video.h"
@@ -45,6 +46,7 @@
 #include "velocidade.h"
 #include "redefit.h"
 #include "imgsub.h"
+#include "mkvass.h"  // Casa (2026-12-17): mkvass_freio_externo
 #include "player.h"   // Casa (2026-12-15): player_eh_canal, for the live channel display mode
 #include <SDL2/SDL.h>
 #include <jni.h>
@@ -72,14 +74,17 @@ static unsigned preparoAdotar;
 // F07 (optional, like abrirPosicao): cache(mb) and ganho(pct). A shell without
 // them simply has no seek cache and no boost.
 static jmethodID mCache, mGanho, mBuffer, mKbps;
+static jmethodID mNoite;   // Casa (2026-12-21): R42 night mode, optional like ganho
 // Warm resume (#492, optional too): titulo(id) and descartarGuardado().
 static jmethodID mRetida, mTrailer, mTitulo, mDescartar, mMorno, mQuadro;
+static jmethodID mQuadroPausa;   // Casa (2026-12-18): paused frame for the glass (pausavidro.c)
 static jmethodID mCanal;   // Casa (2026-12-15): NvPlayer.canal, optional
 // #202 (optional, like the ones above): velocidade(centesimos). A shell without it =
 // no speed line.
 static jmethodID mVelocidade;
 static jmethodID mAudioAtraso;   // Casa: sincronia do audio (opcional)
 static jmethodID mInfoTaxas;     // Casa (2026-12-15): fps and refresh for the stats panel (optional)
+static jmethodID mInfoDecoder;   // Casa (2026-12-21): GitHub #25 (R57), decoder names for the stats panel (optional)
 static jmethodID mRepreparar;    // Casa (2026-12-14): same player, same picture, load again (optional)
 
 static int resolverMetodos(JNIEnv *env) {
@@ -117,14 +122,20 @@ static int resolverMetodos(JNIEnv *env) {
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mMorno = NULL; }
   mInfoTaxas = (*env)->GetStaticMethodID(env, gCls, "infoTaxas", "(I)I");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mInfoTaxas = NULL; }
+  mInfoDecoder = (*env)->GetStaticMethodID(env, gCls, "infoDecoder", "(I)Ljava/lang/String;");
+  if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mInfoDecoder = NULL; }
   mQuadro = (*env)->GetStaticMethodID(env, gCls, "quadro", "(I)I");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mQuadro = NULL; }
+  mQuadroPausa = (*env)->GetStaticMethodID(env, gCls, "quadroPausa", "(I)V");
+  if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mQuadroPausa = NULL; }
   mBuffer = (*env)->GetStaticMethodID(env, gCls, "buffer", "(I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mBuffer = NULL; }
   mKbps = (*env)->GetStaticMethodID(env, gCls, "kbps", "(I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mKbps = NULL; }
   mGanho = (*env)->GetStaticMethodID(env, gCls, "ganho", "(I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mGanho = NULL; }
+  mNoite = (*env)->GetStaticMethodID(env, gCls, "noite", "(II)V");   // Casa (2026-12-22): level and dialogue dB
+  if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mNoite = NULL; }
   mVelocidade = (*env)->GetStaticMethodID(env, gCls, "velocidade", "(I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mVelocidade = NULL; }
   mAudioAtraso = (*env)->GetStaticMethodID(env, gCls, "audioAtraso", "(I)V");
@@ -421,6 +432,8 @@ static pthread_mutex_t travaRetomada = PTHREAD_MUTEX_INITIALIZER;
 static NvReconexao recon;
 static int reconProxima, reconPermitida, reconIniciou;
 static volatile int reconErroPend, reconErroCod, reconErroVideo;
+// Casa (2026-12-17): B13. HTTP status (404/410) that NvPlayer found behind the next EV_ERRO, 0 otherwise.
+static volatile int reconErroHttp;
 static int reconAudio = -1, reconLeg = -1;
 static volatile int reconFaixasPend;
 static int reconBuscarMs = -1;
@@ -447,9 +460,12 @@ static void escolherAudioPreferido(void) {
   AudioCand c[MAX_FAIXAS];
   int i, o, k;
   if (nAudio < 2) return;
+  memset(c, 0, sizeof c);   // Casa (17/12/2026): fields added to AudioCand start at "not known"
   for (i = 0; i < nAudio; i++) {
     c[i].idioma = faixaAudio[i].idioma; c[i].codec = faixaAudio[i].codec; c[i].rotulo = faixaAudio[i].rotulo;
     c[i].canais = faixaAudio[i].canais;
+    // Casa (17/12/2026): Media3's default flag and commentary role/label (nativeFaixa).
+    c[i].predefinita = faixaAudio[i].predefinita; c[i].comentario = faixaAudio[i].comentario;
     // The player's FFmpeg decodes DTS/TrueHD: here there is no LG or Samsung limit,
     // so DTS/TrueHD competes equally (dts = 0): in the language, the
     // first track of the file counts, whatever the codec (owner, 15/10).
@@ -473,7 +489,7 @@ static int nNovasA, nNovasL;
 JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeFaixa(JNIEnv *env, jclass cls, jint tipo, jint idx, jstring lingua,
                                                                        jint flags, jstring nome, jstring mime, jint canais) {
   VideoFaixa *f;
-  char l[16], nm[48], mm[24], ai[40];
+  char l[16], nm[128], mm[24], ai[40];   // Casa (17/12/2026): nm 48 -> 128, long audio labels keep "Commentary"
   (void)cls;
   deJString(env, lingua, l, sizeof l);
   deJString(env, nome, nm, sizeof nm);
@@ -506,6 +522,10 @@ JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeFaixa(JNIEnv *env, jc
     deJString(env, mime, mm, sizeof mm);
     snprintf(f->codec, sizeof f->codec, "%s", mm);
     f->canais = canais;
+    // Casa (17/12/2026): audio flags from NvPlayer.kt, 4 = SELECTION_FLAG_DEFAULT, 8 = ROLE_FLAG_COMMENTARY;
+    // `nome` (Format.label) also gives the commentary away when the role is missing, which is the usual case.
+    f->predefinita = (flags & 4) != 0;
+    f->comentario = (flags & 8) != 0 || audioesc_eh_comentario(nm);
     if (audioinfo_texto(mm, canais, 0, ai, sizeof ai))
     { char base[sizeof f->rotulo];
       snprintf(base, sizeof base, "%s", f->rotulo);
@@ -615,6 +635,7 @@ static pthread_mutex_t travaStats = PTHREAD_MUTEX_INITIALIZER;
 static VideoStats statsAndroid;
 static RedeFit redeFit;
 static int statsValido, redeMinMs = -1, redeMaxMs = -1, redeMaxMb = -1;
+static unsigned statsN;   // Casa (2026-12-24): reports since this open (video_estatisticas_n)
 static double redeMbps = -1;
 JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeStats(JNIEnv *env, jclass cls,
     jlong bytes, jint bufferMs, jint alvoMs, jint conexoes, jint primeiroByteMs,
@@ -638,10 +659,13 @@ JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeStats(JNIEnv *env, jc
   statsAndroid.quadrosPerdidos = perdidos;
   statsAndroid.quadros = quadros;
   snprintf(statsAndroid.host, sizeof statsAndroid.host, "%s", h);
-  statsValido = 1;
+  statsAndroid.amostrasBytes = memoria;   // Casa (2026-12-23): see VideoStats.amostrasBytes
+  statsValido = 1; statsN++;
   sinal = redeFit.sinal;
   redeMinMs = minMs; redeMaxMs = alvoMs; redeMaxMb = alvoMb;
-  if (redefit_segundo(&redeFit, bytes, carregando, redeKbps, &mbps)) {
+  // Casa (2026-12-21): pass the buffer depth so a deep, steady buffer no longer makes
+  // autoplay drop a good source (author's fix ab120906e from NuvioLN 2.0.9).
+  if (redefit_segundo(&redeFit, bytes, carregando, redeKbps, (int)bufferMs, &mbps)) {
     redeMbps = mbps;
     /* English, numbers only: never URL, host or token. */
     printf("[rede] mbps=%.1f loading_s=%d/%d buffer_ms=%d declared_kbps=%d min_ms=%d max_ms=%d max_mb=%d sample_allocated_bytes=%d sample_peak_bytes=%d rebuffers=%d short=%d\n",
@@ -664,6 +688,11 @@ void video_estatisticas(VideoStats *s) {
   if (statsValido && ativo) *s = statsAndroid;
   else video_stats_vazio(s);
   pthread_mutex_unlock(&travaStats);
+}
+unsigned video_estatisticas_n(void) {
+  unsigned k;
+  pthread_mutex_lock(&travaStats); k = statsValido && ativo ? statsN : 0; pthread_mutex_unlock(&travaStats);
+  return k;
 }
 
 JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeRetomada(JNIEnv *env, jclass cls, jint geracao, jint aceita) {
@@ -723,6 +752,12 @@ JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeDecoder4k(JNIEnv *env
   fflush(stdout);
 }
 
+// Casa (2026-12-17): B13. Sent just before EV_ERRO on the same thread; consumed in video_bombear.
+JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeErroHttp(JNIEnv *env, jclass cls, jint status) {
+  (void)env; (void)cls;
+  reconErroHttp = status;
+}
+
 JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeErroTexto(JNIEnv *env, jclass cls, jstring texto) {
   char t[512];
   (void)cls;
@@ -779,15 +814,65 @@ JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeTunneling(JNIEnv 
 }
 
 // Casa (2026-12-13): "Dolby Vision" off = the player uses the HDR10 base layer (VideoSemDolby.kt).
+// Casa (2026-12-18): a screen that says it has no Dolby Vision gets the HDR10 base as well, whatever the switch says
+// (promised on Reddit to Confident_Area). Before, only the switch did it: on a TV without Dolby Vision the box
+// still fed the Dolby Vision decoder and the picture depended on how that box converts it. Profile 5 has no base
+// and stays as it is (VideoSemDolby.kt). An unknown screen (-1, empty capability list) changes nothing.
 JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeSemDolby(JNIEnv *env, jclass cls) {
+  int semTela;
   (void)env; (void)cls;
-  return !ajustes_dolby_vision();
+  semTela = stream_tela_dv() == 0;
+  if (semTela && ajustes_dolby_vision()) {
+    static int avisado;
+    if (!avisado) { avisado = 1; printf("[video] screen without Dolby Vision: HDR10 base layer\n"); fflush(stdout); }
+  }
+  return !ajustes_dolby_vision() || semTela;
 }
 
 // Casa (2026-12-16): "Convert audio to stereo" (DownmixAudioProcessor.kt).
 JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeDownmix(JNIEnv *env, jclass cls) {
   (void)env; (void)cls;
   return ajustes_downmix();
+}
+
+// Casa (2026-12-22): R15, second player (MpvPlayer.kt): 0 off, 1 only what Media3 cannot show, 2 always.
+JNIEXPORT jint JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeMpv(JNIEnv *env, jclass cls) {
+  (void)env; (void)cls;
+  return ajustes_mpv();
+}
+
+// Casa (2026-12-22): R42, night mode and dialogue volume need decoded sound (NvPlayer builds a PCM-only sink).
+JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeAudioTratado(JNIEnv *env, jclass cls) {
+  (void)env; (void)cls;
+  return ajustes_audio_noite() > 0 || ajustes_audio_falas() > 0;
+}
+
+// Casa (2026-12-17): ParaleloDataSource got HTTP 429 (GitHub #11): the subtitle reader backs off too.
+JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeFreioHost(JNIEnv *env, jclass cls, jlong ms) {
+  (void)env; (void)cls;
+  mkvass_freio_externo((long)ms);
+}
+
+// Casa (2026-12-18): B16, read-ahead slots outside the Java heap (ReservaNativa.kt). On Android
+// ByteBuffer.allocateDirect is a heap array, so the memory comes from malloc and is wrapped here.
+JNIEXPORT jobject JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeReservaAlocar(JNIEnv *env, jclass cls, jint bytes) {
+  void *m;
+  jobject b;
+  (void)cls;
+  if (bytes <= 0) return NULL;
+  m = malloc((size_t)bytes);
+  if (!m) return NULL;
+  b = (*env)->NewDirectByteBuffer(env, m, (jlong)bytes);
+  if (!b) { if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env); free(m); return NULL; }
+  return b;
+}
+
+JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeReservaLiberar(JNIEnv *env, jclass cls, jobject buf) {
+  void *m;
+  (void)cls;
+  if (!buf) return;
+  m = (*env)->GetDirectBufferAddress(env, buf);
+  free(m);
 }
 
 JNIEXPORT jint JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeLimitedStatus(JNIEnv *env, jclass cls) {
@@ -811,16 +896,22 @@ JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeEvento(JNIEnv *env, j
     case EV_PAUSADO: tocando = 0; if (pausaPedida) pausaVista = 1; break;
     case EV_FIM:     terminou = 1; tocando = 0; break;
     // No `falhou` here: video_bombear decides between reconnecting and giving up.
-    case EV_ERRO:    reconErroCod = a; reconErroVideo = b == 2; /* Media3 C.TRACK_TYPE_VIDEO */
+    // Casa (2026-12-17): text before the pending flag, so video_bombear (B13) never has its text overwritten.
+    case EV_ERRO:    snprintf(erroTxt, sizeof erroTxt, "%d player error:%d", a, b);
+                     reconErroCod = a; reconErroVideo = b == 2; /* Media3 C.TRACK_TYPE_VIDEO */
                      reconErroPend = 1; tocando = 0;
-                     snprintf(erroTxt, sizeof erroTxt, "%d player error:%d", a, b);
                      printf("[video] android: erro do player %d (%d)\n", a, b); break;
     case EV_TAMANHO: largura = a; altura = b; break;
     case EV_BUFFER:
       if (a < 100) {
         pthread_mutex_lock(&travaStats);
         int antes = redeFit.sinal;
-        if (!bufferando && prontoLoad && tocandoDesde && SDL_GetTicks() - acaoMs > 3000u)
+        // Casa (2026-12-21): GitHub #11 (Shield, 79 Mbps remux). When the last measured window was above the declared
+        // bitrate the stall comes from the byte-capped buffer (~5 s at that rate), not from a slow source: counting it
+        // made the automatic failover drop a good source after 3 short stalls. A really slow source is still caught
+        // by the throughput rule (REDEFIT_BAIXAS windows below the bitrate).
+        if (!bufferando && prontoLoad && tocandoDesde && SDL_GetTicks() - acaoMs > 3000u &&
+            !(redeMbps > 0 && redeKbps > 0 && redeMbps * 1000.0 >= redeKbps * 1.1))
           redefit_rebuffer(&redeFit, SDL_GetTicks());
         printf("[rede] buffering mbps=%.1f loading_s=%d/%d buffer_ms=%d declared_kbps=%d min_ms=%d max_ms=%d max_mb=%d rebuffers=%d\n",
                redeMbps, redeFit.cargaUlt, REDEFIT_JANELA_S,
@@ -880,7 +971,7 @@ static int abrirSessao(int inicioMs, int fracao) {
   tocandoDesde = 0; semDecoderAudio = 0; erroTxt[0] = 0; reconErroVideo = 0;
   pausaPedida = pausaVista = 0;
   hdrAtual = "none"; dvAtual = atmosAtual = 0;
-  pthread_mutex_lock(&travaStats); statsValido = 0;
+  pthread_mutex_lock(&travaStats); statsValido = 0; statsN = 0;
   redeMbps = -1; redeMinMs = redeMaxMs = redeMaxMb = -1;
   memset(&redeFit, 0, sizeof redeFit); redeKbps = playerSessao ? stream_kbps_atual() : 0;
   pthread_mutex_unlock(&travaStats);
@@ -991,6 +1082,16 @@ static int abrirSessao(int inicioMs, int fracao) {
   // Enabled only after opening: a failure in the middle does not leave the ceiling stuck.
   tex_pressao_reproducao(playerSessao);
   if (playerSessao && cacheboost_volume() != CB_VOL_NORMAL) cacheboost_backend_ganho(cacheboost_volume());
+  // Casa (2026-12-21): R42. Kotlin keeps the last request across opens, so every open states it: on only for the
+  // full-screen player with the setting on (trailers stay untouched).
+  if (mNoite) {
+    JNIEnv *en = ambiente();
+    if (en) {
+      (*en)->CallStaticVoidMethod(en, gCls, mNoite, (jint)(playerSessao ? ajustes_audio_noite() : 0),
+                                  (jint)(playerSessao ? ajustes_audio_falas() : 0));
+      fimChamada(en);
+    }
+  }
   return 1;
 }
 
@@ -1010,7 +1111,7 @@ int video_tocar_retomada(const char *u, double segundos, double pct) {
   if (limited) capmkv_zerar(); else capmkv_iniciar(urlAtual);
   nv_recon_zerar(&recon);
   reconPermitida = reconProxima; reconProxima = 0;
-  reconIniciou = 0; reconErroPend = 0; reconMacio = 0;
+  reconIniciou = 0; reconErroPend = 0; reconMacio = 0; reconErroHttp = 0;
   reconAudio = reconLeg = -1; reconFaixasPend = 0; reconBuscarMs = -1; reconPausado = 0;
   recarregarPausa = -1;
   playerSessao = cacheArmado >= 0;
@@ -1022,7 +1123,7 @@ int video_tocar_retomada(const char *u, double segundos, double pct) {
 }
 int video_tocar_posicao(const char *u, double segundos) { return video_tocar_retomada(u, segundos, 0.0); }
 
-void cacheboost_backend_buffer(int mb) { bufferPreset = mb >= 0 && mb <= 256 ? mb : 0; }
+void cacheboost_backend_buffer(int mb) { bufferPreset = mb >= 0 && mb <= 1024 ? mb : 0; }
 void cacheboost_backend_cache(int mb) { cacheArmado = mb > 0 ? mb : 0; }
 void cacheboost_backend_titulo(const char *id) { snprintf(tituloArmado, sizeof tituloArmado, "%s", id ? id : ""); }
 void cacheboost_backend_descartar(void) { if (mDescartar) kSemArg(mDescartar); }
@@ -1032,11 +1133,71 @@ int cacheboost_backend_quadro(int acao) {
   if (env && mQuadro) { r = (*env)->CallStaticIntMethod(env, gCls, mQuadro, acao); fimChamada(env); }
   return r;
 }
+// Casa (2026-12-18): THE PAUSED FRAME FOR THE GLASS (pausavidro.c). The GL thread asks with a generation number;
+// NvPlayer.quadroPausa copies the surface (PixelCopy, ~192 px wide) off the main thread and answers through
+// nativeQuadroPausa with the same number. Under its own lock: a copy that arrives after "drop" (or for an older
+// request) is refused, so a resumed or closed film never gets a stale picture.
+static SDL_mutex *travaPausa;
+static unsigned pausaGer;
+static unsigned char *pausaPx;
+static int pausaW, pausaH;
+static void pausaLimpar(void) { free(pausaPx); pausaPx = NULL; pausaW = pausaH = 0; }
+int video_quadro_pausa_pedir(void) {
+  JNIEnv *env = ambiente();
+  unsigned g;
+  if (!env || !mQuadroPausa || !ativo) return 0;
+  if (!travaPausa && !(travaPausa = SDL_CreateMutex())) return 0;
+  SDL_LockMutex(travaPausa);
+  pausaLimpar(); g = ++pausaGer;
+  SDL_UnlockMutex(travaPausa);
+  (*env)->CallStaticVoidMethod(env, gCls, mQuadroPausa, (jint)(g & 0x7fffffff));
+  fimChamada(env);
+  return 1;
+}
+unsigned char *video_quadro_pausa_pegar(int *w, int *h) {
+  unsigned char *b;
+  if (!travaPausa) return NULL;
+  SDL_LockMutex(travaPausa);
+  b = pausaPx; *w = pausaW; *h = pausaH; pausaPx = NULL;
+  SDL_UnlockMutex(travaPausa);
+  return b;
+}
+void video_quadro_pausa_soltar(void) {
+  if (!travaPausa) return;
+  SDL_LockMutex(travaPausa);
+  pausaLimpar(); pausaGer++;
+  SDL_UnlockMutex(travaPausa);
+}
+JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeQuadroPausa(JNIEnv *env, jclass cls, jbyteArray px,
+    jint w, jint h, jint ger) {
+  unsigned char *b = NULL;
+  (void)cls;
+  if (!travaPausa || !px || w <= 0 || h <= 0 || w > 1024 || h > 1024 ||
+      (*env)->GetArrayLength(env, px) < w * h * 4) return;
+  b = malloc((size_t)w * (size_t)h * 4);
+  if (!b) return;
+  (*env)->GetByteArrayRegion(env, px, 0, (jsize)(w * h * 4), (jbyte *)b);
+  SDL_LockMutex(travaPausa);
+  if ((unsigned)ger == (pausaGer & 0x7fffffff)) { pausaLimpar(); pausaPx = b; pausaW = w; pausaH = h; b = NULL; }
+  SDL_UnlockMutex(travaPausa);
+  free(b);
+}
 // Casa (2026-12-15): issue #2. qual 0 = video frame rate, 1 = TV refresh rate, both x1000; 0 = unknown.
 int video_android_info_taxa(int qual) {
   JNIEnv *env = ambiente(); int r = 0;
   if (env && mInfoTaxas) { r = (*env)->CallStaticIntMethod(env, gCls, mInfoTaxas, qual); fimChamada(env); }
   return r;
+}
+// Casa (2026-12-21): GitHub #25 (R57). qual 0 = video decoder, 1 = audio decoder; empty = unknown or none.
+void video_android_info_decoder(int qual, char *out, size_t n) {
+  JNIEnv *env = ambiente();
+  if (n) out[0] = 0;
+  if (env && mInfoDecoder && n) {
+    jstring s = (jstring)(*env)->CallStaticObjectMethod(env, gCls, mInfoDecoder, qual);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    else if (s) { deJString(env, s, out, n); (*env)->DeleteLocalRef(env, s); }
+    fimChamada(env);
+  }
 }
 void cacheboost_backend_ganho(int pct) {
   if (pct < CB_VOL_MIN) pct = CB_VOL_MIN;
@@ -1089,6 +1250,18 @@ void video_bombear(void) {
     vel_log(velEnviada, "enviado ao ExoPlayer");
   }
   if (prontoLoad && pos > 0.5) reconIniciou = 1;
+  // Casa (2026-12-18): B13 test hook. An expired debrid link cannot be made on demand, so on a test box
+  // ("setprop debug.nuviofy.link404 <s>") the first VOD of this process that plays past <s> seconds gets
+  // the same 404 report NvPlayer sends for a dead CDN link, once. Nothing happens without the property.
+  { static int link404Feito;
+    char pv[16];
+    if (!link404Feito && reconIniciou && reconPermitida && !reconErroPend && !falhou && pos > 1 &&
+        __system_property_get("debug.nuviofy.link404", pv) > 0 && atoi(pv) > 0 && pos >= atoi(pv)) {
+      link404Feito = 1;
+      printf("[video] teste: 404 simulado em %.0fs (debug.nuviofy.link404)\n", pos);
+      fflush(stdout);
+      reconErroHttp = 404; reconErroCod = 2004; reconErroVideo = 0; reconErroPend = 1;
+    } }
   if (prontoLoad && reconBuscarMs < 0 && !reconMacio) nv_recon_progresso(&recon, pos);
   // The seek of the reload goes out with the player already playing.
   if (reconBuscarMs >= 0 && prontoLoad &&
@@ -1112,8 +1285,20 @@ void video_bombear(void) {
   if (reconErroPend) {
     int antes = recon.tentativa;
     int rede = erroDeRede(reconErroCod);
-    reconErroPend = 0; reconMacio = 0;
-    if (!(xtream_url_limitada(urlAtual) && (reconErroCod == 403 || reconErroCod == 458 || reconErroCod == 509)) &&
+    int http = reconErroHttp;
+    reconErroPend = 0; reconMacio = 0; reconErroHttp = 0;
+    // Casa (2026-12-17): B13. A film that was playing and now gets 404/410 has an expired link (TorBox CDN,
+    // 16/12: three retries of the same URL, 3+10+25 s, all 404, before the fresh addon query). Give up on
+    // the URL at once: app.c renovarVodInterrompido asks the addon for a new link to the same file and
+    // resumes at video_pos(). The text keeps "HTTP <n>" so fontesonda_causa reads it as FS_CAUSA_HTTP.
+    // Only VOD (reconPermitida) and only once playback had started: a first opening keeps its old path.
+    if ((http == 404 || http == 410) && reconPermitida && urlAtual[0] && (reconIniciou || recon.tentativa)) {
+      snprintf(erroTxt, sizeof erroTxt, "HTTP %d player error:%d", http, reconErroCod);
+      printf("[video] link expirado (HTTP %d): sem novas tentativas na mesma URL, pedindo link novo\n", http);
+      fflush(stdout);
+      recon.pendente = 0; recon.esgotou = 1;
+      falhou = 1;
+    } else if (!(xtream_url_limitada(urlAtual) && (reconErroCod == 403 || reconErroCod == 458 || reconErroCod == 509)) &&
         reconPermitida && urlAtual[0] && (reconIniciou || recon.tentativa) &&
         nv_recon_erro(&recon, rede, SDL_GetTicks(),
                       eraRecarga ? recarregarPosMs / 1000.0 : pos)) {
@@ -1122,9 +1307,9 @@ void video_bombear(void) {
         reconPausado = pausaPedida;
       }
       if (recon.tentativa != antes) {
-        printf("[video] conexao caiu (%d): tentativa %d/%d, espera %us\n",
+        printf("[video] conexao caiu (%d): tentativa %d/%d, espera %u ms\n",
                reconErroCod, recon.tentativa, NV_RECON_MAX,
-               nv_recon_espera_ms(recon.tentativa) / 1000u);
+               nv_recon_espera_ms(recon.tentativa));
         fflush(stdout);
       }
       bufferando = 0;

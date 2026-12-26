@@ -8,5 +8,5 @@ trap 'rm -rf "$dir"' EXIT
 flags=(-O1 -g -Isrc -I/opt/homebrew/include -I/opt/homebrew/include/SDL2
        -Wall -Wno-deprecated-declarations -Wno-macro-redefined -Wno-unused-function)
 if [ "$(uname -s)" = Darwin ]; then flags+=(-L/opt/homebrew/lib -lSDL2 -Wl,-undefined,dynamic_lookup -lm); else flags+=(-lm); fi
-cc "${flags[@]}" tests/ilha_medidor_trailer.c -o "$dir/test"
+cc "${flags[@]}" tests/ilha_medidor_trailer.c tests/vidro_finto.c -o "$dir/test"
 "$dir/test"

@@ -56,7 +56,9 @@ int fa_ja_tocando(int abertaIdx, int escolhida);
 // valid and the source is still on automatic.
 #define FA_PREPARADA_VALE_MS 45000u
 #define FA_LINK_VALE_MS 60000u
-#define FA_BUFFER_VALE_MS 120000u
+// Casa (2026-12-22): was 2 minutes; a page left open longer threw away a ready buffer and Play went back to a cold
+// open. 10 minutes, like the saved link (AQ_VALE_MS): far below the life of a debrid link (about 3 h).
+#define FA_BUFFER_VALE_MS 600000u
 #define FA_RENOVAR_INTERVALO_MS 30000u
 typedef struct { const char *alvo; unsigned lista; int lembrada, idx; unsigned idadeMs; } FaPreparada;
 typedef struct { const char *alvo; unsigned lista; int lembrada, n, idxDisponivel; unsigned idadeListaMs; } FaAgora;

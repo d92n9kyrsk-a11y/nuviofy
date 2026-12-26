@@ -69,6 +69,18 @@ int  debrid_resolver_cache(const char *infoHash, int fileIdx, char *url, unsigne
 int  debrid_resolver_servico_cache(int servico, const char *infoHash, int fileIdx,
                                    char *url, unsigned n, int *fora);
 
+// Casa (2026-12-22): BLOCKS. Asks TorBox ONCE which of these torrents it already has, and remembers the answers for ten minutes: the calls above then skip their own check. Best ones first: only the first 100 unknown hashes are asked. Does nothing without a usable TorBox key; if the call fails, every torrent is checked on its own as before.
+void debrid_tb_conferir_lote(const char *const *hashes, int n);
+// Casa (2026-12-23): BLOCKS. The same question, asked while the add-ons are still answering, so the answers are
+// ready when the automatic choice happens; it does not count the out-of-cache notice. Called from its own thread.
+void debrid_tb_conferir_cedo(const char *const *hashes, int n);
+// Casa (2026-12-23): a usable TorBox key in the current context (key, plan, account not blocked). Never touches the network.
+int  debrid_tb_pronto(void);
+// 1 = this torrent is KNOWN not to be cached in the only usable service (TorBox), so the automatic choice need not spend an attempt on it. Never touches the network.
+int  debrid_sabido_fora(const char *infoHash);
+// Forgets the answer about this torrent: the next resolution asks TorBox again (a choice made by the person).
+void debrid_tb_esquecer(const char *infoHash);
+
 // THE PERSON CHOSE THIS TORRENT ON THE SHEET, and so the rule "only what is in cache" no longer applies. This is TorBox's "P2P": the torrent outside the cache that the service downloads via P2P. In the official Stremio/Nuvio, choosing one of these makes the service download (the addon opens a link that does createtorrent) and plays when it finishes. Here, until this fix, TorBox answered "out of cache" and the source simply did not play, and the manual choice did not even reach the debrid (see stream_resolver_escolhida in streams.h).
 //
 // It first tries as debrid_resolver (cached in ANY service with a key: cached on Premiumize does not make TorBox download). If there is none, it asks TorBox to DOWNLOAD (createtorrent WITHOUT add_only_if_cached) and watches the progress for a few seconds. Real-Debrid already starts downloading in addMagnet.

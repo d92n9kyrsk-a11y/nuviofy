@@ -695,6 +695,10 @@ static GfxRect retangulo(int f, int c) {
   if (ehChar(f)) {
     r.x = teGradeX() + (float)c * TE_PASSO;
     r.w = TE_TECLA;
+    // Casa (2026-12-19): the space, when it is the last cell of its row (single-case alphabets such as the
+    // Live TV search), stretches to the end of the grid like a real space bar. As a single square key with a
+    // thin, small label it went unnoticed (Reddit, S4S3350Z: "there doesn't appear to be a space key").
+    if (c == nCel[camada][f] - 1 && celula[camada][f][c] == ' ') r.w = teGradeX() + gradeW() - r.x;
   } else if (f == nFileiras - 1) {
     // apagar / limpar / (mostrar) / CONCLUIR: o ultimo e 1,3 vez os outros.
     int k = colunasDe(f), i;
@@ -1313,26 +1317,21 @@ void teclado_desenhar(Uint32 agora) {
   teDesenhar(agora);
   TXT_FIM();
 }
+// Casa (2026-12-19): the centred TV keyboard card opens and closes with Liquid Glass UI's GlassDialog motion (scale
+// 0.92 to 1 on their spring, 30% backdrop), in place of the old slide and 84% veil. The phone panel is untouched.
+static GfxJanela teclJan;
 static void teDesenhar(Uint32 agora) {
-  float a = anim_suave(anim), dy, x, y, ew;
+  float a = anim_suave(anim), x, y, ew, ji;
   int f, c, i;
   teMedir();
-  if (anim < 0.01f) {
-#ifdef NV_TOUCH_UI
-    if (aberto && ponteiro_ativo()) {
-      ponteiro_camada();
-      ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, NULL, NULL, 0, 0);
-    }
-#endif
-    return;
-  }
-  dy = (1.0f - a) * 36.0f;
   if (aberto && ponteiro_ativo()) {
     ponteiro_camada();
     ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, NULL, NULL, 0, 0);
   }
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, 0.84f * anim);
-  { GfxRect p = { teX(), teY() + dy, teW(), teH() };
+  gfx_janela_veu(&teclJan, aberto);
+  ji = gfx_janela_ini(&teclJan, (GfxRect){ teX(), teY(), teW(), teH() }, aberto, &a);
+  if (!ji) return;
+  { GfxRect p = { teX(), teY(), teW(), teH() };
     float raio = 36.0f / p.h;
     gfx_rect((GfxRect){ p.x - 20, p.y - 6, p.w + 40, p.h + 46 }, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f, 0, 0, 0, 0.40f * a);
     if (ajustes_vidro()) {
@@ -1342,7 +1341,7 @@ static void teDesenhar(Uint32 agora) {
 
   // COLUNA DA ESQUERDA
   x = teX() + TE_ILHA_PX; ew = teEsqW();
-  y = teY() + dy + TE_ILHA_PY;
+  y = teY() + TE_ILHA_PY;
   if (kickerAtual[0]) { teCaps(kickerAtual, x, y + 2, ew, a); y += 22.0f; }
   { TxtLinha t = txt_linha_corta(TXT_ILHA_TITULO, tituloAtual, 243, 242, 239, 255, ew);
     txt_desenhar_alpha(t, x, y, a); y += 48.0f; }
@@ -1448,8 +1447,8 @@ static void teDesenhar(Uint32 agora) {
     } }
   // Hints at the base of the column.
   { const char *av = st_dono() == ST_TECLADO ? st_aviso() : "";
-    float by = teRetrato() ? teY() + dy + TE_ILHA_PY + teEsqH() - 30.0f
-                          : teY() + dy + teH() - TE_ILHA_PY - 30.0f;
+    float by = teRetrato() ? teY() + TE_ILHA_PY + teEsqH() - 30.0f
+                          : teY() + teH() - TE_ILHA_PY - 30.0f;
     if (av[0]) {
       TxtLinha t = txt_linha_corta(TXT_ILHA_GENERO, av, 240, 196, 140, 255, ew);
       txt_desenhar_alpha(t, x, by + (30 - t.h) * 0.5f, a);
@@ -1486,7 +1485,6 @@ static void teDesenhar(Uint32 agora) {
       const char *s;
       char ch[2];
       int tom;
-      base.y += dy;
       if (aberto && ponteiro_ativo()) ponteiro_alvo(base.x, base.y, base.w, base.h, focarTecla, NULL, f, c);
       t.w = base.w * esc; t.h = base.h * esc;
       t.x = base.x - (t.w - base.w) * 0.5f;
@@ -1512,7 +1510,12 @@ static void teDesenhar(Uint32 agora) {
       } else if (ehChar(f)) {
         ch[0] = teCaixa(celula[camada][f][c]); ch[1] = 0;
         s = ch;
-        if (ch[0] == ' ') { s = i18n("espaço"); est = TXT_AJ_ESTADO; }
+        // Casa (2026-12-19): same bold label as delete/clear, readable from the couch (it was TXT_AJ_ESTADO,
+        // small and thin next to the letters); it only steps down if the translation does not fit the key.
+        if (ch[0] == ' ') {
+          s = i18n("espaço"); est = TXT_AJ_SEG;
+          if (txt_linha(est, s, 243, 243, 243, 255).w > t.w - 28.0f) est = TXT_AJ_ESTADO;
+        }
       } else { s = rotuloExtra(c); est = TXT_AJ_SEG; alfaTxt = 0.85f; }
       // The text colour in STEPS (the key of the line cache in text.c).
       tom = k >= 0.5f ? ajustes_tinta_foco() : 243;
@@ -1530,4 +1533,5 @@ static void teDesenhar(Uint32 agora) {
         txt_desenhar_alpha(l, lx + iw, t.y + (t.h - l.h) * 0.5f, (k >= 0.5f ? 1.0f : alfaTxt) * a); }
     }
   }
+  gfx_janela_fim(ji);
 }

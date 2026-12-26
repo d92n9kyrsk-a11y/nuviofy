@@ -245,7 +245,7 @@ static void *fioPoll(void *u) {
       if (!strcmp(e, "slow_down")) pollMs += 5000;
       else if (!strcmp(e, "expired_token") || !strcmp(e, "access_denied")) {
         snprintf(erro, sizeof erro, !strcmp(e, "access_denied")
-                 ? "autorização negada no Discord" : "o código expirou — OK pede outro");
+                 ? "autorização negada no Discord" : "o código expirou · OK pede outro");
         estado = DIS_ERRO;
       } else if (strcmp(e, "authorization_pending") != 0 && st) {
         printf("[discord] poll: HTTP %d\n", st);
@@ -645,7 +645,7 @@ void discord_passo(unsigned agora) {
   pthread_mutex_lock(&trava);
   if (estado == DIS_AGUARDANDO && !fioVivo) {
     if (codigoExpiraEm && agoraSeg() > codigoExpiraEm) {
-      snprintf(erro, sizeof erro, "o código expirou — OK pede outro");
+      snprintf(erro, sizeof erro, "o código expirou · OK pede outro");
       estado = DIS_ERRO;
     } else if (!proxPollMs || (int)(agora - proxPollMs) >= 0) {
       proxPollMs = agora + pollMs;

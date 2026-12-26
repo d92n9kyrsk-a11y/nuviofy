@@ -2,6 +2,7 @@
 #include "../src/ajustes.c"
 #include <assert.h>
 void sync_proteger_ajustes_locais(void) {}
+int sync_ajustes_restaurando(void) { return 0; }
 
 static char dirPrefs[512];
 static int prefsLidas, aspecto;

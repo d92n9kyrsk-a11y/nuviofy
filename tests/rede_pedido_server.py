@@ -11,6 +11,10 @@ import time
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Casa (22/12/2026): send every write at once. On a kept connection Nagle held the
+    # first body byte of /late until the client's delayed ACK, so both bytes arrived
+    # together and the request had no wire interval to report.
+    disable_nagle_algorithm = True
 
     def log_message(self, *args):
         pass
@@ -103,6 +107,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path == "/redirectslow":
             time.sleep(0.25)
             self.response(302, headers={"Location": "/slowheaders"})
+        elif path == "/porta":
+            # Casa (2026-12-22): the client port names the connection (kept-handle test).
+            self.response(body=str(self.client_address[1]).encode())
         elif path == "/truncated":
             self.response(body=b"short", length=300)
             self.close_connection = True

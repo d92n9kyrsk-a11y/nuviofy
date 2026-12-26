@@ -29,6 +29,7 @@
 
 
 #include "anim.h"
+#include "resvideo.h"   // Casa (17/12/2026)
 
 // Match the clock's top and screen inset. Fixed sizes keep live samples from
 // moving the panel; reserve an internal footer at every size.
@@ -57,6 +58,7 @@
 
 typedef struct {
   char titulo[160], sub[160], addon[64], resolucao[48], tvHz[40], codecHdr[64], taxa[24], audio[96], legenda[64];
+  char decoder[64];   // Casa (2026-12-21): R57, empty = the row is not drawn
   int plataforma;
 } EvTela;
 
@@ -190,9 +192,27 @@ static char sepDec(void) { return idioma_ponto_decimal(ajustes_idioma()) ? '.' :
 // players do not report them). x1000 in, "23,976" / "24" / "59,94" out, with the language's decimal mark.
 #ifdef NV_ANDROID
 int video_android_info_taxa(int qual);
+// Casa (2026-12-21): GitHub #25 (R57), decoder in use and passthrough (video_android.c, cacheboost.c).
+void video_android_info_decoder(int qual, char *out, size_t n);
+int  cacheboost_ganho_estado(void);
+#define EVU_PASSTHROUGH() (cacheboost_ganho_estado() == 2)   /* CB_GANHO_PASSTHROUGH */
 #else
 static int video_android_info_taxa(int qual) { (void)qual; return 0; }
+static void video_android_info_decoder(int qual, char *out, size_t n) { (void)qual; if (n) out[0] = 0; }
+#define EVU_PASSTHROUGH() 0
 #endif
+// Casa (2026-12-21): R57. "c2.amlogic.hevc.decoder" -> "amlogic.hevc (hardware)"; the platform's own software
+// decoders (c2.android.*, OMX.google.*) say "software".
+static void decoderCurto(const char *d, char *out, size_t n) {
+  const char *p = d;
+  int sw = !strncmp(d, "c2.android.", 11) || !strncmp(d, "OMX.google.", 11);
+  size_t k;
+  if (!d[0]) { if (n) out[0] = 0; return; }
+  if (!strncmp(p, "c2.", 3)) p += 3; else if (!strncmp(p, "OMX.", 4)) p += 4;
+  k = strlen(p);
+  if (k > 8 && !strcmp(p + k - 8, ".decoder")) k -= 8;
+  snprintf(out, n, "%.*s (%s)", (int)(k > 40 ? 40 : k), p, sw ? "software" : "hardware");
+}
 static void fmtMil(char *dst, size_t n, int mil) {
   int k;
   snprintf(dst, n, "%d.%03d", mil / 1000, mil % 1000);
@@ -348,9 +368,9 @@ static void montarTela(int taxaKbps) {
   u = 0;
   if (ep && ep[0]) u += (size_t)snprintf(tela.sub + u, sizeof tela.sub - u, "%s", ep);
   else if (c && c->meta[0]) u += (size_t)snprintf(tela.sub + u, sizeof tela.sub - u, "%s", c->meta);
+  // Casa (17/12/2026): the same class rule everywhere (resvideo.h): width OR height, so 1920x800 is 1080p.
   if (h > 0 && u < sizeof tela.sub)
-    u += (size_t)snprintf(tela.sub + u, sizeof tela.sub - u, "%s%s", u ? " · " : "",
-                          h >= 2000 || w >= 3200 ? "4K" : h >= 1000 ? "1080p" : h >= 700 ? "720p" : "SD");
+    u += (size_t)snprintf(tela.sub + u, sizeof tela.sub - u, "%s%s", u ? " · " : "", resvideo_rotulo(w, h));
   if (s) snprintf(tela.addon, sizeof tela.addon, "%s", s->provedor);
   if (w > 0 && h > 0) snprintf(tela.resolucao, sizeof tela.resolucao, "%d × %d", w, h);
   else if (s && s->altura > 0) snprintf(tela.resolucao, sizeof tela.resolucao, "%dp", s->altura);
@@ -389,12 +409,38 @@ static void montarTela(int taxaKbps) {
         snprintf(tela.audio, sizeof tela.audio, "%s%s%s", cc, cc[0] && lg[0] ? " · " : "", lg); }
     }
     if (fl) snprintf(tela.legenda, sizeof tela.legenda, "%s", fl->rotulo);
+    // Casa (2026-12-21): GitHub #25 (R57). With passthrough the receiver decodes the audio, so say it.
+    if (fa && EVU_PASSTHROUGH()) {
+      size_t ua = strlen(tela.audio);
+      snprintf(tela.audio + ua, sizeof tela.audio - ua, "%spassthrough", ua ? " · " : "");
+    }
   }
+  { char d[96]; video_android_info_decoder(0, d, sizeof d); decoderCurto(d, tela.decoder, sizeof tela.decoder); }
   if (taxaKbps > 0) {
     char m[16];
     ev_fmt_mbps(m, sizeof m, taxaKbps, sepDec());
     snprintf(tela.taxa, sizeof tela.taxa, "%s Mbps", m);
   }
+}
+
+// Casa (2026-12-22): R57 (GitHub #25), processor use of the app over the last second, as a share of ALL the cores: next
+// to the dropped frames it tells a busy box from a bad file. Only our own process: since Android 8 an app may not
+// read /proc/stat, and the hardware decoder works in a system process that is not counted here. -1 = no reading yet.
+static int cpuPct = -1;
+static void amostraCpu(void) {
+#if defined(CLOCK_PROCESS_CPUTIME_ID) && !defined(__EMSCRIPTEN__)
+  static double cpuAntes, muroAntes;
+  struct timespec c, m;
+  if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c) || clock_gettime(CLOCK_MONOTONIC, &m)) { cpuPct = -1; return; }
+  double cpu = c.tv_sec + c.tv_nsec / 1e9, muro = m.tv_sec + m.tv_nsec / 1e9, passou = muro - muroAntes;
+  int nucleos = SDL_GetCPUCount();
+  // A long gap (card closed, app in the background) is not "the last second": start over.
+  if (muroAntes > 0 && passou >= 0.5 && passou <= 5.0 && nucleos > 0) {
+    int v = (int)((cpu - cpuAntes) / passou / nucleos * 100.0 + 0.5);
+    cpuPct = v < 0 ? 0 : v > 100 ? 100 : v;
+  } else cpuPct = -1;
+  cpuAntes = cpu; muroAntes = muro;
+#endif
 }
 
 void estatvivo_atualizar(Uint32 agora) {
@@ -432,6 +478,7 @@ void estatvivo_atualizar(Uint32 agora) {
   t = time(NULL);
   lt = localtime(&t);
   ev_amostra(&est, agora, &in, lt ? lt->tm_hour : 0, lt ? lt->tm_min : 0);
+  amostraCpu();
   if (aberto || fixado) montarTela(in.taxaKbps);
 }
 
@@ -701,6 +748,7 @@ static float tileFonte(GfxRect r, float a) {
   y += step + kv(i18n("Resolução"), tela.resolucao, x, y, w, fio, 0, a);
   if (tela.tvHz[0]) y += step + kv("fps · Hz", tela.tvHz, x, y, w, fio, 0, a);
   y += step + kv(i18n("Codec · HDR"), tela.codecHdr, x, y, w, fio, 0, a);
+  if (tela.decoder[0]) y += step + kv(i18n("Decodificador"), tela.decoder, x, y, w, fio, 0, a);   // Casa (2026-12-21): R57
   y += step + kv(i18n("Taxa do arquivo"), tela.taxa, x, y, w, fio, 0, a);
   y += step + kv(i18n("Áudio"), tela.audio, x, y, w, fio, 0, a);
   y += kv(i18n("Legenda"), tela.legenda, x, y, w, fio, 0, a);
@@ -768,8 +816,11 @@ static float tileQuadros(GfxRect r, float a) {
     (void)partes;
     { TxtLinha l = txt_linha(TXT_G21B, t, 255, 255, 255, 255);
       txt_desenhar_alpha(l, x, r.y + 161, a);
-      return 160 + texto(EVU_SUB, i18n("desde que o filme abriu"), 180, 180, 182,
-                         x + (float)l.w + 7, r.y + 160, w - (float)l.w - 7, 2, 0, 0, a); }
+      float h = 160 + texto(EVU_SUB, i18n("desde que o filme abriu"), 180, 180, 182,
+                            x + (float)l.w + 7, r.y + 160, w - (float)l.w - 7, 2, 0, 0, a);
+      if (cpuPct < 0) return h;
+      snprintf(t, sizeof t, "%d %%", cpuPct);   // Casa (2026-12-22): R57
+      return h + 12 + 32 + kv("CPU · app", t, x, r.y + h + 12, w, 1, 0, a); }
   }
   int samsung = tela.plataforma == PTV_TIZEN || tela.plataforma == PTV_TPK;
   numero(i18n("Indisponível"), NULL, x, y + 8, a, 1, w);

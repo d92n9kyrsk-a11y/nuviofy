@@ -13,15 +13,15 @@ fail=0
 
 # 1) Every inventoried surface draws through the shared material (file|regex).
 need='
-src/ilha.c|if \(repouso\) gfx_chrome\(R, raio, A\)
-src/ilha.c|else if \(ajustes_vidro\(\)\) gfx_vidro_material\(R, raio, fundo, A\)
-src/menu.c|if \(topo\(\)\) gfx_chrome\(r, raio, a\)
+src/ilha.c|if \(!V\) gfx_chrome\(R, raio, A\)
+src/ilha.c|else if \(ajustes_vidro\(\)\) gfx_menu_vidro_face\(V, A\)
+src/menu.c|if \(topo\(\)\) \{ gfx_vidro_camada = 1; gfx_chrome\(r, raio, a\)
 src/menu.c|gfx_vidro_material\(r, raio, al, a\)
-src/menu.c|gfx_vidro_material\(R, raioPx / R.h, TV_MIOLO_MIN, A\)
+src/menu.c|gfx_vidro_material\(R, raioPx / R.h, lat . 0\.84f : TV_MIOLO_MIN, A\)
 src/recenviar.c|^  plrui_material\(p, RE_RAIO, 1, a\);
 src/homevazio.c|gfx_vidro_material\(p, 0.06f, GFX_VIDRO_DENS, alfa\)
-src/vertudo.c|gfx_vidro_material\(\(GfxRect\)\{px, py, pw, ph\}
-src/plrui.c|if \(ajustes_vidro\(\)\) gfx_vidro_painel\(r, 0.5f, 0.55f, a\)
+src/vertudo.c|plrui_popup\(\(GfxRect\)\{px, py, pw, ph\}
+src/plrui.c|if \(ajustes_vidro\(\)\) \{ gfx_vidro_sombra\(r, 0.5f, a\); gfx_vidro_painel\(r, 0.5f, 0.55f, a\); return; \}
 src/estatvivoui.c|if \(ajustes_vidro\(\)\) gfx_vidro_painel\(r, 18.0f / r.h
 src/amigoperfil.c|if \(ajustes_vidro\(\)\) gfx_vidro_painel\(r, 18.0f / r.h
 '
@@ -34,10 +34,11 @@ done <<< "$need"
 grep -qE '^  if \(tipo == GFX_VIDRO_PAINEL\) gfx_vidro_luz\(r, raio, a\);' "$raiz/src/gfx.c" &&
   grep -qE '^  gfx_vidro_luz\(r, raio, a\);' "$raiz/src/gfx.c" || { echo "FAIL gfx.c: shared edge light"; fail=1; }
 for f in plrui atualizacao ctxmenu agendaui salvospainel celbotao avisos agendaviso dvtelaui guia; do
-  grep -n "gfx_luz_canto(" "$raiz/src/$f.c" | grep -vE "if \(!(vid|ajustes_vidro\(\))\) gfx_luz_canto" |
+  grep -n "gfx_luz_canto(" "$raiz/src/$f.c" | grep -vE "if \(!(vid|ajustes_vidro\(\))\) gfx_luz_canto|vidro-ok" |
     grep -E "$(case $f in guia) echo 'pv, raio, pv.w|p, 28.0f';; *) echo .;; esac)" && { echo "FAIL $f: own edge light on glass"; fail=1; }
 done
-grep -qF 'if (tipoLuz >= 0 || (!repouso && !ajustes_vidro()))' "$raiz/src/ilha.c" || { echo "FAIL ilha.c: own white light on glass"; fail=1; }
+# Casa (2026-12-22): the island's white light sits in the solid branch, after the glass one (six spaces in: inside that else).
+grep -nE 'gfx_luz_canto\(R, raio, .*1\.0f, 1\.0f, 1\.0f' "$raiz/src/ilha.c" | grep -vqE ':      gfx_luz_canto' && { echo "FAIL ilha.c: own white light on glass"; fail=1; }
 grep -nE 'gfx_brilho_topo\(R, raioPx' "$raiz/src/menu.c" && { echo "FAIL menu.c: sidebar own top light"; fail=1; }
 # Chips, badges, focus backings and progress tracks: glass through gfx_vidro_chip.
 for f in plrui badges streams home guia episodios posplay detail biblioteca salvospainel ilha agendaui; do

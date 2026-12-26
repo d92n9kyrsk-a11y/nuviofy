@@ -79,13 +79,20 @@ static void rgNeutro(GfxRect r, float raioPx, float vidA, float sr, float sg, fl
 }
 #define RG_CHIP_SOL 0.141f, 0.149f, 0.173f   // #24262C
 #define RG_CART_SOL 0.106f, 0.110f, 0.129f   // #1B1C21
-static void rgFocoLinha(GfxRect r, float raioPx) {
-  if (gfx_foco_placa(r, raioPx / r.h, 1, 1)) return;
-  if (rgVid()) gfx_cor(r, raioPx / r.h, 1, 1, 1, 0.12f);
+// Casa (2026-12-26): the drawing itself is rgFocoLinhaCru; rgFocoLinha first asks the list's liquid selection
+// (gfx_foco_grupo, gfx.c). The owner: "the drop movement though will have to be everywhere". Inside a list that has one
+// the focused row only says where it is, and the list draws this surface in the box the selection is in on its way.
+static void rgFocoLinhaCru(GfxRect r, float raioPx, float f, float a) {
+  const float raio = raioPx / (r.h > 1.0f ? r.h : 1.0f);
+  if (gfx_foco_placa(r, raio, f, a)) return;
+  if (rgVid()) gfx_cor(r, raio, 1, 1, 1, 0.12f * f * a);
   else {
-    gfx_rect((GfxRect){ r.x - 10, r.y + 2, r.w + 20, r.h + 26 }, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f, 0, 0, 0, 0.30f);
-    gfx_cor(r, raioPx / r.h, 0.169f, 0.176f, 0.204f, 1);
+    gfx_rect((GfxRect){ r.x - 10, r.y + 2, r.w + 20, r.h + 26 }, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f, 0, 0, 0, 0.30f * f * a);
+    gfx_cor(r, raio, 0.169f, 0.176f, 0.204f, f * a);
   }
+}
+static void rgFocoLinha(GfxRect r, float raioPx) {
+  if (!gfx_foco_viaja(r, raioPx, 1, 1, rgFocoLinhaCru)) rgFocoLinhaCru(r, raioPx, 1, 1);
 }
 static void rgPilulaAcento(GfxRect r, float raioPx, float a) {
   float ar, ag, ab;
@@ -446,6 +453,9 @@ static void desenhaLista(void) {
   ponteiro_rolagem(toqueRegistroRolar);
 #endif
   gfx_recorte(RP_X, RL_TOPO, RP_W, RL_BASE - RL_TOPO);
+  // Casa (2026-12-26): one liquid selection for the lines. The list moves by whole lines and keeps the focused one at
+  // the same height, so the point is the panel's: the selection moves only where the focus does (the two ends).
+  gfx_foco_grupo(GFX_FOCO_REGISTRO, RL_X, RL_TOPO);
 #ifdef NV_TOUCH_UI
   if (toqueRegistro.livre) {
     float y = RL_TOPO - toqueRegistroOffset;
@@ -494,6 +504,7 @@ static void desenhaLista(void) {
 #endif
     }
   }
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
 }
 
@@ -651,6 +662,7 @@ static void desenhaEtapas(void) {
     else s[0] = 0;
     { TxtLinha t = rgTC(TXT_ILHA_APOIO, s, lw - w - 30); txt_desenhar_alpha(t, lx + 4 + w + 14, y, 0.45f); } }
   y += 34;
+  gfx_foco_grupo(GFX_FOCO_REG_ETAPAS, lx, y);   // Casa (2026-12-26): one liquid selection for this session's steps (y scrolls with them)
   for (i = 0; i < nEtapas; i++) {
     if (etapas[i].ant) continue;
     etapas[i].crua = etapaCrua;
@@ -663,6 +675,7 @@ static void desenhaEtapas(void) {
     if (y > RL_BASE - 20) break;
 #endif
   }
+  gfx_foco_grupo_fim();
   if (temAnt) {
     y = RL_TOPO + 10 - dy;
     { float w = rgK2("Sessão anterior", rx + 4, y + 3);

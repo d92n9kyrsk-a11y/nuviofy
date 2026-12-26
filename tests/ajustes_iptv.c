@@ -46,7 +46,9 @@ static int linha(int op) {
   assert(!"Settings row missing");return -1;
 }
 static void tocar(int op) {
-  int i=linha(op);assert(visivel(i) && focavel(i));
+  int i=linha(op);
+  if(!visivel(i) || !focavel(i))fprintf(stderr,"tocar(%d \"%s\"): visivel %d focavel %d\n",op,OPCOES[op].rotulo,visivel(i),focavel(i));
+  assert(visivel(i) && focavel(i));
   ajPonteiroItem(i,0);assert(focoOp==op);key(SDLK_RETURN);
 }
 static void salvarTeclado(const char *t) {
@@ -81,7 +83,13 @@ static void lista(int tipo){raiz();tocar(listaOp(tipo));assert(uxEditor && uxOp=
 static void nova(int tipo) {
   int antes=iptv_contas(NULL,0),selecionadaAntes=iptv_conta_indice();lista(tipo);
   ajIptvToqueEscolher(nValores(uxOp)-1,0);
-  assert(!uxEditor && iptvForm.nova && iptvForm.tipo==tipo && teclado_aberto());
+  assert(!uxEditor && iptvForm.nova && iptvForm.tipo==tipo);
+  // Casa (2026-12-26): M3U shows its two ways (address or file) instead of jumping into the keyboard.
+  if(tipo==IPTV_M3U) {
+    assert(!teclado_aberto() && focoOp==AJ_M3U_URL && visivel(linha(AJ_IPTV_ARQUIVO)) && focavel(linha(AJ_IPTV_ARQUIVO)));
+    key(SDLK_RETURN);
+  } else assert(!visivel(linha(AJ_IPTV_ARQUIVO)));
+  assert(teclado_aberto());
   assert(stCampo==ajIptvPrimeiroCampo(tipo) && !teclado_texto()[0]);
   assert(!iptvForm.nome[0] && !iptvForm.servidor[0] && !iptvForm.url[0] && !iptvForm.senha[0]);
   assert(iptv_contas(NULL,0)==antes && iptv_conta_indice()==selecionadaAntes);
@@ -106,6 +114,51 @@ static void excluir(int tipo,int pos) {
   conta(tipo,pos);ajIptvToqueEscolher(1,0);
   assert(uxEditor && uxOp==AJ_IPTV_EXCLUIR && uxPendente==0);
   ajIptvToqueEscolher(1,0);assert(uxEditor && uxOp==listaOp(tipo));
+}
+// Casa (2026-12-26): issue 30, the list as a file, through the real card and the real server.
+static int noDisco(const char *nome){char c[1024];assert(dados_caminho(c,sizeof c,nome));return !access(c,F_OK);}
+static void enviarArquivo(const char *nome,const char *corpo) {
+  char cam[1100],cmd[1500];FILE *f;const char *u;
+  tocar(AJ_IPTV_ARQUIVO);u=celular_url();assert(*u);
+  snprintf(cam,sizeof cam,"%s/origem.txt",getenv("NUVIO_DADOS"));
+  assert((f=fopen(cam,"wb")));fputs(corpo,f);fclose(f);
+  snprintf(cmd,sizeof cmd,"curl -s -m 5 -o /dev/null -F 'f=@%s;filename=%s' 'http://127.0.0.1:%d%s'",cam,nome,celular_porta(),strrchr(u,'/'));
+  assert(!system(cmd));ajustes_atualizar(0.016f,SDL_GetTicks());unlink(cam);
+  assert(!*celular_url());
+}
+static void arquivoM3u(void) {
+  static const char lista1[]="#EXTM3U\n#EXTINF:-1,One\nhttps://cdn.invalid/one.ts\n";
+  int antes=iptv_contas(NULL,0),recargas;char interno[200];
+  nova(IPTV_M3U);key(SDLK_ESCAPE);ajustes_atualizar(0.016f,SDL_GetTicks());assert(iptvForm.nova && !teclado_aberto());
+  enviarArquivo("pagina.m3u","<html>login</html>");
+  assert(!iptvForm.arquivo[0] && !noDisco(M3U_ARQUIVO_NOVO));tocar(AJ_IPTV_SALVAR);assert(iptv_contas(NULL,0)==antes);
+  // Cancel throws the file away; an address typed later takes its place.
+  enviarArquivo("My list.m3u",lista1);
+  assert(!strcmp(iptvForm.arquivo,"My list.m3u") && !strcmp(iptvForm.nome,"My list") && noDisco(M3U_ARQUIVO_NOVO));
+  assert(!strcmp(textoLeitura(AJ_M3U_URL),"My list.m3u"));
+  // A second file that is not a list leaves the good one where it is.
+  enviarArquivo("page.m3u","<html>login</html>");
+  assert(!strcmp(iptvForm.arquivo,"My list.m3u") && noDisco(M3U_ARQUIVO_NOVO) && !noDisco(M3U_ARQUIVO_CHEGOU));
+  tocar(AJ_IPTV_CANCELAR);assert(!iptvForm.tipo && !noDisco(M3U_ARQUIVO_NOVO) && iptv_contas(NULL,0)==antes);
+  nova(IPTV_M3U);key(SDLK_ESCAPE);ajustes_atualizar(0.016f,SDL_GetTicks());
+  enviarArquivo("a.m3u",lista1);campo(AJ_M3U_URL,"https://typed.invalid/list");
+  assert(!iptvForm.arquivo[0] && !noDisco(M3U_ARQUIVO_NOVO) && !strcmp(iptvForm.url,"https://typed.invalid/list"));
+  enviarArquivo("b.m3u",lista1);assert(!iptvForm.url[0] && !strcmp(iptvForm.arquivo,"b.m3u"));
+  campo(AJ_M3U_EPG,"https://file.invalid/epg.xml");
+  recargas=recargasTeste;tocar(AJ_IPTV_SALVAR);
+  assert(iptv_contas(NULL,0)==antes+1 && !iptvForm.tipo && recargasTeste>recargas && !noDisco(M3U_ARQUIVO_NOVO));
+  assert(m3u_arquivo_local(m3u_lista()) && !strcmp(selecionada().nome,"a") && !strcmp(m3u_epg(),"https://file.invalid/epg.xml"));
+  snprintf(interno,sizeof interno,"%s",m3u_lista());assert(noDisco(interno+8));
+  // The existing account: the internal address is never shown, an empty confirm keeps the list, another file replaces it.
+  editar(IPTV_M3U,0);assert(!strcmp(textoLeitura(AJ_M3U_URL),i18n("Arquivo")));
+  tocar(AJ_M3U_URL);assert(teclado_aberto() && !teclado_texto()[0]);salvarTeclado("");
+  assert(!strcmp(m3u_lista(),interno) && noDisco(interno+8));
+  recargas=recargasTeste;enviarArquivo("c.m3u",lista1);
+  assert(!strcmp(m3u_lista(),interno) && recargasTeste>recargas && !noDisco(M3U_ARQUIVO_NOVO));
+  assert(!strcmp(m3u_epg(),"https://file.invalid/epg.xml"));
+  enviarArquivo("ruim.m3u","nothing here");assert(!strcmp(m3u_lista(),interno) && noDisco(interno+8) && !noDisco(M3U_ARQUIVO_NOVO));
+  excluir(IPTV_M3U,0);assert(iptv_contas(NULL,0)==antes && !noDisco(interno+8));
+  puts("PASS: M3U file from the phone: refused page, cancel, address instead of file and back, save, replace, delete");
 }
 int main(int argc,char **argv) {
   setvbuf(stdout,NULL,_IONBF,0);
@@ -148,6 +201,7 @@ int main(int argc,char **argv) {
     nova(tipo);campo(ajIptvPrimeiroCampo(tipo),"https://cancel.invalid/list");
     tocar(AJ_IPTV_CANCELAR);assert(!iptvForm.tipo && !iptv_contas(NULL,0));
     nova(tipo);key(SDLK_ESCAPE);ajustes_atualizar(0.016f,SDL_GetTicks());
+    if(tipo==IPTV_M3U){assert(iptvForm.nova);key(SDLK_ESCAPE);}   // Casa (2026-12-26): back to its form first
     assert(!iptvForm.tipo && !iptv_contas(NULL,0) && uxEditor && uxOp==listaOp(tipo));
   }
   puts("PASS: provider > Add immediately opens blank address input; initial Cancel returns to provider, partial setup and Back create no account");
@@ -175,8 +229,10 @@ int main(int argc,char **argv) {
   assert(selecionada().id==dois.id);key(SDLK_ESCAPE);
   tocar(AJ_IPTV_ORDEM);perfis_invalidar_sessao();key(SDLK_RETURN);assert(!frAberta);
   puts("PASS: guide-order setting and account arrow controls preserve selection/credentials and reject stale profiles");
+  // Casa (2026-12-26): this row has been under "Advanced" since 12/12; the test still looked for it in the basic list.
+  valor[AJ_AVANCADAS]=0;assert(lig(AJ_AVANCADAS));
   raiz();tocar(AJ_EPG_MEMORIA);key(SDLK_RIGHT);key(SDLK_RETURN);
-  assert(valor[AJ_EPG_MEMORIA]==1 && somenteDesteAparelho(AJ_EPG_MEMORIA) && !dePerfil(AJ_EPG_MEMORIA));
+  assert(valor[AJ_EPG_MEMORIA]==1 && perfilLocal(AJ_EPG_MEMORIA) && somenteDesteAparelho(AJ_EPG_MEMORIA));
   tocar(AJ_EPG_MEMORIA);key(SDLK_RIGHT);key(SDLK_RETURN);assert(valor[AJ_EPG_MEMORIA]==2);
   tocar(AJ_GUIA_CATEGORIAS);assert(uxEditor && !uxNCategorias);key(SDLK_RETURN);assert(!categoriaGravacoes);ajToqueConfirmar(0,0);assert(!uxEditor && !categoriaGravacoes);
   nCategoriasTeste=2;
@@ -208,6 +264,7 @@ int main(int argc,char **argv) {
   assert(!uxEditor && !uxCategorias && categoriaGravacoes==gravacoes);
   puts("PASS: touch/remote draft checkboxes; Confirm saves once; Cancel/Back discard; failed save retains draft; stale profile cannot save");
 
+  arquivoM3u();
   adicionar(IPTV_M3U,"https://three.invalid/list",NULL);IptvConta tres=selecionada();
   editar(IPTV_M3U,0);campo(AJ_M3U_EPG,"https://three.invalid/epg.xml");
   adicionar(IPTV_M3U,"https://four.invalid/list",NULL);IptvConta quatro=selecionada();

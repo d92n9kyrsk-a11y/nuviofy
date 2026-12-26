@@ -6,6 +6,7 @@
 // /api/poster/movie/tt0111161?fmt=jpeg) and api.ratingposterdb.com (200
 // image/jpeg for /t0-free-rpdb/imdb/poster-default/tt0111161.jpg?fallback=true).
 #include "posterprov.h"
+#include "artespera.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -37,6 +38,13 @@ static PosterProvCfg spatial(const char *inst, const char *tok) {
 static int estadoFalso;                 // o que o tex_cache "diz"
 static int nConsultas;
 static int hookEstado(const char *u) { (void)u; nConsultas++; return estadoFalso; }
+// Casa (22/12/2026, B40): fake IMDb lookup (ppimdb_obter): 0 pending, -1 none, 1 found.
+static int imdbSt;
+static int imdbFalso(long tmdb, int serie, char *out, size_t n) {
+  (void)tmdb; (void)serie;
+  if (imdbSt > 0) snprintf(out, n, "tt0133093");
+  return imdbSt;
+}
 static long relogio;
 static long hookRelogio(void) { return relogio; }
 
@@ -224,6 +232,35 @@ int main(void) {
   assert(!posterprov_modelo_valido("https://x/{tmdb_id?|imdb_id}"));
   ok("Nuvio templates: Pictorium alternatives, encoded markers, namespace aliases");
 
+  // Casa (2026-12-22): R13, Pictorium by name: the space id, its address, or the template from "Install Hub".
+  { char m[PP_MODELO_MAX];
+    const char *id = "11111111-1111-4111-8111-111111111111";
+    const char *quer = "https://pictorium.elfhosted.com/api/poster/{type}/{tmdb_id|imdb_id}"
+                       "?u=11111111-1111-4111-8111-111111111111&live=1&shape={shape}";
+    assert(posterprov_pictorium_modelo(id, m, sizeof m));
+    IGUAL(m, quer);
+    assert(posterprov_pictorium_modelo("https://pictorium.elfhosted.com/u/11111111-1111-4111-8111-111111111111/configure", m, sizeof m));
+    IGUAL(m, quer);
+    assert(posterprov_pictorium_modelo("https://pictorium.example.org/u/11111111-1111-4111-8111-111111111111", m, sizeof m));
+    assert(!strncmp(m, "https://pictorium.example.org/api/poster/", 41));
+    assert(posterprov_pictorium_modelo(quer, m, sizeof m));
+    IGUAL(m, quer);
+    assert(!posterprov_pictorium_modelo("", m, sizeof m));
+    assert(!posterprov_pictorium_modelo("my-space", m, sizeof m));
+    assert(!posterprov_pictorium_modelo("https://pictorium.elfhosted.com/", m, sizeof m));
+    assert(!posterprov_pictorium_modelo("https://pictorium.elfhosted.com/u/abc/configure", m, sizeof m));
+    c.prov = PP_PICTORIUM;
+    snprintf(c.modelo, sizeof c.modelo, "%s", quer);
+    assert(posterprov_montar_url(&c, "tt0903747", 1396, "series", u, sizeof u));
+    IGUAL(u, "https://pictorium.elfhosted.com/api/poster/series/1396?u=11111111-1111-4111-8111-111111111111&live=1&shape=poster");
+    posterprov_configurar(&c);
+    assert(posterprov_ativo());
+    assert(strstr(posterprov_card_formato(NULL, "tt0903747", 1396, "series", "original", 1), "shape=landscape"));
+    c.modelo[0] = 0;
+    posterprov_configurar(&c);
+    assert(!posterprov_ativo()); }
+  ok("Pictorium: space id, space address, copied template");
+
   // ---------------------------------------------------------- token / instancia
   assert(posterprov_extrair_token("abc.DEF-123_x=", t, sizeof t, inst, sizeof inst));
   IGUAL(t, "abc.DEF-123_x="); IGUAL(inst, "");
@@ -387,6 +424,26 @@ int main(void) {
     assert(pico >= 1 && pico <= PP_SIMULT);
     printf("    pico simultaneo: %d (teto %d)\n", pico, PP_SIMULT); }
   ok("portao: nunca passa de PP_SIMULT downloads juntos");
+
+  // ---------------------------------------------------------- B40: IMDb id still on its way
+  // Casa (22/12/2026, B40): a TMDB-only item under an {imdb} model: pending lookup = skeleton placeholder,
+  // no answer = the stock poster, answer = the custom poster.
+  { PosterProvCfg m; memset(&m, 0, sizeof m);
+    m.prov = PP_MODELO;
+    snprintf(m.modelo, sizeof m.modelo, "https://x.com/{imdb}.jpg");
+    posterprov_configurar(&m);
+    posterprov_hook_imdb(imdbFalso);
+    estadoFalso = 1;
+    imdbSt = 0;
+    IGUAL(posterprov_card(NULL, 603, "movie", "https://tmdb/p.jpg"), TEX_URL_ESPERA);
+    assert(tex_url_espera(posterprov_card(NULL, 603, "movie", "https://tmdb/p.jpg")));
+    IGUAL(posterprov_card(NULL, 603, "movie", ""), "");          // nothing to replace: stays empty
+    imdbSt = -1;
+    IGUAL(posterprov_card(NULL, 603, "movie", "https://tmdb/p.jpg"), "https://tmdb/p.jpg");
+    imdbSt = 1;
+    IGUAL(posterprov_card(NULL, 603, "movie", "https://tmdb/p.jpg"), "https://x.com/tt0133093.jpg");
+    posterprov_hook_imdb(NULL); }
+  ok("B40: esqueleto enquanto o IMDb chega, cartaz normal sem resposta");
 
   printf("posterprov: tudo ok\n");
   return 0;

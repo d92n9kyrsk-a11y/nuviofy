@@ -55,6 +55,8 @@ void faixas_escolher_externa(const Legenda *l) {
 }
 const char *faixas_legenda_marca(int i) { (void)i; return NULL; }
 const char *i18n(const char *s) { return s; }
+// Casa (2026-12-22): legendasui.c asks legenda.c for the language since the file name can correct it; here it is as declared.
+const char *legenda_idioma(const char *idioma, const char *arquivo) { (void)arquivo; return idioma; }
 static const char *tocando = "https://h.invalid/Show.S01E01.WEB.mkv";
 const char *video_url_atual(void) { return tocando; }
 uint64_t legsync_hash_url(const char *u) { uint64_t h = 1469598103934665603ull; while (*u) h = (h ^ (unsigned char)*u++) * 1099511628211ull; return h; }

@@ -438,7 +438,8 @@ static void desenhaFileiras(void) {
       if (filAba == 0 && filSel) {
         // Casa (2026-12-12): the order number gives its place to the check box, same width.
         GfxRect cx2 = { x + 1, yc - 14, 28, 28 };
-        if (filSelAchar(fil_chave(idx)) >= 0) {
+        if (ajCaixa(0x4000 + idx, cx2, filSelAchar(fil_chave(idx)) >= 0, 1)) { /* Casa (2026-12-22): their Checkbox */ }
+        else if (filSelAchar(fil_chave(idx)) >= 0) {
           float ar, ag, ab;
           ajustes_acento(&ar, &ag, &ab);
           gfx_cor(cx2, 0.32f, ar, ag, ab, 1);

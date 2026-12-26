@@ -21,13 +21,14 @@
 #include "ponteiro.h"
 #include "rolagemtoque.h"
 #include "telefoneui.h"
+#include "foco_comando.h"
 #include "plrui.h"
 #include "progresso.h"
 #include "plrilha.h"
 #include "ctxmenu.h"
 #include "epcoment.h"
+#include "detail.h"   // NV_DETP_EP_RAIO: the card the menu grows from
 #include "reacao.h"
-#include "movimento.h"
 #define NV_ESCALA_TELA   // o arquivo inteiro mede pela tela virtual (escala.h)
 #include "escala.h"
 
@@ -38,17 +39,24 @@
 // segmentado das temporadas, EP_VIS linhas de EP_ROW (still 240x135 com o
 // progresso e o disco de assistido sobre ela) e o rodape com a posicao e a
 // dica do "Segure OK". O menu de visto continua MODAL, dentro da ilha.
-#define EP_W     820.0f
+// Casa (2026-12-22): on the TV the island takes its text from regras_ui.h (29 and 24 REAL px; it was drawn at 18 to 20),
+// so the row goes from 136 to 163 real px and the island from 697 to 816. The still fills the taller row (300x168 at the
+// 85% text scale, it was 240x135). epMedida uses the factor of the LAYER and not the active one: the scroll is computed
+// outside ESCALA_INI and must agree with the drawing. The phone keeps its sizes.
+static float epMedida(float real, float telefone) {
+  return telefoneui_ativo() ? telefone : floorf(nv_r_medida(real, gfx_escala_ui()) + 0.5f);
+}
+#define EP_W     epMedida(816.0f, 820.0f)
 #define EP_PAD_X  18.0f
 #define EP_PAD_Y  22.0f
 #define EP_TIT_H  42.0f
 #define EP_SEG_H  54.0f
-#define EP_ROW   160.0f
+#define EP_ROW   epMedida(163.0f, 160.0f)
 // Linhas a vista: 4, ou menos quando a ilha nao cabe na altura da tela virtual
 // (escala.h: 3 em 120%, 2 em 150%). O miolo fixo da ilha sao 251, a pilula da
 // hora por cima ~60, e as margens de cima e de baixo.
 static int epVis(void) {
-  int n = (int)((NV_TELA_H - 48.0f - 40.0f - 60.0f - 251.0f) / 160.0f);
+  int n = (int)((NV_TELA_H - 48.0f - 40.0f - 60.0f - 251.0f) / EP_ROW);
   return n > 4 ? 4 : n < 2 ? 2 : n;
 }
 #define EP_VIS    epVis()
@@ -192,7 +200,13 @@ static const CatEp *vmVizinho(int dir) {
 static char vmComentContagem[24];
 static float    vmLarg;
 static float vmTituloEscala=1, vmTituloLarg;
-static float    vmAnim, vmAnimV, vmFocoAnim[VM_N];
+static float    vmAnim, vmFocoAnim[VM_N];
+// Casa (2026-12-22): Liquid Glass UI's menu motion (gfx.h, GfxMenuVidro and gfx_submenu_ini), the same as the poster's
+// menu: the episode's card, or the season's tab, is the control the menu grows out of; the comments open beside the
+// menu as its submenu; with nothing to grow from, their dialog's motion. vmAnim stays for the veil and the way out:
+// beside a card the glass does not go back over it (owner, 15/12, ctxmenu.c), it fades where it is.
+static GfxMenuVidro vmVidro;
+static GfxJanela    vmJan, vmComentJan;
 // DE ONDE O MENU SAIU, na tela virtual: o card do episodio (a ilha nasce ao
 // lado dele, como a do cartaz) ou a ABA da temporada (que se abre em painel).
 // Quem abriu avisa a cada quadro (episodios_menu_ancora); sem ancora, o meio.
@@ -307,7 +321,8 @@ static void menuAbrir(int idx, int t, int e, const char *nome, int so) {
   montarRotulos();
   float fixedWidth=vmLarg;
   // Abre do zero: a mola de um menu que acabou de fechar nao e a deste.
-  vmAnim = vmAnimV = 0.0f;
+  vmAnim = 0.0f;
+  memset(&vmVidro, 0, sizeof vmVidro); memset(&vmJan, 0, sizeof vmJan); memset(&vmComentJan, 0, sizeof vmComentJan);
   memset(vmFocoAnim, 0, sizeof vmFocoAnim);
   vmMsg[0] = 0;
   montarRotulos(); vmLarg=fixedWidth;
@@ -503,21 +518,23 @@ static void ponteiroVmFora(int a, int b) { (void)a; (void)b; vmAberto = 0; if (v
 // no menu do cartaz, e as linhas apagam: nao ha mais o que escolher.
 #define VM_TOPO_ILHA 104.0f   // do topo da ilha ao modal: o cabecalho (64) + 40
 #define VM_BORDA      48.0f   // margem minima da tela, a do menu do cartaz
-static float menuAltura(void) { return ctx_menu_altura(vmOpcoes()) + (vmSo && !vmModoTemp ? 30 : 0); }
+// Casa (2026-12-22): with the comments the rows start at 123 (menuDesenhar), whatever the height of ctxmenu.c's header.
+static float menuAltura(void) {
+  return vmSo && !vmModoTemp ? 133.0f + (float)vmOpcoes() * ctx_menu_passo() : ctx_menu_altura(vmOpcoes());
+}
 static float menuLargura(float cabe) { return vmLarg < cabe ? vmLarg : cabe; }
 
-// As molas do menu: a de abertura e a do foco de cada linha. O painel da
-// temporada anda na mola da pilula da ilha (movimento.h) — a forma repica um
-// pouco, o texto nao —; o menu comum, na das telas, como o do cartaz.
+// As molas do menu: a de abertura e a do foco de cada linha.
 static void menuAtualizar(float dt) {
   int i, red = ajustes_animacoes_reduzidas();
   if (vmTransicao<1) { vmTransicao+=dt/.180f; if (red || anim_politica_reduzida || vmTransicao>1) vmTransicao=1; }
   if (vmMudar && vmTransicao>=.5f) {
     CatEp next=vmPendente; GfxRect anchor=vmAncora; int has=vmTemAncora;
     float phase=vmTransicao, width=vmLarg, opening=vmAnim;
+    const GfxMenuVidro glass=vmVidro; const GfxJanela own=vmJan, side=vmComentJan;   // the same open menu
     extras_comentarios_ep_cancelar();
     menuAbrir(vmIdx,next.temporada,next.episodio,next.nome,1);
-    vmLarg=width; vmAnim=opening; vmFoco=-1; vmTemAncora=has; vmAncora=anchor;
+    vmLarg=width; vmAnim=opening; vmVidro=glass; vmJan=own; vmComentJan=side; vmFoco=-1; vmTemAncora=has; vmAncora=anchor;
     vmTroca=1; vmTransicao=phase;
   }
   if (vmAberto && vmSo && !vmModoTemp) {
@@ -535,17 +552,14 @@ static void menuAtualizar(float dt) {
     }
   }
   float alvo = vmAberto ? 1.0f : 0.0f;
-  if (red) { vmAnim = alvo; vmAnimV = 0.0f; }
-  else if (vmPainel()) {
-    vmAnim = mov_mola_assenta(&vmAnimV, vmAnim, alvo, dt, MOV_PILULA_W, MOV_PILULA_Z);
-    if (vmAnim < 0.0f) { vmAnim = 0.0f; vmAnimV = 0.0f; }
-  } else vmAnim = anim_mola(vmAnim, alvo, dt, NV_MOLA_TELA);
+  if (red) vmAnim = alvo;
+  else vmAnim = anim_mola(vmAnim, alvo, dt, NV_MOLA_TELA);
   for (i = 0; i < VM_N; i++) {
     float f = vmAberto && !vmFeito && i == vmFoco ? 1.0f : 0.0f;
     vmFocoAnim[i] = red ? f : anim_mola(vmFocoAnim[i], f, dt, NV_MOLA_FOCO);
   }
 }
-static int menuVisivel(void) { return vmAberto || vmAnim > 0.01f; }
+static int menuVisivel(void) { return vmAberto || vmAnim > 0.01f || (vmPainel() && vmVidro.viva); }
 
 // A ABA DA TEMPORADA SE ABRE EM PAINEL (dono, 08/10): segurar OK numa aba nao
 // chama um modal no meio da tela — o PREENCHIMENTO DA PROPRIA ABA (a pilula
@@ -575,15 +589,14 @@ static GfxRect painelFinal(void) {
 }
 static void painelDesenhar(float a) {
   GfxRect c = vmAncora, f = painelFinal(), r;
-  float e = vmAnim, ec = anim_clamp(e, 0.0f, 1.0f), raio, ca, passo = ctx_menu_passo();
-  float fr, fg, fb, ti = ajustes_acento_tinta(&fr, &fg, &fb);
-  int i, tin = (int)(ti * 255.0f + 0.5f);
-  r.x = c.x + (f.x - c.x) * e; r.y = c.y + (f.y - c.y) * e;
-  r.w = c.w + (f.w - c.w) * e; r.h = c.h + (f.h - c.h) * e;
-  raio = c.h * 0.5f + (PT_RAIO - c.h * 0.5f) * ec;
-  if (raio > r.h * 0.5f) raio = r.h * 0.5f;
-  ca = anim_clamp((e - 0.6f) / 0.4f, 0.0f, 1.0f) * a;
-  if (vmAberto && e > 0.5f && ponteiro_ativo()) {
+  float raio, ca, passo = ctx_menu_passo();
+  // Casa (2026-12-22): gfx_vidro_tinta_sobre_f: with glass the panel is filled by the lens, white ink in the iOS look.
+  float fr, fg, fb, ti = gfx_vidro_tinta_sobre_f(ajustes_acento_tinta(&fr, &fg, &fb));
+  int i, dentro, tin = (int)(ti * 255.0f + 0.5f);
+  if (!gfx_menu_vidro(&vmVidro, c, c.h * 0.5f, f, PT_RAIO, vmAberto)) return;
+  r = vmVidro.r; raio = vmVidro.raio;
+  ca = vmVidro.conteudo * a;
+  if (vmAberto && ca > 0.5f && ponteiro_ativo()) {
     ponteiro_camada();
     if (!vmFeito) ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, NULL, ponteiroVmFora, 0, 0);
     ponteiro_alvo(f.x, f.y, f.w, f.h, NULL, NULL, 0, 0);
@@ -595,29 +608,40 @@ static void painelDesenhar(float a) {
   { float rr = raio / (r.h > 1.0f ? r.h : 1.0f);
     if (ajustes_vidro()) gfx_vidro_pilula_cheia(r, rr, 1.0f, a);
     else gfx_cor(r, rr, fr, fg, fb, a); }
-  if (ca < 0.01f) return;
-  gfx_recorte(r.x, r.y, r.w, r.h);
-  { float y0 = f.y + PT_PAD + c.h + PT_PAD - (1.0f - ca / (a > 0.01f ? a : 1.0f)) * 14.0f;
+  if (ca < 0.01f || !(dentro = gfx_menu_vidro_dentro(&vmVidro))) return;
+  gfx_menu_vidro_linha(&vmVidro, (GfxRect){ f.x + PT_PAD, f.y + f.h * 0.5f, f.w - PT_PAD * 2.0f, 1.0f });
+  { float y0 = f.y + PT_PAD + c.h + PT_PAD;
     if (vmFeito) {
       // A confirmacao no lugar das linhas: o check e a frase, e o painel fecha.
       // A frase ("12 episódios marcados como assistidos") e mais comprida que
       // um rotulo: quebra em ate duas linhas, no meio da area das duas opcoes.
       float lx = f.x + PT_PAD + 20.0f, tw = f.w - PT_PAD * 2.0f - 20.0f - 24.0f - 18.0f - 20.0f;
       float area = (float)VT_N * passo - 4.0f;
-      int duas = (float)txt_largura(TXT_PG_ROTULO, vmMsg) > tw;
-      float th = duas ? 60.0f : 30.0f, ty = y0 + (area - th) * 0.5f;
+      // Casa (2026-12-22): 24 REAL px (regras_ui.h), it was 19.
+      TxtEstilo em = telefoneui_ativo() ? TXT_PG_ROTULO : TXT_R_APOIO;
+      float le = telefoneui_ativo() ? 30.0f : nv_r_medida(31.0f, gfx_escala());
+      int duas = (float)txt_largura(em, vmMsg) > tw;
+      float th = duas ? le * 2.0f : le, ty = y0 + (area - th) * 0.5f;
       gfx_icone((GfxRect){ lx, y0 + (area - 24.0f) * 0.5f, 24.0f, 24.0f }, "aj_check", ti, ti, ti, ca);
-      txt_bloco_corta(TXT_PG_ROTULO, vmMsg, tin, tin, tin, lx + 24.0f + 18.0f, ty, tw, 30.0f, ca, 2);
-    } else for (i = 0; i < VT_N; i++) {
-      GfxRect ln = { f.x + PT_PAD, y0 + (float)i * passo, f.w - PT_PAD * 2.0f, passo - 4.0f };
-      if (vmAberto && e > 0.5f) ponteiro_alvo(ln.x, ln.y, ln.w, ln.h, ponteiroVmOpcao, NULL, i, 0);
-      ctx_menu_linha(ln, vmLin[i].rot, vmLin[i].icone, vmFocoAnim[i], ca, ti);
+      txt_bloco_corta(em, vmMsg, tin, tin, tin, lx + 24.0f + 18.0f, ty, tw, le, ca, 2);
+    } else {
+      gfx_foco_grupo(GFX_FOCO_EP_PAINEL, f.x, y0);   // Casa (2026-12-26): one liquid selection for the two options
+      for (i = 0; i < VT_N; i++) {
+        GfxRect ln = { f.x + PT_PAD, y0 + (float)i * passo, f.w - PT_PAD * 2.0f, passo - 4.0f };
+        if (vmAberto && ca > 0.5f) ponteiro_alvo(ln.x, ln.y, ln.w, ln.h, ponteiroVmOpcao, NULL, i, 0);
+        gfx_menu_vidro_linha(&vmVidro, ln);
+        ctx_menu_linha(ln, vmLin[i].rot, vmLin[i].icone, vmFocoAnim[i], ca, ti);
+      }
+      gfx_foco_grupo_fim();
     } }
-  gfx_sem_recorte();
+  gfx_menu_vidro_fora(&vmVidro, dentro);
 }
 
 static void menuDesenhar(GfxRect area, float a0) {
-  float a = a0 * anim_clamp(vmAnim, 0.0f, 1.0f), mh, MW;
+  float a = a0 * anim_clamp(vmAnim, 0.0f, 1.0f), mh, MW, ma = 1.0f, ini = 1.0f;
+  // Leaving: the glass fades where it is, a little ahead of the veil.
+  float saida = anim_clamp(vmAnim * 1.4f - 0.4f, 0.0f, 1.0f);
+  int doCard, dentro = 0;
   const char *meta;
   GfxRect m;
   vmTemCaixa = 0;
@@ -636,8 +660,6 @@ static void menuDesenhar(GfxRect area, float a0) {
       m.y = vmAncora.y;
       if (m.y + mh > area.h - VM_BORDA) m.y = area.h - VM_BORDA - mh;
       if (m.y < VM_BORDA) m.y = VM_BORDA;
-      // Entra deslizando 16 px a partir do lado do card, como a do cartaz.
-      m.x += (1.0f - a) * (m.x < vmAncora.x ? 16.0f : -16.0f);
     }
   }
   GfxRect comentarios = {0};
@@ -670,11 +692,26 @@ static void menuDesenhar(GfxRect area, float a0) {
   else if (vmAcoes[vmFoco] == VM_SINOPSE) meta = "Ler sinopse";
   else if (vmAcoes[vmFoco] == VM_NOTA) meta = "Sua nota";
   else meta = vmAcoes[vmFoco] != VM_DAQUI && vmVisto ? "Marcar como assistido" : "Desmarcar como assistido";
-  float content=a;
+  saida = (vmAberto ? 1.0f : saida * saida * (3.0f - 2.0f * saida)) * a0;
+  doCard = vmSo && vmTemAncora && !vmModoTemp;
+  if (doCard) {
+    if (vmAberto) gfx_menu_vidro(&vmVidro, vmAncora, NV_DETP_EP_RAIO, m, 24.0f, 1);
+    vmVidro.gatilho = 60.0f;   // the unit of their glass is a control's height: a row's, not the card's
+    gfx_menu_vidro_corpo(&vmVidro, saida);
+    ma = vmVidro.conteudo * saida;
+    dentro = gfx_menu_vidro_dentro(&vmVidro);
+  } else {
+    ini = gfx_janela_ini(&vmJan, m, vmAberto, &ma);
+    ma *= a0;
+    if (ini == 0.0f) return;
+  }
+  float content=ma;
   if (vmSo && !vmModoTemp) {
     float fade=fabsf(2*vmTransicao-1);
     content*=fade*fade*(3-2*fade);
-    ctx_menu_ilha(m,24,a);
+    if (doCard) gfx_menu_vidro_linha(&vmVidro,(GfxRect){m.x+14,m.y+14,m.w-28,96});
+    else ctx_menu_vidro(m,24,ma);
+    if (!doCard || dentro) {
     if (vmFoco<0) gfx_cor((GfxRect){m.x+14,m.y+14,m.w-28,96},.22f,1,1,1,.12f*content);
     float slide=vmDirecao*8*(1-fade), hx=m.x+34+slide;
     // Two complete title lines; no ellipsis. Reserve their height for every episode.
@@ -686,23 +723,38 @@ static void menuDesenhar(GfxRect area, float a0) {
     gfx_transformar(hx,m.y+26,vmTituloEscala,0,0);
     txt_bloco(TXT_ILHA_NOME,vmCab,243,242,239,hx,m.y+26,(m.w-68)/vmTituloEscala,28,content,2);
     gfx_sem_transformar();
-    txt_desenhar_alpha(txt_linha(TXT_ILHA_APOIO,vmFoco<0?meta:i18n(meta),243,242,239,255),hx,m.y+86,.5f*content);
+    // Casa (2026-12-22): 24 REAL px and brighter, it was 18; the 37 px down to the first row hold it.
+    if (telefoneui_ativo()) txt_desenhar_alpha(txt_linha(TXT_ILHA_APOIO,vmFoco<0?meta:i18n(meta),243,242,239,255),hx,m.y+86,.5f*content);
+    else txt_desenhar_alpha(txt_linha_corta(TXT_R_APOIO,vmFoco<0?meta:i18n(meta),243,242,239,255,m.w-68),hx,m.y+84,NV_R_TXT_A2*content);
+    gfx_foco_grupo(GFX_FOCO_EP_MENU, m.x + slide, m.y);   // Casa (2026-12-26): one liquid selection for the rows
     for (int i=0;i<vmOpcoes();i++) {
       GfxRect line={m.x+14,m.y+123+i*ctx_menu_passo(),m.w-28,60};
-      if (vmAberto && !vmFeito && a>.5f) ponteiro_alvo(line.x,line.y,line.w,line.h,ponteiroVmOpcao,NULL,i,0);
+      if (vmAberto && !vmFeito && ma>.5f) ponteiro_alvo(line.x,line.y,line.w,line.h,ponteiroVmOpcao,NULL,i,0);
+      if (doCard) gfx_menu_vidro_linha(&vmVidro,line);
       line.x+=slide;
       ctx_menu_linha(line,vmLin[i].rot,vmLin[i].icone,vmFocoAnim[i],content*(vmFeito?.35f:1),1);
     }
-  } else ctx_menu_desenhar(m, vmCab, i18n(meta), vmFeito ? 0.8f : 0.5f, vmLin, vmOpcoes(), vmFocoAnim,
-                    vmFeito ? 0.35f : 1.0f, a, vmAberto && !vmFeito ? ponteiroVmOpcao : NULL);
-  if (comentarios.w > 0) {
-    if (vmN && vmAcoes[vmN - 1] == VM_COMENT) {
-      TxtLinha v = txt_linha(TXT_G18R, vmComentContagem, 180, 181, 187, 255);
+    gfx_foco_grupo_fim();
+    if (vmN && vmAcoes[vmN - 1] == VM_COMENT && comentarios.w > 0) {
+      TxtLinha v = txt_linha(telefoneui_ativo() ? TXT_G18R : TXT_R_APOIO, vmComentContagem, 180, 181, 187, 255);
       txt_desenhar_alpha(v, m.x + m.w - 34 - v.w, m.y + 123 + (vmN - 1) * ctx_menu_passo() + (60 - v.h) * .5f, content);
     }
+    }
+  } else ctx_menu_desenhar(m, vmCab, i18n(meta), vmFeito ? 0.8f : 0.5f, vmLin, vmOpcoes(), vmFocoAnim,
+                    vmFeito ? 0.35f : 1.0f, ma, vmAberto && !vmFeito ? ponteiroVmOpcao : NULL);
+  if (doCard) gfx_menu_vidro_fora(&vmVidro, dentro);
+  else gfx_janela_fim(ini);
+  if (comentarios.w > 0) {
+    // Beside the menu once it is most of the way there; it leaves with it.
+    float sa = 0.0f, fade = fabsf(2 * vmTransicao - 1), k;
+    k = gfx_submenu_ini(&vmComentJan, comentarios.x, m.y + m.h * 0.5f,
+                        vmComentJan.viva || (vmAberto && ma > 0.25f), &sa);
+    if (k == 0.0f) return;
+    sa *= saida;
     if (vmAberto && ponteiro_ativo()) ponteiro_alvo(comentarios.x, comentarios.y, comentarios.w, comentarios.h, NULL, NULL, 0, 0);
-    ctx_menu_ilha(comentarios,24,a);
-    epcoment_desenhar(comentarios, content);
+    ctx_menu_vidro(comentarios,24,sa);
+    epcoment_desenhar(comentarios, sa*fade*fade*(3-2*fade));
+    gfx_janela_fim(k);
   }
 }
 
@@ -970,6 +1022,17 @@ static float alturaCorpo(void) {
   return h;
 }
 
+// Casa (2026-12-26): the focus of an episode's row (plate, light wash and ring), apart from the row, for the liquid
+// selection of the list (gfx_foco_grupo, gfx.c): "the drop movement though will have to be everywhere". The rows keep
+// their springs (the one that lights up, the one that goes out) and say them; the list draws one focus, in the box
+// the selection is in on its way to the row that lights up.
+static void epFocoCru(GfxRect row, float raioPx, float f, float a) {
+  plrui_linha_foco_cru(row, raioPx, f, a);
+  // Casa (2026-12-15): the selected episode was only a faint grey plate; a 3.5 px white ring (same
+  // language as the Home card focus ring) plus a light wash makes it stand out. Height is unchanged.
+  gfx_cor(row, raioPx / row.h, 1, 1, 1, 0.07f * a * f);
+  gfx_anel(row, raioPx / row.h, 3.5f, 1, 1, 1, 0.95f * a * f);
+}
 static void linhaEp(int i, const CatItem *ci, float lx, float lw, float y, float topo, float base,
                     int ptr, float a) {
   const CatEp *ep = epLinha(i);
@@ -988,22 +1051,19 @@ static void linhaEp(int i, const CatItem *ci, float lx, float lw, float y, float
     float b = y + row.h > base ? base : y + row.h;
     if (b > t) ponteiro_alvo(row.x, t, row.w, b - t, ponteiroEpLinha, NULL, i, 0);
   }
-  if (selF > 0.005f) {
-    plrui_linha_foco(row, 22.0f, ra * selF);
-    // Casa (2026-12-15): the selected episode was only a faint grey plate; a 3.5 px white ring (same
-    // language as the Home card focus ring) plus a light wash makes it stand out. Height is unchanged.
-    gfx_cor(row, 22.0f / row.h, 1, 1, 1, 0.07f * ra * selF);
-    gfx_anel(row, 22.0f / row.h, 3.5f, 1, 1, 1, 0.95f * ra * selF);
-  }
+  if (selF > 0.005f && !gfx_foco_viaja(row, NV_R_RAIO_CARD, selF, ra, epFocoCru))   // Casa (2026-12-26)
+    epFocoCru(row, NV_R_RAIO_CARD, selF, ra);
   const char *arte = ep->thumb[0] ? ep->thumb : (ci ? ci->backdrop : "");
-  GLuint tex = tex_obter_larg(arte, 240);
+  // Casa (2026-12-22): on the TV the still takes the height of the row, 10 of slack above and below.
+  float trH = telefoneui_ativo() ? 135.0f : EP_ROW - 24.0f, trW = telefoneui_ativo() ? 240.0f : floorf(trH * 16.0f / 9.0f);
+  GLuint tex = tex_obter_larg(arte, trW);
   // Still que nao existe (nem metahub nem TMDB): o fundo da serie.
   if (!tex && ep->thumb[0] && tex_falhou(ep->thumb) && ci) {
     const char *res = ci->backdrop[0] ? ci->backdrop : ci->poster;
-    GLuint t3 = res[0] ? tex_obter_larg(res, 240) : 0;
+    GLuint t3 = res[0] ? tex_obter_larg(res, trW) : 0;
     if (t3) { arte = res; tex = t3; }
   }
-  GfxRect tr = { lx + 12.0f, y + 10.0f, 240.0f, 135.0f };
+  GfxRect tr = { lx + 12.0f, y + 10.0f, trW, trH };
   int atual = ep->temporada == atualT && ep->episodio == atualE;
   int visto = ci ? vistoep_estado(ci->imdb, ep->temporada, ep->episodio) : -1;
   if (vid) gfx_cor(tr, 16.0f / 135.0f, 1, 1, 1, 0.06f * ra);
@@ -1033,6 +1093,37 @@ static void linhaEp(int i, const CatItem *ci, float lx, float lw, float y, float
   { float tx = tr.x + tr.w + 20.0f, w = row.x + row.w - 16.0f - tx, ty = y + 14.0f;
     char num[48], estado[96], dur[32];
     snprintf(num, sizeof num, i18n("Episódio %d"), ep->episodio);
+    // Casa (2026-12-22): TV, three pieces at 29 and 24 REAL px instead of four at 18 to 20: the name, one line with
+    // number, state and length, and the synopsis of the focused row. The number is no longer spaced small caps above
+    // the name. The heights add up to the fixed row: 8 + 43 + 2 + 35 + 6 + 2 x 36 = 166 of 188 at the 85% text scale.
+    if (!telefoneui_ativo()) {
+      float le = nv_r_medida(31.0f, gfx_escala()), xm = tx;
+      int temNome = ep->nome[0] != 0;
+      TxtLinha l = txt_linha_corta(TXT_R_PAINEL_B, temNome ? ep->nome : num, 243, 242, 239, sel ? 255 : 224, w);
+      ty = y + 8.0f;
+      txt_desenhar_alpha(l, tx, ty, ra); ty += (float)l.h + 2.0f;
+      desc_duracao_txt(ep->duracao, dur, sizeof dur);
+      if (atual) {
+        float ar, ag, ab;
+        ajustes_acento(&ar, &ag, &ab);
+        l = txt_linha_corta(TXT_R_APOIO_B, "Reproduzindo agora", (int)(ar * 255), (int)(ag * 255), (int)(ab * 255), 255, w - 24.0f);
+        equalizador(xm, ty + (float)l.h * 0.5f + 7.0f, ra);
+        txt_desenhar_alpha(l, xm + 24.0f, ty, ra);
+        xm += 24.0f + (float)l.w;
+        snprintf(estado, sizeof estado, "%s%s", temNome ? NV_R_SEP : "", temNome ? num : "");
+      } else {
+        const char *quando = visto == 1 ? i18n("Assistido") : ep->data;
+        snprintf(estado, sizeof estado, "%s%s%s%s%s", temNome ? num : "", temNome && quando[0] ? NV_R_SEP : "", quando,
+                 dur[0] && (temNome || quando[0]) ? NV_R_SEP : "", dur);
+      }
+      l = txt_linha(TXT_R_APOIO, "Hg", 243, 242, 239, 200);
+      if (estado[0] && tx + w - xm > 60.0f)
+        txt_desenhar_alpha(txt_linha_corta(TXT_R_APOIO, estado, 243, 242, 239, 200, tx + w - xm), xm, ty, ra);
+      ty += (float)l.h + 6.0f;
+      if (selF > 0.02f && ep->sinopse[0])
+        txt_bloco_corta(TXT_R_APOIO, ep->sinopse, 243, 242, 239, tx, ty, w, le, ra * 0.85f * selF, 2);
+      return;
+    }
     // Casa (2026-12-15): kicker alpha 0.42 -> 0.72 for legibility at TV distance.
     plrui_kicker(num, tx, ty, 243, 242, 239, ra * 0.72f);
     ty += 22.0f;
@@ -1111,11 +1202,15 @@ static void corpoIlha(GfxRect c, float a, void *u) {
     ponteiro_alvo(ilha.x, ilha.y, ilha.w, ilha.h, NULL, NULL, 0, 0);
   }
   // CABECALHO: kicker com a serie, "Episodios"; o fechar e um disco (grupo -1).
-  txt_desenhar_alpha(txt_linha(TXT_ILHA_PERGUNTA, "Episódios", 243, 242, 239, 255), x0 + 10.0f, y, a);
+  txt_desenhar_alpha(txt_linha(telefoneui_ativo() ? TXT_ILHA_PERGUNTA : TXT_R_SECAO, "Episódios", 243, 242, 239, 255), x0 + 10.0f,
+                     telefoneui_ativo() ? y : y - 4.0f, a);   // Casa (2026-12-22): 36 REAL px, level with the disc
   { GfxRect d = { x0 + w - 10.0f - 56.0f, y - 7.0f, 56.0f, 56.0f };
     int f = grupo == -1;
-    float k = f ? plrui_tinta() / 255.0f : 0.85f;
-    if (f) plrui_pilula_foco(d, a); else plrui_botao_repouso(d, a);
+    float k = f ? foco_comando_tinta() / 255.0f : 0.85f;
+    // Casa (2026-12-22): the close disc takes the command focus of the app (foco_comando.h).
+    if (!f) plrui_botao_repouso(d, a);
+    else if (telefoneui_ativo()) plrui_pilula_foco(d, a);
+    else foco_comando(d, 0.5f, 1.0f, a);
     gfx_icone((GfxRect){ d.x + 16.0f, d.y + 16.0f, 24.0f, 24.0f }, "pl_x", k, k, k, a);
     if (ptr) ponteiro_alvo(d.x, d.y, d.w, d.h, ponteiroEpFechar, NULL, 0, 0); }
   y += EP_TIT_H + 14.0f;
@@ -1174,14 +1269,16 @@ static void corpoIlha(GfxRect c, float a, void *u) {
   if (ptr && telefoneui_ativo()) ponteiro_rolagem(toqueEpRolar);
   #endif
   gfx_recorte(c.x, topo - 4.0f, c.w, base - topo + 4.0f);
+  gfx_foco_grupo(GFX_FOCO_EPISODIOS, x0, topo - scroll);   // Casa (2026-12-26): one liquid selection for the rows
   for (i = 0; i < n; i++) {
     float yl = topo + i * EP_ROW - scroll;
     if (yl + EP_ROW < topo || yl > base) continue;
     linhaEp(i, ci, x0, w, yl, topo, base, ptr, a);
   }
-  if (!n) txt_bloco(TXT_ILHA_TEXTO, desc_episodios_carregando(titulo) ?
+  gfx_foco_grupo_fim();
+  if (!n) txt_bloco(telefoneui_ativo() ? TXT_ILHA_TEXTO : TXT_R_APOIO, desc_episodios_carregando(titulo) ?
     "Carregando episódios…" : "Episódios indisponíveis. Selecione a temporada e pressione OK para tentar novamente.",
-    196, 198, 204, x0 + 10.0f, topo + 12.0f, w - 20.0f, 30, a, 3);
+    196, 198, 204, x0 + 10.0f, topo + 6.0f, w - 20.0f, telefoneui_ativo() ? 30 : nv_r_medida(31.0f, gfx_escala()), a, 3);
   gfx_recorte(ilha.x, ilha.y, ilha.w, ilha.h);   // de volta ao recorte da ilha
   y = base + 14.0f;
   // RODAPE sob um fio: "4 de 8 episodios" e a dica do gesto (pressao longa
@@ -1191,7 +1288,8 @@ static void corpoIlha(GfxRect c, float a, void *u) {
     if (n) {
       char contador[48];
       snprintf(contador, sizeof contador, i18n("%d de %d episódios"), foco + 1, n);
-      { TxtLinha l = txt_linha(TXT_ILHA_APOIO, contador, 243, 242, 239, 115);
+      { TxtLinha l = txt_linha(telefoneui_ativo() ? TXT_ILHA_APOIO : TXT_R_APOIO, contador, 243, 242, 239,
+                               telefoneui_ativo() ? 115 : 140);
         txt_desenhar_alpha(l, x0 + 10.0f, yc - (float)l.h * 0.5f, a); }
     }
     if (!vmAberto && (grupo == 0 || (n && grupo == 1))) {
@@ -1237,17 +1335,14 @@ void episodios_menu_visto(int idxCat, int temporada, int episodio,
 void episodios_menu_temporada(int idxCat, int temporada) {
   menuAbrirTemporada(idxCat, temporada, 1);
 }
-int  episodios_lote(int idxCat, int temporada, VistoPar *saida, int max) {
-  return montarLote(idxCat, VM_TEMP, temporada, 0, saida, max);
-}
 int  episodios_menu_modo_temporada(void) { return vmAberto && vmModoTemp; }
 int  episodios_menu_aberto(void) { return vmAberto && vmSo; }
 int  episodios_menu_visivel(void) { return vmSo && menuVisivel(); }
 int  episodios_menu_painel(void) { return vmSo && menuVisivel() && vmPainel(); }
 void episodios_menu_atualizar(float dt) { if (vmSo) menuAtualizar(dt); }
 int  episodios_menu_caixa(GfxRect *r) { if (vmTemCaixa && r) *r = vmCaixa; return vmTemCaixa; }
-float episodios_menu_anim(void) { return vmAnim; }
-int  episodios_menu_foco(void) { return vmFoco; }
+// Casa (2026-12-22): whole from the first frame while its glass comes from behind the card, which stays in front.
+float episodios_menu_anim(void) { return vmVidro.viva ? 1.0f : vmAnim; }
 int episodios_menu_trocou(int *t,int *e) {
   if (!vmTroca) return 0; vmTroca=0; *t=vmT; *e=vmE; return 1;
 }

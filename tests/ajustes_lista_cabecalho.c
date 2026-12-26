@@ -97,7 +97,7 @@ int main(void) {
     for (int s = 0; s < 2; s++) {
       gfx_escala_ui_definir(scales[s]);
       assert(gfx_escala_ui() == scales[s]);
-      assert(ajustes_layout_lista());
+      // Casa (2026-12-19): the TV List arrangement is gone; the header and clock checks below hold on the panel too.
       capture(window, width, height, (int)lroundf(scales[s] * 100));
       GfxRect badge, clock;
       assert(menu_pilula_rect(&badge.x, &badge.y, &badge.w, &badge.h));

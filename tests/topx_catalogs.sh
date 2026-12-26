@@ -6,5 +6,5 @@ if [ "$(uname -s)" = Darwin ]; then flags+=(-Wl,-dead_strip); else flags+=(-Wl,-
 read -r -a sdk <<< "$(pkg-config --cflags sdl2)"
 out=$(mktemp "${TMPDIR:-/tmp}/nuvio-topx-catalogs.XXXXXX")
 trap 'rm -f "$out"' EXIT
-cc "${flags[@]}" "${sdk[@]}" tests/topx_catalogs.c src/js.c src/cotacat.c -pthread -lm -o "$out"
+cc "${flags[@]}" "${sdk[@]}" tests/topx_catalogs.c src/js.c src/generocat.c src/cotacat.c -pthread -lm -o "$out"
 "$out"

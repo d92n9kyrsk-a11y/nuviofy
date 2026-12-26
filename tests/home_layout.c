@@ -58,6 +58,7 @@ char *dados_caminho(char *dst, unsigned tam, const char *nome) {
 int   dados_apagar(const char *nome) { (void)nome; return 1; }
 void  dados_marcar_sujo(int leve) { (void)leve; }
 void  sync_proteger_ajustes_locais(void) {}
+int sync_ajustes_restaurando(void) { return 0; }
 int   perfis_ativo(void) { return 1; }
 int   contalib_tem_conta(void) { return 0; }
 int   trakt_ativo(void) { return 0; }

@@ -73,7 +73,6 @@ void cachearte_limite_bytes(long bytes);
 void cachearte_nativo_hit(void);
 void cachearte_nativo_miss(void);
 void cachearte_nativo_gravacao(int sucesso);
-void cachearte_nativo_inventario(long itens, long bytes, long essenciais_presentes);
 void cachearte_nativo_configurar_diretorio(const char *dir);
 long cachearte_nativo_essenciais_esperados(void);
 int cachearte_nativo_essencial(const char *path);

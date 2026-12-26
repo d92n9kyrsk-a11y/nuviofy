@@ -2,6 +2,8 @@
 #ifdef NV_ANDROID
 #include "android.h"
 #include "queda.h"
+#include "logpublica.h"   // Casa (2026-12-19): nativePublicar / nativePublicado
+#include "qr.h"           // Casa (2026-12-19): nativeQr
 #include <SDL2/SDL.h>
 #include <android/log.h>
 #include <jni.h>
@@ -12,6 +14,8 @@
 #include <unistd.h>
 #include <poll.h>
 #include <android/api-level.h>
+#include <sys/resource.h>            // Casa (2026-12-22): setpriority, worker threads
+#include <sys/system_properties.h>   // Casa (2026-12-22): debug.nuvio.fionice
 
 #define AND_TAG "nuvio"
 
@@ -347,6 +351,11 @@ static int chamaBool(const char *nome, const char *assin, const char *s, int i, 
   return ok;
 }
 
+// Casa (18/12/2026): GitHub #13, see NuvioActivity.reabrirContextoPerdido.
+void android_reabrir_processo(void) { chamaBool("reabrirContextoPerdido", "()Z", NULL, 0, 0); }
+// Casa (2026-12-23): see NuvioActivity.irParaTras.
+int android_ir_para_tras(void) { return chamaBool("irParaTras", "()Z", NULL, 0, 0); }
+
 int android_st_teclado(const char *inicial, int max) {
   return chamaBool("abrirTeclado", "(Ljava/lang/String;I)Z", inicial ? inicial : "", max, 1);
 }
@@ -483,6 +492,9 @@ static int chamarBool(const char *nome, const char *assin, const char *a, const 
 int android_abrir_app(const char *pacote) {
   return chamarBool("abrirApp", "(Ljava/lang/String;)Z", pacote, NULL);
 }
+int android_abrir_titulo(const char *pacote, const char *url) {
+  return chamarBool("abrirTitulo", "(Ljava/lang/String;Ljava/lang/String;)Z", pacote, url);
+}
 int android_abrir_externo(const char *url, const char *titulo, const char *pacote) {
   JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
   jobject act = (jobject)SDL_AndroidGetActivity();
@@ -525,6 +537,9 @@ char *android_listar_players(void) {
   if (cls) (*env)->DeleteLocalRef(env, cls);
   (*env)->DeleteLocalRef(env, act);
   return r;
+}
+int android_canal_tv(const char *texto) {   // Casa (2026-12-22)
+  return chamarBool("publicarCanalTv", "(Ljava/lang/String;)Z", texto, NULL);
 }
 int android_abrir_loja(const char *pacote, const char *nome) {
   return chamarBool("abrirLoja", "(Ljava/lang/String;Ljava/lang/String;)Z", pacote, nome ? nome : "");
@@ -600,14 +615,78 @@ char *android_http(const char *verbo, const char *url, const char *cabs,
 // with --wrap=pthread_create: only the calls from this library go through here. Whoever
 // already asks for a size (descoberta.c, mapa.c) stays as it is.
 #define AND_PILHA_FIO (8u << 20)
+// Casa (2026-12-22): WORKER PRIORITY. SDL puts the draw thread at nice -4 and Linux hands
+// the creator's nice to every thread it starts, so ALL the workers of the core ran at
+// -4 too, level with the thread that draws (seen with `ps -T` on the Mi Box: one single
+// thread, the art cache writer, was at 19). Opening a title starts dozens of them at
+// once (plugin scrapers in QuickJS, subtitles, ratings, trailers, TLS handshakes): the
+// profile showed 2.5-3.3 of the 4 cores busy in workers for 1.7 s while the draw
+// thread got 45% of one, on the frames that take 100-300 ms.
+// A worker created without attributes now starts at THREAD_PRIORITY_DEFAULT (nice 0),
+// the level every ordinary Android thread has under a display thread at -4: with CFS
+// weights 2501 against 1024 the draw thread gets about 2.4 times a worker's share
+// instead of an equal one. NOT the background level (10), on purpose: workers hold
+// locks the draw thread takes every frame (pubTrava of the catalog, epPedidoTrava
+// while the episodes are published) and a holder at weight 110 next to nv-decode at
+// 2501 would keep the draw waiting; the author measured the same thing on the LG
+// (tex_cache.c threadDecode: at nice 19 a decode of 80 ms took 250). The level is a
+// starting point to be tuned on the device with the property below. Not touched:
+// whoever passes attributes (SDL's own threads, so nv-decode and nv-rede stay where
+// they were) and the threads of other libraries (curl, Media3), which do not come
+// through here. To compare on the device without rebuilding, read once at the first
+// thread:
+//   setprop debug.nuvio.fionice off   -> old behaviour (inherit the creator's nice)
+//   setprop debug.nuvio.fionice 10    -> any other level from -4 to 19 (5, 10: stronger)
+// (the property is read when the app starts its first worker: restart the app).
+#define AND_FIO_NICE 0
+#define AND_FIO_HERDAR 100
+// The exception, for a thread that works to the clock of the playback (the ASS subtitle
+// renderer, the audio sync): its creator calls android_fio_herdar() right before
+// pthread_create and that one thread starts as it always did. The threads it starts
+// in turn keep the exception too (andFioFica), so a whole family stays out.
+typedef struct { void *(*f)(void *); void *arg; int fica; } AndFio;
+static __thread int andFioFica;      // this thread, and the ones it starts, keep the inherited level
+static __thread int andFioProximo;   // one shot: the next thread this one starts keeps it
+void android_fio_herdar(void) { andFioProximo = 1; }
+static int andFioNice(void) {
+  static int nivel = -1000;   // racy first read is harmless: every reader computes the same value
+  if (nivel == -1000) {
+    char v[PROP_VALUE_MAX] = "";
+    int n = AND_FIO_NICE;
+    if (__system_property_get("debug.nuvio.fionice", v) > 0 && v[0]) {
+      if (v[0] == 'o') n = AND_FIO_HERDAR;
+      else { n = atoi(v); if (n < -4 || n > 19) n = AND_FIO_NICE; }
+    }
+    nivel = n;
+  }
+  return nivel;
+}
+static void *andFioEntrada(void *p) {
+  AndFio c = *(AndFio *)p;
+  free(p);
+  // A failure here only leaves the thread at the inherited level, as before.
+  if (c.fica) andFioFica = 1;
+  else setpriority(PRIO_PROCESS, (id_t)gettid(), andFioNice());
+  return c.f(c.arg);
+}
 int __real_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *arg);
 int __wrap_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *arg) {
   pthread_attr_t at;
+  AndFio *c = NULL;
   int r;
-  if (a) return __real_pthread_create(t, a, f, arg);
+  if (a) { andFioProximo = 0; return __real_pthread_create(t, a, f, arg); }
   pthread_attr_init(&at);
   pthread_attr_setstacksize(&at, AND_PILHA_FIO);
-  r = __real_pthread_create(t, &at, f, arg);
+  if (andFioNice() != AND_FIO_HERDAR) c = malloc(sizeof *c);
+  if (c) {
+    c->f = f; c->arg = arg;
+    c->fica = andFioFica || andFioProximo;
+    r = __real_pthread_create(t, &at, andFioEntrada, c);
+    if (r != 0) free(c);   // the thread never started: nobody else will free it
+  } else {
+    r = __real_pthread_create(t, &at, f, arg);
+  }
+  andFioProximo = 0;   // spent on this call, whatever path it took
   pthread_attr_destroy(&at);
   return r;
 }
@@ -625,6 +704,28 @@ void android_etapa(const char *nome) {
   if (nome) __atomic_store_n(&etapaAtual, nome, __ATOMIC_RELEASE);
 }
 void android_quadro(void) { __atomic_add_fetch(&quadrosFeitos, 1, __ATOMIC_RELAXED); }
+
+// Casa (2026-12-19): a line from the Java side (lifecycle, return watchdog) into nuvio.log. Called on the UI
+// thread, also while the C loop is stuck (black screen back from the background, Reddit Confident_Area):
+// one write() straight into the stdout pipe that espelho drains, never the stdio lock the C thread may
+// hold, and only when the pipe has room. One write of under PIPE_BUF bytes never interleaves with the
+// C's own lines.
+JNIEXPORT void JNICALL
+Java_casa_nuviofy_tv_NuvioActivity_nativeRegistrar(JNIEnv *env, jobject act, jstring js) {
+  char b[1024];
+  const char *c;
+  int n;
+  (void)act;
+  if (!js || !(c = (*env)->GetStringUTFChars(env, js, NULL))) return;
+  n = snprintf(b, sizeof b, "%s t=%u\n", c, SDL_GetTicks());
+  (*env)->ReleaseStringUTFChars(env, js, c);
+  if (n <= 0) return;
+  if (n >= (int)sizeof b) { n = (int)sizeof b - 1; b[n - 1] = '\n'; }
+  // A full pipe (espelho stalled) drops the line instead of blocking the UI thread into an ANR.
+  { struct pollfd pf = { STDOUT_FILENO, POLLOUT, 0 };
+    if (poll(&pf, 1, 0) != 1 || !(pf.revents & POLLOUT)) return; }
+  if (write(STDOUT_FILENO, b, (size_t)n) < 0) { /* no log, nothing else to do */ }
+}
 
 JNIEXPORT jstring JNICALL
 Java_casa_nuviofy_tv_NuvioActivity_nativeEtapa(JNIEnv *env, jobject act) {
@@ -644,6 +745,43 @@ JNIEXPORT jstring JNICALL
 Java_casa_nuviofy_tv_NuvioActivity_nativeRecUrl(JNIEnv *env, jobject act) {
   (void)act;
   return (*env)->NewStringUTF(env, NV_REC_URL);
+}
+
+// Casa (2026-12-19): "Publish on GitHub" from the "stopped responding" dialog (ArranqueVigia). The upload runs
+// on its own thread (logpublica.c) and never touches the SDL thread, which is the one that may be stuck;
+// these three calls only take logpublica's short lock or compute, so they are safe on the UI thread.
+JNIEXPORT void JNICALL
+Java_casa_nuviofy_tv_NuvioActivity_nativePublicar(JNIEnv *env, jobject act) {
+  (void)env; (void)act;
+  logpublica_iniciar();
+}
+// "state\nissue address\npaste address" (state = LOGPUB_*).
+JNIEXPORT jstring JNICALL
+Java_casa_nuviofy_tv_NuvioActivity_nativePublicado(JNIEnv *env, jobject act) {
+  char issue[160], paste[96], b[300];
+  int e = logpublica_estado(issue, sizeof issue, paste, sizeof paste);
+  (void)act;
+  snprintf(b, sizeof b, "%d\n%s\n%s", e, issue, paste);
+  return (*env)->NewStringUTF(env, b);
+}
+// QR modules of `texto` (qr.h): byte 0 = side, then side*side bytes, 1 = dark. Empty when it does not fit.
+JNIEXPORT jbyteArray JNICALL
+Java_casa_nuviofy_tv_NuvioActivity_nativeQr(JNIEnv *env, jobject act, jstring js) {
+  Qr q;
+  const char *c;
+  int ok;
+  jbyteArray r;
+  (void)act;
+  if (!js || !(c = (*env)->GetStringUTFChars(env, js, NULL))) return (*env)->NewByteArray(env, 0);
+  ok = qr_gerar(&q, c);
+  (*env)->ReleaseStringUTFChars(env, js, c);
+  if (!ok || q.lado <= 0) return (*env)->NewByteArray(env, 0);
+  r = (*env)->NewByteArray(env, 1 + q.lado * q.lado);
+  if (!r) return NULL;
+  { jbyte lado = (jbyte)q.lado;
+    (*env)->SetByteArrayRegion(env, r, 0, 1, &lado);
+    (*env)->SetByteArrayRegion(env, r, 1, q.lado * q.lado, (const jbyte *)q.m); }
+  return r;
 }
 
 #endif

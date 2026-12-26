@@ -152,11 +152,16 @@ class ParaleloDataSourceTest {
             assertEquals(0, ParaleloDataSource.Estat.conexoes.get())
             esperas += it
         })
+        // Casa (18/12/2026): B16 gave baixar a fourth parameter (the native slot, null = heap) and
+        // made it return a Pedaco; the heap piece keeps its bytes in the private field "dados".
         val baixar = ParaleloDataSource::class.java.getDeclaredMethod("baixar",
-            URL::class.java, Long::class.javaPrimitiveType, Long::class.javaPrimitiveType)
+            URL::class.java, Long::class.javaPrimitiveType, Long::class.javaPrimitiveType,
+            ReservaNativa.Vaga::class.java)
         baixar.isAccessible = true
         try {
-            val dados = baixar.invoke(fonte, URL("https://example.invalid/video.mkv"), 0L, 3L) as ByteArray
+            val pedaco = baixar.invoke(fonte, URL("https://example.invalid/video.mkv"), 0L, 3L, null)!!
+            val campo = pedaco.javaClass.getDeclaredField("dados").apply { isAccessible = true }
+            val dados = campo.get(pedaco) as ByteArray
             assertEquals(listOf<Byte>(1, 2, 3, 4), dados.toList())
         } finally { fonte.close() }
         assertEquals(3, aberturas.get())
@@ -324,6 +329,59 @@ class ParaleloDataSourceTest {
         }
     }
 
+    // Casa (2026-12-18): B16. With native slots (heap ByteBuffers here) the bytes still arrive whole and in order,
+    // the read-ahead goes past the 12 heap pieces, and every slot is given back on close.
+    @Test fun reservaNativaEntregaEmOrdemEDevolveAsVagas() {
+        val total = 60L shl 20
+        val padrao = { p: Long -> (p % 251).toInt() }
+        class ConexaoPadrao(url: URL) : ConexaoFaixa(url, total) {
+            override fun getInputStream(): InputStream {
+                val r = (getRequestProperty("Range") ?: "bytes=0-").removePrefix("bytes=")
+                var p = r.substringBefore('-').toLong()
+                val f = r.substringAfter('-', "").let { if (it.isEmpty()) total - 1 else minOf(it.toLong(), total - 1) }
+                return object : InputStream() {
+                    override fun read(): Int = if (p > f) -1 else padrao(p++)
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        if (p > f) return -1
+                        val n = minOf(len.toLong(), f - p + 1).toInt()
+                        for (i in 0 until n) b[off + i] = padrao(p++).toByte()
+                        return n
+                    }
+                }
+            }
+        }
+        val alocadas = AtomicInteger()
+        ReservaNativa.alocar = { alocadas.incrementAndGet(); java.nio.ByteBuffer.allocate(it) }
+        ReservaNativa.liberarMem = { alocadas.decrementAndGet() }
+        assertTrue(ReservaNativa.obter(10))
+        val pedidosMax = AtomicInteger()
+        val fonte = ParaleloDataSource(null, emptyMap(), novaConexao = { ConexaoPadrao(it) },
+            dormir = { throw AssertionError("conexao viva nao deve esperar retry") }, reserva = true)
+        val campoPedidos = ParaleloDataSource::class.java.getDeclaredField("pedidos").also { it.isAccessible = true }
+        try {
+            val len = fonte.open(DataSpec.Builder()
+                .setUri(android.net.Uri.parse("https://example.invalid/video.mkv"))
+                .setPosition(0).setLength(C.LENGTH_UNSET.toLong()).build())
+            assertEquals(total, len)
+            val buf = ByteArray(1 shl 16)
+            var pos = 0L
+            while (true) {
+                val n = fonte.read(buf, 0, buf.size)
+                if (n == C.RESULT_END_OF_INPUT) break
+                for (i in 0 until n) assertEquals(padrao(pos + i).toByte(), buf[i])
+                pos += n
+                pedidosMax.set(maxOf(pedidosMax.get(), (campoPedidos.get(fonte) as HashMap<*, *>).size))
+                // Stop halfway once: close with slots still taken must give them all back.
+                if (pos >= total / 2) break
+            }
+            assertTrue("read-ahead used the slots", pedidosMax.get() >= 9)
+        } finally { fonte.close() }
+        assertEquals(10, ReservaNativa.livresAgora())
+        ReservaNativa.devolver()
+        assertEquals(0, ReservaNativa.capacidade())
+        assertEquals(0, alocadas.get())
+    }
+
     // Le a janela inteira e devolve os Ranges pedidos.
     private fun lerFim(total: Long, janela: Long): Pair<List<String>, Boolean> {
         val conexoes = java.util.Collections.synchronizedList(ArrayList<ConexaoFaixa>())
@@ -484,6 +542,52 @@ class ParaleloDataSourceTest {
         assertEquals(null, destinos.buscar("https://cdn.invalid/f"))
     }
 
+    // Casa (2026-12-22): resuming an MKV: head, index at the end, head again (dropped by Media3), resume point.
+    private fun abrirEm(volta: VoltaDoIndice?, pos: Long, esperas: MutableList<Long>, aberturas: AtomicInteger,
+                        dormir: (Long) -> Unit = { esperas += it }) {
+        val fonte = ParaleloDataSource(null, emptyMap(), novaConexao = { url ->
+            aberturas.incrementAndGet()
+            ConexaoFaixa(url, 913437072L)
+        }, dormir = dormir, volta = volta)
+        try {
+            fonte.open(DataSpec.Builder().setUri(android.net.Uri.parse("https://example.invalid/video.mkv"))
+                .setPosition(pos).setLength(C.LENGTH_UNSET.toLong()).build())
+        } finally { fonte.close() }
+    }
+
+    @Test fun voltaDoIndiceEsperaUmaVezESoNaRetomada() {
+        val esperas = ArrayList<Long>()
+        val aberturas = AtomicInteger()
+        val volta = VoltaDoIndice()
+        for (p in longArrayOf(0L, 913371941L, 6243L, 723389634L, 6243L)) abrirEm(volta, p, esperas, aberturas)
+        assertEquals("only the first return to the head waits", listOf(VoltaDoIndice.ESPERA_MS), esperas)
+        assertEquals("without the jump the head is still asked for", 5, aberturas.get())
+
+        esperas.clear()
+        for (p in longArrayOf(0L, 913371941L, 6243L)) abrirEm(null, p, esperas, aberturas)
+        assertTrue("playing from the start never waits", esperas.isEmpty())
+    }
+
+    @Test fun voltaDoIndiceInterrompidaNaoTocaNaRede() {
+        val aberturas = AtomicInteger()
+        val volta = VoltaDoIndice()
+        abrirEm(volta, 0L, ArrayList(), aberturas)
+        abrirEm(volta, 913371941L, ArrayList(), aberturas)
+        val antes = aberturas.get()
+        try {
+            abrirEm(volta, 6243L, ArrayList(), aberturas) { throw InterruptedException() }
+            throw AssertionError("the interrupted opening must not succeed")
+        } catch (e: InterruptedIOException) { assertTrue(Thread.interrupted()) }
+        assertEquals(antes, aberturas.get())
+    }
+
+    @Test fun pedacosComecamPequenosECrescem() {
+        val mb = 1 shl 20
+        val t = (0 until 14).map { ParaleloDataSource.tamanhoPedaco(it, 4 * mb, 4) / mb }
+        assertEquals(List(8) { 1 } + List(4) { 2 } + List(2) { 4 }, t)
+        assertEquals(mb / 2, ParaleloDataSource.tamanhoPedaco(0, mb / 2, 4))   // never bigger than asked
+    }
+
     @Test fun janelaVaziaAbreSemConectar() {
         // 0-byte DataSpec: opens empty, with no invalid Range (pos-1) nor 416.
         val aberturas = AtomicInteger()
@@ -557,5 +661,39 @@ class ParaleloDataSourceTest {
         // O finally libera `saiu` imediatamente antes de Thread.run retornar.
         t.join(200)
         assertFalse(t.isAlive)
+    }
+
+    // Casa (2026-12-17): GitHub #11. A 429 waits for Retry-After without using up an attempt and brakes the host.
+    @Test fun http429EsperaRetryAfterEFreiaOHost() {
+        var relogio = 1_000L
+        FreioHost.zerar()
+        FreioHost.agora = { relogio }
+        FreioHost.avisarNativo = {}
+        try {
+            val aberturas = AtomicInteger()
+            val esperas = ArrayList<Long>()
+            val fonte = ParaleloDataSource(null, emptyMap(),
+                novaConexao = { url ->
+                    if (aberturas.incrementAndGet() == 1) object : ConexaoFalsa(url) {
+                        override fun getResponseCode(): Int = 429
+                        override fun getHeaderField(name: String?): String? =
+                            if (name == "Retry-After") "3" else null
+                    } else ConexaoFalsa(url)
+                },
+                dormir = { esperas += it; relogio += it })
+            val u = URL("https://cdn429.example.invalid/video.mkv")
+            fonte.conectarComRetry(u, 0, 1023)
+            fonte.close()
+
+            assertEquals(2, aberturas.get())
+            assertEquals(listOf(3000L), esperas)
+            assertTrue(FreioHost.freado(u))
+            relogio += FreioHost.MODO_UNICO_MS
+            assertFalse(FreioHost.freado(u))
+        } finally {
+            FreioHost.zerar()
+            FreioHost.agora = { android.os.SystemClock.elapsedRealtime() }
+            FreioHost.avisarNativo = { ms -> NvPlayer.nativeFreioHost(ms) }
+        }
     }
 }

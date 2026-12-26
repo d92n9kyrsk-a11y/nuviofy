@@ -6,12 +6,15 @@
 // Variables: NUVIO_SHOT_VIDRO=1 turns on the glass interface; NUVIO_SHOT_4K=1 draws
 // into a 3840x2160 FBO (the drawable of a TV that grants 4K) with the same layout as
 // 1920x1080: the panel has to cover the whole screen in both.
+// Casa (2026-12-22): NUVIO_SHOT_ELENCO=1 uses long cast names (all must read in full); NUVIO_SHOT_AJUSTES="chave valor;..."
+// adds lines to ajustes.txt (home layout, interface size).
 #include "catalogo.h"
 #include "nvtmp.h"
 #include "player.h"
 #include "pausao.h"
 #include "ajustes.h"
 #include "faixas.h"
+#include "video.h"
 #include "gfx.h"
 #include "text.h"
 #include "tex_cache.h"
@@ -31,7 +34,11 @@ static void salvar(const char *nome) {
   SDL_Surface *s = SDL_CreateRGBSurface(0, LW, LH, 24, 0xff, 0xff00, 0xff0000, 0);
   int y; unsigned char *p, *t;
   glFinish(); glBindFramebuffer(GL_FRAMEBUFFER, fbo); glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glReadPixels(0, 0, LW, LH, GL_RGB, GL_UNSIGNED_BYTE, s->pixels);
+  // Casa (2026-12-22): RGBA, the only format OpenGL ES always reads back.
+  { unsigned char *q = malloc((size_t)LW * (size_t)LH * 4u); int i;
+    glReadPixels(0, 0, LW, LH, GL_RGBA, GL_UNSIGNED_BYTE, q);
+    for (y = 0; y < LH; y++) for (i = 0; i < LW; i++) memcpy((unsigned char *)s->pixels + y * s->pitch + i * 3, q + ((size_t)y * LW + i) * 4, 3);
+    free(q); }
   p = s->pixels; t = malloc((size_t)s->pitch);
   for (y = 0; y < LH / 2; y++) {
     memcpy(t, p + y * s->pitch, (size_t)s->pitch);
@@ -71,7 +78,12 @@ int main(int argc, char **argv) {
   SDL_SetHint("SDL_MAC_BACKGROUND_APP", "1");
   assert(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) == 0);
   IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+#ifdef NV_LINUX_DESKTOP
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
   SDL_Window *w = SDL_CreateWindow("Nuvio: pausa", 0, 0, 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN); assert(w);
   SDL_GLContext gl = SDL_GL_CreateContext(w); assert(gl); SDL_GL_SetSwapInterval(0);
   glGenTextures(1, &fboTex); glBindTexture(GL_TEXTURE_2D, fboTex);
@@ -89,6 +101,9 @@ int main(int argc, char **argv) {
     snprintf(caminho, sizeof caminho, "%s/ajustes.txt", getenv("NUVIO_DADOS"));
     f = fopen(caminho, "w"); assert(f);
     fprintf(f, "idioma %d\nselected_theme %d\n", en && *en == '1', tema && *tema ? atoi(tema) : 2);
+    { const char *x = getenv("NUVIO_SHOT_AJUSTES");
+      for (; x && *x; x++) fputc(*x == ';' ? '\n' : *x, f);
+      fputc('\n', f); }
     fclose(f);
     ajustes_dir(getenv("NUVIO_DADOS")); }
   ajustes_iniciar();
@@ -108,16 +123,37 @@ int main(int argc, char **argv) {
     { static const char *nomes[] = { "Helena Duarte", "Rafael Monteiro", "Ines Carvalho",
                                      "Otavio Lins", "Bianca Serra", "Caio Amaral" };
       int i; for (i = 0; i < 6; i++) snprintf(c.elenco[i].nome, sizeof c.elenco[i].nome, "%s", nomes[i]);
-      c.nElenco = 6; }
+      c.nElenco = 6;
+      if (getenv("NUVIO_SHOT_ELENCO")) {
+        static const char *longos[][2] = {
+          { "Leonardo DiCaprio", "Dom Cobb" }, { "Joseph Gordon-Levitt", "Arthur" }, { "Elliot Page", "Ariadne" },
+          { "Tom Hardy", "Eames" }, { "Ken Watanabe", "Saito" }, { "Dileep Rao", "Yusuf" },
+          { "Cillian Murphy", "Robert Fischer Jr." }, { "Pete Postlethwaite", "Maurice Fischer" },
+          { "Arnold Schwarzenegger", "Ambassador Kate Wyler" }, { "\xe6\xb8\xa1\xe8\xbe\xba\xe8\xac\x99", "" },
+          { "Mary Elizabeth Winstead", "Ramona" }, { "Lukas Haas", "Nash" } };
+        const char *q = getenv("NUVIO_SHOT_ELENCO");
+        c.nElenco = 0;
+        for (i = 0; i < 12; i++) {
+          if (*q == '2' && i == 8) continue;   // without the longest one: plain columns
+          snprintf(c.elenco[c.nElenco].nome, sizeof c.elenco[0].nome, "%s", longos[i][0]);
+          snprintf(c.elenco[c.nElenco++].papel, sizeof c.elenco[0].papel, "%s", longos[i][1]); }
+        assert(c.nElenco == 12 || *q == '2'); } }
     cat_definir(&c, 1); }
   player_abrir(0, NULL);
   player_erro_fonte(); player_limpar_erro_fonte();   // poe o player a TOCAR sem video
+  { VideoSimulacao v; memset(&v, 0, sizeof v);
+    v.largura = 1920; v.altura = 1080; v.pronto = 1; v.pos = 3600.0; v.duracao = 7620.0; video_simular(&v); }
+  player_shot_video(1);
+  quadros(10);
+  player_shot_estado(relogio, 3600.0f, 7620.0f, 1, 0, 0, 0);
   quadros(20);
   ev.type = SDL_KEYDOWN; ev.key.keysym.sym = SDLK_PAUSE; player_evento(&ev);   // pausa
   quadros(60);
   snprintf(nome, sizeof nome, "%s-antes-5s.bmp", saida); salvar(nome);
-  // 5 s parado + a mola de entrada.
-  { int i; for (i = 0; i < 6; i++) { relogio += 1000; quadros(1); } }
+  // Casa (2026-12-22): the wait before the panel is a setting of ours (up to 5 min), so the clock follows it.
+  { unsigned i, n = ajustes_pausa_espera_ms() / 1000u + 2u;
+    for (i = 0; i < n && !pausao_visivel(); i++) { relogio += 1000; quadros(1); }
+    printf("espera %u ms, painel %d, carregando %d, overlay %d\n", ajustes_pausa_espera_ms(), pausao_visivel(), player_carregando(), ajustes_pausa_overlay()); fflush(stdout); }
   quadros(90);
   assert(pausao_visivel());
   snprintf(nome, sizeof nome, "%s-painel.bmp", saida); salvar(nome);

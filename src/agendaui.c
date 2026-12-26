@@ -719,9 +719,11 @@ static void montaModal(const AgItem *it, AgModal *m) {
 static char pediuTocarId[40];
 static int  pediuTocarT, pediuTocarE;
 
+static GfxJanela agJan;   // the modal's opening (desenhaContexto)
 static void abrirModal(int i) {
   const AgItem *it = agenda_lista(i);
   if (!it) return;
+  if (!ctxAberto) memset(&agJan, 0, sizeof agJan);
   ctxAberto = 1; ctxFoco = 0; ctxItem = i;
 #ifdef NV_TOUCH_UI
   toqueModalOffset = 0; toquerol_limpar(&toqueModal);
@@ -1323,7 +1325,7 @@ static const char *avisoFonte(void) {
   if (!falta) return NULL;
   { const char *res = desc_chave_tmdb_reserva();
     return (res && res[0])
-      ? i18n("TMDB desligado: datas e cartazes vêm do Cinemeta e podem faltar em algumas séries · Ajustes › Integrações › TMDB")
+      ? i18n("TMDB desligado: datas e cartazes vêm do Cinemeta e podem faltar em algumas séries · Ajustes › Página do título › TMDB")
       : i18n("Sem chave do TMDB: datas e cartazes vêm do Cinemeta e podem faltar em algumas séries"); }
 }
 
@@ -1580,6 +1582,15 @@ static void metaTelefone(const AgItem *it, char *meta, size_t tam) {
 }
 
 // ONE ROW (.ar): thumbnail 170x96, name (+ Estreia/Final badge), meta and the bell on the right: solid and bright with a reminder, outline and dim without. The focused row gets the mockup's surface (accent at 14% over white at 12%). Those with no date are at 55% when unfocused.
+// Casa (2026-12-26): the focus surface of a row, apart from the row, for the list's liquid selection (gfx_foco_grupo,
+// gfx.c). The owner: "the drop movement though will have to be everywhere". Inside a list that has one, the row only
+// says where it is and how strong its focus is; the tint and its strength are the ones the row always had.
+static void agLinhaFocoCru(GfxRect r, float raioPx, float f, float a) {
+  float ar, ag, ab;
+  ajustes_acento(&ar, &ag, &ab);
+  gfx_cor(r, raioPx / (r.h > 1.0f ? r.h : 1.0f), .14f * ar + .86f, .14f * ag + .86f, .14f * ab + .86f,
+          .243f * f * a);
+}
 static void linhaC1(const AgC1 *L, const AgItem *it, float y, float f) {
   float x = L->lsX + P(46), w = L->lsW - P(46);
   float tx = x + P(14) + P(170) + P(18), sinoW = P(26), tw;
@@ -1595,11 +1606,7 @@ static void linhaC1(const AgC1 *L, const AgItem *it, float y, float f) {
     sinoW = P(agTelefonePx(32));
     tx = x + pad + artW + P(agTelefonePx(20));
     tw = x + w - pad - sinoW - P(agTelefonePx(18)) - tx;
-    if (f > .01f) {
-      float ar, ag, ab;
-      ajustes_acento(&ar, &ag, &ab);
-      gfx_cor(r, P(18) / r.h, .14f * ar + .86f, .14f * ag + .86f, .14f * ab + .86f, .243f * f);
-    }
+    if (f > .01f && !gfx_foco_viaja(r, P(18), f, 1.0f, agLinhaFocoCru)) agLinhaFocoCru(r, P(18), f, 1.0f);
     arteItem((GfxRect){x + pad, y + (r.h - artH) * .5f, artW, artH}, it, 16, apaga);
     if (temChip(it)) gfx_icone((GfxRect){x + w - pad - sinoW, y + (r.h - sinoW) * .5f, sinoW, sinoW},
                               it->lembrete ? "sino" : "aj_bell", .88f, .9f, .94f, apaga);
@@ -1611,11 +1618,7 @@ static void linhaC1(const AgC1 *L, const AgItem *it, float y, float f) {
             lead, 2, AG_INK2, apaga);
     return;
   }
-  if (f > 0.01f) {
-    float ar, ag, ab;
-    ajustes_acento(&ar, &ag, &ab);
-    gfx_cor(r, P(18) / r.h, .14f * ar + .86f, .14f * ag + .86f, .14f * ab + .86f, .243f * f);
-  }
+  if (f > 0.01f && !gfx_foco_viaja(r, P(18), f, 1.0f, agLinhaFocoCru)) agLinhaFocoCru(r, P(18), f, 1.0f);
   arteItem((GfxRect){ x + P(14), y + P(10), P(170), P(96) }, it, 16.0f, apaga);
 
   // The bell: only on items that can have a reminder.
@@ -1679,6 +1682,7 @@ static void desenhaLista(const AgC1 *L) {
   for (i = 0; i < n; i++) if (grupo(i) == 3) semData++;
   gfx_recorte(L->pnX, L->lsY, L->pnW, L->lsH);
   if (n > 0) fioC1(L, top + P(10), top + alturaDoc() - P(10));
+  gfx_foco_grupo(GFX_FOCO_AGENDA, L->lsX, top);   // Casa (2026-12-26): one liquid selection, scrolls with the rows
   for (i = 0; i < n && i < AG_MAX; i++) {
     const AgItem *it = agenda_lista(i);
     float y = top + yDe(i);
@@ -1695,6 +1699,7 @@ static void desenhaLista(const AgC1 *L) {
     linhaC1(L, it, y, animFoco[i]);
     pontoC1(L->lsX + P(18), y + agLinhaH() * 0.5f, animFoco[i]);
   }
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
 }
 
@@ -1731,19 +1736,28 @@ static void painelFlutuante(GfxRect r, float ar, float ag, float ab, float a) {
   if (!vid) gfx_luz_canto(r, raio, r.w * .25f, -r.h * .25f, r.w * .9f, 1, 1, 1, .04f * a);
 }
 // THE FOCUSED ROW of the panels (modal actions, opened headline): a surface one step lighter, like the menu and Social, with no highlight pill.
+// Casa (2026-12-26): the drawing itself is pilulaFocoCru; pilulaFoco first asks the list's liquid selection
+// (gfx_foco_grupo, gfx.c). The owner: "the drop movement though will have to be everywhere". Inside a list that has one
+// the focused row only says where it is, and the list draws this surface in the box the selection is in on its way.
+static void pilulaFocoCru(GfxRect lr, float raioPx, float f, float a) {
+  const float rf = raioPx / (lr.h > 1.0f ? lr.h : 1.0f);
+  if (gfx_foco_placa(lr, rf, f, a)) return;
+  if (ajustes_vidro()) gfx_cor(lr, rf, 1, 1, 1, .12f * f * a);
+  else gfx_cor(lr, rf, .17f, .176f, .204f, f * a);
+}
 static void pilulaFoco(GfxRect lr, float ar, float ag, float ab, float a) {
   (void)ar; (void)ag; (void)ab;
-  float rf = 0.5f > 22.0f / lr.h ? 22.0f / lr.h : 0.5f;
-  if (gfx_foco_placa(lr, rf, 1.0f, a)) return;
-  if (ajustes_vidro()) gfx_cor(lr, rf, 1, 1, 1, .12f * a);
-  else gfx_cor(lr, rf, .17f, .176f, .204f, a);
+  const float rpx = 0.5f * lr.h > 22.0f ? 22.0f : 0.5f * lr.h;
+  if (!gfx_foco_viaja(lr, rpx, 1.0f, a, pilulaFocoCru)) pilulaFocoCru(lr, rpx, 1.0f, a);
 }
 // Text ink over the focused row: light, the surface is not the highlight.
-static GfxRect agModalR(float w, float h, float a) {
+// Casa (2026-12-22): Liquid Glass UI's GlassDialog motion for the three modals (scale 0.92 to 1 on their spring, 30 %
+// backdrop), in place of the 24 px slide and the 74-82 % veil: their glass blurs what is behind enough to read over it.
+static GfxRect agModalR(float w, float h) {
   float margem = agColunaUnica() ? P(48) : NV_MARGEM_Y;
   if (agColunaUnica()) w = fminf(w, NV_TELA_W - 2 * margem);
   h = fminf(h, NV_TELA_H - 2 * margem);
-  return (GfxRect){(NV_TELA_W - w) * .5f, (NV_TELA_H - h) * .5f + (1 - a) * 24, w, h};
+  return (GfxRect){(NV_TELA_W - w) * .5f, (NV_TELA_H - h) * .5f, w, h};
 }
 static GfxRect agModalCorpo(GfxRect r) {
   float y = r.y + AGC_PAD + AG_CARTAZ_H + 44;
@@ -1926,7 +1940,7 @@ static void desenhaModalSerie(const AgItem *it, float a) {
     hHist = hEstilo(TXT_CAPTION2) + 24.0f + AGC_HIST_L * (float)AG_HIST_VIS;
     h = AGC_PAD + AG_CARTAZ_H + 44.0f +
         (telefone ? hAc + 24 + hHist : hAc > hHist ? hAc : hHist) + AGC_PAD; }
-  r = agModalR(AGC_W, h, a);
+  r = agModalR(AGC_W, h);
   painelFlutuante(r, ar, ag, ab, a);
   x = r.x + AGC_PAD; y = r.y + AGC_PAD;
 
@@ -1992,6 +2006,7 @@ static void desenhaModalSerie(const AgItem *it, float a) {
     gfx_recorte(corpo.x, corpo.y, corpo.w, corpo.h);
   }
 #endif
+  gfx_foco_grupo(GFX_FOCO_AGENDA_ACOES, x, yCorpo);   // Casa (2026-12-26): one liquid selection for the actions
   for (i = 0; i < m.nAc; i++) {
     char buf[160];
     int f = (i == ctxFoco);
@@ -2011,6 +2026,7 @@ static void desenhaModalSerie(const AgItem *it, float a) {
                         lr.w - 48.0f);
     txt_desenhar_alpha(t, lr.x + 24.0f, lr.y + (lr.h - (float)t.h) * 0.5f, a);
   }
+  gfx_foco_grupo_fim();
   xHist = telefone ? x : x + AGC_ACAO_W + 32.0f;
   wHist = r.x + r.w - AGC_PAD - xHist;
   desenhaHistorico(it, &m, xHist, telefone ? yCorpo + m.nAc * AGC_LINHA + 24 : yCorpo + 4, wHist, a);
@@ -2075,7 +2091,7 @@ static void desenhaManchetes(const AgItem *it, float a) {
   GfxRect r;
   ajustes_acento(&ar, &ag, &ab);
   if (h > maxH) h = maxH;
-  r = agModalR(AGN_W, h, a);
+  r = agModalR(AGN_W, h);
   painelFlutuante(r, ar, ag, ab, a);
   y = cabecalho(r.x + 48.0f, r.y + 40.0f, r.w - 96.0f, it->titulo,
                 i18n("Últimas notícias · Google News"), a) + 40.0f;
@@ -2102,6 +2118,9 @@ static void desenhaManchetes(const AgItem *it, float a) {
 #else
     gfx_recorte(r.x, y, r.w, yFim - y);
 #endif
+    // Casa (2026-12-26): one liquid selection for the headlines. They move by whole rows, so the point is the panel's:
+    // at the ends of the list the selection stays where it is and the rows step under it, as before.
+    gfx_foco_grupo(GFX_FOCO_AGENDA_NOTICIAS, r.x, r.y);
     for (i = ini; i < n && y < yFim; i++) {
       const Noticia *nt = noticias_item(it->imdb, i);
       int f = (i == notFoco);
@@ -2168,6 +2187,7 @@ static void desenhaManchetes(const AgItem *it, float a) {
         } else { textogate_reiniciar(&notTrechoGate); notTrechoA = 0.0f; } }
       y += lh;
     }
+    gfx_foco_grupo_fim();
     gfx_sem_recorte(); }
 }
 
@@ -2227,7 +2247,7 @@ static void desenhaNoticia(const AgItem *it, float a) {
   if (!nt->link[0]) est = NTC_FALHOU;
   notHAlvo = est == NTC_FALHOU ? AGL_H_FALHA : AGL_H;
   { float h = notH > 0.0f ? notH : notHAlvo;
-    r = agModalR(AGL_W, h, a); }
+    r = agModalR(AGL_W, h); }
   painelFlutuante(r, ar, ag, ab, a);
   xL = r.x + 48.0f;
   xR = xL + AGL_IMG_W + 44.0f;
@@ -2422,15 +2442,17 @@ static void desenhaContexto(float a) {
   if (!it) return;
   // POINTER (#99): the modal is a layer, so the list behind it no longer counts. The open news item (3) records nothing: the click is the OK, which does nothing there, and the wheel scrolls the text.
   if (ctxAberto) ponteiro_camada();
-  // The veil went up from 0.62 to 0.74: with the modal open, "Agenda" and the rows behind still read as competing text at the edges of the panel (review of 29/09/2026). With glass, even more so: the panel lets the background through.
-  gfx_cor(tela, 0.0f, 0.0f, 0.0f, 0.0f, (ajustes_vidro() ? 0.82f : 0.74f) * a);
+  gfx_janela_veu(&agJan, ctxAberto != 0);
   int telefone = agColunaUnica();
+  float ji = gfx_janela_ini(&agJan, tela, ctxAberto != 0, &a);   // centred on the screen, as the three are
+  if (!ji) return;
   float escalaAnt = gfx_escala();
   if (telefone) { escModal = 1; gfx_escala_sair(1); }
   if (ctxAberto == 3 || (ctxAberto == 0 && ctxUltimo == 3)) desenhaNoticia(it, a);
   else if (ctxAberto == 2 || (ctxAberto == 0 && ctxUltimo == 2)) desenhaManchetes(it, a);
   else desenhaModalSerie(it, a);
   if (telefone) { escModal = 0; gfx_escala_sair(escalaAnt); }
+  gfx_janela_fim(ji);
 }
 
 static void botaoAgenda(GfxRect r, const char *rotulo, int ativo, int foco,
@@ -2927,8 +2949,6 @@ static AgC1 lPainel(float lsX, float lsW, float clipY, float clipH) {
   L.lsX = lsX; L.lsW = lsW; L.lsY = clipY; L.lsH = clipH;
   return L;
 }
-float agendaui_painel_linha_h(void)  { return AG_ROW_H + AG_GAP; }
-float agendaui_painel_grupo_h(void)  { return AG_GRP_H + AG_GAP; }
 int   agendaui_painel_grupo_de(const AgItem *it) { return grupoDe(it); }
 void agendaui_painel_grupo(float lsX, float lsW, int g, float y) {
   AgC1 L = lPainel(lsX, lsW, 0, 0);

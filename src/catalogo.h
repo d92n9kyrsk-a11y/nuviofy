@@ -158,6 +158,11 @@ typedef struct {
   // Changing the size invalidates the disk cache on its own (see sizeof(CatItem)).
   char origem[96];
   int ranking; // Original position in the catalog, before the filters.
+  // Casa (2026-12-24): R40 (Reddit National-Floor-7182): the 16:9 POSTER the addon made (`landscapePoster` at the
+  // root of the meta, AIOMetadata's custom landscape pattern), with the title already printed on it. Empty when the
+  // addon sends none, or sends its own `background` again. Only 16:9 cards draw it (artehero_url_paisagem), never the
+  // hero. As long as `poster`: these are the same poster services, with the same long queries (#433).
+  char paisagem[NV_ARTE_URL_MAX];
 } CatItem;
 
 // An episode of a series. It comes from art/episodios.txt, generated from the `videos` field
@@ -504,6 +509,9 @@ void cat_republicar_fileiras(const CatFileira *fils, int nNovas);
 unsigned long cat_assinatura(void);
 unsigned long cat_assinatura_de(const CatItem *lista, int qtd,
                                 const CatFileira *fl, int nf);
+// Casa (2026-12-22): writes the row trend files; call it before cat_definir_tudo, outside any lock (catalogo.c).
+void cat_tendencia_registrar(const CatItem *lista, int qtd, const CatFileira *fils, int nf);
+void cat_tendencia_descartar(void);   // Casa (2026-12-22): clears the flag when the publication is dropped
 void cat_definir_tudo(const CatItem *lista, int qtd,
                       const CatFileira *fils, int nFils);
 
@@ -540,15 +548,6 @@ int  cat_completar_basico(int indice, const CatItem *item);
 int  cat_aplicar_localizado(int indice, const char *imdb, const char *titulo,
                             const char *sinopse, const char *logo, const char *fundo);
 
-// Titles similar to `indice`: same type (movie/series) and at least one genre in
-// common, the highest-rated first. Returns how many it wrote.
-//
-// The addon protocol has no "similar" endpoint; Cinemeta does not have one and
-// Xperience only offers "More Like X" for the owner's recent titles, not for an arbitrary one.
-// Crossing the genre within the catalog that is already loaded answers at once, with no
-// network, and is accurate enough for the row to be worth it.
-int           cat_similares(int indice, int *saida, int max);
-
 // Quantas vezes o catalogo INTEIRO foi trocado. Muda => todo indice guardado
 // fora daqui deixou de valer, e as faixas de episodio foram zeradas.
 unsigned      cat_revisao(void);
@@ -561,6 +560,7 @@ unsigned      cat_geracao_episodios(void);
 unsigned      cat_versao_episodios(void);
 // Monotonic clock in ms, for the [perf] markers of the publication.
 double        cat_relogio_ms(void);
+double        cat_espera_ms(void);   // Casa (2026-12-23): draw thread's waits on the publish lock since the last call
 // Rises on every change to ANY item (list mark, progress, new item, replaced or removed), besides every block swap. Cheap to read per frame; whoever derives a list from the catalog rebuilds only when it changes.
 unsigned      cat_revisao_itens(void);
 int           cat_n_episodios(int indiceItem);

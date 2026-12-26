@@ -130,13 +130,11 @@ void avisos_teste_queda(const char *texto);
 #include <stddef.h>
 #define AVISOS_LINHA_H 164.0f
 int   avisos_lista_n(void);
-float avisos_lista_altura(void);
 float avisos_lista_altura_linha(int linha, int focoLinha);
 float avisos_lista_y(int linha, int focoLinha);
-void  avisos_lista_desenhar(float x, float y, float w, float a, int focoLinha);
 // The same list registering each line on the pointer (#99): `focar(linha, 0)`
 // belongs to the host (indices of focoLinha; n = "Dispensar todos"), clipped to the
-// band [clipY0, clipY1). focar NULL = does not register (= avisos_lista_desenhar).
+// band [clipY0, clipY1). focar NULL = does not register.
 void  avisos_lista_desenhar_ptr(float x, float y, float w, float a, int focoLinha,
                                 void (*focar)(int, int), float clipY0, float clipY1);
 // 1 = did something and the host closes; 2 = only changed place (friend requests:

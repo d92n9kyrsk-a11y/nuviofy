@@ -1,4 +1,5 @@
 #include "js.h"
+#include "legivel.h"
 #include <time.h>
 #include <string.h>
 #include <stdlib.h>
@@ -23,6 +24,12 @@ const char *js_fim(const char *p) {
     else if (*p == fecha && --prof == 0) return p + 1;
   }
   return p;
+}
+
+const char *js_fim_elemento(const char *p) {
+  if (!p || *p != '"') return js_fim(p);
+  for (p++; *p && *p != '"'; p++) if (*p == '\\' && p[1]) p++;
+  return *p ? p + 1 : p;
 }
 
 // Finds `"chave"` inside the range, ignoring occurrences inside texts.
@@ -152,6 +159,25 @@ static int lerTextoEm(const char *p, const char *fim, char *dst, size_t tam) {
 int js_cadeia(const char *p, char *dst, size_t tam) {
   if (!p || tam == 0) return 0;
   return lerTextoEm(p, p + strlen(p), dst, tam);
+}
+
+// Casa (2026-12-19): see js.h. Genres were copied raw, so "Variet\u00e0" reached the screen on an Italian show.
+int js_cadeia_curta(const char *p, char *dst, size_t tam) {
+  if (!dst || tam == 0) return 0;
+  dst[0] = 0;
+  if (!p) return 0;
+  if (!lerTextoEm(p, p + strnlen(p, 1024), dst, tam)) return 0;
+  // Casa (2026-12-19): some addons escape twice ("Variet\\u00e0" in the JSON, seen on a Mediaset title on the Mi Box),
+  // so one decode still leaves a literal \u00e0. A genre never holds a real backslash: decode once more.
+  if (strstr(dst, "\\u")) {
+    char dup[256];
+    size_t n = strlen(dst);
+    if (n + 3 <= sizeof dup) {
+      dup[0] = '"'; memcpy(dup + 1, dst, n); dup[n + 1] = '"'; dup[n + 2] = 0;
+      lerTextoEm(dup, dup + n + 2, dst, tam);
+    }
+  }
+  return 1;
 }
 
 int js_texto(const char *ini, const char *fim, const char *chave,
@@ -367,4 +393,185 @@ int js_texto_raiz_em(const char *ini, const char *fim, const char *chave,
     else if (*p == '}' || *p == ']') { prof--; if (prof <= 0) break; }
   }
   return 0;
+}
+
+// --- Casa (2026-12-23): titles in an alphabet without a font (see js.h) ----------------------------------------------
+
+// One title of the answer. `ini`..`fim` is the raw JSON text between the quotes, escapes included.
+enum { TIT_FILME, TIT_SERIE, TIT_PESSOA };
+typedef struct { long id; int tipo; const char *ini, *fim; } JsTitulo;
+typedef struct { long id; int orig, pessoa, serie; const char *ini, *fim; } JsQuadro;
+#define JS_TIT_PROF 32
+
+// 0 when the raw text has a letter without a font. Letters may come as they are or as \\uXXXX.
+static int cruLegivel(const char *p, const char *fim) {
+  while (p < fim) {
+    unsigned u;
+    if ((unsigned char)*p >= 0x80) {
+      const unsigned char *q = (const unsigned char *)p;
+      if (nv_letra_sem_fonte(nv_legivel_cp(&q))) return 0;
+      p = (const char *)q;
+      continue;
+    }
+    if (*p == '\\' && p + 1 < fim) {
+      if (p[1] == 'u' && hex4(p + 2, fim, &u)) {
+        if (nv_letra_sem_fonte(u)) return 0;
+        p += 6;
+      } else p += 2;
+      continue;
+    }
+    p++;
+  }
+  return 1;
+}
+
+// Walks the document once and hands over each titled object when it closes; `ver` returns 0 to stop.
+static void titulosPercorrer(const char *corpo, int (*ver)(const JsTitulo *, void *), void *u) {
+  JsQuadro pilha[JS_TIT_PROF];
+  const char *fim = corpo + strlen(corpo), *p;
+  int prof = 0;
+  for (p = corpo; p < fim; p++) {
+    if (*p == '{' || *p == '[') {
+      if (prof < JS_TIT_PROF) memset(&pilha[prof], 0, sizeof pilha[0]);
+      prof++;
+    } else if (*p == '}' || *p == ']') {
+      if (prof < 1) return;
+      prof--;
+      if (prof < JS_TIT_PROF) {
+        const JsQuadro *q = &pilha[prof];
+        if (q->id > 0 && q->orig && q->ini) {
+          JsTitulo t = { q->id, q->pessoa ? TIT_PESSOA : q->serie ? TIT_SERIE : TIT_FILME, q->ini, q->fim };
+          if (!ver(&t, u)) return;
+        }
+      }
+    } else if (*p == '"') {
+      const char *k = p + 1, *q = fimTextoEm(p, fim), *v;
+      size_t n;
+      JsQuadro *f = prof > 0 && prof <= JS_TIT_PROF ? &pilha[prof - 1] : NULL;
+      if (!q) return;
+      p = q;
+      v = pulaEm(q + 1, fim);
+      if (v >= fim || *v != ':') continue;       // a text of a list, not a key
+      n = (size_t)(q - k);
+      v = pulaEm(v + 1, fim);
+      if (v >= fim) return;
+      if (*v == '"') {
+        const char *vf = fimTextoEm(v, fim);
+        if (!vf) return;
+        if (f) {
+          if (n == 5 && !memcmp(k, "title", 5)) { f->ini = v + 1; f->fim = vf; f->serie = 0; }
+          else if (n == 4 && !memcmp(k, "name", 4) && !f->ini) { f->ini = v + 1; f->fim = vf; f->serie = 1; }
+          else if ((n == 14 && !memcmp(k, "original_title", 14)) || (n == 13 && !memcmp(k, "original_name", 13))) f->orig = 1;
+          else if (n == 20 && !memcmp(k, "known_for_department", 20)) f->pessoa = 1;
+        }
+        p = vf;
+      } else {
+        if (f && n == 2 && !memcmp(k, "id", 2) && *v >= '0' && *v <= '9') f->id = strtol(v, NULL, 10);
+        if (f && n == 20 && !memcmp(k, "known_for_department", 20)) f->pessoa = 1;   // null for someone little known
+        p = v - 1;                                // the loop goes on from the value: it may open an object or a list
+      }
+    }
+  }
+}
+
+// The answers with only letters the app has, nearly all of them, stop here.
+static int titulosSuspeitos(const char *corpo) {
+  return corpo && (!nv_texto_legivel(corpo) || strstr(corpo, "\\u"));
+}
+
+static int verContar(const JsTitulo *t, void *u) {
+  if (t->tipo != TIT_PESSOA && !cruLegivel(t->ini, t->fim)) ++*(int *)u;
+  return 1;
+}
+int js_titulos_ilegiveis(const char *corpo) {
+  int n = 0;
+  if (titulosSuspeitos(corpo)) titulosPercorrer(corpo, verContar, &n);
+  return n;
+}
+
+typedef struct { int pular, achou; long id; int serie; } JsAchar;
+static int verAchar(const JsTitulo *t, void *u) {
+  JsAchar *a = u;
+  if (t->tipo == TIT_PESSOA || cruLegivel(t->ini, t->fim)) return 1;
+  if (a->pular-- > 0) return 1;
+  a->achou = 1; a->id = t->id; a->serie = t->tipo == TIT_SERIE;
+  return 0;
+}
+int js_titulo_ilegivel(const char *corpo, int pular, long *id, int *serie) {
+  JsAchar a = { pular, 0, 0, 0 };
+  if (!titulosSuspeitos(corpo)) return 0;
+  titulosPercorrer(corpo, verAchar, &a);
+  if (a.achou) { if (id) *id = a.id; if (serie) *serie = a.serie; }
+  return a.achou;
+}
+
+typedef struct { JsTitulo *v; int n, cap, ruins; } JsLista;
+static int verJuntar(const JsTitulo *t, void *u) {
+  JsLista *l = u;
+  if (cruLegivel(t->ini, t->fim) == l->ruins || t->fim <= t->ini) return 1;
+  if (l->n == l->cap) {
+    int cap = l->cap ? l->cap * 2 : 64;
+    JsTitulo *v = realloc(l->v, sizeof *v * (size_t)cap);
+    if (!v) return 0;
+    l->v = v; l->cap = cap;
+  }
+  l->v[l->n++] = *t;
+  return 1;
+}
+int js_titulos_trocar(char **corpo, const char *outro) {
+  JsLista ruins = { NULL, 0, 0, 1 }, bons = { NULL, 0, 0, 0 };
+  const char *lido;
+  char *novo, *w;
+  size_t tam;
+  int i, j, n = 0;
+  if (!corpo || !*corpo || !outro || !titulosSuspeitos(*corpo)) return 0;
+  titulosPercorrer(*corpo, verJuntar, &ruins);
+  if (ruins.n) titulosPercorrer(outro, verJuntar, &bons);
+  tam = strlen(*corpo) + 1;
+  // The list comes in the order the objects CLOSE: a title inside another object may come before the outer one's own.
+  for (i = 1; i < ruins.n; i++) {
+    JsTitulo t = ruins.v[i];
+    for (j = i; j > 0 && ruins.v[j - 1].ini > t.ini; j--) ruins.v[j] = ruins.v[j - 1];
+    ruins.v[j] = t;
+  }
+  for (i = 0; i < ruins.n; i++) {
+    for (j = 0; j < bons.n && (bons.v[j].id != ruins.v[i].id || bons.v[j].tipo != ruins.v[i].tipo); j++) {}
+    if (j == bons.n) { ruins.v[i].id = -1; continue; }
+    tam += (size_t)(bons.v[j].fim - bons.v[j].ini);
+    ruins.v[i].tipo = j;                          // from here on: which good title goes in
+    n++;
+  }
+  novo = n ? malloc(tam) : NULL;
+  if (novo) {
+    lido = *corpo; w = novo;
+    for (i = 0; i < ruins.n; i++) {
+      const JsTitulo *r = &ruins.v[i], *b;
+      if (r->id < 0) continue;
+      b = &bons.v[r->tipo];
+      memcpy(w, lido, (size_t)(r->ini - lido)); w += r->ini - lido;
+      memcpy(w, b->ini, (size_t)(b->fim - b->ini)); w += b->fim - b->ini;
+      lido = r->fim;
+    }
+    strcpy(w, lido);
+    free(*corpo);
+    *corpo = novo;
+  } else n = 0;
+  free(ruins.v); free(bons.v);
+  return n;
+}
+
+int js_titulo_traducao(const char *corpo, int serie, char *dst, size_t tam) {
+  const char *p;
+  char t[200];
+  if (!corpo || !dst || !tam) return 0;
+  dst[0] = 0;
+  for (p = js_array(corpo, NULL, "translations"); p; p = js_prox(js_fim(p))) {
+    const char *f = js_fim(p), *d = achaChave(p, f, "data");
+    char iso[8] = "";
+    if (!d || !js_texto_raiz_em(d, f, serie ? "name" : "title", t, sizeof t) || !t[0]) continue;
+    js_texto(p, f, "iso_639_1", iso, sizeof iso);
+    if (!strcmp(iso, "en") && nv_texto_legivel(t)) { snprintf(dst, tam, "%s", t); return 1; }
+    if (!dst[0] && nv_texto_latino(t)) snprintf(dst, tam, "%s", t);
+  }
+  return dst[0] != 0;
 }

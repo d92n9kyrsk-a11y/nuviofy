@@ -44,6 +44,7 @@ void servidores_esquecer_todos(void);   // servidores.c: wipe every profile's to
 #include "catordemcache.h"
 #include "contacache.h"
 #include "descoberta.h"
+extern int desc_continuar_da_conta(void) __attribute__((weak));   // Casa (2026-12-24): absent in the sync tests
 #include "simkl.h"
 #include "homeestado.h"
 #include "cachearte.h"
@@ -1254,10 +1255,14 @@ static void empurrarAjustes(void) {
     printf("[sync] ajustes locais pendentes, mas sem blob da conta para costurar: nada enviado\n");
     return;
   }
-  if (ajustes_mesclar_blob(ajustesBlob, &mesclado) <= 0 || !mesclado) {
+  int mescla = ajustes_mesclar_blob(ajustesBlob, &mesclado);
+  if (mescla <= 0 || !mesclado) {
     // Nothing differs from the freshly pulled account blob: skip the upload.
     free(mesclado);
     sujoAjustes = 0;
+    // Casa (2026-12-21): the account already matches this TV, so the badge guard (B4) has nothing left to protect;
+    // left in place it would block badge restores from other devices on this profile forever.
+    if (mescla == 0 && ajustes_mescla_igual()) { char marca[48]; snprintf(marca, sizeof marca, "selos-local-p%d.txt", perfilDoCiclo); dados_apagar(marca); }
     nv_perfil_sessao_destravar();
     return;
   }
@@ -1279,6 +1284,8 @@ static void empurrarAjustes(void) {
     ajustesBlobGeracao++;
     // Does NOT turn on temAjustesBlob: the blob is now the local state; applying it would be work to change nothing.
     printf("[sync] ajustes desta TV guardados na conta\n");
+    // Casa (21/12/2026): Reddit B4. The pushed blob carries this TV's badge files: the account copy may win again.
+    { char marca[48]; snprintf(marca, sizeof marca, "selos-local-p%d.txt", perfilDoCiclo); dados_apagar(marca); }
   } else {
     free(mesclado);
     if (r && nuvem_erro_ausente(r)) {
@@ -1869,7 +1876,9 @@ void sync_passo(unsigned agoraMs) {
       contalib_aplicar_vistos();
     free(vistosBlob); vistosBlob = NULL; temVistosBlob = 0;
     // The account's "up next" (issue #199) comes from these views. New views with no Trakt/Simkl up: the row is rebuilt, otherwise only the next cycle (10 min) would show them.
-    if (rev != contalib_vistos_revisao() && !trakt_ativo() && !simkl_ativo())
+    // Casa (2026-12-24): also with one of them linked, when the row is using the account (see montarContinuarDe).
+    if (rev != contalib_vistos_revisao() &&
+        ((!trakt_ativo() && !simkl_ativo()) || (desc_continuar_da_conta && desc_continuar_da_conta())))
       desc_refazer_continuar();
   }
   // THE ACCOUNT JOURNAL ON TOP of what came: what the person marked/unmarked here and is not yet in the account (or has just entered it) keeps counting on screen,
@@ -1907,6 +1916,8 @@ void sync_passo(unsigned agoraMs) {
     aplicarAjustes = 0;   // from now on, what the person changes on the TV stays
     __atomic_store_n(&ajustesRestaurando, 0, __ATOMIC_RELEASE);
     ajustesDetectarMudancas();
+    // Casa (2026-12-26): what was changed on this TV before the answer stayed, and now goes up to the account like any change.
+    if (ajustes_tocados_fim()) sync_proteger_ajustes_locais();
   }
   // #187: one line per new blob (applied or protected) saying which language the TV asks TMDB for and what the account stores. The generation changes with each blob.
   { static unsigned relatado;
@@ -2352,6 +2363,7 @@ void sync_trocar_perfil(int antes) {
     __atomic_store_n(&ajustesRestaurando, 0, __ATOMIC_RELEASE);
     dados_gravar(SY_AJUSTES_LOCAIS, "1\n");
     sujoAjustes = 1;
+    ajustes_tocados_fim();   // Casa (2026-12-26): everything here is kept and goes up, the single notes have no more use
     printf("[sync] perfil %d tinha ajustes desta TV sem subir: mantidos\n", depois);
     fflush(stdout);
   }
@@ -2406,9 +2418,27 @@ int sync_home_fontes_prontas(void) {
          nv_perfil_sessao_atual(PRONTO_LER(estruturaSessaoAplicada));
 }
 
+// Casa (21/12/2026): R44. The blob is replaced by the sync thread under the profile-session lock; the copy is taken
+// under the same lock and only when it belongs to the active profile.
+char *sync_ajustes_blob_copia(void) {
+  char *c = NULL;
+  if (nv_perfil_sessao_travar(nv_perfil_sessao_ler())) {
+    if (ajustesBlob && ajustesBlobPerfil == perfis_ativo()) c = strdup(ajustesBlob);
+    nv_perfil_sessao_destravar();
+  }
+  return c;
+}
+unsigned sync_ajustes_blob_geracao(void) { return __atomic_load_n(&ajustesBlobGeracao, __ATOMIC_ACQUIRE); }
+
+// Casa (2026-12-26): the account's settings are still on the way, so what the person changes now is noted (ajustes.c).
+int sync_ajustes_restaurando(void) {
+  return sessao_logada() && __atomic_load_n(&ajustesRestaurando, __ATOMIC_ACQUIRE);
+}
+
 void sync_proteger_ajustes_locais(void) {
-  // Cloud wins while a login/profile restore is pending, including retries.
-  if (sessao_logada() && __atomic_load_n(&ajustesRestaurando, __ATOMIC_ACQUIRE)) return;
+  // Cloud wins while a login/profile restore is pending, including retries. Casa (2026-12-26): except for the settings
+  // the person changes meanwhile, which ajustes.c notes and keeps (ajustes_tocados_fim).
+  if (sync_ajustes_restaurando()) return;
   aplicarAjustes = 0;
   dados_gravar(SY_AJUSTES_LOCAIS, "1\n");
   // AND MARKS IT TO GO UP (#85). The two things go together on purpose: the protection holds the account's blob UNTIL the push happens, and the push is what resolves
@@ -2537,5 +2567,3 @@ void sync_esquecer_usuario(void) {
   resumoFixo("sem conta");
   printf("[sync] dados do usuario apagados deste aparelho\n");
 }
-
-void        sync_encerrar(void)    { }

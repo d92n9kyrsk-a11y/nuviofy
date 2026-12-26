@@ -55,6 +55,7 @@
 #include "ponteiro.h"
 #include "rolagemtoque.h"
 #include "telefoneui.h"
+#include "foco_comando.h"  // Casa (2026-12-22): one focus for the commands, with regras_ui.h
 #include "epg.h"
 #include "rede.h"
 #include "addons.h"
@@ -65,6 +66,7 @@
 #include "m3u.h"
 #include "iptvfontes.h"
 #include "iptvid.h"
+#include "iptvarq.h"     // Casa (2026-12-23): the archive (replay) of M3U channels
 #if __has_include("backupcategories.h")
 #include "backupcategories.h"
 #define NV_GUIA_BACKUP_CATEGORIAS 1
@@ -77,6 +79,7 @@
 #include "perfisessao.h"
 #include "marco.h"
 #include "js.h"
+#include "menu.h"
 #include "gfx.h"
 #include "text.h"
 #include "tex_cache.h"
@@ -123,8 +126,10 @@
 // video, which moves, needs no reading: the eye goes to it anyway. With the preview
 // on the left, the program title would fall in the middle of the screen, far from
 // the channel column of the grid, which is where the person is.
-#define G_AREA_X   NV_MARGEM_X
-#define G_AREA_W   (NV_TELA_W - 2.0f * NV_MARGEM_X)
+// Casa (2026-12-22): the side margin comes from the graphic rules (regras_ui.h); the phone keeps its own.
+static float gMargem(void) { return telefoneui_ativo() ? NV_MARGEM_X : NV_R_MARGEM_X; }
+#define G_AREA_X   gMargem()
+#define G_AREA_W   (NV_TELA_W - 2.0f * G_AREA_X)
 #define G_AREA_DIR (G_AREA_X + G_AREA_W)
 static int gRetrato(void) {
 #ifdef NV_TOUCH_UI
@@ -133,25 +138,52 @@ static int gRetrato(void) {
   return 0;
 #endif
 }
+// Casa (2026-12-22): text sizes of the graphic rules. The guide draws at 1:1, so its small styles (15, 21, 22, 23 px)
+// reached the TV as they are: nothing here goes below 24 real px any more. The phone keeps the style it had.
+static TxtEstilo gE(TxtEstilo regra, TxtEstilo telefone) { return telefoneui_ativo() ? telefone : regra; }
+#define GE_APOIO  gE(TXT_R_APOIO, TXT_CAPTION)       // secondary text, help lines
+#define GE_META   gE(TXT_R_APOIO, TXT_DET_META2)     // counts, times
+#define GE_ROTULO gE(TXT_R_APOIO_B, TXT_PG_ROTULO)   // chips, small headings, hour pill
 static float gTopoFim = 80.0f;
 static void gTopoMedir(void);
 static float gPreviewLargura(void);
-#define G_HERO_Y   (gRetrato() ? gTopoFim + 60.0f : 204.0f)
+// Casa (2026-12-19): LIVE TV IN COLUMNS (proposal 2, approved by the owner; GitHub #18 and Reddit, S4S3350Z). In list
+// mode on the TV the screen becomes: a compact band on top (channel, program, small preview, the guide buttons), a
+// column on the left with the sources and the categories, then the channels (no number unless the person wants it) and
+// the grid, with lower rows (about ten channels instead of five). Cards mode, the mini strip over the video and the
+// phone keep the old layout. gBarraFim is the bottom of the app's top bar (Opera's is 74 px high, y 25..99): the guide
+// header used to start at a fixed y 96 and touched the bar and the profile picture (owner's photo, 19/12).
+static int gColunas(void);
+static float gBarraFim(void);
+static int gNumeros(void);
+#define G_FX_Y     (gBarraFim() > 0.0f ? gBarraFim() + 18.0f : 32.0f)   // top of the band
+#define G_FX_H     236.0f
+#define G_FX_PAD    12.0f
+#define G_LC_W     320.0f    // left column (sources and categories)
+#define G_LC_ROW    54.0f
+#define G_LC_HEAD   44.0f    // small heading above the sources and above the categories
+// Casa (2026-12-20): the left column became a drawer over the grid (owner approved the mock-up: "too cluttered"), so the
+// channels always start at the margin; LEFT at the start of the grid still opens the column (desenharColuna, colA).
+#define G_COL_X    (G_AREA_X)   // left edge of the channel column
+// Casa (2026-12-19): the hero also steps down when the guide buttons move below the top bar (cards mode).
+#define G_HERO_Y   (gRetrato() ? gTopoFim + 60.0f : fmaxf(204.0f, G_CHIPS_Y + G_TOPO_H + 56.0f))
 // PREVIEW: 800x450 is 41.7% of the width, exact 16:9. The SAME numbers cut the GL
 // surface (desenharHero) and position the video plane (the "mini in the guide"
 // session of the player gets these numbers via guia_preview_rect). One place only,
 // otherwise the cut-out and the video drift apart.
 #define G_PREVIEW_W gPreviewLargura()
 #define G_PREVIEW_H (G_PREVIEW_W * (9.0f / 16.0f))
-#define G_PREVIEW_X (gRetrato() ? G_AREA_X + (G_AREA_W - G_PREVIEW_W) * 0.5f : NV_TELA_W - G_PREVIEW_W)
+#define G_PREVIEW_X (gRetrato() ? G_AREA_X + (G_AREA_W - G_PREVIEW_W) * 0.5f \
+                     : gColunas() ? G_AREA_DIR - G_FX_PAD - G_PREVIEW_W : NV_TELA_W - G_PREVIEW_W)
 #define G_INFO_H    450.0f
-#define G_PREVIEW_Y (gRetrato() ? G_HERO_Y + G_INFO_H + 24.0f : 0.0f)
-#define G_PREVIEW_RAIO (gRetrato() ? 16.0f : 0.0f)          // px; becomes a fraction of the smaller side when used
+#define G_PREVIEW_Y (gRetrato() ? G_HERO_Y + G_INFO_H + 24.0f : gColunas() ? G_FX_Y + G_FX_PAD : 0.0f)
+#define G_PREVIEW_RAIO (gRetrato() ? 16.0f : gColunas() ? 18.0f : 0.0f)   // px; becomes a fraction of the smaller side when used
 // Channel info to the left of the preview, with 48 px of gap before it.
 #define G_INFO_X   G_AREA_X
 #define G_INFO_W   (gRetrato() ? G_AREA_W : G_PREVIEW_X - 48.0f - G_INFO_X)
 // Top of the grid (ruler in list mode, first row in cards mode).
-#define G_TOPO     (G_PREVIEW_Y + G_PREVIEW_H + 22.0f)
+// Casa (2026-12-20): in columns the guide buttons left the band for their own thin row under it (G_CHIPS_Y).
+#define G_TOPO     (gColunas() ? G_FX_Y + G_FX_H + 14.0f + G_TOPO_H + 14.0f : G_PREVIEW_Y + G_PREVIEW_H + 22.0f)
 #define G_CARD_W   330.0f
 #define G_CARD_H   226.0f
 #define G_GAP_X     20.0f
@@ -181,12 +213,15 @@ static float gPreviewLargura(void);
 // Row of 80 (cell of 72 + 8 gap): a 28 px title and a 23 px time fit in two lines
 // with room, and FIVE visible channels remain below the hero, the number of
 // reference guides with a large preview.
-#define G_L_ROW      (gRetrato() ? 120.0f : 80.0f)
+// Casa (2026-12-19): 62 in columns: a one-line cell (title only, the ruler gives the times), as on the mini strip.
+#define G_L_ROW      (gRetrato() ? 120.0f : gColunas() ? 62.0f : 80.0f)
 #define G_L_CEL      (G_L_ROW - 8.0f)
 #define G_L_HEAD     44.0f     // cabecalho de categoria, discreto (22 px)
-#define G_L_COL     400.0f
-#define G_L_NUM_W   64.0f   // Casa (2026-12-15): column of the channel number, before the logo
-#define G_L_FAIXA_X (G_AREA_X + G_L_COL + 8.0f)
+#define G_L_COL     (gColunas() ? 380.0f : 400.0f)
+// Casa (2026-12-15): column of the channel number, before the logo.
+// Casa (2026-12-19): 0 when the person hides the numbers (Options > Numbers).
+#define G_L_NUM_W   (gNumeros() ? 64.0f : 0.0f)
+#define G_L_FAIXA_X (G_COL_X + G_L_COL + 8.0f)
 #define G_L_FAIXA_W (G_AREA_DIR - G_L_FAIXA_X)
 // 120 min window: at 1352 px that is 11.3 px per minute. A half hour measures 338 px,
 // and a 5 min block (the smallest grid slot on free-to-air TV) still has 56 px.
@@ -205,10 +240,16 @@ static float gPreviewLargura(void);
 // secondary navigation; what weighs on screen is the hero.
 #define G_TOPO_Y     32.0f
 #define G_TOPO_H     (gRetrato() ? 72.0f : 48.0f)
-#define G_CHIPS_Y    (G_TOPO_Y + G_TOPO_H + 16.0f)
+// Casa (2026-12-19): never under the app's top bar (it touched it with Opera's 74 px bar); in columns the buttons sit at
+// the bottom of the band, left of the preview.
+// Casa (2026-12-20): in columns, a row of their own under the band (the band keeps only the program and the preview).
+#define G_CHIPS_Y    (gColunas() ? G_FX_Y + G_FX_H + 14.0f \
+                      : gRetrato() ? G_TOPO_Y + G_TOPO_H + 16.0f \
+                      : fmaxf(G_TOPO_Y + G_TOPO_H + 16.0f, gBarraFim() + 16.0f))
 #define G_CHIP_PAD   20.0f
-#define G_CHIP_TEXTO (gRetrato() ? TXT_V2_SEG : TXT_PG_ROTULO)
+#define G_CHIP_TEXTO (gRetrato() ? TXT_V2_SEG : GE_ROTULO)
 static float gPreviewLargura(void) {
+  if (gColunas()) return (G_FX_H - 2.0f * G_FX_PAD) * (16.0f / 9.0f);   // Casa (2026-12-19): 377x212 inside the band
   if (!gRetrato()) return 992.0f;   // 558 px high: same grid position, art reaches top/right.
   // The ruler, one category and three channels stay visible even when the translated
   // controls take up more lines. The video keeps 16:9.
@@ -218,7 +259,7 @@ static float gPreviewLargura(void) {
 // CATEGORIES is the first chip: the VISIBLE door to the categories panel, which used
 // to open only by holding the arrow (nobody discovers a gesture they cannot see).
 enum { G_TOPO_BUSCAR = 0, G_TOPO_CATEGORIAS, G_TOPO_CARTOES, G_TOPO_LISTA, G_TOPO_OPCOES, G_TOPO_ADDONS, G_TOPO_FILTROS, G_TOPO_DIAG,
-       G_TOPO_LIMPAR, G_TOPO_PREVIEW, G_TOPO_N };
+       G_TOPO_LIMPAR, G_TOPO_PREVIEW, G_TOPO_NUMEROS, G_TOPO_N };   // Casa (2026-12-19): NUMEROS, last item of Options
 #define G_TOPO_PRIMARIOS (G_TOPO_OPCOES + 1)
 
 #ifdef NV_TOUCH_UI
@@ -289,6 +330,9 @@ typedef struct {
   const char *tvgNome;  // tvg-name (M3U)
   const char *url;      // M3U: the channel URL (never in logs)
   const char *ua, *ref; // M3U: cabecalhos do canal
+  // Casa (2026-12-23): M3U: the provider's archive as iptvarq.h keeps it (days, correction, kind, template), "" =
+  // none. The template may carry the user name and password: never in logs.
+  const char *arq;
   unsigned long long logoId, logoNome;  // donor lookup keys; provider metadata stays intact
   int  cat;             // indice em cats[]
   int  epg;             // -1 = not resolved yet; -2 = no real grid
@@ -464,12 +508,25 @@ static int sFonte(int tipo, const char *ref, const char *nome, const char *base)
 }
 
 // Group (with the count of what the source offered) in the full list of the source.
+#define G_GRUPOS_MAX 4096
 static int sGrupoInfo(int f, const char *nome, int somar) {
   GFonteLtv *F = &sLtvF[f];
   int i;
   for (i = F->ngi - 1; i >= 0; i--) if (!strcmp(F->gi[i].nome, nome)) break;
   if (i < 0) {
     GGrupoInfo *no;
+    // Casa (2026-12-18): groups had no cap, and this lookup is linear: a VOD-style M3U with a different
+    // group-title on every entry made tens of thousands of groups, quadratic here and again on the draw thread
+    // (cache read at startup, filter panel). Past G_GRUPOS_MAX a new group is not listed (-1, as on a failed
+    // realloc: every caller handles it); its channels still load and only the group panel misses it.
+    if (F->ngi >= G_GRUPOS_MAX) {
+      static char avisada[LTV_CHAVE];
+      if (strcmp(avisada, F->chave)) {
+        snprintf(avisada, sizeof avisada, "%s", F->chave);
+        printf("[guia] fonte %s: mais de %d grupos, os outros ficam fora do painel\n", F->chave, G_GRUPOS_MAX);
+      }
+      return -1;
+    }
     if (F->ngi % 64 == 0) {
       no = realloc(F->gi, sizeof *no * (size_t)(F->ngi + 64));
       if (!no) return -1;
@@ -514,6 +571,7 @@ static int sCanalPorId(int f, const char *id) {
 // Store bounded candidates from JSON, M3U or cache; visible quotas apply later.
 typedef struct {
   const char *id, *nome, *logo, *desc, *epgId, *tvgNome, *url, *ua, *ref, *grupo, *tipo;
+  const char *arq;      // Casa (2026-12-23): M3U archive (see GCanal.arq); NULL = none
   int numero;
   int sug;              // 1 = no category (livecat.h suggests one after the load)
 } GCru;
@@ -660,13 +718,17 @@ static int sCanalAdd(int f, const GCru *c) {
   if (antigo) {
     sAltAdd(antigo, antigo, g->nome);
     const char *fields[] = {g->id, g->nome, g->logo, g->desc, g->epgId, g->tvgNome,
-                            g->url, g->ua, g->ref, g->tipo, g->grupoOriginal};
+                            g->url, g->ua, g->ref, g->tipo, g->grupoOriginal, g->arq};
     for (size_t i = 0; i < sizeof fields / sizeof fields[0]; i++)
       sTextoSubstituido += strlen(fields[i]) + 1;
   }
   memset(g, 0, sizeof *g);
   g->id = ltv_dup(&sArena, c->id);
-  g->nome = ltv_dup(&sArena, c->nome);
+  // Casa (2026-12-18): a malformed M3U can carry a 16 KB #EXTINF name, copied whole for each of 30000 candidates
+  // (and twice during compaction). 255 bytes like GF_NOME, cut on a UTF-8 character boundary.
+  { size_t k = c->nome ? strnlen(c->nome, 255) : 0;
+    if (k == 255) while (k > 0 && ((unsigned char)c->nome[k] & 0xC0) == 0x80) k--;
+    g->nome = ltv_dupn(&sArena, c->nome, k); }
   g->logo = ltv_dup(&sArena, c->logo);
   // Full descriptions belong to display slots, not the 30000-candidate scan.
   // Overflow winners retain playback metadata and may publish without a description.
@@ -678,6 +740,7 @@ static int sCanalAdd(int f, const GCru *c) {
   g->url = ltv_dup(&sArena, c->url);
   g->ua = ltv_dup(&sArena, c->ua);
   g->ref = ltv_dup(&sArena, c->ref);
+  g->arq = ltv_dup(&sArena, c->arq);   // Casa (2026-12-23)
   g->base = sLtvF[f].base;
   g->tipo = ltv_dup(&sArena, c->tipo);
   g->cat = cat;
@@ -702,6 +765,25 @@ static int sCanalAdd(int f, const GCru *c) {
 static int sGruposEscolhidos(int f, const char **v, int max) {
   LtvPref *p = ltv_pref(sLtvF[f].chave, 0);
   return p ? ltv_pref_grupos(p, v, max) : 0;
+}
+// Casa (2026-12-20): many lists put the channel number in the name ("3. Rai 3", "20 - 20"), and the guide showed it
+// twice beside its own number column ("3  3. Rai 3"). Returns the name without that prefix and, in *num, the number it
+// carried (the one the person knows); the name is returned whole when nothing would be left.
+static const char *gNomeLimpo(const char *nome, int *num) {
+  const char *p = nome;
+  int v = 0, d = 0;
+  if (!p) return "";
+  while (*p >= '0' && *p <= '9' && d < 5) { v = v * 10 + (*p - '0'); p++; d++; }
+  if (!d || (*p >= '0' && *p <= '9')) return nome;
+  while (*p == ' ') p++;
+  if (*p != '.' && *p != '-' && *p != '|' && *p != ')' && *p != ':') return nome;
+  p++;
+  // A space must follow the separator: "1-800 Flowers", "9-1-1", "3:10 to Yuma" and "11.22.63" stay whole.
+  if (*p != ' ') return nome;
+  while (*p == ' ') p++;
+  if (!*p) return nome;
+  if (num) *num = v;
+  return p;
 }
 static int nomeNaLista(const char *nome, const char *const *v, int n) {
   int i;
@@ -814,7 +896,32 @@ static void favAplicar(void) {
     canais[i].fav = favIndiceCanal(&canais[i]) >= 0;
 }
 
+// Casa (2026-12-22): RECENTLY WATCHED CHANNELS, only for the Live TV row on Home (R52). Same "key TAB id" lines and the
+// same file rule as the favorites; the addon base never goes in the file, it can carry a token.
+#define G_MAX_ULT 12
+static GFav ult[G_MAX_ULT]; static int nUlt, ultLido;
+static unsigned homeRev = 1;   // moves when the published list, the favorites or the recents change
+static void ultLer(void) {
+  char nome[48], *t, *p;
+  if (ultLido) return;
+  ultLido = 1; nUlt = 0;
+  arquivoPerfil("ltv-rec", nome, sizeof nome);
+  t = dados_ler(nome);
+  for (p = t; p && *p && nUlt < G_MAX_ULT;) {
+    size_t k = strcspn(p, "\n");
+    char linha[200];
+    if (k < sizeof linha) {
+      memcpy(linha, p, k); linha[k] = 0;
+      if (ltv_fav_linha(linha, ult[nUlt].chave, sizeof ult[nUlt].chave, ult[nUlt].id, sizeof ult[nUlt].id)) nUlt++;
+    }
+    p += k; if (*p) p++;
+  }
+  free(t);
+}
+
 static void vistaMontar(void);
+static int focoLin, focoCol, filtro;   // Casa (2026-12-26): tentative definitions, the screen state defines them again below
+static int nLinhas(void); static int linhaCatDe(int l); static int linhaN(int l); static GCanal *linhaItem(int l, int c); static void focoValido(void);   // Casa (2026-12-26): used by favAlternar
 static void favAlternar(GCanal *c) {
   int i = favIndiceCanal(c);
   if (i >= 0) { memmove(&fav[i], &fav[i + 1], (size_t)(nFav - i - 1) * sizeof fav[0]); nFav--; c->fav = 0; }
@@ -827,7 +934,26 @@ static void favAlternar(GCanal *c) {
   nFavOrd = 0;
   for (i = 0; i < nCanais && nFavOrd < G_MAX_FAV; i++)
     if (canais[i].fav) favOrd[nFavOrd++] = i;
-  vistaMontar();
+  // Casa (2026-12-26): KEEP THE FOCUS ON THE SAME CHANNEL. Starring the first favorite inserts the Favorites row at the
+  // top (and removing the last one takes it away), so every row index shifts by one while focoLin stayed put: on the
+  // Mi Box the focus landed on the section header instead of the channel just starred. The focused channel and the
+  // row it was in are remembered and found again in the rebuilt list; a channel no longer in that row (unstarred from
+  // the Favorites row) falls back to guia_focar_id, which picks its category. focoPend is cleared as guia_reordenar does.
+  { GCanal *f = focoLin >= 0 && focoLin < nLinhas() ? linhaItem(focoLin, focoCol) : NULL;
+    int catFoco = f ? linhaCatDe(focoLin) : 0, achou = 0, l, k;
+    char idFocoFav[80];
+    snprintf(idFocoFav, sizeof idFocoFav, "%s", f ? f->id : "");
+    vistaMontar();
+    if (!idFocoFav[0]) return;
+    for (l = 0; l < nLinhas() && !achou; l++)
+      if (linhaCatDe(l) == catFoco)
+        for (k = 0; k < linhaN(l); k++)
+          if (!strcmp(linhaItem(l, k)->id, idFocoFav)) { focoLin = l; focoCol = k; achou = 1; break; }
+    // Casa (2026-12-26): only under All. Under a filter (Favorites, one source) guia_focar_id would switch the filter
+    // back to All when the channel left the view (unstarring under Favorites): there the focus is only kept in range.
+    if (!achou && filtro == -1 /* G_FILTRO_TODAS, defined below */) { guia_focar_id(idFocoFav); focoPend[0] = 0; }
+    else if (!achou) focoValido();
+  }
 }
 
 // --- display mode ------------------------------------------------------------
@@ -876,6 +1002,26 @@ static void previewLer(void) {
 static void previewGravar(void) {
   char nome[48]; arquivoPerfil("preview", nome, sizeof nome);
   dados_gravar(nome, previewLigado ? "1\n" : "0\n");
+}
+// Casa (2026-12-19): channel numbers on or off (GitHub #18: numbers from the provider are noise to some people, and they
+// take 64 px of the channel column). On by default: the owner asked for them before the logo on 15/12. Per profile, like
+// the preview.
+static int numerosLigado = 1, numerosLido;
+static void numerosLer(void) {
+  char *t = lerPerfil("numeros");
+  numerosLido = 1;
+  numerosLigado = 1;
+  if (!t) return;
+  numerosLigado = (t[0] != '0');
+  free(t);
+}
+static void numerosGravar(void) {
+  char nome[48]; arquivoPerfil("numeros", nome, sizeof nome);
+  dados_gravar(nome, numerosLigado ? "1\n" : "0\n");
+}
+static int gNumeros(void) {
+  if (!numerosLido) numerosLer();
+  return numerosLigado;
 }
 
 // --- what each account addon declares -----------------------------------------
@@ -1058,18 +1204,24 @@ static int *zapL; static int nZapL, capZapL;
 
 #include "guia_grupos.inc"
 #include "guia_categorias.inc"
+#include "guia_meus.inc"   // Casa (2026-12-24): R69, channel groups picked by hand
 
 static int mostraFav(void) {
   return nFavOrd > 0 && (filtro == G_FILTRO_TODAS || filtro == G_FILTRO_FAV);
 }
-static int nLinhas(void) { return nVis + (mostraFav() ? 1 : 0); }
+// Casa (2026-12-24): R69: Favorites, then my groups (gmNVis, 0 when there is none), then the categories.
+static int nLinhas(void) { return nVis + gmNVis + (mostraFav() ? 1 : 0); }
 static int linhaEhFav(int l) { return mostraFav() && l == 0; }
-static int linhaCatDe(int l) {  // indice em cats[], -1 = favoritos
-  return linhaEhFav(l) ? -1 : vis[l - (mostraFav() ? 1 : 0)];
+static int linhaCatDe(int l) {  // indice em cats[], -1 = favoritos, -2-g = my group g
+  if (linhaEhFav(l)) return -1;
+  l -= mostraFav() ? 1 : 0;
+  return l < gmNVis ? -2 - gmVis[l] : vis[l - gmNVis];
 }
 static int linhaN(int l) {
+  int c;
   if (l < 0 || l >= nLinhas()) return 0;
-  return linhaEhFav(l) ? nFavOrd : catN[linhaCatDe(l)];
+  c = linhaCatDe(l);
+  return c == -1 ? nFavOrd : c < -1 ? gmN[-2 - c] : catN[c];
 }
 // "Esportes · Xtream" under All when there is more than one source (decision 2: groups
 // with the same name from different sources are different rows, and the screen says
@@ -1079,6 +1231,7 @@ static const char *linhaNome(int l) {
   int c;
   if (linhaEhFav(l)) return i18n("Favoritos");
   c = linhaCatDe(l);
+  if (c < -1) return gmNome[-2 - c];
   if (filtro == G_FILTRO_TODAS && nLtvF > 1 && cats[c].fonte >= 0 && cats[c].fonte < nLtvF) {
     snprintf(buf, sizeof buf, "%s  \xc2\xb7  %s", i18n(cats[c].nome), ltvF[cats[c].fonte].nome);
     return buf;
@@ -1088,6 +1241,8 @@ static const char *linhaNome(int l) {
 static GCanal *linhaItem(int l, int c) {
   if (c < 0 || c >= linhaN(l)) return NULL;
   if (linhaEhFav(l)) return &canais[favOrd[c]];
+  { int g = -2 - linhaCatDe(l);
+    if (g >= 0) return &canais[gmOrd[gmIni[g] + c]]; }
   return &canais[catIni[linhaCatDe(l)] + c];
 }
 
@@ -1101,6 +1256,7 @@ static int vetorCabe(int **v, int *cap, int n) {
 
 static void vistaMontar(void) {
   int i;
+  homeRev++;
   if (filtro >= 0) {
     // The source of the filter by its KEY: the republication can change the index.
     for (i = 0; i < nLtvF && strcmp(ltvF[i].chave, filtroChave); i++) {}
@@ -1110,6 +1266,7 @@ static void vistaMontar(void) {
   nFavOrd=0;
   for(i=0;i<nCanais && nFavOrd<G_MAX_FAV;i++)
     if(canais[i].fav && fonteVisivel(canais[i].fonte) && !categoriaOculta(canais[i].cat))favOrd[nFavOrd++]=i;
+  gmMontar(filtro == G_FILTRO_TODAS);
   nVis = 0; nZapL = 0;
   if (!vetorCabe(&vis, &capVis, nCats) || !vetorCabe(&zapL, &capZapL, nCanais)) return;
   if (filtro != G_FILTRO_FAV)
@@ -1467,7 +1624,10 @@ static int sCotaCompleta(int f) {
 }
 static int carregarCatalogo(const GFonte *f, int fl) {
   int ok = 0;
-  for (int skip = 0; cargaAtual() && !sCotaCompleta(fl); skip += G_PAGINA) {
+  // Casa (2026-12-18): page cap. An addon that ignores skip and alternates pages (A, B, A, B) passed the
+  // "same page as before" check and kept the load thread on the network for good; 500 pages is well above
+  // G_CANDIDATOS_MAX.
+  for (int skip = 0; cargaAtual() && !sCotaCompleta(fl) && skip < 500 * G_PAGINA; skip += G_PAGINA) {
     int novos = 0, n = lerPagina(f, fl, skip, &novos);
     if (n <= 0) break;
     ok = 1;
@@ -1516,6 +1676,8 @@ static void xtCat(const char *nome, int ordem, int n, void *u) {
   if (ordem >= x->nOrd) {
     int *no = realloc(x->giDe, sizeof(int) * (size_t)(ordem + 64));
     if (!no) return;
+    // Casa (2026-12-18): new places start at -1 (no group); after a failed realloc they were read uninitialized.
+    for (int k = x->nOrd; k < ordem + 64; k++) no[k] = -1;
     x->giDe = no; x->nOrd = ordem + 64;
   }
   x->giDe[ordem] = sGrupoInfo(x->fl, nome, n);
@@ -1526,6 +1688,8 @@ static int xtCanal(const XtreamItem *it, void *u) {
   GFonteLtv *F = &sLtvF[x->fl];
   int gi;
   GCru c;
+  // Casa (2026-12-18): stop on cancel like stCanal and the M3U feed; the parser went on over the whole list.
+  if (!cargaAtual()) return 0;
   gi = it->catOrdem >= 0 && it->catOrdem < x->nOrd ? x->giDe[it->catOrdem] : -1;
 
   memset(&c, 0, sizeof c);
@@ -1582,6 +1746,7 @@ static uint64_t m3uHashUrl(uint64_t h,const char *s) {
 static int m3uCanal(const LtvM3uCanal *m, void *u) {
   M3uCtx *x = u;
   char id[80], chave[300];
+  char arq[IPTVARQ_MAX];   // Casa (2026-12-23)
   const char *g = m->grupo && m->grupo[0] ? m->grupo : categoriaPorNome(m->nome);
   int semCat = !g, gi;
   GCru c;
@@ -1613,6 +1778,9 @@ static int m3uCanal(const LtvM3uCanal *m, void *u) {
   c.url = m->url; c.ua = m->ua; c.ref = m->referer; c.grupo = g; c.numero = m->chno;
   c.desc = "";
   c.sug = semCat;
+  // Casa (2026-12-23): the channel's archive, kept only when its address can really be built (iptvarq_montar).
+  iptvarq_montar(m->catchup, m->catchupSrc, m->catchupDias, m->catchupCorr, m->url, arq, sizeof arq);
+  c.arq = arq;
   int antes=sNCanais;
   if(sCanalAdd(x->fl, &c) && x->conta && sNCanais>antes)x->indice[slot]=antes+1;
   return 1;
@@ -1663,13 +1831,16 @@ static int m3uCarregar(const LtvUrl *u, const char *chave, const char *epgUrl) {
   // Casa (2026-12-16): the list is asked for once with the default client and, if it was refused
   // (401/403/404/406 or no answer) or came back with no channel, once more as VLC, as m3u.c already
   // does for the Settings list. Nothing was added when p.nCanais is 0, so only the parser restarts.
+  // Casa (2026-12-26): a list sent as a file is read from the disk, once.
+  const int local = m3u_arquivo_local(u->url);
   for (tentativa = 0; tentativa < 2; tentativa++) {
     memset(&fl, 0, sizeof fl); fl.p = &p;
     st = 0; bytes = 0; t0 = time(NULL);
     ltv_m3u_iniciar(&p, m3uCanal, &x);
-    ok = rede_baixar_fluxo(u->url, 120, tentativa ? sUaVlcGuia : NULL, alimentarM3u, &fl, 200LL << 20, &st, &bytes);
+    if (local) { ok = m3u_arquivo_fluxo(u->url, alimentarM3u, &fl, &bytes); st = ok ? 200 : 0; }
+    else ok = rede_baixar_fluxo(u->url, 120, tentativa ? sUaVlcGuia : NULL, alimentarM3u, &fl, 200LL << 20, &st, &bytes);
     ltv_m3u_fim(&p);
-    if (p.nCanais || !cargaAtual()) break;
+    if (p.nCanais || local || !cargaAtual()) break;
     if (tentativa == 0 && ok) continue;
     // No answer at all: retry only a quick failure, not a 120 s timeout on a dead host.
     if (tentativa == 0 && st == 0 && time(NULL) - t0 < 20) continue;
@@ -1684,6 +1855,8 @@ static int m3uCarregar(const LtvUrl *u, const char *chave, const char *epgUrl) {
          ok ? "ok" : "falhou", bytes / 1024, p.nCanais, sLtvF[x.fl].nCanais,
          p.urlTvg[0] ? ", com url-tvg" : "");
   if (!ok && st) printf("[ltv] m3u %s: HTTP %d\n", sLtvF[x.fl].chave, st);
+  // Casa (2026-12-21): Reddit "HTTP 0": with no HTTP answer, the curl code (no address) tells DNS, TLS and timeout apart.
+  if (!ok && !st && !local) printf("[ltv] m3u %s: sem resposta HTTP (%s)\n", sLtvF[x.fl].chave, rede_ultimo_erro());
   if (!p.nCanais && cargaAtual()) {
     printf("[ltv] m3u %s: lista vazia, HTTP %d, %lld bytes, resposta %s\n", sLtvF[x.fl].chave, st, bytes,
            m3uCabecaTipo(&fl));
@@ -1710,7 +1883,9 @@ static int m3uCarregar(const LtvUrl *u, const char *chave, const char *epgUrl) {
 // changes GCanal reads the same file), and ltv-indice-p<profile>.txt with the keys in
 // bar order.
 #define GC_MAGIA  0x324c564eu   /* "NVL2" */
-#define GC_VERSAO 3u
+// Casa (2026-12-23): 4 = each channel row ends with the M3U archive text (GCanal.arq). 2 and 3 are still read: their
+// channels have no archive until the list is downloaded again.
+#define GC_VERSAO 4u
 static int cacheLido;          // ja tentou ler nesta sessao
 static unsigned long assinaturaPublicada;
 
@@ -1738,9 +1913,9 @@ static int cacheGrupoComparar(const void *a, const void *b) {
 
 static void cacheCru(int f, const char *grupo, const GCru *c) {
   if (sCacheErro[f]) return;
-  size_t bytes = 2 * sizeof(long long) + 11 * sizeof(unsigned short);
+  size_t bytes = 2 * sizeof(long long) + 12 * sizeof(unsigned short);
   const char *fields[] = {grupo, c->id, c->nome, c->logo, c->desc, c->epgId,
-                         c->tvgNome, c->url, c->ua, c->ref, c->tipo};
+                         c->tvgNome, c->url, c->ua, c->ref, c->tipo, c->arq};
   for (size_t i = 0; i < sizeof fields / sizeof fields[0]; i++) {
     size_t n = fields[i] ? strlen(fields[i]) : 0;
     bytes += n > 65535 ? 65535 : n;
@@ -1754,7 +1929,7 @@ static void cacheCru(int f, const char *grupo, const GCru *c) {
   if (!fp || !(cStr(fp, grupo) && cInt(fp, c->numero) && cStr(fp, c->id) &&
       cStr(fp, c->nome) && cStr(fp, c->logo) && cStr(fp, c->desc) &&
       cStr(fp, c->epgId) && cStr(fp, c->tvgNome) && cStr(fp, c->url) &&
-      cStr(fp, c->ua) && cStr(fp, c->ref) && cStr(fp, c->tipo) && cInt(fp, c->sug))) {
+      cStr(fp, c->ua) && cStr(fp, c->ref) && cStr(fp, c->tipo) && cInt(fp, c->sug) && cStr(fp, c->arq))) {
     sCacheErro[f] = 1;
     return;
   }
@@ -1868,7 +2043,8 @@ static int cacheFonteGravar(int f, GravaFonte *g, const char *sufixo) {
     if (c->fonte != f) continue;
     ok = cStr(fp, c->sug ? c->grupoOriginal : cats[c->cat].nome) && cInt(fp, c->numero) && cStr(fp, c->id) && cStr(fp, c->nome) &&
          cStr(fp, c->logo) && cStr(fp, c->desc) && cStr(fp, c->epgId) && cStr(fp, c->tvgNome) &&
-         cStr(fp, c->url) && cStr(fp, c->ua) && cStr(fp, c->ref) && cStr(fp, c->tipo) && cInt(fp, c->sug);
+         cStr(fp, c->url) && cStr(fp, c->ua) && cStr(fp, c->ref) && cStr(fp, c->tipo) && cInt(fp, c->sug) &&
+         cStr(fp, c->arq);
   }
   ok = (fclose(fp) == 0) && ok;   // fclose publishes buf/n
   free(originais);
@@ -1922,7 +2098,7 @@ static int cacheFonteLer(const char *chave) {
   l.p = b; l.fim = b + n; l.ok = 1;
   if (lInt(&l) != GC_MAGIA) { free(b); return -1; }
   versao = (int)lInt(&l);
-  if (versao != 2 && versao != GC_VERSAO) { free(b); return -1; }
+  if (versao != 2 && versao != 3 && versao != GC_VERSAO) { free(b); return -1; }
   tipo = (int)lInt(&l); nc = (int)lInt(&l); ngi = (int)lInt(&l);
   total = (int)lInt(&l); cortada = (int)lInt(&l); quando = lInt(&l);
   lStr(&l, s1, sizeof s1); lStr(&l, s2, sizeof s2); lStr(&l, s3, sizeof s3);
@@ -1939,6 +2115,7 @@ static int cacheFonteLer(const char *chave) {
   }
   for (i = 0; i < nc && l.ok; i++) {
     static char g[256], id[256], nm[256], lg[1024], ds[1024], ei[256], tn[256], ur[4096], ua[512], rf[512];
+    static char aq[IPTVARQ_MAX];
     GCru c;
     memset(&c, 0, sizeof c);
     c.grupo = lStr(&l, g, sizeof g); c.numero = (int)lInt(&l);
@@ -1947,6 +2124,7 @@ static int cacheFonteLer(const char *chave) {
     c.url = lStr(&l, ur, sizeof ur); c.ua = lStr(&l, ua, sizeof ua); c.ref = lStr(&l, rf, sizeof rf);
     char tipoCanal[16]; c.tipo = lStr(&l, tipoCanal, sizeof tipoCanal);
     if (versao >= 3) c.sug = (int)lInt(&l);
+    if (versao >= 4) c.arq = lStr(&l, aq, sizeof aq);
     if (l.ok) sCanalAdd(fl, &c);
   }
   sLtvF[fl].total = total > sLtvF[fl].nCanais ? total : sLtvF[fl].nCanais;
@@ -2473,13 +2651,39 @@ static void selecionarSecoes(void) {
 
 // Copy only admitted channels, their fallbacks and source/group controls.
 // Keep staging intact on allocation failure so the previous list can survive.
+// Casa (2026-12-18): the alternatives were matched to their owner channel by two nested scans (up to 8192 alts x
+// 30000 channels, twice), on the draw thread when the list is adopted: a long freeze with a big Xtream panel and
+// "Prefer 4K". Now an index of the alternatives sorted by owner pointer (ties by position, so each channel keeps its
+// alternatives in the old order) and a binary search per channel. Staging is owned by one thread at a time.
+static int cmpAltDono(const void *a, const void *b) {
+  int x = *(const int *)a, y = *(const int *)b;
+  uintptr_t dx = (uintptr_t)sAlts[x].dono, dy = (uintptr_t)sAlts[y].dono;
+  if (dx != dy) return dx < dy ? -1 : 1;
+  return x < y ? -1 : x > y;
+}
+// First position in ord (sorted by cmpAltDono) whose owner is dono, or n.
+static int altPrimeiro(const int *ord, int n, const char *dono) {
+  int lo = 0, hi = n;
+  while (lo < hi) {
+    int m = lo + (hi - lo) / 2;
+    if ((uintptr_t)sAlts[ord[m]].dono < (uintptr_t)dono) lo = m + 1; else hi = m;
+  }
+  return lo;
+}
 static int compactarStaging(void) {
   LtvArena texto = {0};
   GFonteLtv fontesNovas[G_MAX_LTV];
   int nc = 0, na = 0, keptAlts = 0;
-  for (int k = 0; k < sNAlts; k++)
+  int *ord = NULL;
+  if (sNAlts > 0) {
+    if (!(ord = malloc(sizeof *ord * (size_t)sNAlts))) return 0;
+    for (int k = 0; k < sNAlts; k++) ord[k] = k;
+    qsort(ord, (size_t)sNAlts, sizeof *ord, cmpAltDono);
+    // Counted per channel, exactly as the copy below takes them.
     for (int i = 0; i < sNCanais; i++)
-      if (sAlts[k].dono == sCanais[i].id) { keptAlts++; break; }
+      for (int k = altPrimeiro(ord, sNAlts, sCanais[i].id); k < sNAlts && sAlts[ord[k]].dono == sCanais[i].id; k++)
+        keptAlts++;
+  }
   int *mapa = malloc(sizeof *mapa * (size_t)(sNCats + 1));
   GCanal *cs = malloc(sizeof *cs * (size_t)(sNCanais ? sNCanais : 1));
   GCat *ct = malloc(sizeof *ct * (size_t)(sNCanais + 1));
@@ -2517,17 +2721,19 @@ static int compactarStaging(void) {
     CHANNEL_TEXT(id); CHANNEL_TEXT(nome); CHANNEL_TEXT(logo); CHANNEL_TEXT(desc);
     CHANNEL_TEXT(epgId); CHANNEL_TEXT(tvgNome); CHANNEL_TEXT(url);
     CHANNEL_TEXT(ua); CHANNEL_TEXT(ref); CHANNEL_TEXT(tipo); CHANNEL_TEXT(grupoOriginal);
+    CHANNEL_TEXT(arq);   // Casa (2026-12-23)
 #undef CHANNEL_TEXT
-    for (int k = 0; k < sNAlts; k++) {
-      if (sAlts[k].dono != g->id) continue;
-      as[na].dono = cs[i].id;
-      COPY_TEXT(as[na].id, sAlts[k].id);
-      COPY_TEXT(as[na].nome, sAlts[k].nome);
-      na++;
-    }
+    if (ord)
+      for (int j = altPrimeiro(ord, sNAlts, g->id); j < sNAlts && sAlts[ord[j]].dono == g->id; j++) {
+        int k = ord[j];
+        as[na].dono = cs[i].id;
+        COPY_TEXT(as[na].id, sAlts[k].id);
+        COPY_TEXT(as[na].nome, sAlts[k].nome);
+        na++;
+      }
   }
 #undef COPY_TEXT
-  free(mapa);
+  free(mapa); free(ord);
   free(sCanais); sCanais = cs; sCapCanais = sNCanais;
   free(sCats); sCats = ct; sNCats = nc; sCapCats = sNCanais + 1;
   free(sAlts); sAlts = as; sNAlts = na;
@@ -2536,7 +2742,7 @@ static int compactarStaging(void) {
   ltv_arena_soltar(&sArena); sArena = texto;
   return 1;
 falhou:
-  free(mapa); free(cs); free(ct); free(as);
+  free(mapa); free(cs); free(ct); free(as); free(ord);
   fontesLtvSoltar(fontesNovas, sNLtvF);
   ltv_arena_soltar(&texto);
   return 0;
@@ -2791,6 +2997,21 @@ void guia_carregar(void) {
 
 // --- estado de tela -------------------------------------------------------------
 static int   aberta, overlay, querSair;
+// Casa (2026-12-19): see G_FX_Y. Columns only on the full guide in list mode on a TV; never on the mini strip over the
+// video, in cards mode or on the phone interface.
+static int gColunas(void) {
+#ifdef NV_TOUCH_UI
+  if (telefoneui_ativo()) return 0;
+#endif
+  // Only with channels on screen: while loading, or when nothing came, the old header says what is happening.
+  return !overlay && modoLista && (estado == G_PRONTO || estado == G_BAIXANDO) && nCanais > 0;
+}
+// Bottom of the app's top bar in screen px (the guide draws at 1080p, as the bar reports), 0 when there is none.
+static float gBarraFim(void) {
+  float px, py, pw, ph;
+  if (overlay || gRetrato() || !ajustes_menu_topo() || !menu_pilula_rect(&px, &py, &pw, &ph)) return 0.0f;
+  return py + ph;
+}
 static int   focoLin, focoCol;
 static float rolY, velY;
 // Horizontal scroll per row (cards mode). It grows with the rows: with the group ceiling
@@ -2827,6 +3048,7 @@ static int    catAberto, catFoco;
 #define G_CAT_OCIOSO_MS 8000u
 static Uint32 catUlt;
 static float  catAnim, catRol, catVelRol;
+static GfxJanela catJan, buscaJan;   // Casa (2026-12-22): their way in and out, see desenharPainelCategorias
 static int    dirSeg;                 // SDLK_UP/DOWN segurado, 0 = solto
 static Uint32 dirTick, ultNavCat;
 
@@ -2907,7 +3129,7 @@ typedef struct { char id[GF_ID], nome[GF_NOME], fonte[LTV_CHAVE]; int oculto, n;
 static GFItem *fIt;            // categories (level 0) or channels of the category (level 1)
 static int   fN, fNivel, fSujo, fFocoCat, fProximo;
 static char  fCatNome[GF_NOME];
-#define G_PF_ROW 100.0f
+#define G_PF_ROW (telefoneui_ativo() ? 100.0f : 108.0f)   // Casa (2026-12-22): room for two lines at 24 px
 // 1 when someone TURNED ON an addon (or installed a new one) during this visit. Turning on
 // only brings catalog downloaded from the network, so closing requires desc_repetir(), the
 // full cycle. Turning off needs no network: the addon's rows leave through a filter
@@ -2952,9 +3174,16 @@ static void toqueLimpar(void) {
 #endif
 // Casa (2026-12-11): how far (minutes) LEFT may take the list window into the past: the archive of
 // the channel in focus, 0 when it has none (LEFT at "now" then goes up to the header, as before).
+// Casa (2026-12-23): one answer for "how many days of archive does this channel keep" (0 = none), for the guide
+// itself and for the replay of a finished match (Sport hub).
+static int arquivoDias(const GCanal *c) {
+  if (!c) return 0;
+  if (xtream_e_id(c->id)) return xtream_arquivo_dias(c->id);
+  return iptvarq_dias(c->arq);   // a playlist channel with catchup attributes (iptvarq.h); 0 for every other
+}
 static int passadoMax(void) {
   GCanal *c = linhaItem(focoLin, focoCol);
-  int dias = c && xtream_e_id(c->id) ? xtream_arquivo_dias(c->id) : 0;
+  int dias = arquivoDias(c);
   long m = (long)dias * 24 * 60;
   return m > G_L_PASSADO_MAX ? G_L_PASSADO_MAX : (int)m;
 }
@@ -3272,6 +3501,13 @@ void guia_overlay_abrir(void) {
 int guia_aberta(void)         { return aberta; }
 int guia_overlay_aberta(void) { return overlay; }
 int guia_visivel(void)        { return aberta || overlay; }
+// Casa (2026-12-20): with the Nuviofy/Opera top bar hidden (ajustes_nuv_sem_barra) the side panel is the only menu,
+// so a fresh LEFT where nothing is further left (first header control, first source, the left column) asks app.c to
+// open it over the guide (quer_sair + LEFT, like the other pages). Same conditions as sidebar_permitida() in app.c,
+// otherwise quer_sair would send the person Home.
+static int menuLateralPode(void) {
+  return ajustes_nuv_sem_barra() && !overlay && (!player_mini_ativo() || player_mini_no_guia_ativo());
+}
 int guia_quer_sair(void)      { int q = querSair; querSair = 0; return q; }
 // Pointer tests (#99): the chip of the top bar in focus, or -1.
 int guia_foco_topo(void) { return focoTopo ? topoCol : -1; }
@@ -3285,9 +3521,14 @@ void guia_focar_id(const char *id) {
   snprintf(focoPend, sizeof focoPend, "%s", id);
   // Channel outside the filtered source (the overlay focusing the channel on air, which came
   // from another source): the filter goes back to All and focus finds the channel.
+  // Casa (2026-12-24): R69: every channel of a group is also in its category, so the groups are skipped here and the focus
+  // lands where it did before; only a focus that is already on a group with this channel stays there.
+  if (gmNVis && focoLin >= 0 && focoLin < nLinhas() && linhaCatDe(focoLin) < -1)
+    for (c = 0; c < linhaN(focoLin); c++)
+      if (!strcmp(linhaItem(focoLin, c)->id, id)) { focoCol = c; return; }
   for (volta = 0; volta < 2; volta++) {
     for (l = 0; l < nLinhas(); l++)
-      for (c = 0; c < linhaN(l); c++)
+      for (c = 0; c < linhaN(l) && linhaCatDe(l) >= -1; c++)
         if (!strcmp(linhaItem(l, c)->id, id)) { focoLin = l; focoCol = c; return; }
     if (filtro == G_FILTRO_TODAS || !canalPorId(id)) return;
     filtroDefinir(G_FILTRO_TODAS);
@@ -3470,9 +3711,8 @@ static void acaoOk(void) {
     fflush(stdout);
     return;
   }
-  if (c && !pediuCanal && programaFocado(c, &p) && p.fim <= time(NULL) && p.fim > p.ini &&
-      xtream_e_id(c->id)) {
-    int dias = xtream_arquivo_dias(c->id);
+  if (c && !pediuCanal && programaFocado(c, &p) && p.fim <= time(NULL) && p.fim > p.ini) {
+    int dias = arquivoDias(c);   // Casa (2026-12-23): see arquivoDias
     if (dias > 0 && p.ini >= time(NULL) - (time_t)dias * 86400) {
       char msg[200];
       // Not pedirCanal: on the channel already playing it only grows the window, and a past
@@ -3506,6 +3746,21 @@ int guia_arquivo_pedido(const char *id, time_t *ini, int *minutos) {
   if (ok && minutos) *minutos = arqMin;
   arqId[0] = 0;
   return ok;
+}
+
+// Casa (2026-12-23): REPLAY OF A FINISHED MATCH (Sport hub, sport.c). The archive of the channel at guide index `i`
+// in days (0 = none), and the same request OK on a past programme makes, for a stretch chosen by the caller. It is
+// made AFTER guia_item_do_canal (which clears any request) and read once by the player, as the guide's own.
+int guia_arquivo_dias_i(int i) {
+  return i >= 0 && i < nCanais ? arquivoDias(&canais[i]) : 0;
+}
+void guia_arquivo_pedir(const char *id, time_t ini, int minutos) {
+  arqId[0] = 0;
+  if (!id || !id[0] || minutos < 1) return;
+  snprintf(arqId, sizeof arqId, "%s", id);
+  arqIni = ini; arqMin = minutos; arqEm = SDL_GetTicks();
+  printf("[catchup] trecho pedido (%d min)\n", minutos);
+  fflush(stdout);
 }
 
 // THE CHANNEL OF A REMINDER, for the "Watch" of the card: the CatItem of the guide when the
@@ -3588,6 +3843,14 @@ int guia_zap_ver(const char *idAtual, int dir, CatItem *saida) {
 int guia_e_m3u(const char *id) {
   const GCanal *c = id && (!strncmp(id,"m3u:",4) || !strncmp(id,"nvm3u:",6)) ? canalPorId(id) : NULL;
   return c && c->fonte>=0 && c->fonte<nLtvF && ltvF[c->fonte].tipo==LTV_M3U && c->url && c->url[0];
+}
+// Casa (2026-12-23): the address that plays `minutos` minutes of an M3U channel's archive from `ini` (iptvarq.h).
+// 0 = the channel has no archive. The address carries the provider's credentials: never in logs.
+int guia_m3u_arquivo(const char *id, time_t ini, int minutos, char *url, size_t nu) {
+  const GCanal *c = guia_e_m3u(id) ? canalPorId(id) : NULL;
+  if (url && nu) url[0] = 0;
+  if (!c || !url || !nu) return 0;
+  return iptvarq_url(c->arq, c->url, (long long)ini, minutos, (long long)time(NULL), url, nu);
 }
 int guia_m3u_canal(const char *id, char *url, size_t nu, char *ua, size_t nua, char *ref, size_t nr) {
   const GCanal *c = guia_e_m3u(id) ? canalPorId(id) : NULL;
@@ -3674,11 +3937,23 @@ int guia_programa_agora(const char *id, time_t t, EpgProg *p) {
   GCanal *c = canalPorId(id);
   return c && p && gAgora(c, t, p);
 }
+// Casa (2026-12-22): R52: two lists can hold the same id with different programs, so the Home row asks by source too.
+int guia_programa_agora_de(const char *chave, const char *id, time_t t, EpgProg *p) {
+  if (!chave || !id || !id[0] || !p) return 0;
+  for (int i = 0; i < nCanais; i++)
+    if (!strcmp(canais[i].id, id) && !strcmp(chaveDo(&canais[i]), chave)) return gAgora(&canais[i], t, p);
+  return 0;
+}
 
 // The channel's program strip through the SAME cascade and the SAME timezone as the guide (M6).
 int guia_programa_faixa(const char *id, time_t de, time_t ate, EpgProg *out, int cap) {
   GCanal *c = canalPorId(id);
   return c && out ? gFaixa(c, de, ate, out, cap) : 0;
+}
+// Casa (2026-12-22): R38, the Sport hub looks for a match in the strip of EVERY channel. By index,
+// because canalPorId is a linear search and one per channel would be quadratic on a long IPTV list.
+int guia_programa_faixa_i(int i, time_t de, time_t ate, EpgProg *out, int cap) {
+  return (i >= 0 && i < nCanais && out) ? gFaixa(&canais[i], de, ate, out, cap) : 0;
 }
 int guia_programa_proximo(const char *id, time_t t, int k, EpgProg *p) {
   GCanal *c = canalPorId(id);
@@ -3888,7 +4163,7 @@ static void fCanaisCache(const char *chave, const char *cat) {
   FILE *fp;
   cacheNomeFonte(chave, nome, sizeof nome);
   if (!dados_caminho(caminho, sizeof caminho, nome) || !(fp = fopen(caminho, "rb"))) return;
-  if (fread(header, sizeof header, 1, fp) != 1 || header[0] != GC_MAGIA || header[1] != GC_VERSAO ||
+  if (fread(header, sizeof header, 1, fp) != 1 || header[0] != GC_MAGIA || (header[1] != 3 && header[1] != GC_VERSAO) ||
       header[3] < 0 || header[3] > INT_MAX || header[4] < 0 || header[4] > INT_MAX) {
     fclose(fp); return;
   }
@@ -3910,6 +4185,10 @@ static void fCanaisCache(const char *chave, const char *cat) {
       if (field == 0 && fseek(fp, sizeof(long long), SEEK_CUR) != 0) goto fim;
     }
     if (header[1] >= 3 && fseek(fp, sizeof(long long), SEEK_CUR) != 0) goto fim;
+    if (header[1] >= 4) {   // Casa (2026-12-23): the archive text, not needed here
+      unsigned short n;
+      if (fread(&n, sizeof n, 1, fp) != 1 || fseek(fp, n, SEEK_CUR) != 0) goto fim;
+    }
     if (!strcmp(grupo, cat)) fCanalAdd(chave, id, canal);
   }
 fim:
@@ -3974,8 +4253,11 @@ static void fMontarCanaisPagina(const char *cat, int inicio) {
       fCanalAdd(ltvF[canais[i].fonte].chave, canais[i].id, canais[i].nome);
   for (i = 0; i < nLtvF && fN < G_PF_CANAIS_MAX; i++) fCanaisCache(ltvF[i].chave, cat);
   }
+  // Casa (2026-12-18): stored categories are in the filter's normalized form; compare against the same form.
+  char catK[GF_NOME];
+  guiafiltro_chave(catK, sizeof catK, cat);
   for (i = 0; i < fltLive.nCan; i++) {
-    if (strcmp(fltLive.can[i].cat, cat)) continue;
+    if (strcmp(fltLive.can[i].cat, catK)) continue;
     if (!fltLive.can[i].fonte[0]) {
       for (k = 0; k < nLtvF; k++)
         fCanalAdd(ltvF[k].chave, fltLive.can[i].id, fltLive.can[i].nome);
@@ -4177,13 +4459,14 @@ static void sair(void) {
 #define G_FONTES_H 56.0f
 // OPCOES DO CANAL (segurar OK numa linha, M5/M7): Favorito e "Escolher grade
 // deste canal". fopModo 0 = fonte, 1 = canal, 2 = lista de grades.
-enum { FOP_FONTE = 0, FOP_CANAL, FOP_GRADE };
+enum { FOP_FONTE = 0, FOP_CANAL, FOP_GRADE, FOP_MEUS, FOP_MEU };   // Casa (2026-12-24): R69, see guia_meus_ui.inc
 static int fopModo;
 #define G_SUG 8
 static int sugN, sug[G_SUG];
 static void mapaDefinir(GCanal *c, const char *gf, const char *gid);
 static float fontesRol;
-static int barraVisivel(void) { return nLtvF > 0 && !overlay; }
+// Casa (2026-12-19): in columns the sources live in the left column, not in the chip bar of the hero.
+static int barraVisivel(void) { return nLtvF > 0 && !overlay && !gColunas(); }
 static int fontesN(void) { return 2 + nLtvF; }
 static int filtroDoChip(int i) { return i == 0 ? G_FILTRO_FAV : i == 1 ? G_FILTRO_TODAS : i - 2; }
 static int chipDoFiltro(void) { return filtro == G_FILTRO_FAV ? 0 : filtro == G_FILTRO_TODAS ? 1 : filtro + 2; }
@@ -4194,15 +4477,59 @@ static void fontesEscolher(int i) {
   printf("[ltv] filtro: %s\n", i == 0 ? "favoritos" : i == 1 ? "todas" : ltvF[i - 2].chave);
   fflush(stdout);
 }
+
+// --- left column (Live TV in columns, see G_FX_Y) ----------------------------------
+// Items: the source chips (Favorites, All, each source; only with IPTV sources, as the chip bar), then the categories
+// of the list on screen. focoMenu = the focus is in the column; menuFoco = its item. The column replaces the hidden
+// categories drawer as the visible way to jump: OK or RIGHT on a category goes to its first channel, OK on a source
+// filters (held OK = the source's options, as on the chip), UP on the first item goes to the guide buttons.
+static int   focoMenu, menuFoco;
+static float menuRol, menuRolVel, menuFonteY = -1.0f;
+static int menuNF(void) { return nLtvF > 0 ? fontesN() : 0; }
+static int menuN(void) { return menuNF() + nLinhas(); }
+// Content y of item i (without the scroll): a heading above the sources, one above the categories.
+static float menuItemY(int i) {
+  float y = G_LC_HEAD + (float)i * G_LC_ROW;
+  if (menuNF() > 0 && i >= menuNF()) y += G_LC_HEAD;
+  return y;
+}
+static float menuAltura(void) { int n = menuN(); return n > 0 ? menuItemY(n - 1) + G_LC_ROW : 0.0f; }
+// Casa (2026-12-20): 180, not 150: the count at the foot of the drawer needs three lines ("... hold up/down to jump
+// between sections" was cut at two on the Mi Box).
+#define G_LC_BASE (NV_TELA_H - 180.0f)   // the count line and the key hints live below
+// Casa (2026-12-20): 0..1, how open the left column drawer is (follows focoMenu in guia_atualizar).
+static float colA;
+// Casa (2026-12-20): the count caption of the columns layout, drawn at the foot of the drawer.
+static char gSubCol[160];
+static void menuEntrar(void) {
+  if (menuN() < 1) return;   // Casa (2026-12-19): never a focus with nothing to show it
+  focoMenu = 1; focoTopo = 0; focoFontes = 0; fopAberto = 0;
+  menuFoco = menuNF() + focoLin;
+  if (menuFoco >= menuN()) menuFoco = menuN() - 1;
+  if (menuFoco < 0) menuFoco = 0;
+}
+// Back to the channels; on a category, on its first channel.
+static void menuSair(void) {
+  int l = menuFoco - menuNF();
+  if (l >= 0 && l < nLinhas() && l != focoLin) { focoLin = l; focoCol = 0; }
+  focoMenu = 0; focoFontes = 0;
+  focoValido();
+}
 enum { FOP_AZ, FOP_GRUPOS, FOP_FUSO, FOP_RECARREGAR, FOP_LIMPAR, FOP_N };
 static void gpAbrir(int f);
-static void fopCanalAbrir(GCanal *c) { fopAberto = 1; fopModo = FOP_CANAL; fopFoco = 0; fopCanal = c; }
-static int fopItens(void) { return fopModo == FOP_CANAL ? 2 : fopModo == FOP_GRADE ? 2 + sugN : FOP_N; }
+// Casa (2026-12-26): set when a HELD OK opens the options card; the card ignores OK until that OK is released.
+// The firmware repeats the KEYDOWN of a held key (~130 ms), so the first repeat after the 700 ms hold used to
+// "press" the first row at once: on the Mi Box holding OK on a channel starred it and closed the card.
+static int fopSoltar;
+static void fopCanalAbrir(GCanal *c) { fopAberto = 1; fopModo = FOP_CANAL; fopFoco = 0; fopCanal = c; fopSoltar = 1; }
+static int fopItens(void) { return fopModo == FOP_CANAL ? 3 : fopModo == FOP_GRADE ? 2 + sugN : FOP_N; }
+#include "guia_meus_ui.inc"
 static void fopCanalOk(void) {
   GCanal *c = fopCanal;
   if (!c) { fopAberto = 0; return; }
   if (fopModo == FOP_CANAL) {
     if (fopFoco == 0) { favAlternar(c); fopAberto = 0; return; }
+    if (fopFoco == 2) { gmListaAbrir(0); return; }
     // The suggestions: the grids with programs most similar to the name (fuzzy only SUGGESTS, it never matches
     // on its own), and the current one first when there is one.
     sugN = epg_sugerir(c->tvgNome[0] ? c->tvgNome : c->nome, sug, G_SUG);
@@ -4335,7 +4662,7 @@ static int fontesEvento(SDL_Keycode k, Uint32 agora) {
     if (k == SDLK_UP)   { if (fopFoco > 0) fopFoco--; return 1; }
     if (k == SDLK_DOWN) { if (fopFoco + 1 < fopItens()) fopFoco++; return 1; }
     if (k == SDLK_LEFT || k == SDLK_RIGHT) { fopMudar(k == SDLK_RIGHT ? 1 : -1); return 1; }
-    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { fopMudar(0); return 1; }
+    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { if (!fopSoltar) fopMudar(0); return 1; }   // Casa (2026-12-26): see fopSoltar
     return 1;
   }
   if (k == SDLK_LEFT)  { if (fontesCol > 0) fontesCol--; return 1; }
@@ -4352,7 +4679,7 @@ static int fontesEvento(SDL_Keycode k, Uint32 agora) {
 // Both the primary row and Options dispatch the existing guide actions.
 static void topoAcionar(int item) {
   if (item == G_TOPO_BUSCAR) buscaAbrir();
-  else if (item == G_TOPO_CATEGORIAS) catAbrir(2, 0);
+  else if (item == G_TOPO_CATEGORIAS) { if (gColunas()) menuEntrar(); else catAbrir(2, 0); }   // Casa (2026-12-19)
   else if (item == G_TOPO_OPCOES) { opcoesAberto = 1; opcoesFoco = G_TOPO_ADDONS; }
   else if (item == G_TOPO_ADDONS) painelAbrir();
   else if (item == G_TOPO_FILTROS) filtrosAbrir();
@@ -4364,6 +4691,7 @@ static void topoAcionar(int item) {
     if (previewLigado) { previewUltLin = previewUltCol = -1; previewFocoMudou = 0; }
     else previewParar();
   }
+  else if (item == G_TOPO_NUMEROS) { numerosLigado = !gNumeros(); numerosGravar(); }
   else if ((item == G_TOPO_LISTA) != modoLista) alternarModo();
 }
 
@@ -4373,6 +4701,7 @@ void guia_evento(const SDL_Event *e) {
   if (toquerol_navegacao(e)) toqueGuiaRetomar();
 #endif
   if (buscaEvento(e)) return;
+  if (gmEvento(e)) return;
 
   if (e->type == SDL_KEYUP) {
     SDL_Keycode k = e->key.keysym.sym;
@@ -4387,6 +4716,7 @@ void guia_evento(const SDL_Event *e) {
         else acaoOk();
       }
       okDesde = 0; okLongo = 0;
+      fopSoltar = 0;   // Casa (2026-12-26): the OK that opened the options card is up, its rows take OK now
       if (fontesOkDesde && !fontesOkLongo && focoFontes && !fopAberto) {
         int ch = fontesCol;
         fontesEscolher(ch);
@@ -4408,7 +4738,7 @@ void guia_evento(const SDL_Event *e) {
       opcoesAberto = 0; return;
     }
     if (k == SDLK_UP && opcoesFoco > G_TOPO_ADDONS) opcoesFoco--;
-    if (k == SDLK_DOWN && opcoesFoco < G_TOPO_PREVIEW) opcoesFoco++;
+    if (k == SDLK_DOWN && opcoesFoco < G_TOPO_NUMEROS) opcoesFoco++;
     if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && !e->key.repeat) {
       opcoesAberto = 0;
       topoAcionar(opcoesFoco);
@@ -4435,7 +4765,9 @@ void guia_evento(const SDL_Event *e) {
   if (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == SDLK_BACKSPACE ||
       k == SDLK_DELETE || e->key.keysym.scancode == NV_SCANCODE_BACK) {
     if (fopAberto) { fopAberto = 0; return; }
-    if (focoFontes && !painel && !catAberto) { focoFontes = 0; return; }
+    if (focoFontes && !painel && !catAberto && !focoMenu) { focoFontes = 0; return; }
+    // Casa (2026-12-19): Back in the left column returns to the channels, it does not leave the guide.
+    if (focoMenu && !painel && !catAberto) { focoMenu = 0; focoFontes = 0; return; }
     sair(); return;
   }
   // ON THE STRIP, BLUE OPENS THE FULL GUIDE (the channel on air shrinks to the preview; the app does it,
@@ -4514,12 +4846,46 @@ void guia_evento(const SDL_Event *e) {
   if (e->key.keysym.scancode == NV_SCANCODE_CH_UP ||
       e->key.keysym.scancode == NV_SCANCODE_CH_DOWN ||
       (!overlay && k == SDLK_s)) {
-    focoTopo = 0;
+    focoTopo = 0; focoMenu = 0;   // Casa (2026-12-19): the jump lands on a channel, out of the column
     saltarCat(e->key.keysym.scancode == NV_SCANCODE_CH_UP ? -1 : 1);
     return;
   }
 
+  // Casa (2026-12-19): THE LEFT COLUMN (see menuEntrar). The source options card (held OK on a source) keeps its own
+  // keys, as on the chip bar.
+  if (focoMenu && !gColunas()) focoMenu = 0;
+  if (focoMenu) {
+    int n = menuN();
+    dirSeg = 0;
+    if (fopAberto) { fontesEvento(k, agora); return; }
+    if (n < 1) { focoMenu = 0; return; }
+    if (menuFoco >= n) menuFoco = n - 1;
+    if (menuFoco < 0) menuFoco = 0;
+    if (k == SDLK_UP) {
+      if (menuFoco > 0) menuFoco--;
+      else if (!e->key.repeat) { focoMenu = 0; focoTopo = 1; topoCol = G_TOPO_CATEGORIAS; }
+      return;
+    }
+    if (k == SDLK_DOWN) { if (menuFoco + 1 < n) menuFoco++; return; }
+    if (k == SDLK_RIGHT) { menuSair(); return; }
+    if (k == SDLK_LEFT) { if (!e->key.repeat && menuLateralPode()) querSair = 1; return; }   // Casa (2026-12-20): see menuLateralPode
+    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+      if (e->key.repeat) return;
+      if (menuFoco < menuNF()) {
+        // The KEYUP of guia_evento chooses the source (short OK); guia_atualizar opens its options (held OK).
+        focoFontes = 1; fontesCol = menuFoco;
+        if (!fontesOkDesde) { fontesOkDesde = agora ? agora : 1; fontesOkLongo = 0; }
+      } else menuSair();
+      return;
+    }
+    return;
+  }
+
   if (fopAberto) { dirSeg = 0; fontesEvento(k, agora); return; }
+  // Casa (2026-12-20): LEFT on the first source opens the side panel when the top bar is hidden (see menuLateralPode).
+  if (focoFontes && barraVisivel() && k == SDLK_LEFT && fontesCol == 0 && !e->key.repeat && menuLateralPode()) {
+    dirSeg = 0; querSair = 1; return;
+  }
   if (focoFontes && barraVisivel()) { dirSeg = 0; if (fontesEvento(k, agora)) return; }
   else focoFontes = 0;
 
@@ -4527,9 +4893,12 @@ void guia_evento(const SDL_Event *e) {
   // OK acts. UP does nothing.
   if (focoTopo) {
     dirSeg = 0;
-    if (k == SDLK_LEFT)  { if (topoCol > 0) topoCol--; return; }
+    if (k == SDLK_LEFT)  { if (topoCol > 0) topoCol--; else if (!e->key.repeat && menuLateralPode()) querSair = 1; return; }   // Casa (2026-12-20)
     if (k == SDLK_RIGHT) { if (topoCol + 1 < G_TOPO_PRIMARIOS) topoCol++; return; }
-    if (k == SDLK_DOWN)  { focoTopo = 0; if (barraVisivel()) fontesEntrar(); return; }
+    // Casa (2026-12-19): in columns, with no channel to land on (empty Favorites), DOWN goes to the column.
+    if (k == SDLK_DOWN)  { focoTopo = 0; if (barraVisivel()) fontesEntrar();
+                           else if (gColunas() && !linhaItem(focoLin, focoCol) && menuN() > 0) menuEntrar();
+                           return; }
     // Casa (2026-12-15): UP from the header goes up to the top bar (app.c opens it: quer_sair + a fresh UP). Same
     // conditions as sidebar_permitida() in app.c, otherwise quer_sair would send the person Home.
     if (k == SDLK_UP) {
@@ -4577,7 +4946,9 @@ void guia_evento(const SDL_Event *e) {
   // (Cards/List/Addons), from any row. Owner's request (21/09/2026): "if you want to change something you
   // have to go up the whole list". DOWN on the header returns to the row where it was.
   if (modoLista) {
+    // Casa (2026-12-19): in columns, LEFT with nowhere to go enters the left column instead.
     if (k == SDLK_LEFT)  { if (janelaDesl > 0 || janelaDesl > -passadoMax()) janelaDesl -= G_L_PASSO_MIN;
+                           else if (gColunas()) { menuEntrar(); dicaUsou(); }
                            else { if (barraVisivel()) fontesEntrar(); else { focoTopo = 1; topoCol = G_TOPO_LISTA; } dicaUsou(); } return; }
     if (k == SDLK_RIGHT) { if (janelaDesl < G_L_DESL_MAX) janelaDesl += G_L_PASSO_MIN; return; }
   } else {
@@ -4949,9 +5320,11 @@ static float paItemY(int i) {
     return 36.0f + 3.0f * G_PF_ROW + 28.0f + 36.0f + (float)(i - 3) * G_PF_ROW;
   }
   if (i < n) return 36.0f + (float)i * G_PA_ROW;
-  return 36.0f + (float)n * G_PA_ROW + 28.0f + 36.0f + 60.0f + (float)(i - n) * G_PA_ROW_REC;
+  return 36.0f + (float)n * G_PA_ROW + 28.0f + 36.0f + (telefoneui_ativo() ? 60.0f : 90.0f) + (float)(i - n) * G_PA_ROW_REC;
 }
 #define G_PA_LISTA_Y 200.0f
+// Casa (2026-12-22): where the list of the panel ends. The help under it was one line cut halfway; it now has three.
+#define G_PA_BASE (NV_TELA_H - (telefoneui_ativo() ? 80.0f : 132.0f))
 // Base of the scrollable content of the panel (last item + its height).
 static float paFim(void) {
   int n = painelN();
@@ -5104,11 +5477,14 @@ void guia_atualizar(float dt, Uint32 agora) {
     previewUltLin = focoLin; previewUltCol = focoCol;
     if (c && c->id[0] && strcmp(c->id, previewId)) previewPedir(c);
   }
-  if (!guia_visivel()) { buscaFechar(); return; }
+  if (!guia_visivel()) { buscaFechar(); gmFechar(); return; }
   buscaAtualizar(dt, agora);
+  gmAtualizar(dt, agora);
 
   for (int i = 0; i < G_TOPO_N; i++)
-    animTopo[i] = anim_mola(animTopo[i], focoTopo && topoCol == i ? 1.0f : 0.0f,
+    // Casa (2026-12-22): the owner, UP from the list "does nothing": once the app's top bar takes the D-pad the chip
+    // kept its full focus look, so TV and Lista were both solid white. The chip is full only while it really owns the D-pad.
+    animTopo[i] = anim_mola(animTopo[i], focoTopo && topoCol == i && !menu_aberto() ? 1.0f : 0.0f,
                             dt, NV_MOLA_FOCO);
 
   { GCanal *hc = linhaItem(focoLin, focoCol);
@@ -5156,7 +5532,7 @@ void guia_atualizar(float dt, Uint32 agora) {
   } else { janelaVis = (float)janelaDesl; janelaVelVis = 0.0f; }
 
   if (painel) {
-    float areaH = NV_TELA_H - 80.0f - G_PA_LISTA_Y;
+    float areaH = G_PA_BASE - G_PA_LISTA_Y;
     float alvo = paItemY(paFoco) - areaH * 0.4f;
     float maxY = paFim() - areaH;
     if (maxY < 0.0f) maxY = 0.0f;
@@ -5214,11 +5590,35 @@ void guia_atualizar(float dt, Uint32 agora) {
 #endif
   }
 
+  // Casa (2026-12-19): the left column keeps the item in focus (or, from the channels, the current category) in the
+  // middle of its area.
+  if (gColunas() && menuN() > 0) {
+    // Casa (2026-12-20): seen on the Mi Box: centring the current category scrolled the column by 72 px, so the first
+    // row ("Favorites") and the "Sources" heading showed cut in half under the top edge. Now the column moves only
+    // when the item would come closer than one row to an edge, and then just enough: a short column never scrolls.
+    static float menuRolAlvo;
+    float areaH = G_LC_BASE - G_TOPO;
+    int mi = focoMenu ? menuFoco : menuNF() + focoLin;
+    float iy = menuItemY(mi), alvo = menuRolAlvo;
+    if (iy - alvo < G_LC_ROW) alvo = iy - G_LC_ROW;
+    if (iy + G_LC_ROW - alvo > areaH - G_LC_ROW) alvo = iy + 2.0f * G_LC_ROW - areaH;
+    float maxY = menuAltura() - areaH;
+    if (maxY < 0.0f) maxY = 0.0f;
+    if (alvo > maxY) alvo = maxY;
+    if (alvo < 0.0f) alvo = 0.0f;
+    menuRolAlvo = alvo;
+    menuRol = anim_mola2(&menuRolVel, menuRol, alvo, dt, NV_MOLA2_SCROLL);
+  }
+  colA = anim_mola(colA, gColunas() && focoMenu ? 1.0f : 0.0f, dt, 14.0f);   // Casa (2026-12-20): the drawer
+
+  // Casa (2026-12-26): a card closed by any path (guide closed while OK was still held, Back) must not leave the
+  // next card deaf to OK; fopSoltar only guards the card a held OK just opened.
+  if (!fopAberto) fopSoltar = 0;
   // HELD OK = favorite.
   // Held OK on a source chip: the source's options (All/Favorites do not have them).
   if (fontesOkDesde && !fontesOkLongo && agora - fontesOkDesde >= NV_HOLD_MS) {
     fontesOkLongo = 1;
-    if (focoFontes && fontesCol >= 2) { fopAberto = 1; fopModo = FOP_FONTE; fopFoco = 0; }
+    if (focoFontes && fontesCol >= 2) { fopAberto = 1; fopModo = FOP_FONTE; fopFoco = 0; fopSoltar = 1; }   // Casa (2026-12-26)
   }
   if (!okLongo && segurar_venceu(agora, okDesde, "guia")) {
     GCanal *c = linhaItem(focoLin, focoCol);
@@ -5341,12 +5741,19 @@ void guia_logo_desenhar(const char *logo, const char *nome, GfxRect cx,
     GfxRect az = { cx.x + (cx.w - lado) * 0.5f, cx.y + (cx.h - lado) * 0.5f, lado, lado };
     int claro = tom < 0.5f;   // superficie clara (cartao em foco): azulejo claro
     TxtLinha l;
+    TxtEstilo ei = lado >= 80.0f ? TXT_HEADLINE : gE(TXT_R_APOIO_B, TXT_PG_ROTULO);
     iniciaisDe(nome ? nome : "", ini, sizeof ini);
+    // Casa (2026-12-22): on a small tile two initials at 24 px do not fit: one letter, whole, instead of a cut pair.
+    if (!telefoneui_ativo() && (float)txt_largura(ei, ini) > lado - 8.0f) {
+      char *q = ini + (ini[0] ? 1 : 0);
+      while (((unsigned char)*q & 0xC0) == 0x80) q++;
+      *q = 0;
+    }
     if (claro) gfx_cor(az, 0.22f, 0.0f, 0.0f, 0.0f, 0.10f * a);
     else       gfx_cor(az, 0.22f, 1.0f, 1.0f, 1.0f, 0.075f * a);
     if (ini[0]) {
-      l = claro ? txt_linha_corta(lado >= 80.0f ? TXT_HEADLINE : TXT_PG_ROTULO, ini, 70, 72, 80, 255, lado - 8.0f)
-                : txt_linha_corta(lado >= 80.0f ? TXT_HEADLINE : TXT_PG_ROTULO, ini, 150, 153, 162, 255, lado - 8.0f);
+      l = claro ? txt_linha_corta(ei, ini, 70, 72, 80, 255, lado)
+                : txt_linha_corta(ei, ini, 150, 153, 162, 255, lado);
       txt_desenhar_alpha(l, az.x + (az.w - (float)l.w) * 0.5f, az.y + (az.h - (float)l.h) * 0.5f, a);
     }
     return;
@@ -5427,21 +5834,24 @@ static void desenharCard(GCanal *c, float x, float y, float foco, float a,
     if (escuro) txt_bloco(TXT_PAINEL_ITEM, c->nome, 20, 21, 25, tx, y + 16.0f, tw, 30.0f, a, 2);
     else        txt_bloco(TXT_PAINEL_ITEM, c->nome, 240, 241, 245, tx, y + 16.0f, tw, 30.0f, a, 2);
     if (c->fav) {
-      TxtLinha s = txt_linha(TXT_CAPTION, "\xe2\x98\x85", 255, 214, 90, 255);
+      TxtLinha s = txt_linha(GE_APOIO, "\xe2\x98\x85", 255, 214, 90, 255);
       txt_desenhar_alpha(s, x + r.w - s.w - 14.0f, y + 14.0f, a);
     } }
 
   // AGORA.
-  { float ly = y + 118.0f;
+  // Casa (2026-12-22): three lines at 24 px instead of 15: the block starts 10 px higher and the last line sits closer to the bar.
+  const int tel = telefoneui_ativo();
+  const TxtEstilo eh = gE(TXT_R_APOIO_B, TXT_MINI);
+  { float ly = y + (tel ? 118.0f : 108.0f);
     if (temAgora) {
       char h1[12], h2[12], faixa[40];
       fmtHora(ag.ini, h1, sizeof h1); fmtHora(ag.fim, h2, sizeof h2);
       snprintf(faixa, sizeof faixa, "%s %s\xe2\x80\x93%s", i18n("AGORA"), h1, h2);
-      { TxtLinha l = escuro ? txt_linha_corta(TXT_MINI, faixa, 30, 50, 90, 255, r.w - 28.0f)
-                            : txt_linha_corta(TXT_MINI, faixa, 148, 200, 255, 255, r.w - 28.0f);
-        txt_desenhar_alpha(l, x + 14.0f, ly, a); ly += l.h + 2.0f; }
+      { TxtLinha l = escuro ? txt_linha_corta(eh, faixa, 30, 50, 90, 255, r.w - 28.0f)
+                            : txt_linha_corta(eh, faixa, 148, 200, 255, 255, r.w - 28.0f);
+        txt_desenhar_alpha(l, x + 14.0f, ly, a); ly += l.h + (tel ? 2.0f : 0.0f); }
       { int ct = escuro ? 20 : 236;
-        TxtLinha l = txt_linha_corta(TXT_CAPTION, ag.titulo, ct, ct + 1, ct + 6, 255,
+        TxtLinha l = txt_linha_corta(GE_APOIO, ag.titulo, ct, ct + 1, ct + 6, 255,
                                    r.w - 28.0f);
         txt_desenhar_alpha(l, x + 14.0f, ly, a); }
       // Program bar: how much has already passed within its window.
@@ -5455,12 +5865,15 @@ static void desenharCard(GCanal *c, float x, float y, float foco, float a,
         else        { gfx_cor(tr, 0.5f, 1, 1, 1, 0.18f * a);
                       gfx_cor(an, 0.5f, 0.36f, 0.64f, 1.0f, a); } }
     } else {
-      TxtLinha l = escuro ? txt_linha(TXT_MINI, i18n("AO VIVO"), 150, 30, 30, 255)
-                          : txt_linha(TXT_MINI, i18n("AO VIVO"), 255, 120, 120, 255);
-      txt_desenhar_alpha(l, x + 14.0f, ly, a);
-      ly += l.h + 2.0f;
+      // Casa (2026-12-22): the one LIVE badge of the app (guia_selo_ao_vivo) instead of a loose red word.
+      if (tel) {
+        TxtLinha l = escuro ? txt_linha(TXT_MINI, i18n("AO VIVO"), 150, 30, 30, 255)
+                            : txt_linha(TXT_MINI, i18n("AO VIVO"), 255, 120, 120, 255);
+        txt_desenhar_alpha(l, x + 14.0f, ly, a);
+        ly += l.h + 2.0f;
+      } else { guia_selo_ao_vivo(x + 14.0f, ly - 2.0f, a); ly += 34.0f; }
       { int ct = escuro ? 20 : 236;
-        TxtLinha t = txt_linha_corta(TXT_CAPTION, c->nome, ct, ct + 1, ct + 6, 255,
+        TxtLinha t = txt_linha_corta(GE_APOIO, c->nome, ct, ct + 1, ct + 6, 255,
                                    r.w - 28.0f);
         txt_desenhar_alpha(t, x + 14.0f, ly, a); }
       { GfxRect tr = { x + 14.0f, y + G_CARD_H - 52.0f, r.w - 28.0f, 4.0f };
@@ -5482,20 +5895,25 @@ static void desenharCard(GCanal *c, float x, float y, float foco, float a,
                : epg >= 0 ? i18n("Sem próximos programas")
                           : i18n("Carregando programação…"));
     }
-    { int ct = escuro ? 60 : 160;
-      TxtLinha l = txt_linha_corta(TXT_MINI, linha, ct, ct + 2, ct + 10, 255,
+    { int ct = escuro ? 60 : tel ? 160 : 184;
+      TxtLinha l = txt_linha_corta(gE(TXT_R_APOIO, TXT_MINI), linha, ct, ct + 2, ct + 10, 255,
                                  r.w - 28.0f);
-      txt_desenhar_alpha(l, x + 14.0f, y + G_CARD_H - 36.0f, a); } }
+      txt_desenhar_alpha(l, x + 14.0f, y + G_CARD_H - (tel ? 36.0f : 43.0f), a); } }
 }
 
 // --- "now" hero ---------------------------------------------------------------
 // LIVE badge: red pill, white text. Returns the width, so the meta line can continue next to it.
 // PUBLIC (guia.h) since 29/09/2026, for the same reason as guia_logo_desenhar: the live OSD badge is THIS badge,
 // and not a lookalike.
+// Casa (2026-12-22): the ONE live badge: the only red of the app and 24 real px, also on a scaled layer. Callers place it
+// on a 32 px line, so the taller pill is centred on that line.
+static float gSeloLargura(TxtLinha t) { return (float)t.w + 26.0f; }
+static TxtLinha gSeloTexto(void) { return txt_linha(GE_ROTULO, i18n("AO VIVO"), 255, 255, 255, 255); }
 float guia_selo_ao_vivo(float x, float y, float a) {
-  TxtLinha t = txt_linha(TXT_PG_ROTULO, i18n("AO VIVO"), 255, 255, 255, 255);
-  GfxRect r = { x, y, (float)t.w + 26.0f, 32.0f };
-  gfx_cor(r, 0.5f, 0.84f, 0.15f, 0.19f, a);
+  TxtLinha t = gSeloTexto();
+  float h = telefoneui_ativo() ? 32.0f : nv_r_medida(36.0f, gfx_escala());
+  GfxRect r = { x, y + (32.0f - h) * 0.5f, gSeloLargura(t), h };
+  gfx_cor(r, 0.5f, NV_R_VERMELHO, a);
   txt_desenhar_alpha(t, r.x + 13.0f, r.y + (r.h - (float)t.h) * 0.5f, a);
   return r.w;
 }
@@ -5506,8 +5924,9 @@ float guia_etiqueta(const char *s, float x, float y, float maxW, float a) {
   TxtLinha t;
   GfxRect r;
   if (!s || !s[0]) return 0.0f;
-  t = txt_linha_corta(TXT_DET_META2, s, 196, 198, 206, 255, maxW - 24.0f);
-  r = (GfxRect){ x, y, (float)t.w + 24.0f, 34.0f };
+  t = txt_linha_corta(GE_META, s, 196, 198, 206, 255, maxW - 24.0f);
+  { float h = telefoneui_ativo() ? 34.0f : nv_r_medida(36.0f, gfx_escala());   // Casa (2026-12-22): same height as the live badge
+    r = (GfxRect){ x, y + (telefoneui_ativo() ? 0.0f : (32.0f - h) * 0.5f), (float)t.w + 24.0f, h }; }
   gfx_cor(r, 0.5f, 1.0f, 1.0f, 1.0f, 0.085f * a);
   txt_desenhar_alpha(t, r.x + 12.0f, r.y + (r.h - (float)t.h) * 0.5f, a);
   return r.w;
@@ -5596,6 +6015,97 @@ const char *guia_desc_livre(const char *desc, char *buf, size_t n) {
 //
 // WITHOUT GRID (most channels: ~60% of FrostView does not match the XMLTV) the large title is the channel itself and the
 // meta line says "Sem grade de programacao". A clean state, instead of the stack of empty bars from before.
+// Casa (2026-12-19): the preview spot (video hole, or the logo surface until the first frame), moved out of desenharHero
+// unchanged so the compact band of the columns layout draws the same thing in its smaller rectangle.
+static void desenharPreviewCanal(GCanal *c, GfxRect pv, float raio, float a, float ha) {
+  float ar, ag, ab;
+  ajustes_acento(&ar, &ag, &ab);
+  { GCanal *pc = previewId[0] ? canalPorId(previewId) : NULL;
+    int sessao = aberta && !overlay && player_mini_no_guia_ativo();
+    int anda = player_janela_animando(NULL, NULL, NULL, NULL);
+    // Compare IDs, not pointers: the same channel id can occupy two GCanal
+    // entries (M3U + addon, favorites dup), and canalPorId returns the FIRST
+    // while linhaItem may focus the second, so a pointer compare never opens
+    // the hole for it.
+    // The hero's video is the one of the preview SESSION, not the one of the focus:
+    // browsing the guide while a channel plays keeps the video (and the audio) visible;
+    // it only leaves when the preview changes channel or the stream stops. Compare by
+    // ID, never by GCanal pointer.
+    int focado = sessao || previewFocoEh(c->id);
+    // Casa (2026-12-22): on the Mi Box the picture ran one row behind the title (Rai 3 named over Rai 1, Rai 2 over
+    // Rai 3) while focus waited for the rest before asking. A preview that follows the focus shows the focused
+    // channel's logo until that channel is the one asked for. With the preview on, even an adopted channel follows the
+    // focus (guia_atualizar), and previewPreso is not cleared by previewPedir, so it cannot gate this; with the preview
+    // off the adopted channel on air stays under any focus, as before.
+    if (sessao && previewLigado && !previewFocoEh(c->id)) focado = 0;
+    if (!focado) pc = c;
+    if (!pc) pc = c;
+  // Casa (2026-12-15): ZAPPING IN THE GUIDE, as in full screen (owner's request). While the preview changes channel,
+  // the old channel's picture is held on the Android side (quadro(8): the kept player or the zap's PixelCopy still
+  // frame, armed by app.c before the old session closes; not quadro(3), which is also true for the warm-resume and
+  // PiP pictures of other titles): the hole stays open over it until the new first frame, instead of the logo box
+  // with "loading" (and the black blink between the two). Off Android quadro() answers 0: as before.
+  // Casa (2026-12-15): not after a failed open (review): player_carregando() ignores the source error, so a dead
+  // channel would keep the old picture under the new name until the 12 s safety timeout.
+  int zapSegura = sessao && focado && !anda && player_carregando() && !player_fonte_falhou() &&
+                  cacheboost_backend_quadro(8);
+  if (sessao && focado && !anda && ((video_pronto() && !player_carregando()) || zapSegura)) {
+    gfx_furo_raio(pv, raio);
+    // Casa (2026-12-12): no LIVE badge here: the one on the channel line below said the same
+    // thing and this one floated in the middle of the picture.
+  } else if (anda && focado) {
+    // shrinking: nothing here, the step hole comes above everything
+  } else {
+    if (gRetrato()) gfx_vidro_ou_solido(pv, raio, GFX_VIDRO_DENS, a, 0.078f, 0.080f, 0.088f, 1.0f);
+    else gfx_cor(pv, gColunas() ? raio : 0.0f, 0.078f, 0.080f, 0.088f, a);   // Casa (2026-12-19): rounded in the band
+    // One light only, very faint, in the highlight color: it takes away the look of an empty box.
+    if (!ajustes_vidro()) gfx_luz_canto(pv, raio, pv.w * 0.82f, -pv.h * 0.2f, pv.w * 0.85f,
+                  ar, ag, ab, 0.10f * a);
+    // Casa (2026-12-19): a smaller logo box in the 377x212 preview of the band, clear of "loading".
+    { float lw = gRetrato() ? fminf(320.0f, pv.w - 40.0f) : gColunas() ? 180.0f : 320.0f;
+      float lh = gRetrato() ? fminf(170.0f, fmaxf(20.0f, pv.h - 120.0f)) : gColunas() ? 90.0f : 170.0f;
+      GfxRect cx = { pv.x + (pv.w - lw) * 0.5f, pv.y + (pv.h - lh) * 0.5f - (pv.h < 200.0f ? 24.0f : 12.0f), lw, lh };
+      logoNaCaixa(pc, cx, fminf(300.0f, lw), fminf(150.0f, lh), G_LOGO_CLARO, pc == c ? ha : a); }
+    // "Loading" only while something is on the way: with no session and no request, saying
+    // "loading" would be lying forever.
+    if ((sessao && player_carregando()) || (aberta && !overlay && pedPreview)) {
+      TxtLinha t = gRetrato()
+        ? txt_linha_corta(GE_META, i18n("carregando canal…"), 160, 163, 172, 255, pv.w - 40.0f)
+        : txt_linha(GE_META, i18n("carregando canal…"), 160, 163, 172, 255);
+      txt_desenhar_alpha(t, pv.x + (pv.w - (float)t.w) * 0.5f, pv.y + pv.h - (gColunas() ? 48.0f : 60.0f), a);
+    }
+  } }
+}
+
+// Casa (2026-12-19): the meta line (times and what is left), shared by the hero and the band of the columns layout.
+static void gMetaTexto(const EpgProg *pp, int tem, int noAr, int epg, time_t agoraT, char *meta, size_t mn) {
+  char h1[12], h2[12];
+  meta[0] = 0;
+  if (tem) {
+    EpgProg p = *pp;
+    fmtHora(p.ini, h1, sizeof h1); fmtHora(p.fim, h2, sizeof h2);
+    if (noAr) {
+      int falta = (int)((p.fim - agoraT + 59) / 60);
+      char resto[64];
+      snprintf(resto, sizeof resto, i18n("%d min restantes"), falta);
+      snprintf(meta, mn, "%s \xe2\x80\x93 %s  \xc2\xb7  %s", h1, h2, resto);
+    } else if (p.fim <= agoraT) {
+      // Casa (11/12/2026): a finished programme (the guide now scrolls back for catch-up)
+      // shows only its times, not "starts in 0 min".
+      snprintf(meta, mn, "%s \xe2\x80\x93 %s", h1, h2);
+    } else {
+      int em = (int)((p.ini - agoraT + 59) / 60);
+      char quando[64];
+      snprintf(quando, sizeof quando, i18n("Começa em %d min"), em > 0 ? em : 0);
+      snprintf(meta, mn, "%s \xe2\x80\x93 %s  \xc2\xb7  %s", h1, h2, quando);
+    }
+  } else if (epg == -1) {
+    snprintf(meta, mn, "%s", i18n("Carregando programação…"));
+  } else if (epg == -2) {
+    snprintf(meta, mn, "%s", i18n("Sem grade de programação"));
+  }
+}
+
 static void desenharHero(float a, time_t agoraT, time_t tFoco) {
   GCanal *c = linhaItem(focoLin, focoCol);
   GfxRect pv = { G_PREVIEW_X, G_PREVIEW_Y, G_PREVIEW_W, G_PREVIEW_H };
@@ -5627,61 +6137,16 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
   //
   // Retained playback keeps running while browsing, but only the focused
   // channel may show through GL. Other channels use their own logo.
-  { GCanal *pc = previewId[0] ? canalPorId(previewId) : NULL;
-    int sessao = aberta && !overlay && player_mini_no_guia_ativo();
-    int anda = player_janela_animando(NULL, NULL, NULL, NULL);
-    // Compare IDs, not pointers: the same channel id can occupy two GCanal
-    // entries (M3U + addon, favorites dup), and canalPorId returns the FIRST
-    // while linhaItem may focus the second, so a pointer compare never opens
-    // the hole for it.
-    // The hero's video is the one of the preview SESSION, not the one of the focus:
-    // browsing the guide while a channel plays keeps the video (and the audio) visible;
-    // it only leaves when the preview changes channel or the stream stops. Compare by
-    // ID, never by GCanal pointer.
-    int focado = sessao || previewFocoEh(c->id);
-    if (!focado) pc = c;
-    if (!pc) pc = c;
-  // Casa (2026-12-15): ZAPPING IN THE GUIDE, as in full screen (owner's request). While the preview changes channel,
-  // the old channel's picture is held on the Android side (quadro(8): the kept player or the zap's PixelCopy still
-  // frame, armed by app.c before the old session closes; not quadro(3), which is also true for the warm-resume and
-  // PiP pictures of other titles): the hole stays open over it until the new first frame, instead of the logo box
-  // with "loading" (and the black blink between the two). Off Android quadro() answers 0: as before.
-  // Casa (2026-12-15): not after a failed open (review): player_carregando() ignores the source error, so a dead
-  // channel would keep the old picture under the new name until the 12 s safety timeout.
-  int zapSegura = sessao && focado && !anda && player_carregando() && !player_fonte_falhou() &&
-                  cacheboost_backend_quadro(8);
-  if (sessao && focado && !anda && ((video_pronto() && !player_carregando()) || zapSegura)) {
-    gfx_furo_raio(pv, raio);
-    // Casa (2026-12-12): no LIVE badge here: the one on the channel line below said the same
-    // thing and this one floated in the middle of the picture.
-  } else if (anda && focado) {
-    // shrinking: nothing here, the step hole comes above everything
-  } else {
-    if (gRetrato()) gfx_vidro_ou_solido(pv, raio, GFX_VIDRO_DENS, a, 0.078f, 0.080f, 0.088f, 1.0f);
-    else gfx_cor(pv, 0, 0.078f, 0.080f, 0.088f, a);
-    // One light only, very faint, in the highlight color: it takes away the look of an empty box.
-    if (!ajustes_vidro()) gfx_luz_canto(pv, raio, pv.w * 0.82f, -pv.h * 0.2f, pv.w * 0.85f,
-                  ar, ag, ab, 0.10f * a);
-    { float lw = gRetrato() ? fminf(320.0f, pv.w - 40.0f) : 320.0f;
-      float lh = gRetrato() ? fminf(170.0f, fmaxf(20.0f, pv.h - 120.0f)) : 170.0f;
-      GfxRect cx = { pv.x + (pv.w - lw) * 0.5f, pv.y + (pv.h - lh) * 0.5f - (pv.h < 200.0f ? 24.0f : 12.0f), lw, lh };
-      logoNaCaixa(pc, cx, fminf(300.0f, lw), fminf(150.0f, lh), G_LOGO_CLARO, pc == c ? ha : a); }
-    // "Loading" only while something is on the way: with no session and no request, saying
-    // "loading" would be lying forever.
-    if ((sessao && player_carregando()) || (aberta && !overlay && pedPreview)) {
-      TxtLinha t = gRetrato()
-        ? txt_linha_corta(TXT_DET_META2, i18n("carregando canal…"), 160, 163, 172, 255, pv.w - 40.0f)
-        : txt_linha(TXT_DET_META2, i18n("carregando canal…"), 160, 163, 172, 255);
-      txt_desenhar_alpha(t, pv.x + (pv.w - (float)t.w) * 0.5f, pv.y + pv.h - 60.0f, a);
-    }
-  } }
+  desenharPreviewCanal(c, pv, raio, a, ha);   // Casa (2026-12-19): shared with the band of the columns layout
   if (!gRetrato()) {
     gfx_rect((GfxRect){pv.x, pv.y, 240.0f, pv.h}, 0, GFX_VEU_CSS, 0, 2, 1, 0,
              NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, a);
     gfx_rect((GfxRect){pv.x, pv.y + pv.h - 200.0f, pv.w, 200.0f}, 0, GFX_VEU_CSS, 0, 0, 1, 0,
              NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, a);
-    gfx_rect((GfxRect){pv.x, pv.y, pv.w, 130.0f}, 0, GFX_VEU_CSS, 0, 1, 1, 0,
-             NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, 0.85f * a);
+    // Casa (2026-12-18): 130 px at 85% -> 190 px opaque at the top. A caption burned into the broadcast (a show title at the
+    // top of the frame) read through the top bar, over "Cerca" and the gear, as if it were a leftover of the full screen.
+    gfx_rect((GfxRect){pv.x, pv.y, pv.w, 190.0f}, 0, GFX_VEU_CSS, 0, 1, 1, 0,
+             NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, a);
   }
 
   // Channel identity belongs with LIVE, below the header summary.
@@ -5689,10 +6154,13 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
     float tx = x;
     logoNaCaixa(c, (GfxRect){tx, y - 4.0f, 48.0f, 40.0f}, 48, 40, G_LOGO_CLARO, ha);
     tx += 60.0f;
-    snprintf(num, sizeof num, "%d", c->numero);
-    TxtLinha n = txt_linha(TXT_DET_META2, num, 150, 153, 162, 255);
-    txt_desenhar_alpha(n, tx, y + (32.0f - n.h) * 0.5f, ha);
-    tx += n.w + 16.0f;
+    // Casa (2026-12-19): the number only when the person wants it (Options > Channel numbers).
+    if (gNumeros()) {
+      snprintf(num, sizeof num, "%d", c->numero);
+      TxtLinha n = txt_linha(GE_META, num, 150, 153, 162, 255);
+      txt_desenhar_alpha(n, tx, y + (32.0f - n.h) * 0.5f, ha);
+      tx += n.w + 16.0f;
+    }
     // Casa (2026-12-12): a program picked in the past is not live.
     if (!tem || p.fim > agoraT) tx += guia_selo_ao_vivo(tx, y, ha) + 16.0f;
     guia_etiqueta(c->cat >= 0 ? i18n(cats[c->cat].nome) : "", tx, y,
@@ -5719,31 +6187,9 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
     y += 66.0f + 10.0f; }
 
   // META: selo + faixa de horario + quanto falta, e a barra de progresso.
-  { char meta[160], h1[12], h2[12];
+  { char meta[160];
     float mx = x;
-    meta[0] = 0;
-    if (tem) {
-      fmtHora(p.ini, h1, sizeof h1); fmtHora(p.fim, h2, sizeof h2);
-      if (noAr) {
-        int falta = (int)((p.fim - agoraT + 59) / 60);
-        char resto[64];
-        snprintf(resto, sizeof resto, i18n("%d min restantes"), falta);
-        snprintf(meta, sizeof meta, "%s \xe2\x80\x93 %s  \xc2\xb7  %s", h1, h2, resto);
-      } else if (p.fim <= agoraT) {
-        // Casa (11/12/2026): a finished programme (the guide now scrolls back for catch-up)
-        // shows only its times, not "starts in 0 min".
-        snprintf(meta, sizeof meta, "%s \xe2\x80\x93 %s", h1, h2);
-      } else {
-        int em = (int)((p.ini - agoraT + 59) / 60);
-        char quando[64];
-        snprintf(quando, sizeof quando, i18n("Começa em %d min"), em > 0 ? em : 0);
-        snprintf(meta, sizeof meta, "%s \xe2\x80\x93 %s  \xc2\xb7  %s", h1, h2, quando);
-      }
-    } else if (epg == -1) {
-      snprintf(meta, sizeof meta, "%s", i18n("Carregando programação…"));
-    } else if (epg == -2) {
-      snprintf(meta, sizeof meta, "%s", i18n("Sem grade de programação"));
-    }
+    gMetaTexto(&p, tem, noAr, epg, agoraT, meta, sizeof meta);
     if (meta[0]) {
       TxtLinha t = txt_linha_corta(TXT_DET_META, meta, 196, 198, 206, 255, x + w - mx);
       txt_desenhar_alpha(t, mx, y + (32.0f - (float)t.h) * 0.5f, ha);
@@ -5803,7 +6249,7 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
         TxtLinha t;
         if (d.fontes == 1) snprintf(f, sizeof f, "%s", i18n("1 fonte"));
         else snprintf(f, sizeof f, i18n("%d fontes"), d.fontes);
-        t = txt_linha(TXT_DET_META2, f, 150, 153, 162, 255);
+        t = txt_linha(GE_META, f, 150, 153, 162, 255);
         txt_desenhar_alpha(t, bx + (d.nq ? 8.0f : 0.0f), y + (30.0f - (float)t.h) * 0.5f, ha);
       }
       y += 30.0f + 20.0f;
@@ -5821,7 +6267,7 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
   { EpgProg q;
     if (gProximo(c, tFoco, 0, &q)) {
       char hh[12];
-      TxtLinha l = txt_linha(TXT_PG_ROTULO, i18n("A SEGUIR"), 140, 143, 152, 255);
+      TxtLinha l = txt_linha(GE_ROTULO, i18n("A SEGUIR"), 140, 143, 152, 255);
       TxtLinha hr, tt;
       float lx = x;
       fmtHora(q.ini, hh, sizeof hh);
@@ -5836,7 +6282,7 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
     } else {
       // WITHOUT "A SEGUIR", the bottom of the hero says what OK does: the main action written where the eye
       // already is, instead of only in the help bar.
-      TxtLinha k = txt_linha(TXT_PG_ROTULO, i18n("OK"), 24, 25, 30, 255);
+      TxtLinha k = txt_linha(GE_ROTULO, i18n("OK"), 24, 25, 30, 255);
       TxtLinha l = txt_linha(TXT_BODY, i18n("Assistir"), 222, 224, 230, 255);
       GfxRect kc = { x, proxY, (float)k.w + 24.0f, 30.0f };
       gfx_cor(kc, 0.25f, 0.88f, 0.885f, 0.90f, ha);
@@ -5880,9 +6326,18 @@ static void materialPainelGuia(GfxRect p, float raioPx, float a) {
 }
 
 static void ponteiroCategoria(int i, int b);
+// Casa (2026-12-22): the drawer and the search results come and go as Liquid Glass UI's popup and dialog do (gfx_submenu_ini,
+// gfx_janela_ini), like every other sheet of the app; the drawer used to slide 80 px on a spring of ours.
+static void painelCategorias(float a, float e);
 static void desenharPainelCategorias(float a) {
-  float e = catAnim, ar, ag, ab;
-  float x0 = -G_CAT_W * 0.18f * (1.0f - e);   // desliza ~80 px enquanto aparece
+  float e, ji = gfx_submenu_ini(&catJan, 0.0f, NV_TELA_H * 0.5f, catAberto, &e);
+  if (ji < 0.5f) return;
+  painelCategorias(a, e);
+  gfx_janela_fim(ji);
+}
+static void painelCategorias(float a, float e) {
+  float ar, ag, ab;
+  const float x0 = 0.0f;
   float ea = e * a;
   float areaH = G_CAT_BASE - G_CAT_TOPO, maxY, acima, abaixo;
   int nl = nLinhas(), i, tf = 243;
@@ -5900,7 +6355,7 @@ static void desenharPainelCategorias(float a) {
   // How much list there is outside the area, on top and below (0..1 of a line): it is what turns on the fade of each edge.
   acima  = catRol / G_CAT_ROW;          acima  = acima  < 0 ? 0 : (acima  > 1 ? 1 : acima);
   abaixo = (maxY - catRol) / G_CAT_ROW; abaixo = abaixo < 0 ? 0 : (abaixo > 1 ? 1 : abaixo);
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, (ajustes_vidro() ? 0.30f : 0.42f) * ea);
+  gfx_cor((GfxRect){ -80.0f, -80.0f, NV_TELA_W + 160.0f, NV_TELA_H + 160.0f }, 0.0f, 0, 0, 0, (ajustes_vidro() ? 0.30f : 0.42f) * ea);
   // The panel goes 40 px past the top and bottom edges: the corners fall outside the screen and what is seen is a straight
   // edge from top to bottom. With the rounded corner INSIDE the screen, the background showed through the corner.
   { GfxRect p = { x0 - 40.0f, -40.0f, G_CAT_W + 40.0f, NV_TELA_H + 80.0f };
@@ -5913,6 +6368,9 @@ static void desenharPainelCategorias(float a) {
   // The cut-out stays G_CAT_FADE/2 beyond the area: only a safety net, because the row that would reach it is already at alpha 0.
   gfx_recorte(0.0f, G_CAT_TOPO - G_CAT_FADE * 0.5f, G_CAT_W,
               areaH + G_CAT_FADE);
+  // Casa (2026-12-26): one liquid selection for the rows (gfx_foco_grupo, gfx.c): "the drop movement though will have
+  // to be everywhere". The point scrolls with the rows, so the selection goes with the list.
+  gfx_foco_grupo(GFX_FOCO_GUIA_CAT, x0 + 32.0f, G_CAT_TOPO - catRol);
   for (i = 0; i < nl; i++) {
     float y = G_CAT_TOPO + (float)i * G_CAT_ROW - catRol;
     int foc = i == catFoco, atual = i == focoLin;
@@ -5935,8 +6393,8 @@ static void desenharPainelCategorias(float a) {
     if (atual && !foc)
       gfx_cor((GfxRect){ r.x + 10.0f, r.y + (r.h - 22.0f) * 0.5f, 4.0f, 22.0f }, 2.0f / 22.0f,
               ar, ag, ab, la);
-    tc = foc ? txt_linha(TXT_DET_META2, n, tf, tf, tf, 255)
-             : txt_linha(TXT_DET_META2, n, 140, 143, 152, 255);
+    tc = foc ? txt_linha(GE_META, n, tf, tf, tf, 255)
+             : txt_linha(GE_META, n, 140, 143, 152, 255);
     txt_desenhar_alpha(tc, r.x + r.w - 16.0f - (float)tc.w, r.y + (r.h - (float)tc.h) * 0.5f, la);
     { float nw = r.w - 24.0f - 16.0f - (float)tc.w - 16.0f;
       int cn = atual ? 245 : 205;
@@ -5944,9 +6402,10 @@ static void desenharPainelCategorias(float a) {
                : txt_linha_corta(TXT_BODY, linhaNome(i), cn, cn + 1, cn + 5 > 255 ? 255 : cn + 5, 255, nw);
       txt_desenhar_alpha(tn, r.x + 24.0f, r.y + (r.h - (float)tn.h) * 0.5f, la); }
   }
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
-  { TxtLinha t = txt_linha_corta(TXT_CAPTION, i18n("OK entra  ·  Voltar fecha"),
-                                 128, 130, 138, 255, G_CAT_W - 96.0f);
+  { TxtLinha t = txt_linha_corta(GE_APOIO, i18n("OK entra  ·  Voltar fecha"),
+                                 190, 192, 200, 255, G_CAT_W - 96.0f);
     txt_desenhar_alpha(t, x0 + 56.0f, NV_TELA_H - 60.0f, ea); }
 }
 
@@ -5975,7 +6434,16 @@ static void desenharSemFonte(float a) {
     txt_desenhar_alpha(t, x, y, a); y += (float)t.h + 18.0f; }
   y += txt_bloco_corta(TXT_V2_26, i18n("Conecte sua conta de TV (Xtream, lista M3U ou portal) ou instale um addon de canais. Os canais e a programação aparecem aqui."),
                        200, 202, 210, x, y, w, 38.0f, a, 0) + 36.0f;
-  plrui_botao(x, y, i18n("Conectar os canais"), NULL, focoTopo ? 0.0f : 1.0f, a);
+  // Casa (2026-12-22): button of the rules (72 px, text 29) instead of plrui_botao's 21 px text.
+  if (telefoneui_ativo()) plrui_botao(x, y, i18n("Conectar os canais"), NULL, focoTopo ? 0.0f : 1.0f, a);
+  else {
+    int k = focoTopo ? 230 : foco_comando_tinta();
+    TxtLinha t = txt_linha(TXT_R_CORPO_B, i18n("Conectar os canais"), k, k, k, 255);
+    GfxRect r = { x, y, (float)t.w + 64.0f, NV_R_ALT_COMANDO };
+    if (focoTopo) plrui_botao_repouso(r, a);
+    else foco_comando(r, NV_R_RAIO_PILULA, 1.0f, a);
+    txt_desenhar_alpha(t, r.x + 32.0f, r.y + (r.h - (float)t.h) * 0.5f, a);
+  }
 }
 static void desenharDuasPortas(float x, float y, float a) {
   const float CW = 470.0f, CH = 152.0f, GAP = 24.0f;
@@ -5990,7 +6458,7 @@ static void desenharDuasPortas(float x, float y, float a) {
     GfxRect c = { x, cy, CW, CH };
     const char *ic  = i ? "portal" : "addon";
     const char *tit = i ? i18n("Portal IPTV") : i18n("Addon de canais");
-    const char *sub = i ? i18n("Cadastrado em Ajustes › Conta")
+    const char *sub = i ? i18n("Cadastrado em Ajustes › TV ao vivo")
                         : i18n("Instalado na sua conta");
     /* TWO FIXED COLORS FOR THE ORIGINS, and the highlight one only for the destination.
        The accent is WHITE by default (see NV_COR_FOCO in layout.h), so painting everything with it would give no
@@ -6008,8 +6476,12 @@ static void desenharDuasPortas(float x, float y, float a) {
        as "Channel…". The two lines stay 56 px apart: TITULO2 at 52 touched the descender of the "g" on the line below. */
     { TxtLinha t = txt_linha_corta(TXT_HEADLINE, tit, 240, 242, 248, 255,
                                    CW - 136.0f);
-      txt_desenhar_alpha(t, c.x + 122.0f, c.y + 38.0f, a); }
-    { TxtLinha t = txt_linha_corta(TXT_CAPTION, sub, 150, 153, 162, 255,
+      txt_desenhar_alpha(t, c.x + 122.0f, c.y + (telefoneui_ativo() ? 38.0f : 24.0f), a); }
+    // Casa (2026-12-22): at 24 px the explanation takes two lines instead of being cut.
+    if (!telefoneui_ativo())
+      txt_bloco_corta(TXT_R_APOIO, sub, 190, 192, 200, c.x + 122.0f, c.y + 78.0f, CW - 136.0f, 29.0f, a, 2);
+    else
+    { TxtLinha t = txt_linha_corta(GE_APOIO, sub, 150, 153, 162, 255,
                                    CW - 136.0f);
       txt_desenhar_alpha(t, c.x + 122.0f, c.y + 94.0f, a * 0.95f); }
 
@@ -6024,7 +6496,7 @@ static void desenharDuasPortas(float x, float y, float a) {
   /* THE DESTINATION, tall enough to embrace both origins: it is the figure that says "both fill the SAME screen",
      which is all the information. */
   { float dh = CH * 2.0f + GAP;
-    GfxRect d = { x2, y, CW - 90.0f, dh };
+    GfxRect d = { x2, y, telefoneui_ativo() ? CW - 90.0f : 520.0f, dh };   // Casa (2026-12-22): the sentence fits at 24 px
     gfx_cor(d, 0.09f, 1.0f, 1.0f, 1.0f, 0.08f * a);
     { GfxRect disco = { d.x + (d.w - 104.0f) * 0.5f, y + dh * 0.5f - 112.0f,
                         104.0f, 104.0f };
@@ -6034,7 +6506,7 @@ static void desenharDuasPortas(float x, float y, float a) {
       gfx_icone(gi, "menu_guide", ac_r, ac_g, ac_b, a); }
     { TxtLinha t = txt_linha(TXT_HEADLINE, i18n("Guia de TV"), 240, 242, 248, 255);
       txt_desenhar_alpha(t, d.x + (d.w - t.w) * 0.5f, y + dh * 0.5f + 6.0f, a); }
-    { TxtLinha t = txt_linha_corta(TXT_CAPTION,
+    { TxtLinha t = txt_linha_corta(GE_APOIO,
           i18n("As duas enchem a mesma grade"), 150, 153, 162, 255, d.w - 36.0f);
       txt_desenhar_alpha(t, d.x + (d.w - t.w) * 0.5f, y + dh * 0.5f + 56.0f,
                          a * 0.95f); } }
@@ -6055,76 +6527,83 @@ static void desenharFontes(float a) {
   float x0 = G_INFO_X, xm = G_INFO_X + G_INFO_W, y = gRetrato() ? G_HERO_Y + G_INFO_H - 112.0f : G_PREVIEW_H - 90.0f, h = 40.0f, x, alvo, xf = 0, wf = 0;
   float xs[2 + G_MAX_LTV], ws[2 + G_MAX_LTV];
   char rot[2 + G_MAX_LTV][96];
-  int i, n = fontesN(), sel = chipDoFiltro(), tf = ajustes_tinta_foco();
-  if (!barraVisivel()) return;
-  for (i = 0; i < n; i++) {
-    if (i == 0) snprintf(rot[i], sizeof rot[i], "\xe2\x98\x85 %s", i18n("Favoritos"));
-    else if (i == 1) snprintf(rot[i], sizeof rot[i], "%s", i18n("Todas"));
-    else snprintf(rot[i], sizeof rot[i], "%s  %d", ltvF[i - 2].nome, ltvF[i - 2].nCanais);
-    ws[i] = (float)txt_linha(TXT_PG_ROTULO, rot[i], 255, 255, 255, 255).w + 2.0f * G_CHIP_PAD + (i >= 2 ? 18.0f : 0.0f);
-  }
-  for (i = 0, x = 0.0f; i < n; i++) { xs[i] = x; x += ws[i] + 10.0f; }
-  // The bar scrolls to bring the chip in focus (or the chosen one) into view.
-  { int k = focoFontes ? fontesCol : sel;
-    alvo = fontesRol;
-    if (xs[k] - fontesRol < 0.0f) alvo = xs[k];
-    if (xs[k] + ws[k] - fontesRol > xm - x0) alvo = xs[k] + ws[k] - (xm - x0);
-    fontesRol = alvo; }
-  gfx_recorte(x0 - 4.0f, y - 6.0f, xm - x0 + 8.0f, h + 12.0f);
-  for (i = 0; i < n; i++) {
-    GfxRect r = { x0 + xs[i] - fontesRol, y, ws[i], h };
-    int foc = focoFontes && fontesCol == i, ct;
-    float tx;
-    if (r.x + r.w < x0 - 4.0f || r.x > xm + 4.0f) continue;
-    if (foc) { plrui_pilula_foco(r, a); xf = r.x; wf = r.w; }
-    else if (i == sel) { if (ajustes_vidro()) gfx_cor(r, 0.5f, 1, 1, 1, 0.14f * a); else gfx_cor(r, 0.5f, 0.204f, 0.212f, 0.243f, a); }
-    else plrui_botao_repouso(r, a);
-    ct = foc ? tf : i == sel ? 245 : 168;
-    tx = r.x + G_CHIP_PAD;
-    if (i >= 2) {
-      // Ponto de saude: verde, ambar, vermelho.
-      int sd = ltvF[i - 2].saude;
-      GfxRect d = { tx, r.y + (h - 10.0f) * 0.5f, 10.0f, 10.0f };
-      if (sd == LTV_SAUDE_FORA) gfx_cor(d, 0.5f, 0.92f, 0.33f, 0.31f, a);
-      else if (sd == LTV_SAUDE_DEGRADADA) gfx_cor(d, 0.5f, 0.98f, 0.73f, 0.26f, a);
-      else gfx_cor(d, 0.5f, 0.30f, 0.84f, 0.46f, a);
-      tx += 18.0f;
+  int i, n = fontesN(), sel = chipDoFiltro(), tf = foco_comando_tinta();
+  // Casa (2026-12-19): the chips only when the bar shows; the option cards (held OK on a channel or a source) always:
+  // without IPTV sources, or in columns, the channel card used to open invisible and still take the keys.
+  if (barraVisivel()) {
+    for (i = 0; i < n; i++) {
+      if (i == 0) snprintf(rot[i], sizeof rot[i], "\xe2\x98\x85 %s", i18n("Favoritos"));
+      else if (i == 1) snprintf(rot[i], sizeof rot[i], "%s", i18n("Todas"));
+      else snprintf(rot[i], sizeof rot[i], "%s  %d", ltvF[i - 2].nome, ltvF[i - 2].nCanais);
+      ws[i] = (float)txt_linha(GE_ROTULO, rot[i], 255, 255, 255, 255).w + 2.0f * G_CHIP_PAD + (i >= 2 ? 18.0f : 0.0f);
     }
-    { TxtLinha t = txt_linha(TXT_PG_ROTULO, rot[i], ct, ct < 255 ? ct + 1 : 255, ct + 5 > 255 ? 255 : ct + 5, 255);
-      txt_desenhar_alpha(t, tx, r.y + (h - (float)t.h) * 0.5f, a); }
-  }
-  gfx_sem_recorte();
-  // THE SOURCE LINE in focus: what it has, from when, and the cut warning.
-  if (focoFontes && fontesCol >= 2 && !fopAberto) {
-    const GFonteLtv *F = &ltvF[fontesCol - 2];
-    char linha[320], quando[64], grade[64] = "";
-    haQuanto(F->atualizada, quando, sizeof quando);
-    if (F->epgResolvidos && F->nCanais)
-      snprintf(grade, sizeof grade, i18n("grade em %d%%"), F->epgCom * 100 / F->nCanais);
-    if (F->saude == LTV_SAUDE_FORA)
-      snprintf(linha, sizeof linha, "%s", i18n("Fora do ar agora · sem lista guardada · segure OK para recarregar"));
-    else {
-      size_t u;
-      if (F->cortada) snprintf(linha, sizeof linha, i18n("Mostrando %d de %d canais (o que cabe nesta TV)"),
-                               F->nCanais, F->total);
-      else snprintf(linha, sizeof linha, i18n("%d canais · %d grupos"), F->nCanais, F->nGrupos);
-      u = strlen(linha);
-      if (grade[0]) u += (size_t)snprintf(linha + u, sizeof linha - u, " \xc2\xb7 %s", grade);
-      snprintf(linha + u, sizeof linha - u, " \xc2\xb7 %s", F->deCache ? i18n("lista guardada") : quando);
+    for (i = 0, x = 0.0f; i < n; i++) { xs[i] = x; x += ws[i] + 10.0f; }
+    // The bar scrolls to bring the chip in focus (or the chosen one) into view.
+    { int k = focoFontes ? fontesCol : sel;
+      alvo = fontesRol;
+      if (xs[k] - fontesRol < 0.0f) alvo = xs[k];
+      if (xs[k] + ws[k] - fontesRol > xm - x0) alvo = xs[k] + ws[k] - (xm - x0);
+      fontesRol = alvo; }
+    gfx_recorte(x0 - 4.0f, y - 6.0f, xm - x0 + 8.0f, h + 12.0f);
+    for (i = 0; i < n; i++) {
+      GfxRect r = { x0 + xs[i] - fontesRol, y, ws[i], h };
+      int foc = focoFontes && fontesCol == i, ct;
+      float tx;
+      if (r.x + r.w < x0 - 4.0f || r.x > xm + 4.0f) continue;
+      if (foc) { foco_comando(r, 0.5f, 1.0f, a); xf = r.x; wf = r.w; }
+      else if (i == sel) { if (ajustes_vidro()) gfx_cor(r, 0.5f, 1, 1, 1, 0.14f * a); else gfx_cor(r, 0.5f, 0.204f, 0.212f, 0.243f, a); }
+      else plrui_botao_repouso(r, a);
+      ct = foc ? tf : i == sel ? 245 : 168;
+      tx = r.x + G_CHIP_PAD;
+      if (i >= 2) {
+        // Ponto de saude: verde, ambar, vermelho.
+        int sd = ltvF[i - 2].saude;
+        GfxRect d = { tx, r.y + (h - 10.0f) * 0.5f, 10.0f, 10.0f };
+        if (sd == LTV_SAUDE_FORA) gfx_cor(d, 0.5f, 0.92f, 0.33f, 0.31f, a);
+        else if (sd == LTV_SAUDE_DEGRADADA) gfx_cor(d, 0.5f, 0.98f, 0.73f, 0.26f, a);
+        else gfx_cor(d, 0.5f, 0.30f, 0.84f, 0.46f, a);
+        tx += 18.0f;
+      }
+      { TxtLinha t = txt_linha(GE_ROTULO, rot[i], ct, ct < 255 ? ct + 1 : 255, ct + 5 > 255 ? 255 : ct + 5, 255);
+        txt_desenhar_alpha(t, tx, r.y + (h - (float)t.h) * 0.5f, a); }
     }
-    { TxtLinha t = txt_linha_corta(TXT_CAPTION, linha, 196, 198, 206, 255, G_INFO_W);
-      GfxRect p = { x0, y - 44.0f, (float)t.w + 28.0f, 36.0f };
-      gfx_cor(p, 0.5f, 0.08f, 0.085f, 0.10f, 0.94f * a);
-      txt_desenhar_alpha(t, p.x + 14.0f, p.y + (p.h - (float)t.h) * 0.5f, a); }
+    gfx_sem_recorte();
+    // THE SOURCE LINE in focus: what it has, from when, and the cut warning.
+    if (focoFontes && fontesCol >= 2 && !fopAberto) {
+      const GFonteLtv *F = &ltvF[fontesCol - 2];
+      char linha[320], quando[64], grade[64] = "";
+      haQuanto(F->atualizada, quando, sizeof quando);
+      if (F->epgResolvidos && F->nCanais)
+        snprintf(grade, sizeof grade, i18n("grade em %d%%"), F->epgCom * 100 / F->nCanais);
+      if (F->saude == LTV_SAUDE_FORA)
+        snprintf(linha, sizeof linha, "%s", i18n("Fora do ar agora · sem lista guardada · segure OK para recarregar"));
+      else {
+        size_t u;
+        if (F->cortada) snprintf(linha, sizeof linha, i18n("Mostrando %d de %d canais (o que cabe nesta TV)"),
+                                 F->nCanais, F->total);
+        else snprintf(linha, sizeof linha, i18n("%d canais · %d grupos"), F->nCanais, F->nGrupos);
+        u = strlen(linha);
+        if (grade[0]) u += (size_t)snprintf(linha + u, sizeof linha - u, " \xc2\xb7 %s", grade);
+        snprintf(linha + u, sizeof linha - u, " \xc2\xb7 %s", F->deCache ? i18n("lista guardada") : quando);
+      }
+      { TxtLinha t = txt_linha_corta(GE_APOIO, linha, 196, 198, 206, 255, G_INFO_W);
+        GfxRect p = { x0, y - 44.0f, (float)t.w + 28.0f, 36.0f };
+        gfx_cor(p, 0.5f, 0.08f, 0.085f, 0.10f, 0.94f * a);
+        txt_desenhar_alpha(t, p.x + 14.0f, p.y + (p.h - (float)t.h) * 0.5f, a); }
+    }
   }
-  if (fopAberto && fopModo != FOP_FONTE && fopCanal) {
+  if (gmModo() && fopCanal)
+    gmDesenhar(a, gColunas() ? G_COL_X + 40.0f : x0, gColunas() ? G_TOPO + 20.0f : G_HERO_Y + G_FONTES_H + 20.0f);
+  else if (fopAberto && fopModo != FOP_FONTE && fopCanal) {
     static char it[2 + G_SUG][160];
-    int nIt = fopItens(), k, tf2 = ajustes_tinta_foco();
+    int nIt = fopItens(), k, tf2 = plrui_linha_foco_tinta();
     GfxRect c = { x0, G_HERO_Y + G_FONTES_H + 20.0f, 760.0f, 60.0f + (float)nIt * 58.0f };
+    if (gColunas()) { c.x = G_COL_X + 40.0f; c.y = G_TOPO + 20.0f; }   // Casa (2026-12-19): over the list
     const char *tit = fopModo == FOP_CANAL ? fopCanal->nome : i18n("Escolher grade deste canal");
     if (fopModo == FOP_CANAL) {
       snprintf(it[0], sizeof it[0], "%s%s", fopCanal->fav ? "\xe2\x98\x85 " : "", i18n("Favorito"));
       snprintf(it[1], sizeof it[1], "%s", i18n("Escolher grade deste canal"));
+      snprintf(it[2], sizeof it[2], "%s", i18n("Adicionar a um grupo"));
     } else {
       int e = epgDo(fopCanal);
       snprintf(it[0], sizeof it[0], "%s%s%s", i18n("Automática"), e >= 0 ? " \xc2\xb7 " : "",
@@ -6136,8 +6615,9 @@ static void desenharFontes(float a) {
     }
     materialPainelGuia(c, 22.0f, a);
     gfx_cor(c, 22.0f / c.h, 0.071f, 0.075f, 0.086f, 0.92f * a);   // the hero does not leak through the glass
-    { TxtLinha t = txt_linha_corta(TXT_PG_ROTULO, tit, 150, 153, 162, 255, c.w - 40.0f);
+    { TxtLinha t = txt_linha_corta(GE_ROTULO, tit, 150, 153, 162, 255, c.w - 40.0f);
       txt_desenhar_alpha(t, c.x + 24.0f, c.y + 18.0f, a); }
+    gfx_foco_grupo(GFX_FOCO_GUIA_FONTE, c.x + 12.0f, c.y + 52.0f);   // Casa (2026-12-26): one liquid selection for the rows
     for (k = 0; k < nIt; k++) {
       GfxRect r = { c.x + 12.0f, c.y + 52.0f + (float)k * 58.0f, c.w - 24.0f, 50.0f };
       int foc = k == fopFoco, cc = foc ? tf2 : 225;
@@ -6146,6 +6626,7 @@ static void desenharFontes(float a) {
       t = txt_linha_corta(TXT_BODY, it[k], cc, cc, cc, 255, r.w - 28.0f);
       txt_desenhar_alpha(t, r.x + 14.0f, r.y + (r.h - (float)t.h) * 0.5f, a);
     }
+    gfx_foco_grupo_fim();
   }
   // THE SOURCE OPTIONS (holding OK): a card under the chip.
   if (fopAberto && fopModo == FOP_FONTE && fontesCol >= 2) {
@@ -6163,19 +6644,26 @@ static void desenharFontes(float a) {
     snprintf(it[FOP_RECARREGAR], sizeof it[0], "%s", i18n("Recarregar"));
     snprintf(it[FOP_LIMPAR], sizeof it[0], "%s", i18n("Limpar lista de canais"));
     if (c.x + c.w > xm) c.x = xm - c.w;
+    // Casa (2026-12-19): in columns, beside the source's row of the left column.
+    if (gColunas()) {
+      c.x = G_AREA_X + G_LC_W + 12.0f;
+      c.y = fmaxf(G_TOPO, fminf(menuFonteY >= 0.0f ? menuFonteY : G_TOPO, NV_TELA_H - 80.0f - c.h));
+    }
     (void)wf;
     materialPainelGuia(c, 22.0f, a);
     gfx_cor(c, 22.0f / c.h, 0.071f, 0.075f, 0.086f, 0.92f * a);   // the hero does not leak through the glass
-    { TxtLinha t = txt_linha_corta(TXT_PG_ROTULO, F->nome, 150, 153, 162, 255, c.w - 40.0f);
+    { TxtLinha t = txt_linha_corta(GE_ROTULO, F->nome, 150, 153, 162, 255, c.w - 40.0f);
       txt_desenhar_alpha(t, c.x + 24.0f, c.y + 16.0f, a); }
+    gfx_foco_grupo(GFX_FOCO_GUIA_FONTE_B, c.x + 12.0f, c.y + 48.0f);   // Casa (2026-12-26): one liquid selection for the rows
     for (k = 0; k < FOP_N; k++) {
       GfxRect r = { c.x + 12.0f, c.y + 48.0f + (float)k * 58.0f, c.w - 24.0f, 50.0f };
-      int foc = k == fopFoco, cc = foc ? tf : 225;
+      int foc = k == fopFoco, cc = foc ? plrui_linha_foco_tinta() : 225;   // Casa (2026-12-20): ink of the row focus, not of the pill
       TxtLinha t;
       if (foc) plrui_linha_foco(r, 18.0f, a);
       t = txt_linha_corta(TXT_BODY, it[k], cc, cc, cc, 255, r.w - 28.0f);
       txt_desenhar_alpha(t, r.x + 14.0f, r.y + (r.h - (float)t.h) * 0.5f, a);
     }
+    gfx_foco_grupo_fim();
   }
 
 }
@@ -6186,9 +6674,11 @@ static void desenharLimpar(float a) {
   // without it, one wrong touch on the chip emptied the guide and the person did not know how to go back.
   if (limparConfirm) {
     ponteiro_camada();
-    GfxRect c = { (NV_TELA_W - 640.0f) * 0.5f, (NV_TELA_H - 300.0f) * 0.5f, 640.0f, 300.0f };
+    // Casa (2026-12-22): Clear and Cancel are buttons: the focus of the commands and the height of the rules.
+    const float bh = telefoneui_ativo() ? 56.0f : NV_R_ALT_COMANDO;
+    GfxRect c = { (NV_TELA_W - 640.0f) * 0.5f, (NV_TELA_H - 244.0f - bh) * 0.5f, 640.0f, 244.0f + bh };
     TxtLinha t;
-    int tf2 = 240; // The focus surface stays dark for every accent.
+    int tf2 = foco_comando_tinta();
     gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, 0.55f * a);
     materialPainelGuia(c, 26.0f, a);
     gfx_cor(c, 26.0f / c.h, 0.071f, 0.075f, 0.086f, 0.94f * a);
@@ -6197,15 +6687,16 @@ static void desenharLimpar(float a) {
     txt_bloco(TXT_BODY,
               i18n("Apaga a lista guardada deste perfil e recarrega dos addons e contas configurados."),
               200, 202, 210, c.x + 36.0f, c.y + 100.0f, c.w - 72.0f, 30.0f, a, 3);
-    { GfxRect r0 = { c.x + 36.0f, c.y + 216.0f, (c.w - 84.0f) * 0.5f, 56.0f };
+    { GfxRect r0 = { c.x + 36.0f, c.y + 216.0f, (c.w - 84.0f) * 0.5f, bh };
       GfxRect r1 = { r0.x + r0.w + 12.0f, r0.y, r0.w, r0.h };
       int f0 = limparFoco == 0;
       TxtLinha t0, t1;
       ponteiro_alvo(r0.x, r0.y, r0.w, r0.h, ponteiroLimpar, NULL, 0, 0);
       ponteiro_alvo(r1.x, r1.y, r1.w, r1.h, ponteiroLimpar, NULL, 1, 0);
-      if (f0) plrui_linha_foco(r0, 18.0f, a); else plrui_linha_foco(r1, 18.0f, a);
-      t0 = txt_linha(TXT_BODY, i18n("Limpar"), f0 ? tf2 : 225, f0 ? tf2 : 225, f0 ? tf2 : 225, 255);
-      t1 = txt_linha(TXT_BODY, i18n("Cancelar"), !f0 ? tf2 : 225, !f0 ? tf2 : 225, !f0 ? tf2 : 225, 255);
+      foco_comando(f0 ? r0 : r1, NV_R_RAIO_PILULA, 1.0f, a);
+      plrui_botao_repouso(f0 ? r1 : r0, a);
+      t0 = txt_linha(gE(TXT_R_CORPO_B, TXT_BODY), i18n("Limpar"), f0 ? tf2 : 225, f0 ? tf2 : 225, f0 ? tf2 : 225, 255);
+      t1 = txt_linha(gE(TXT_R_CORPO_B, TXT_BODY), i18n("Cancelar"), !f0 ? tf2 : 225, !f0 ? tf2 : 225, !f0 ? tf2 : 225, 255);
       txt_desenhar_alpha(t0, r0.x + (r0.w - t0.w) * 0.5f, r0.y + (r0.h - t0.h) * 0.5f, a);
       txt_desenhar_alpha(t1, r1.x + (r1.w - t1.w) * 0.5f, r1.y + (r1.h - t1.h) * 0.5f, a);
     }
@@ -6218,7 +6709,7 @@ static void desenharGrupos(float a) {
   const GFonteLtv *F;
   float W = 980.0f, H = 840.0f, rowH = 52.0f, listaY, listaH, ar, ag, ab;
   GfxRect c;
-  int i, n, vis, au, tf = ajustes_tinta_foco(), cota, conta;
+  int i, n, vis, au, tf = plrui_linha_foco_tinta(), cota, conta;
   char tmp[200];
   if (!gpAberto || gpFonte >= nLtvF) return;
   F = &ltvF[gpFonte];
@@ -6232,15 +6723,17 @@ static void desenharGrupos(float a) {
   // Cabecalho: titulo, fonte e o contador.
   { TxtLinha t = txt_linha(TXT_CALLOUT, i18n("Escolher grupos"), 240, 241, 246, 255);
     txt_desenhar_alpha(t, c.x + 36.0f, c.y + 26.0f, a); }
-  { TxtLinha t = txt_linha_corta(TXT_CAPTION, F->nome, 150, 153, 162, 255, W * 0.4f);
+  // Casa (2026-12-22): the source name leaves room for the "automatic" sentence on the same line, longer at 24 px.
+  { float autoW = au ? (float)txt_largura(GE_APOIO, i18n("Automático: a ordem do provedor, até onde cabe")) + 24.0f : 0.0f;
+    TxtLinha t = txt_linha_corta(GE_APOIO, F->nome, 150, 153, 162, 255, fmaxf(80.0f, fminf(W * 0.4f, W - 72.0f - autoW)));
     txt_desenhar_alpha(t, c.x + 36.0f, c.y + 70.0f, a); }
   { int estoura = conta > cota;
     snprintf(tmp, sizeof tmp, i18n("%d de %d"), conta, cota);
-    { TxtLinha t = txt_linha(TXT_BODY, tmp, estoura ? 240 : 236, estoura ? 110 : 237, estoura ? 100 : 242, 255);
+    { TxtLinha t = txt_linha(TXT_BODY, tmp, estoura ? 229 : 236, estoura ? 72 : 237, estoura ? 77 : 242, 255);
       GfxRect pl = { c.x + c.w - 36.0f - (float)t.w - 32.0f, c.y + 30.0f, (float)t.w + 32.0f, 44.0f };
       gfx_cor(pl, 0.5f, 1, 1, 1, 0.08f * a);
       txt_desenhar_alpha(t, pl.x + 16.0f, pl.y + (pl.h - (float)t.h) * 0.5f, a); }
-    if (au) { TxtLinha t = txt_linha(TXT_CAPTION, i18n("Automático: a ordem do provedor, até onde cabe"), 150, 153, 162, 255);
+    if (au) { TxtLinha t = txt_linha(GE_APOIO, i18n("Automático: a ordem do provedor, até onde cabe"), 150, 153, 162, 255);
       txt_desenhar_alpha(t, c.x + c.w - 36.0f - (float)t.w, c.y + 82.0f, a); } }
   // Linhas: 0 Aplicar, 1 Automatico, depois os grupos.
   listaY = c.y + 124.0f; listaH = c.h - 124.0f - 64.0f;
@@ -6252,6 +6745,7 @@ static void desenharGrupos(float a) {
     { static unsigned ult; gpRol = anim_mola(gpRol, alvo, anim_dt(&ult, SDL_GetTicks()), 26.0f); }
     if (alvo - gpRol < 0.01f && gpRol - alvo < 0.01f) gpRol = alvo; }
   gfx_recorte(c.x, listaY - 4.0f, c.w, listaH + 8.0f);
+  gfx_foco_grupo(GFX_FOCO_GUIA_GRUPOS, c.x + 16.0f, listaY - gpRol * rowH);   // Casa (2026-12-26): one liquid selection, it scrolls with the rows
   for (i = 0; i < n; i++) {
     GfxRect r = { c.x + 16.0f, listaY + ((float)i - gpRol) * rowH, c.w - 32.0f, rowH - 4.0f };
     int foc = i == gpFoco, cc = foc ? tf : 225;
@@ -6275,19 +6769,20 @@ static void desenharGrupos(float a) {
       }
       if (m) gfx_cor((GfxRect){ b.x + 7.0f, b.y + 7.0f, 12.0f, 12.0f }, 0.2f, foc ? 1.0f : 0.07f, foc ? 1.0f : 0.07f, foc ? 1.0f : 0.08f, a);
       snprintf(tmp, sizeof tmp, "%d", F->gi[g].n);
-      { TxtLinha q = txt_linha(TXT_CAPTION, tmp, foc ? cc : 150, foc ? cc : 153, foc ? cc : 162, 255);
+      { TxtLinha q = txt_linha(GE_APOIO, tmp, foc ? cc : 150, foc ? cc : 153, foc ? cc : 162, 255);
         txt_desenhar_alpha(q, r.x + r.w - 18.0f - (float)q.w, r.y + (r.h - (float)q.h) * 0.5f, a);
         t = txt_linha_corta(TXT_BODY, F->gi[g].nome, cc, cc, cc, 255, r.w - 130.0f - (float)q.w);
         txt_desenhar_alpha(t, tx + 44.0f, r.y + (r.h - (float)t.h) * 0.5f, a); }
     }
   }
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
   // Footer: a hint, or the warning that it does not fit.
   { int aviso = gpAviso && SDL_GetTicks() - gpAvisoEm < 2500u;
-    TxtLinha t = txt_linha_corta(TXT_CAPTION,
+    TxtLinha t = txt_linha_corta(GE_APOIO,
         aviso ? i18n("Esse grupo não cabe nesta TV. Desmarque outro antes.")
               : i18n("OK marca  ·  Voltar descarta"),
-        aviso ? 240 : 128, aviso ? 130 : 130, aviso ? 110 : 138, 255, c.w - 72.0f);
+        aviso ? 229 : 190, aviso ? 72 : 192, aviso ? 77 : 200, 255, c.w - 72.0f);
     txt_desenhar_alpha(t, c.x + 36.0f, c.y + c.h - 46.0f, a); }
 }
 
@@ -6304,7 +6799,7 @@ static void desenharGrupos(float a) {
 // cards), the row of the categories drawer, the search result and the row of the addons panel. The OK of the click follows the
 // usual path. Drawer, search and panel are layers (only they count while open), and only with the animation settled.
 static int buscaEstado;   // declared again with the search, further below
-static int guiaCamadaAberta(void) { return catAberto || buscaEstado || painel || limparConfirm || opcoesAberto; }
+static int guiaCamadaAberta(void) { return catAberto || buscaEstado || gmTecla || painel || limparConfirm || opcoesAberto; }
 #ifdef NV_TOUCH_UI
 static int guiaVazioTelefone(void) {
   return telefoneui_ativo() && aberta && !overlay && !nCanais &&
@@ -6333,7 +6828,7 @@ static void desenharVazioTelefone(const char *msg, int configurar, float a) {
                                  G_AREA_X, topo, G_AREA_W, 36.0f, 0, 0);
   float cardH[2] = {0}, tituloH[2] = {0}, subH[2] = {0};
   const char *tit[2] = {i18n("Addon de canais"), i18n("Portal IPTV")};
-  const char *sub[2] = {i18n("Instalado na sua conta"), i18n("Cadastrado em Ajustes › Conta")};
+  const char *sub[2] = {i18n("Instalado na sua conta"), i18n("Cadastrado em Ajustes › TV ao vivo")};
   float altura = textoH;
   if (configurar) {
     altura += 28.0f;
@@ -6375,7 +6870,7 @@ static void desenharVazioTelefone(const char *msg, int configurar, float a) {
 static void ponteiroTopo(int i, int b) {
   (void)b;
   if (guiaCamadaAberta() || i < 0 || i >= G_TOPO_N) return;
-  focoTopo = 1; topoCol = i;
+  focoTopo = 1; focoMenu = 0; topoCol = i;   // Casa (2026-12-19): focoMenu, see ponteiroMenu
 }
 static void ponteiroCanal(int l, int i) {
   if (guiaCamadaAberta() || l < 0 || l >= nLinhas() || i < 0 || i >= linhaN(l)) return;
@@ -6383,7 +6878,7 @@ static void ponteiroCanal(int l, int i) {
   toquerol_limpar(&toqueGradeY); toquerol_limpar(&toqueLista);
   toquerol_limpar(toqueXde(l));
 #endif
-  focoTopo = 0; focoLin = l; focoCol = i;
+  focoTopo = 0; focoMenu = 0; focoLin = l; focoCol = i;   // Casa (2026-12-19): focoMenu, see ponteiroMenu
 }
 #ifdef NV_TOUCH_UI
 static void ponteiroCard(float x, float y, int l, int i) {
@@ -6428,6 +6923,7 @@ static void gTopoRotulos(const char **rot) {
   rot[G_TOPO_DIAG]    = i18n("Diagnóstico");
   rot[G_TOPO_LIMPAR]  = i18n("Limpar lista de canais");
   rot[G_TOPO_PREVIEW] = previewLigado ? i18n("Preview: sim") : i18n("Preview: não");
+  rot[G_TOPO_NUMEROS] = gNumeros() ? i18n("Números dos canais: sim") : i18n("Números dos canais: não");
 }
 
 static void gTopoLarguras(const char **rot, float *w) {
@@ -6438,9 +6934,12 @@ static void gTopoLarguras(const char **rot, float *w) {
 }
 
 // Four control groups stay below the title and clear of channel art.
+// Casa (2026-12-19): in columns the buttons sit in the band, at the bottom, right-aligned before the preview.
+#define G_FX_TXT 228.0f   // where the band's text starts, after the logo plate
 static void gTopoAjustar(float *w, float *xs, float right) {
   float x = G_AREA_X;
   right = fminf(right, G_INFO_X + G_INFO_W);
+  if (gColunas()) { x = G_AREA_X; right = G_AREA_DIR; }   // Casa (2026-12-20): own row, right-aligned
   float available = fmaxf(0.0f, right - x - 12.0f * (G_TOPO_PRIMARIOS - 2));
   float total = 0.0f;
   for (int i = 0; i < G_TOPO_PRIMARIOS; i++) total += w[i];
@@ -6458,6 +6957,18 @@ static void gTopoAjustar(float *w, float *xs, float right) {
     xs[i] = x;
     x += w[i] + (i == G_TOPO_CARTOES ? 0.0f : 12.0f);
   }
+  if (gColunas()) {
+    float d = right - (xs[G_TOPO_PRIMARIOS - 1] + w[G_TOPO_PRIMARIOS - 1]);
+    if (d > 0.0f) for (int i = 0; i < G_TOPO_PRIMARIOS; i++) xs[i] += d;
+  }
+}
+// Left edge of the first guide button (the band's bottom line ends before it).
+static float gTopoInicio(void) {
+  const char *rot[G_TOPO_N];
+  float w[G_TOPO_N], xs[G_TOPO_N];
+  gTopoRotulos(rot); gTopoLarguras(rot, w);
+  gTopoAjustar(w, xs, G_AREA_DIR);
+  return xs[G_TOPO_BUSCAR];
 }
 
 static void gTopoMedir(void) {
@@ -6474,7 +6985,7 @@ static void gTopoMedir(void) {
 
 static void ponteiroOpcao(int i, int b) {
   (void)b;
-  if (opcoesAberto && i >= G_TOPO_ADDONS && i <= G_TOPO_PREVIEW) opcoesFoco = i;
+  if (opcoesAberto && i >= G_TOPO_ADDONS && i <= G_TOPO_NUMEROS) opcoesFoco = i;
 }
 
 static void desenharOpcoes(float a) {
@@ -6484,19 +6995,23 @@ static void desenharOpcoes(float a) {
   gTopoRotulos(rot); gTopoLarguras(rot, w);
   gTopoAjustar(w, xs, G_INFO_X + G_INFO_W);
   float mw = 0;
-  for (int i = G_TOPO_ADDONS; i <= G_TOPO_PREVIEW; i++) mw = fmaxf(mw, w[i]);
+  for (int i = G_TOPO_ADDONS; i <= G_TOPO_NUMEROS; i++) mw = fmaxf(mw, w[i]);
   // Casa (2026-12-12): as wide as the longer of the two Preview states, so toggling it does not resize the window.
   mw = fmaxf(mw, w[G_TOPO_PREVIEW] - (float)txt_largura(G_CHIP_TEXTO, rot[G_TOPO_PREVIEW]) +
                  fmaxf((float)txt_largura(G_CHIP_TEXTO, "Preview: sim"), (float)txt_largura(G_CHIP_TEXTO, "Preview: não")));
+  // Casa (2026-12-19): same for the two states of Numbers, in the person's language.
+  mw = fmaxf(mw, fmaxf((float)txt_largura(G_CHIP_TEXTO, i18n("Números dos canais: sim")),
+                       (float)txt_largura(G_CHIP_TEXTO, i18n("Números dos canais: não"))) + 2.0f * G_CHIP_PAD);
   mw = fminf(mw + 32.0f, gRetrato() ? G_AREA_W : G_INFO_W);
   float x = fmaxf(G_AREA_X, xs[G_TOPO_OPCOES] + w[G_TOPO_OPCOES] - mw);
   float y = G_CHIPS_Y + G_TOPO_H + 12.0f;
 #ifdef NV_TOUCH_UI
   if (gRetrato()) { x = G_AREA_X; y = gTopoFim + 12.0f; }
 #endif
-  GfxRect panel = {x, y, mw, 5 * 56.0f + 24.0f};
+  GfxRect panel = {x, y, mw, (float)(G_TOPO_NUMEROS - G_TOPO_ADDONS + 1) * 56.0f + 24.0f};
   gfx_vidro_ou_solido(panel, 28.0f / panel.h, GFX_VIDRO_DENS, a, .071f, .075f, .086f, .98f);
-  for (int i = G_TOPO_ADDONS; i <= G_TOPO_PREVIEW; i++) {
+  gfx_foco_grupo(GFX_FOCO_GUIA_OPCOES, x + 12, y + 12);   // Casa (2026-12-26): one liquid selection for the rows
+  for (int i = G_TOPO_ADDONS; i <= G_TOPO_NUMEROS; i++) {
     GfxRect row = {x + 12, y + 12 + (i - G_TOPO_ADDONS) * 56.0f, mw - 24, 56};
     int foco = i == opcoesFoco;
     if (foco) plrui_linha_foco(row, 20.0f, a);
@@ -6505,18 +7020,22 @@ static void desenharOpcoes(float a) {
     txt_desenhar_alpha(t, row.x + 16, row.y + (row.h - t.h) * .5f, a);
     if (a > .99f) ponteiro_alvo(row.x, row.y, row.w, row.h, ponteiroOpcao, NULL, i, 0);
   }
+  gfx_foco_grupo_fim();
 }
 
 static float desenharTopo(float a) {
   const char *rot[G_TOPO_N];
   float w[G_TOPO_N], xs[G_TOPO_N], x, ar, ag, ab, seg0, tituloDir;
-  int i;
+  int i, segLente = 0, segFoco = 0;
+  GfxRect segTr = { 0, 0, 0, 0 }, segL = { 0, 0, 0, 0 };
   gTopoRotulos(rot);
   gTopoLarguras(rot, w);
   ajustes_acento(&ar, &ag, &ab);
 
   // Clock on the right margin, at the height of the chips.
-  { time_t tt = time(NULL); struct tm lt; char hora[12];
+  // Casa (2026-12-19): not under the app's top bar (it has its own clock and the clock sat inside the bar) nor in columns.
+  if (gColunas() || gBarraFim() > 0.0f) x = G_AREA_DIR;
+  else { time_t tt = time(NULL); struct tm lt; char hora[12];
     TxtLinha t;
     localtime_r(&tt, &lt); hora_tela(hora, sizeof hora, &lt);
     t = txt_linha(TXT_CALLOUT, hora, 236, 237, 242, 255);
@@ -6539,8 +7058,23 @@ static float desenharTopo(float a) {
 #ifdef NV_TOUCH_UI
     if (gRetrato()) tr.y = gTopoRects[G_TOPO_CARTOES].y;
 #endif
-    if (ajustes_vidro()) gfx_vidro_folha(tr, 0.5f, a);
-    else gfx_cor(tr, 0.5f, 0.114f, 0.118f, 0.137f, a); }
+    // Casa (2026-12-19): with glass on, the two segments are Liquid Glass UI's GlassTabs: the bar is their
+    // `dark:bg-white/[0.08]` pill (glass-tabs.tsx), and the highlight travels between the segments as their GlassLens.
+    if (ajustes_vidro()) gfx_cor(tr, 0.5f, 1, 1, 1, 0.08f * a);
+    else gfx_cor(tr, 0.5f, 0.114f, 0.118f, 0.137f, a);
+    segTr = tr; }
+  // Casa (2026-12-19): the lens rests on the focused segment, else on the chosen one (gfx_lg_lente_*); while it is out
+  // the flat highlights below stand aside and it is drawn over the labels.
+  if (ajustes_vidro()) {
+    int alvo = animTopo[G_TOPO_LISTA] > 0.5f ? G_TOPO_LISTA : animTopo[G_TOPO_CARTOES] > 0.5f ? G_TOPO_CARTOES
+             : modoLista ? G_TOPO_LISTA : G_TOPO_CARTOES;
+    GfxRect ir = { xs[alvo] + 3.0f, G_CHIPS_Y + 3.0f, w[alvo] - 6.0f, G_TOPO_H - 6.0f };
+#ifdef NV_TOUCH_UI
+    if (gRetrato()) ir = (GfxRect){ gTopoRects[alvo].x + 3.0f, gTopoRects[alvo].y + 3.0f, gTopoRects[alvo].w - 6.0f, gTopoRects[alvo].h - 6.0f };
+#endif
+    segFoco = animTopo[G_TOPO_LISTA] > 0.5f || animTopo[G_TOPO_CARTOES] > 0.5f;
+    segLente = gfx_lg_lente_passo(0x6a10, ir, &segL);
+  }
 
   for (i = 0; i < G_TOPO_PRIMARIOS; i++) {
     float f = animTopo[i];
@@ -6557,19 +7091,24 @@ static float desenharTopo(float a) {
     if (seg) {
       // Segment: only the chosen one has a surface, 3 px inside the track.
       GfxRect ir = { r.x + 3.0f, r.y + 3.0f, r.w - 6.0f, r.h - 6.0f };
-      if (f > 0.5f) plrui_pilula_foco(ir, a);
-      else if (sel) {
-        if (ajustes_vidro()) gfx_cor(ir, 0.5f, 1, 1, 1, 0.14f * a);
-        else gfx_cor(ir, 0.5f, 0.204f, 0.212f, 0.243f, a);
+      // Casa (2026-12-19): while the lens travels it is the highlight (drawn after the labels).
+      if (!segLente) {
+        if (f > 0.5f) foco_comando(ir, 0.5f, 1.0f, a);
+        else if (sel) {
+          // Casa (2026-12-19): their resting highlight `dark:bg-neutral-700` (#404040, glass-tabs.tsx).
+          if (ajustes_vidro()) gfx_cor(ir, 0.5f, 0.251f, 0.251f, 0.251f, a);
+          else gfx_cor(ir, 0.5f, 0.204f, 0.212f, 0.243f, a);
+        }
       }
     } else {
       // Glass UI CHIP: white 8% at rest, on 14%, focus = a full pill in the accent (no ring).
-      if (f > 0.5f) plrui_pilula_foco(r, a);
+      if (f > 0.5f) foco_comando(r, 0.5f, 1.0f, a);
       else if (sel) { if (ajustes_vidro()) gfx_cor(r, 0.5f, 1, 1, 1, 0.14f * a);
                       else gfx_cor(r, 0.5f, 0.204f, 0.212f, 0.243f, a); }
       else plrui_botao_repouso(r, a);
     }
-    ct = f > 0.5f ? ajustes_tinta_foco() : sel ? 245 : 168;
+    ct = f > 0.5f ? foco_comando_tinta() : sel ? 245 : 168;
+    if (seg && segLente && ct < 128) ct = 245;   // Casa (2026-12-19): their `through` under the clear lens
     { // ct+1 overflowed 255 -> 0 on the green channel (white ink = magenta on focus).
       float iconeW = i == G_TOPO_PREVIEW ? 20.0f
                    : (i == G_TOPO_CATEGORIAS || i == G_TOPO_BUSCAR) ? 26.0f : 0.0f;
@@ -6599,7 +7138,225 @@ static float desenharTopo(float a) {
       }
       txt_desenhar_alpha(t, tx, r.y + (r.h - (float)t.h) * 0.5f, a); }
   }
+  // Casa (2026-12-19): the lens over the segment labels; while it is still frosted, the labels in the highlight's ink
+  // over it, clipped to it (their uFront). Without their shader: the flat highlight in its place.
+  if (segLente) {
+    float lr = 1.0f, lg = 1.0f, lb = 1.0f, fr;
+    // Casa (2026-12-22): on the TV the lens travels in the white of the command focus, not in the theme colour.
+    if (segFoco) { if (telefoneui_ativo()) ajustes_acento(&lr, &lg, &lb); else { lr = NV_R_FOCO_R; lg = NV_R_FOCO_G; lb = NV_R_FOCO_B; } }
+    fr = gfx_lg_lente_desenha(0x6a10, segTr, lr, lg, lb, a);
+    if (fr < 0.0f) { if (segFoco) foco_comando(segL, 0.5f, 1.0f, a); else gfx_cor(segL, 0.5f, 0.251f, 0.251f, 0.251f, a); }
+    if (fr < 0.0f || fr > 0.001f) {
+      int ci = segFoco ? foco_comando_tinta() : 245, k;
+      gfx_recorte(segL.x, segL.y, segL.w, segL.h);
+      for (k = G_TOPO_CARTOES; k <= G_TOPO_LISTA; k++) {
+        GfxRect r = { xs[k], G_CHIPS_Y, w[k], G_TOPO_H };
+#ifdef NV_TOUCH_UI
+        if (gRetrato()) r = gTopoRects[k];
+#endif
+        TxtLinha t = txt_linha_corta(G_CHIP_TEXTO, rot[k], ci, ci < 255 ? ci + 1 : 255, ci + 5 > 255 ? 255 : ci + 5, 255,
+                                     r.w - 2.0f * G_CHIP_PAD);
+        txt_desenhar_alpha(t, r.x + (r.w - (float)t.w) * 0.5f, r.y + (r.h - (float)t.h) * 0.5f, a * (fr < 0.0f ? 1.0f : fr));
+      }
+      gfx_sem_recorte();
+    }
+  }
   return gRetrato() ? tituloDir : xs[G_TOPO_BUSCAR];
+}
+
+// Casa (2026-12-19): THE BAND of the columns layout (see G_FX_Y). One panel under the app's top bar: the channel logo on
+// a plate, then channel line, program title, times, progress and one bottom line (the reminder of a future program, or
+// what comes next), the guide buttons at the bottom right and the small preview on the right. Everything in fixed
+// places: changing channel changes the text, never the size of anything.
+static void desenharHeroFaixa(float a, time_t agoraT, time_t tFoco) {
+  GCanal *c = linhaItem(focoLin, focoCol);
+  GfxRect band = { G_AREA_X, G_FX_Y, G_AREA_W, G_FX_H };
+  GfxRect pv = { G_PREVIEW_X, G_PREVIEW_Y, G_PREVIEW_W, G_PREVIEW_H };
+  float ha = a * heroA, ar, ag, ab;
+  float x = band.x + G_FX_TXT, xm = pv.x - 32.0f, w = xm - x, y0 = band.y;
+  float baixoFim = xm;   // Casa (2026-12-20): the buttons left the band, the bottom line runs up to the preview
+  int epg, tem, noAr;
+  EpgProg p;
+  materialPainelGuia(band, 28.0f, a);
+  if (!c) return;
+  ajustes_acento(&ar, &ag, &ab);
+  tem = gAgora(c, tFoco, &p);
+  epg = gEstadoGrade(c);
+  noAr = tem && p.ini <= agoraT && agoraT < p.fim;
+  desenharPreviewCanal(c, pv, G_PREVIEW_RAIO / G_PREVIEW_H, a, ha);
+
+  // Logo plate, centred in the band's height.
+  { GfxRect pl = { band.x + 24.0f, y0 + (G_FX_H - 124.0f) * 0.5f, 180.0f, 124.0f };
+    gfx_cor(pl, 18.0f / pl.h, 1, 1, 1, 0.07f * a);
+    logoNaCaixa(c, (GfxRect){ pl.x + 12.0f, pl.y + 12.0f, pl.w - 24.0f, pl.h - 24.0f }, 148, 92, G_LOGO_CLARO, ha); }
+
+  // Channel line: number (when wanted), name, LIVE, category.
+  // Casa (2026-12-20): the number once (names like "3. Rai 3" carry it, gNomeLimpo) and no category tag: the
+  // category is written on the buttons row under the band.
+  { float tx = x, ly = y0 + 22.0f;
+    int numN = c->numero;
+    const char *nomeL = gNomeLimpo(c->nome, &numN);
+    if (gNumeros()) {
+      char num[16];
+      TxtLinha n;
+      snprintf(num, sizeof num, "%d", numN);
+      n = txt_linha(TXT_DET_META, num, 150, 153, 162, 255);
+      txt_desenhar_alpha(n, tx, ly + (32.0f - (float)n.h) * 0.5f, ha);
+      tx += (float)n.w + 14.0f;
+    }
+    { TxtLinha nm = txt_linha_corta(TXT_DET_META, nomeL, 222, 224, 230, 255, fmaxf(60.0f, xm - tx - 160.0f));
+      txt_desenhar_alpha(nm, tx, ly + (32.0f - (float)nm.h) * 0.5f, ha);
+      tx += (float)nm.w + 16.0f; }
+    if (!tem || p.fim > agoraT) tx += guia_selo_ao_vivo(tx, ly, ha) + 16.0f; }
+
+  // Title: the program, or the channel without one; same steps as the hero (one line 56 px, then 34, then two of 28).
+  { const char *tt = tem ? p.titulo : gNomeLimpo(c->nome, NULL);   // Casa (2026-12-20): clean name, as above
+    float ty = y0 + 58.0f;
+    if ((float)txt_largura(TXT_TITULO2, tt) <= w)
+      txt_bloco(TXT_TITULO2, tt, 246, 247, 250, x, ty - 4.0f, w, 66.0f, ha, 1);
+    else if ((float)txt_largura(TXT_LOG_T34, tt) <= w)
+      txt_bloco(TXT_LOG_T34, tt, 246, 247, 250, x, ty + 10.0f, w, 44.0f, ha, 1);
+    else txt_bloco_corta(TXT_V2_28, tt, 246, 247, 250, x, ty - 2.0f, w, 33.0f, ha, 2); }
+
+  // Times and what is left.
+  { char meta[160];
+    gMetaTexto(&p, tem, noAr, epg, agoraT, meta, sizeof meta);
+    if (meta[0]) {
+      TxtLinha t = txt_linha_corta(TXT_DET_META, meta, 196, 198, 206, 255, w);
+      txt_desenhar_alpha(t, x, y0 + 126.0f + (32.0f - (float)t.h) * 0.5f, ha);
+    } }
+  if (noAr) {
+    float f = (p.fim > p.ini) ? anim_clamp((float)(agoraT - p.ini) / (float)(p.fim - p.ini), 0.0f, 1.0f) : 0.0f;
+    GfxRect tr = { x, y0 + 166.0f, fminf(440.0f, w), 4.0f };
+    if (ajustes_vidro()) gfx_vidro_chip(tr, 0.5f, 0.55f, a);
+    else gfx_cor(tr, 0.5f, 1, 1, 1, 0.14f * a);
+    gfx_cor((GfxRect){ tr.x, tr.y, tr.w * f, tr.h }, 0.5f, ar, ag, ab, a);
+  }
+
+  // Bottom line, beside the buttons: a future program says what OK does (remind); otherwise what comes next.
+  { float by = y0 + 180.0f, bw = baixoFim - x;
+    if (bw > 120.0f && tem && !noAr && p.ini > agoraT) {
+      int marcado = lembrete_achar(c->id, p.ini, p.titulo) >= 0;
+      TxtLinha t = txt_linha_corta(TXT_DET_META, marcado ? i18n("Lembrete marcado  ·  OK cancela")
+                                                         : i18n("OK avisa quando começar"),
+                                   marcado ? 236 : 196, marcado ? 237 : 198, marcado ? 242 : 206, 255, bw - 38.0f);
+      gfx_icone((GfxRect){ x, by + 2.0f, 26.0f, 26.0f }, "sino",
+                marcado ? ar : 0.75f, marcado ? ag : 0.76f, marcado ? ab : 0.80f, ha);
+      txt_desenhar_alpha(t, x + 38.0f, by + (30.0f - (float)t.h) * 0.5f, ha);
+    } else if (bw > 120.0f) {
+      EpgProg q;
+      if (gProximo(c, tFoco, 0, &q)) {
+        char hh[12];
+        float lx = x;
+        TxtLinha l = txt_linha(GE_ROTULO, i18n("A SEGUIR"), 140, 143, 152, 255), hr, tt;
+        fmtHora(q.ini, hh, sizeof hh);
+        if ((float)l.w + 20.0f < bw) {
+          txt_desenhar_alpha(l, lx, by + (30.0f - (float)l.h) * 0.5f, ha);
+          lx += (float)l.w + 20.0f;
+        }
+        hr = txt_linha(TXT_BODY, hh, 180, 183, 192, 255);
+        if (lx + (float)hr.w + 14.0f < baixoFim) {
+          txt_desenhar_alpha(hr, lx, by + (30.0f - (float)hr.h) * 0.5f, ha);
+          lx += (float)hr.w + 14.0f;
+          if (baixoFim - lx > 40.0f) {
+            tt = txt_linha_corta(TXT_BODY, q.titulo, 230, 231, 236, 255, baixoFim - lx);
+            txt_desenhar_alpha(tt, lx, by + (30.0f - (float)tt.h) * 0.5f, ha);
+          }
+        }
+      }
+    } }
+}
+
+// Casa (2026-12-19): THE LEFT COLUMN of the columns layout: the sources (only with IPTV sources: Favorites, All, each
+// source with its health dot and count) and the categories of the list on screen, each with its count. The current
+// source and category carry the accent bar; the focus surface only while the focus is in the column. It scrolls with
+// menuRol (guia_atualizar) and is clipped between the ruler and the count line.
+static void ponteiroMenu(int i, int b) {
+  (void)b;
+  if (guiaCamadaAberta() || !gColunas() || i < 0 || i >= menuN()) return;
+  focoMenu = 1; focoTopo = 0; focoFontes = 0; menuFoco = i;
+}
+static void desenharColuna(float a) {
+  int n = menuN(), nf = menuNF(), i, tf = plrui_linha_foco_tinta(), sel = chipDoFiltro();
+  // Casa (2026-12-20): a drawer now: it slides in from the left over the channels on a solid glass panel.
+  float x = G_AREA_X - (1.0f - colA) * 40.0f, w = G_LC_W, topo = G_TOPO, base = G_LC_BASE, ar, ag, ab;
+  menuFonteY = -1.0f;
+  if (n < 1) return;
+  { GfxRect pn = { x - 24.0f, topo - 12.0f, w + 48.0f, NV_TELA_H - 70.0f - (topo - 12.0f) };
+    materialPainelGuia(pn, 24.0f, a);
+    gfx_cor(pn, 24.0f / pn.h, 0.071f, 0.075f, 0.086f, 0.94f * a);   // the grid does not leak through
+    if (gSubCol[0])
+      txt_bloco_corta(GE_META, gSubCol, 150, 153, 162, x + 4.0f, base + 14.0f, w - 8.0f, 30.0f, a, 3); }
+  ajustes_acento(&ar, &ag, &ab);
+  gfx_recorte(x - 12.0f, topo - 4.0f, w + 24.0f, base - topo + 4.0f);
+  // Casa (2026-12-26): one liquid selection for sources and categories (gfx_foco_grupo, gfx.c): "the drop movement
+  // though will have to be everywhere". The point scrolls with the rows.
+  gfx_foco_grupo(GFX_FOCO_GUIA_COLUNA, x, topo - menuRol);
+  // Headings: "Sources" above the sources, "Categories" above the categories.
+  for (i = 0; i < 2; i++) {
+    int primeiro = i == 0 ? 0 : nf;
+    float hy;
+    TxtLinha t;
+    if (i == 0 && nf == 0) continue;
+    if (primeiro >= n) continue;
+    hy = topo - menuRol + menuItemY(primeiro) - G_LC_HEAD;
+    if (hy > base || hy + G_LC_HEAD < topo - 4.0f) continue;
+    t = txt_linha_corta(GE_ROTULO, i == 0 ? i18n("Fontes") : i18n("Categorias"), 150, 153, 162, 255, w - 8.0f);
+    txt_desenhar_alpha(t, x + 4.0f, hy + G_LC_HEAD - 12.0f - (float)t.h, a);
+  }
+  for (i = 0; i < n; i++) {
+    GfxRect r = { x, topo - menuRol + menuItemY(i), w, G_LC_ROW - 8.0f };
+    int fonte = i < nf, l = i - nf;
+    int foc = focoMenu && i == menuFoco;
+    int atual = fonte ? i == sel : l == focoLin;
+    char nome[160], cnt[24];
+    float tx = r.x + 16.0f;
+    int ct;
+    TxtLinha tc, tn;
+    if (fonte && i == fontesCol) menuFonteY = r.y;
+    if (r.y > base || r.y + r.h < topo - 4.0f) continue;
+    if (a > 0.99f && !guiaCamadaAberta())
+      ponteiro_alvo_faixa(r.x, r.y, r.w, r.h, topo, base, ponteiroMenu, NULL, i, 0);
+    if (foc) plrui_linha_foco(r, 16.0f, a);
+    else gfx_cor(r, 16.0f / r.h, 1, 1, 1, (atual ? 0.06f : 0.025f) * a);
+    if (atual && !foc)
+      gfx_cor((GfxRect){ r.x + 6.0f, r.y + (r.h - 24.0f) * 0.5f, 4.0f, 24.0f }, 0.5f, ar, ag, ab, a);
+    if (fonte) {
+      if (i == 0) snprintf(nome, sizeof nome, "\xe2\x98\x85 %s", i18n("Favoritos"));
+      else if (i == 1) snprintf(nome, sizeof nome, "%s", i18n("Todas"));
+      else snprintf(nome, sizeof nome, "%s", ltvF[i - 2].nome);
+      if (i >= 2) snprintf(cnt, sizeof cnt, "%d", ltvF[i - 2].nCanais);
+      else cnt[0] = 0;
+      if (i >= 2) {
+        // Health dot: green, amber, red (as on the chip).
+        int sd = ltvF[i - 2].saude;
+        GfxRect d = { tx, r.y + (r.h - 10.0f) * 0.5f, 10.0f, 10.0f };
+        if (sd == LTV_SAUDE_FORA) gfx_cor(d, 0.5f, 0.92f, 0.33f, 0.31f, a);
+        else if (sd == LTV_SAUDE_DEGRADADA) gfx_cor(d, 0.5f, 0.98f, 0.73f, 0.26f, a);
+        else gfx_cor(d, 0.5f, 0.30f, 0.84f, 0.46f, a);
+        tx += 20.0f;
+      }
+    } else {
+      snprintf(nome, sizeof nome, "%s", linhaNome(l));
+      snprintf(cnt, sizeof cnt, "%d", linhaN(l));
+    }
+    ct = foc ? tf : atual ? 245 : 196;
+    { int cc = foc ? tf : 150;
+      tc = txt_linha(GE_META, cnt, cc, cc < 255 ? cc + 1 : 255, cc + 5 > 255 ? 255 : cc + 5, 255); }
+    if (cnt[0]) txt_desenhar_alpha(tc, r.x + r.w - 16.0f - (float)tc.w, r.y + (r.h - (float)tc.h) * 0.5f, a);
+    tn = txt_linha_corta(GE_ROTULO, nome, ct, ct < 255 ? ct + 1 : 255, ct + 5 > 255 ? 255 : ct + 5, 255,
+                         fmaxf(40.0f, r.x + r.w - 16.0f - (cnt[0] ? (float)tc.w + 12.0f : 0.0f) - tx));
+    txt_desenhar_alpha(tn, tx, r.y + (r.h - (float)tn.h) * 0.5f, a);
+  }
+  // Fade where there is more column, as the channel list does.
+  if (menuRol > 1.0f)
+    gfx_rect((GfxRect){ x - 12.0f, topo - 4.0f, w + 24.0f, G_L_FADE }, 0, GFX_VEU_CSS, 0, 1, 1, 0,
+             NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, a);
+  if (menuAltura() - menuRol > base - topo + 1.0f)
+    gfx_rect((GfxRect){ x - 12.0f, base - G_L_FADE, w + 24.0f, G_L_FADE }, 0, GFX_VEU_CSS, 0, 0, 1, 0,
+             NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, a);
+  gfx_foco_grupo_fim();
+  gfx_sem_recorte();
 }
 
 // --- list mode ---------------------------------------------------------------------
@@ -6628,6 +7385,7 @@ static void desenharReguaEm(float a, time_t ini, float yR, float pilX);
 static void desenharRegua(float a, time_t ini, float pilX) { desenharReguaEm(a, ini, G_TOPO, pilX); }
 static void desenharReguaEm(float a, time_t ini, float yR, float pilX) {
   float ppm = G_L_FAIXA_W / (float)G_L_JANELA_MIN;
+  const float meia = telefoneui_ativo() ? 60.0f : 72.0f;   // Casa (2026-12-22): half the hour pill, wider at 24 px
   int i, n = G_L_JANELA_MIN / G_L_PASSO_MIN;
   // Casa (15/12/2026): ticks are anchored to real half hours and clipped to the time band, so while the window
   // slides (janelaVis) they move with the cells and enter/leave at the edges instead of jumping.
@@ -6644,13 +7402,13 @@ static void desenharReguaEm(float a, time_t ini, float yR, float pilX) {
 #endif
     if (x < G_L_FAIXA_X - (float)G_L_PASSO_MIN * ppm) continue;
     fmtHora(tick, h, sizeof h);
-    t = txt_linha(TXT_DET_META2, h, 160, 163, 172, 255);
+    t = txt_linha(GE_META, h, 160, 163, 172, 255);
     // Label just to the right of the tick, as in the reference grids: the tick marks the instant,
     // the label reads together with it.
 #ifdef NV_TOUCH_UI
     if (!gRetrato() || (float)t.w <= G_AREA_DIR - x - 10.0f)
 #endif
-    if (pilX < 0.0f || x + 10.0f + (float)t.w < pilX - 60.0f || x + 10.0f > pilX + 60.0f)
+    if (pilX < 0.0f || x + 10.0f + (float)t.w < pilX - meia || x + 10.0f > pilX + meia)
       txt_desenhar_alpha(t, x + 10.0f, yR + 2.0f, a);
     gfx_cor((GfxRect){ x, yR + 4.0f, 1.0f, 30.0f }, 0.0f, 1, 1, 1, 0.20f * a);
     // Meio da meia hora: tique curto.
@@ -6659,7 +7417,7 @@ static void desenharReguaEm(float a, time_t ini, float yR, float pilX) {
               1, 1, 1, 0.12f * a);
   }
   gfx_sem_recorte();
-  gfx_cor((GfxRect){ G_AREA_X, yR + 34.0f, G_AREA_W, 1.0f }, 0.0f,
+  gfx_cor((GfxRect){ G_COL_X, yR + 34.0f, G_AREA_DIR - G_COL_X, 1.0f }, 0.0f,   // Casa (2026-12-19): G_COL_X
           1, 1, 1, 0.08f * a);
 }
 
@@ -6693,14 +7451,17 @@ static void desenharLinhaLista(GCanal *c, float y, int focada, float a,
   float raioB = 10.0f / h;
   time_t fimJ = ini + (time_t)G_L_JANELA_MIN * 60;
   float ppm = G_L_FAIXA_W / (float)G_L_JANELA_MIN;
-  GfxRect col = { G_AREA_X, y, G_L_COL, h };
+  // Casa (2026-12-19): G_COL_X: right of the left column in the columns layout (G_AREA_X elsewhere).
+  GfxRect col = { G_COL_X, y, G_L_COL, h };
   // XMLTV grid or, on Xtream, the short one (#158): see gFaixa.
   int epg = gEstadoGrade(c);
 
   if (passo == 0) {
     // GLASS UI: the channel column has no surface of its own; the focus is the surface of the WHOLE ROW (drawn by the
     // caller). Only the logo gets a plate.
-    GfxRect pl = { G_AREA_X + G_L_NUM_W + 8.0f, y + (h - 52.0f) * 0.5f, 96.0f, 52.0f };
+    // Casa (2026-12-19): never taller than the row (54 px cells in columns).
+    float plh = fminf(52.0f, h - 4.0f);
+    GfxRect pl = { G_COL_X + G_L_NUM_W + 8.0f, y + (h - plh) * 0.5f, 96.0f, plh };
     gfx_cor(pl, 0.28f, 1, 1, 1, (focada ? 0.12f : 0.07f) * a);
     if (gIdNoAr[0] && !strcmp(c->id, gIdNoAr)) {
       float ar, ag, ab;
@@ -6711,7 +7472,9 @@ static void desenharLinhaLista(GCanal *c, float y, int focada, float a,
   } else {
     char num[16];
     TxtLinha n;
-    snprintf(num, sizeof num, "%d", c->numero);
+    int numN = c->numero;
+    const char *nomeL = gNomeLimpo(c->nome, &numN);   // Casa (2026-12-20): "3  3. Rai 3" becomes "3  Rai 3"
+    snprintf(num, sizeof num, "%d", numN);
     // Casa (2026-12-15): the channel number moved from a small line under the name to its own column before the logo,
     // in the name's size (owner 15/12: "on the left, before the logo, and not so small"). Right-aligned, so 1 and 101
     // line up like on a TV remote's list.
@@ -6719,18 +7482,19 @@ static void desenharLinhaLista(GCanal *c, float y, int focada, float a,
     // Casa (2026-12-15): a 4-5 digit number (M3U lists number from 1000 up) would touch the logo plate: it drops
     // to the old small size instead, so the column never grows and the logos stay in line.
     if ((float)n.w > G_L_NUM_W - 4.0f && textoRetrato) n = txt_linha(TXT_ILHA_NOME, num, 172, 171, 169, 255);
-    if ((float)n.w > G_L_NUM_W - 4.0f) n = txt_linha(TXT_DET_META2, num, 172, 171, 169, 255);
-    txt_desenhar_alpha(n, fmaxf(G_AREA_X, G_AREA_X + G_L_NUM_W - 4.0f - (float)n.w), y + (h - (float)n.h) * 0.5f, a);
-    { GfxRect cx = { G_AREA_X + G_L_NUM_W + 14.0f, y + (h - 44.0f) * 0.5f, 84.0f, 44.0f };
+    if ((float)n.w > G_L_NUM_W - 4.0f) n = txt_linha(GE_META, num, 172, 171, 169, 255);
+    if (G_L_NUM_W > 0.0f)   // Casa (2026-12-19): hidden numbers leave no column
+      txt_desenhar_alpha(n, fmaxf(G_COL_X, G_COL_X + G_L_NUM_W - 4.0f - (float)n.w), y + (h - (float)n.h) * 0.5f, a);
+    { GfxRect cx = { G_COL_X + G_L_NUM_W + 14.0f, y + (h - 44.0f) * 0.5f, 84.0f, 44.0f };
       logoNaCaixa(c, cx, 76.0f, 36.0f, G_LOGO_CLARO, a); }
-    { float nx = G_AREA_X + G_L_NUM_W + 120.0f;
+    { float nx = G_COL_X + G_L_NUM_W + 120.0f;
       float tw = G_L_COL - G_L_NUM_W - 120.0f - 16.0f - (c->fav ? 30.0f : 0.0f);
       int ct = focada ? 255 : 222;
-      TxtLinha t = txt_linha_corta(textoRetrato ? TXT_V2_ROT : TXT_ILHA_NOME, c->nome, ct, ct, ct - 4, 255, tw);
+      TxtLinha t = txt_linha_corta(textoRetrato ? TXT_V2_ROT : TXT_ILHA_NOME, nomeL, ct, ct, ct - 4, 255, tw);
       txt_desenhar_alpha(t, nx, y + (h - (float)t.h) * 0.5f, a);
       if (c->fav) {
-        TxtLinha st = txt_linha(TXT_DET_META2, "\xe2\x98\x85", 255, 214, 90, 255);
-        txt_desenhar_alpha(st, G_AREA_X + G_L_COL - 16.0f - (float)st.w,
+        TxtLinha st = txt_linha(GE_META, "\xe2\x98\x85", 255, 214, 90, 255);
+        txt_desenhar_alpha(st, G_COL_X + G_L_COL - 16.0f - (float)st.w,
                            y + (h - (float)st.h) * 0.5f, a);
       } }
   }
@@ -6803,7 +7567,7 @@ static void desenharLinhaLista(GCanal *c, float y, int focada, float a,
           fmtHora(ps[k].ini, h1, sizeof h1); fmtHora(ps[k].fim, h2, sizeof h2);
           snprintf(faixa, sizeof faixa, "%s \xe2\x80\x93 %s", h1, h2);
           // A half-hour time ("00:54 ...") says nothing: whole or nothing.
-          m = txt_linha(gRetrato() ? TXT_V2_28 : TXT_DET_META2, faixa, cm, cm + 2, cm + 8, 255);
+          m = txt_linha(gRetrato() ? TXT_V2_28 : GE_META, faixa, cm, cm + 2, cm + 8, 255);
           if ((float)m.w <= b.x + b.w - 14.0f - tx)
             txt_desenhar_alpha(m, tx, y + (gRetrato() ? 58.0f : 41.0f), a);
         }
@@ -6836,17 +7600,32 @@ static void desenharLinhaLista(GCanal *c, float y, int focada, float a,
 }
 
 // --- painel de addons -------------------------------------------------------------
+// Casa (2026-12-22): the state pills of the two panels. As wide as the longest of their words, so the text at 24 px fits
+// in every language and turning a row on or off does not move anything.
+static float gPilulaW(void) {
+  float w;
+  if (telefoneui_ativo()) return 136.0f;
+  w = fmaxf((float)txt_largura(TXT_R_APOIO, i18n("Ligado")), (float)txt_largura(TXT_R_APOIO, i18n("Desligado")));
+  return fmaxf(136.0f, fmaxf(w, (float)txt_largura(TXT_R_APOIO, i18n("Instalar"))) + 36.0f);
+}
+// ON is a quiet surface: on the TV a solid white pill means "the focus is here", and a column of them read as many focuses.
+static void gPilulaLigada(GfxRect r, int f, float a) {
+  if (!telefoneui_ativo()) gfx_cor(r, 0.5f, 1, 1, 1, NV_R_COMANDO_ESCOLHA_A * a);
+  else if (f) gfx_cor(r, 0.5f, 0.11f, 0.115f, 0.13f, a);
+  else gfx_cor(r, 0.5f, 0.86f, 0.865f, 0.88f, a);
+}
 static void desenharPainelAddons(float a) {
   float x = G_PA_X + G_PA_MARG, w = G_PA_W - 2.0f * G_PA_MARG;
   float ar, ag, ab, y0 = G_PA_LISTA_Y;
   int n = paN, i, vidro = ajustes_vidro();
   int tf = 243;
+  const float pw = gPilulaW();
   ajustes_acento(&ar, &ag, &ab);
 
   ponteiro_camada();
 #ifdef NV_TOUCH_UI
   if (painel) {
-    float area = NV_TELA_H - 80.0f - y0;
+    float area = G_PA_BASE - y0;
     float fim = paFim();
     toquerol_vincular(&toqueAddon, (GfxRect){ G_PA_X, y0, G_PA_W, area }, gfx_escala(), 0.0f, fmaxf(0.0f, fim - area), 1, &paRol);
     ponteiro_rolagem(toqueAddonRolar);
@@ -6866,27 +7645,28 @@ static void desenharPainelAddons(float a) {
   // triggers the background reload (painelAplicar), and without a notice the person saw "Installed" and no new channel, for seconds:
   // the owner's request of 18/09.
   if (paMexeu && (fioVivo || recarregarPend)) {
-    TxtLinha t = txt_linha(TXT_CAPTION, i18n("Atualizando a lista de canais…"), ar * 255, ag * 255, ab * 255, 255);
+    TxtLinha t = txt_linha(GE_APOIO, i18n("Atualizando a lista de canais…"), ar * 255, ag * 255, ab * 255, 255);
     txt_desenhar_alpha(t, x, 118.0f, a);
   } else
-  txt_bloco(TXT_CAPTION,
+  txt_bloco(GE_APOIO,
             i18n("Ligar ou desligar aqui vale para o app inteiro, não só para o guia."),
             150, 153, 162, x, 118.0f, w, 28.0f, a, 2);
 
-  gfx_recorte(G_PA_X, y0 - 8.0f, G_PA_W, NV_TELA_H - 80.0f - y0 + 8.0f);
+  gfx_recorte(G_PA_X, y0 - 8.0f, G_PA_W, G_PA_BASE - y0 + 8.0f);
+  gfx_foco_grupo(GFX_FOCO_GUIA_ADDONS, x, y0 - paRol);   // Casa (2026-12-26): one liquid selection, it scrolls with the rows
 
-  { TxtLinha t = txt_linha(TXT_CAPTION, i18n("NA SUA CONTA"), 148, 200, 255, 255);
+  { TxtLinha t = txt_linha(GE_APOIO, i18n("NA SUA CONTA"), 148, 200, 255, 255);
     txt_desenhar_alpha(t, x, y0 - paRol, a); }
   if (n == 0) {
-    TxtLinha t = txt_linha(TXT_CAPTION, i18n("Nenhum addon de canais nesta conta."), 150, 153, 162, 255);
+    TxtLinha t = txt_linha(GE_APOIO, i18n("Nenhum addon de canais nesta conta."), 150, 153, 162, 255);
     txt_desenhar_alpha(t, x, y0 + 36.0f - paRol, a);
   }
   for (i = 0; i < painelN(); i++) {
     float yi = y0 + paItemY(i) - paRol;
     GfxRect row = { x, yi, w, (i < n ? G_PA_ROW : G_PA_ROW_REC) - 8.0f };
     int f = i == paFoco;
-    if (yi + row.h < y0 - 8.0f || yi > NV_TELA_H - 80.0f) continue;
-    if (a > 0.99f) ponteiro_alvo_faixa(row.x, row.y, row.w, row.h, y0 - 8.0f, NV_TELA_H - 80.0f, ponteiroAddon, NULL, i, 0);
+    if (yi + row.h < y0 - 8.0f || yi > G_PA_BASE) continue;
+    if (a > 0.99f) ponteiro_alvo_faixa(row.x, row.y, row.w, row.h, y0 - 8.0f, G_PA_BASE, ponteiroAddon, NULL, i, 0);
     // The resting row is part of the sheet; only the focused row gets the common light surface of the lists, with no glare or accent block.
     if (f) plrui_linha_foco(row, 20.0f, a);
     if (i < n) {
@@ -6906,7 +7686,7 @@ static void desenharPainelAddons(float a) {
         snprintf(subBuf, sizeof subBuf, "%s  ·  %s", sub0, i18n("Oculto no guia"));
         sub = subBuf;
       }
-      GfxRect pill = { x + w - 24.0f - 136.0f, yi + (row.h - 40.0f) * 0.5f, 136.0f, 40.0f };
+      GfxRect pill = { x + w - 24.0f - pw, yi + (row.h - 40.0f) * 0.5f, pw, 40.0f };
 #ifdef NV_TOUCH_UI
       if (telefoneui_ativo()) pill.y = yi + 22.0f;
 #endif
@@ -6915,21 +7695,20 @@ static void desenharPainelAddons(float a) {
         TxtLinha t = f ? txt_linha_corta(TXT_BODY, addons_nome(ai), tf, tf, tf, 255, txtW)
                        : txt_linha_corta(TXT_BODY, addons_nome(ai), 240, 241, 245, 255, txtW);
         txt_desenhar_alpha(t, x + 24.0f, yi + 12.0f, a); }
-      { TxtLinha t = f ? txt_linha_corta(TXT_CAPTION, sub, 190, 192, 200, 255, txtW)
-                       : txt_linha_corta(TXT_CAPTION, sub, 150, 153, 162, 255, txtW);
+      { TxtLinha t = f ? txt_linha_corta(GE_APOIO, sub, 190, 192, 200, 255, txtW)
+                       : txt_linha_corta(GE_APOIO, sub, 150, 153, 162, 255, txtW);
         txt_desenhar_alpha(t, x + 24.0f, yi + 48.0f, a); }
       // ON = filled pill; OFF = just the ring. Filling is what the app uses for "this one", and the ring is what is left for "could be":
       // without inventing a phone toggle that cannot be read at 3 m.
       if (ligado) {
-        if (f) gfx_cor(pill, 0.5f, 0.11f, 0.115f, 0.13f, a);
-        else   gfx_cor(pill, 0.5f, 0.86f, 0.865f, 0.88f, a);
-        { TxtLinha t = f ? txt_linha(TXT_CAPTION, i18n("Ligado"), 240, 241, 245, 255)
-                         : txt_linha(TXT_CAPTION, i18n("Ligado"), 20, 21, 25, 255);
+        gPilulaLigada(pill, f, a);
+        { TxtLinha t = f || !telefoneui_ativo() ? txt_linha(GE_APOIO, i18n("Ligado"), 240, 241, 245, 255)
+                         : txt_linha(GE_APOIO, i18n("Ligado"), 20, 21, 25, 255);
           txt_desenhar_alpha(t, pill.x + (pill.w - t.w) * 0.5f, pill.y + (pill.h - t.h) * 0.5f, a); }
       } else {
         float c = 0.72f;
         gfx_rect(pill, 0, GFX_ANEL, 0, 0.05f, 0, 0.5f, c, c, c + 0.02f, 0.9f * a);
-        { TxtLinha t = txt_linha(TXT_CAPTION, i18n("Desligado"), 190, 192, 200, 255);
+        { TxtLinha t = txt_linha(GE_APOIO, i18n("Desligado"), 190, 192, 200, 255);
           txt_desenhar_alpha(t, pill.x + (pill.w - t.w) * 0.5f, pill.y + (pill.h - t.h) * 0.5f, a); }
       }
 #ifdef NV_TOUCH_UI
@@ -6940,14 +7719,14 @@ static void desenharPainelAddons(float a) {
         gfx_icone((GfxRect){local.x + 12, local.y + 18, 20, 20}, oculto ? "oculto" : "check", .82f, .84f, .88f, a);
         TxtLinha t = txt_linha_corta(TXT_CAPTION2, i18n(oculto ? "Oculto no guia" : "No guia"), 218, 222, 228, 255, local.w - 56);
         txt_desenhar_alpha(t, local.x + 44, local.y + (local.h - t.h) * .5f, a);
-        if (a > .99f) ponteiro_alvo_faixa(local.x, local.y, local.w, local.h, y0 - 8, NV_TELA_H - 80,
+        if (a > .99f) ponteiro_alvo_faixa(local.x, local.y, local.w, local.h, y0 - 8, G_PA_BASE,
                                          NULL, ponteiroAddonGuia, ai, i);
       }
 #endif
     } else {
       const GRec *rc = &rec[i - n];
       int inst = recInstalado(rc);
-      GfxRect pill = { x + w - 24.0f - 136.0f, yi + (row.h - 40.0f) * 0.5f, 136.0f, 40.0f };
+      GfxRect pill = { x + w - 24.0f - pw, yi + (row.h - 40.0f) * 0.5f, pw, 40.0f };
       // The text column ends BEFORE the pill, with room: pill.x - 24.
       float txtW = pill.x - 24.0f - (x + 24.0f);
       // THE FIRST OF THE LIST IS THE HIGHLIGHT: the order of the file is the curation, and the owner asked for Fenix TV at the top
@@ -6956,55 +7735,63 @@ static void desenharPainelAddons(float a) {
       // The badge goes ON THE NAME LINE, right after it, like a label, and not against the pill, where it sat on top of the description
       // (the owner's photo of 19/09: "Spotlight" running through "channels,…").
       int destaque = (i - n == 0);
-      TxtLinha selo = txt_linha(TXT_CAPTION2, i18n("Destaque"), 20, 21, 25, 255);
+      TxtLinha selo = txt_linha(gE(TXT_R_APOIO_B, TXT_CAPTION2), i18n("Destaque"), 20, 21, 25, 255);
       float seloW = destaque ? selo.w + 20.0f : 0.0f;
       { float nomeW = txtW - (destaque ? seloW + 12.0f : 0.0f);
         TxtLinha t = f ? txt_linha_corta(TXT_BODY, rc->nome, tf, tf, tf, 255, nomeW)
                        : txt_linha_corta(TXT_BODY, rc->nome, 240, 241, 245, 255, nomeW);
         txt_desenhar_alpha(t, x + 24.0f, yi + 12.0f, a);
         if (destaque) {
-          GfxRect d = { x + 24.0f + t.w + 12.0f, yi + 12.0f + (t.h - 26.0f) * 0.5f, seloW, 26.0f };
+          const float dh = telefoneui_ativo() ? 26.0f : 32.0f;
+          GfxRect d = { x + 24.0f + t.w + 12.0f, yi + 12.0f + (t.h - dh) * 0.5f, seloW, dh };
           if (f) gfx_cor(d, 0.5f, 0.11f, 0.115f, 0.13f, a);
           else   gfx_cor(d, 0.5f, ar, ag, ab, a);
-          { TxtLinha t2 = f ? txt_linha(TXT_CAPTION2, i18n("Destaque"), 240, 241, 245, 255) : selo;
+          { TxtLinha t2 = f ? txt_linha(gE(TXT_R_APOIO_B, TXT_CAPTION2), i18n("Destaque"), 240, 241, 245, 255) : selo;
             txt_desenhar_alpha(t2, d.x + 10.0f, d.y + (d.h - t2.h) * 0.5f, a); }
         } }
       if (paErro == i) {
         const char *m = paErroCheio ? i18n("Não coube: a conta já tem o máximo de addons")
                                     : i18n("Não foi possível instalar");
-        TxtLinha t = txt_linha_corta(TXT_CAPTION, m, 237, 77, 77, 255, txtW);
+        TxtLinha t = txt_linha_corta(GE_APOIO, m, 229, 72, 77, 255, txtW);
         txt_desenhar_alpha(t, x + 24.0f, yi + 48.0f, a);
       } else if (rc->desc[0]) {
         // In English it uses the fourth column if it exists; otherwise the Portuguese one, which is better than an empty line.
         const char *desc = (ajustes_idioma() != IDIOMA_PT && ajustes_idioma() != IDIOMA_PTPT && rc->descEn[0]) ? rc->descEn : rc->desc;
-        if (f) txt_bloco(TXT_CAPTION, desc, 190, 192, 200,     x + 24.0f, yi + 46.0f, txtW, 27.0f, a, 2);
-        else   txt_bloco(TXT_CAPTION, desc, 150, 153, 162,  x + 24.0f, yi + 46.0f, txtW, 27.0f, a, 2);
+        if (f) txt_bloco(GE_APOIO, desc, 190, 192, 200,     x + 24.0f, yi + 46.0f, txtW, telefoneui_ativo() ? 27.0f : 30.0f, a, 2);
+        else   txt_bloco(GE_APOIO, desc, 150, 153, 162,  x + 24.0f, yi + 46.0f, txtW, telefoneui_ativo() ? 27.0f : 30.0f, a, 2);
       }
       if (inst) {
-        TxtLinha t = f ? txt_linha(TXT_CAPTION, i18n("Instalado"), 190, 192, 200, 255)
-                       : txt_linha(TXT_CAPTION, i18n("Instalado"), 150, 153, 162, 255);
+        TxtLinha t = f ? txt_linha(GE_APOIO, i18n("Instalado"), 190, 192, 200, 255)
+                       : txt_linha(GE_APOIO, i18n("Instalado"), 150, 153, 162, 255);
         txt_desenhar_alpha(t, pill.x + pill.w - t.w, pill.y + (pill.h - t.h) * 0.5f, a);
       } else {
         float c = f ? tf / 255.0f : 0.72f;
         gfx_rect(pill, 0, GFX_ANEL, 0, 0.05f, 0, 0.5f, c, c, c + 0.02f, 0.9f * a);
-        { TxtLinha t = f ? txt_linha(TXT_CAPTION, i18n("Instalar"), tf, tf, tf, 255)
-                         : txt_linha(TXT_CAPTION, i18n("Instalar"), 240, 241, 245, 255);
+        { TxtLinha t = f ? txt_linha(GE_APOIO, i18n("Instalar"), tf, tf, tf, 255)
+                         : txt_linha(GE_APOIO, i18n("Instalar"), 240, 241, 245, 255);
           txt_desenhar_alpha(t, pill.x + (pill.w - t.w) * 0.5f, pill.y + (pill.h - t.h) * 0.5f, a); }
       }
     }
   }
   if (nRec > 0) {
     float yr = y0 + 36.0f + (float)n * G_PA_ROW + 28.0f - paRol;
-    TxtLinha t = txt_linha(TXT_CAPTION, i18n("SUGESTÕES DE QUEM PUBLICA O APP"), 148, 200, 255, 255);
+    TxtLinha t = txt_linha(GE_APOIO, i18n("SUGESTÕES DE QUEM PUBLICA O APP"), 148, 200, 255, 255);
     txt_desenhar_alpha(t, x, yr, a);
     // The premise, on the screen and not only in the comment: whoever reads "suggestions" has the right to know there is no ranking behind it.
-    txt_bloco(TXT_CAPTION,
+    txt_bloco(GE_APOIO,
               i18n("Lista mantida à mão. Não é ranking: não existe medição pública de popularidade de addons Stremio."),
-              150, 153, 162, x, yr + 30.0f, w, 28.0f, a, 2);
+              150, 153, 162, x, yr + 30.0f, w, 28.0f, a, telefoneui_ativo() ? 2 : 3);
   }
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
 
-  { TxtLinha t = txt_linha_corta(TXT_CAPTION,
+  // Casa (2026-12-22): on the TV the help wraps on three lines instead of being cut halfway.
+  if (!telefoneui_ativo())
+    txt_bloco(GE_APOIO,
+        i18n("OK liga ou desliga no app todo  ·  ← → mostra ou esconde só no guia  ·  Voltar volta ao guia"),
+        190, 192, 200, x, NV_TELA_H - 122.0f, w, 29.0f, a, 3);
+  else
+  { TxtLinha t = txt_linha_corta(GE_APOIO,
         i18n("OK liga ou desliga no app todo  ·  ← → mostra ou esconde só no guia  ·  Voltar volta ao guia"),
         140, 142, 150, 255, w);
     txt_desenhar_alpha(t, x, NV_TELA_H - 54.0f, a); }
@@ -7023,13 +7810,14 @@ static void desenharPainelFiltros(float a) {
   float x = G_PA_X + G_PA_MARG, w = G_PA_W - 2.0f * G_PA_MARG;
   float y0 = G_PA_LISTA_Y;
   int n = painelN(), i, vidro = ajustes_vidro();
+  const float pw = gPilulaW();
   const char *qNome[3] = { i18n("Todas as versões"), i18n("Só 4K"), i18n("Preferir 4K") };
   const char *qSub[3] = { NULL, NULL,
                           i18n("Um por canal: o 4K, ou a maior resolução disponível") };
   ponteiro_camada();
 #ifdef NV_TOUCH_UI
   if (painel) {
-    float area = NV_TELA_H - 80.0f - y0;
+    float area = G_PA_BASE - y0;
     toquerol_vincular(&toqueAddon, (GfxRect){ G_PA_X, y0, G_PA_W, area }, gfx_escala(), 0.0f, fmaxf(0.0f, paFim() - area), 1, &paRol);
     ponteiro_rolagem(toqueAddonRolar);
   }
@@ -7040,40 +7828,42 @@ static void desenharPainelFiltros(float a) {
     materialPainelGuia(p, 28.0f, a); }
   { TxtLinha t = txt_linha(TXT_HEADLINE, i18n("Filtros da Live TV"), 240, 242, 248, 255);
     txt_desenhar_alpha(t, x, 64.0f, a); }
-  txt_bloco(TXT_CAPTION, i18n("As mudanças valem ao fechar este painel."), 150, 153, 162, x, 118.0f, w, 28.0f, a, 2);
+  txt_bloco(GE_APOIO, i18n("As mudanças valem ao fechar este painel."), 150, 153, 162, x, 118.0f, w, 28.0f, a, 2);
 
-  gfx_recorte(G_PA_X, y0 - 8.0f, G_PA_W, NV_TELA_H - 80.0f - y0 + 8.0f);
+  gfx_recorte(G_PA_X, y0 - 8.0f, G_PA_W, G_PA_BASE - y0 + 8.0f);
+  // Casa (2026-12-26): one liquid selection, it scrolls with the rows; each level has its own (other rows).
+  gfx_foco_grupo(fNivel ? GFX_FOCO_GUIA_FILTROS_B : GFX_FOCO_GUIA_FILTROS, x, y0 - paRol);
   if (fNivel) {
-    TxtLinha t = txt_linha_corta(TXT_CAPTION, fCatNome, 148, 200, 255, 255, w);
+    TxtLinha t = txt_linha_corta(GE_APOIO, fCatNome, 148, 200, 255, 255, w);
     txt_desenhar_alpha(t, x, y0 - paRol, a);
     if (!fN) {
-      TxtLinha vazio = txt_linha(TXT_CAPTION, i18n("Nenhum canal disponível"), 150, 153, 162, 255);
+      TxtLinha vazio = txt_linha(GE_APOIO, i18n("Nenhum canal disponível"), 150, 153, 162, 255);
       txt_desenhar_alpha(vazio, x, y0 + 36.0f, a);
     }
   } else {
-    TxtLinha t = txt_linha(TXT_CAPTION, i18n("Qualidade"), 148, 200, 255, 255);
-    TxtLinha t2 = txt_linha(TXT_CAPTION, i18n("Categorias"), 148, 200, 255, 255);
+    TxtLinha t = txt_linha(GE_APOIO, i18n("Qualidade"), 148, 200, 255, 255);
+    TxtLinha t2 = txt_linha(GE_APOIO, i18n("Categorias"), 148, 200, 255, 255);
     txt_desenhar_alpha(t, x, y0 - paRol, a);
     txt_desenhar_alpha(t2, x, y0 + 36.0f + 3.0f * G_PF_ROW + 28.0f - paRol, a);
     if (fN == 0) {
-      TxtLinha t3 = txt_linha(TXT_CAPTION, i18n("Nenhum canal disponível"), 150, 153, 162, 255);
+      TxtLinha t3 = txt_linha(GE_APOIO, i18n("Nenhum canal disponível"), 150, 153, 162, 255);
       txt_desenhar_alpha(t3, x, y0 + 36.0f + 3.0f * G_PF_ROW + 28.0f + 36.0f - paRol, a);
     }
   }
   for (i = 0; i < n; i++) {
     float yi = y0 + paItemY(i) - paRol;
     GfxRect row = { x, yi, w, G_PF_ROW - 8.0f };
-    GfxRect pill = { x + w - 24.0f - 136.0f, yi + (row.h - 40.0f) * 0.5f, 136.0f, 40.0f };
+    GfxRect pill = { x + w - 24.0f - pw, yi + (row.h - 40.0f) * 0.5f, pw, 40.0f };
     float txtW = pill.x - 24.0f - (x + 24.0f);
     int f = i == paFoco, q = !fNivel && i < 3, ligado;
     const char *nome, *sub = NULL, *pillTxt;
     char cnt[48];
-    if (yi + row.h < y0 - 8.0f || yi > NV_TELA_H - 80.0f) continue;
-    if (a > 0.99f) ponteiro_alvo_faixa(row.x, row.y, row.w, row.h, y0 - 8.0f, NV_TELA_H - 80.0f, ponteiroAddon, NULL, i, 0);
+    if (yi + row.h < y0 - 8.0f || yi > G_PA_BASE) continue;
+    if (a > 0.99f) ponteiro_alvo_faixa(row.x, row.y, row.w, row.h, y0 - 8.0f, G_PA_BASE, ponteiroAddon, NULL, i, 0);
     if (f) plrui_linha_foco(row, 20.0f, a);
     if (!q && !fNivel && a > 0.99f) {
       GfxRect abrir = { pill.x - 68.0f, row.y, 64.0f, row.h };
-      ponteiro_alvo_faixa(abrir.x, abrir.y, abrir.w, abrir.h, y0 - 8.0f, NV_TELA_H - 80.0f,
+      ponteiro_alvo_faixa(abrir.x, abrir.y, abrir.w, abrir.h, y0 - 8.0f, G_PA_BASE,
                           NULL, ponteiroFiltroCanais, i, 0);
       TxtLinha t = txt_linha(TXT_BODY, ">", 190, 192, 200, 255);
       txt_desenhar_alpha(t, abrir.x + 20.0f, row.y + 22.0f, a);
@@ -7090,28 +7880,29 @@ static void desenharPainelFiltros(float a) {
     }
     { TxtLinha t = f ? txt_linha_corta(TXT_BODY, nome, 243, 243, 243, 255, txtW)
                      : txt_linha_corta(TXT_BODY, nome, 240, 241, 245, 255, txtW);
-      txt_desenhar_alpha(t, x + 24.0f, sub ? yi + 12.0f : yi + (row.h - t.h) * 0.5f, a); }
-    if (sub) txt_bloco(TXT_CAPTION, sub, f ? 190 : 150, f ? 192 : 153, f ? 200 : 162,
-                        x + 24.0f, yi + 40.0f, txtW, 24.0f, a, 2);
+      txt_desenhar_alpha(t, x + 24.0f, sub ? yi + (telefoneui_ativo() ? 12.0f : 10.0f) : yi + (row.h - t.h) * 0.5f, a); }
+    if (sub) txt_bloco(GE_APOIO, sub, f ? 190 : 150, f ? 192 : 153, f ? 200 : 162,
+                        x + 24.0f, yi + 40.0f, txtW, telefoneui_ativo() ? 24.0f : 28.0f, a, 2);
     // As in the addons panel: filled = "this one", ring = "could be".
     if (ligado) {
-      if (f) gfx_cor(pill, 0.5f, 0.11f, 0.115f, 0.13f, a);
-      else   gfx_cor(pill, 0.5f, 0.86f, 0.865f, 0.88f, a);
-      if (pillTxt[0]) { TxtLinha t = f ? txt_linha(TXT_CAPTION, pillTxt, 240, 241, 245, 255)
-                                       : txt_linha(TXT_CAPTION, pillTxt, 20, 21, 25, 255);
+      gPilulaLigada(pill, f, a);
+      if (pillTxt[0]) { TxtLinha t = f || !telefoneui_ativo() ? txt_linha(GE_APOIO, pillTxt, 240, 241, 245, 255)
+                                       : txt_linha(GE_APOIO, pillTxt, 20, 21, 25, 255);
         txt_desenhar_alpha(t, pill.x + (pill.w - t.w) * 0.5f, pill.y + (pill.h - t.h) * 0.5f, a); }
     } else {
       float c = 0.72f;
       gfx_rect(pill, 0, GFX_ANEL, 0, 0.05f, 0, 0.5f, c, c, c + 0.02f, 0.9f * a);
-      if (pillTxt[0]) { TxtLinha t = txt_linha(TXT_CAPTION, pillTxt, 190, 192, 200, 255);
+      if (pillTxt[0]) { TxtLinha t = txt_linha(GE_APOIO, pillTxt, 190, 192, 200, 255);
         txt_desenhar_alpha(t, pill.x + (pill.w - t.w) * 0.5f, pill.y + (pill.h - t.h) * 0.5f, a); }
     }
   }
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
-  txt_bloco(TXT_CAPTION,
+  txt_bloco(GE_APOIO,
       fNivel ? i18n("OK mostra ou esconde o canal  ·  ← ou Voltar volta às categorias")
              : i18n("OK escolhe ou esconde  ·  → abre os canais da categoria  ·  Voltar volta ao guia"),
-      140, 142, 150, x, NV_TELA_H - 78.0f, w, 24.0f, a, 2);
+      190, 192, 200, x, NV_TELA_H - (telefoneui_ativo() ? 78.0f : 122.0f), w,
+      telefoneui_ativo() ? 24.0f : 29.0f, a, telefoneui_ativo() ? 2 : 3);
 }
 
 // The ring that slides. `alvo` in CONTENT coordinates (y + scroll): the spring chases the target with the dt of the draw's clock,
@@ -7257,9 +8048,9 @@ static void desenharBanda(float a, Uint32 agora) {
     TxtLinha t;
     GfxRect pl;
     fmtHora(agoraT, hora, sizeof hora);
-    t = txt_linha(TXT_PG_ROTULO, hora, tf, tf, tf, 255);
+    t = txt_linha(GE_ROTULO, hora, tf, tf, tf, 255);
     // Casa (2026-12-14): the pill as wide as the widest hour, so it keeps its size.
-    { float lw = txt_largura_fixa(TXT_PG_ROTULO, hora) + 20.0f;
+    { float lw = txt_largura_fixa(GE_ROTULO, hora) + 20.0f;
       pl = (GfxRect){ agoraX - lw * 0.5f, yR + 1.0f, lw, 30.0f }; }
     gfx_cor(pl, 0.5f, ar, ag, ab, a);
     txt_desenhar_alpha(t, pl.x + (pl.w - (float)t.w) * 0.5f, pl.y + (pl.h - (float)t.h) * 0.5f, a);
@@ -7470,18 +8261,22 @@ static void buscaAtualizar(float dt, Uint32 agora) {
 }
 
 static void buscaDesenhar(Uint32 agora) {
-  float ea = buscaAnim, ar, ag, ab, x0 = (NV_TELA_W - G_BUSCA_W) * 0.5f, y;
-  int i, tf = ajustes_tinta_foco();
+  float ea, ji, ar, ag, ab, x0 = (NV_TELA_W - G_BUSCA_W) * 0.5f, y;
+  // Casa (2026-12-22): the results are list rows, so on the TV they take the row focus of the app (light surface, light text)
+  // instead of a block of theme colour with dark text. fp and fs: main and secondary ink on the focused row.
+  const int tel = telefoneui_ativo();
+  int i, fp = tel ? 16 : plrui_linha_foco_tinta(), fs = tel ? 32 : 200;
   time_t agoraT = time(NULL);
   char b[200];
-  (void)tf;
-  if (buscaEstado == 1) { teclado_desenhar(agora); return; }
+  if (buscaEstado == 1) { memset(&buscaJan, 0, sizeof buscaJan); teclado_desenhar(agora); return; }
   if (buscaEstado == 2) {
     // Even on the first frame (alpha zero), do not let a touch reach the guide or turn into OK on the empty list while the targets are still visible.
     ponteiro_camada();
     ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, NULL, NULL, 0, 0);
   }
-  if (ea < 0.01f) return;
+  gfx_janela_veu(&buscaJan, buscaEstado == 2);
+  ji = gfx_janela_ini(&buscaJan, (GfxRect){ x0 - 40.0f, 40.0f, G_BUSCA_W + 80.0f, NV_TELA_H - 80.0f }, buscaEstado == 2, &ea);
+  if (ji < 0.5f) return;
 #ifdef NV_TOUCH_UI
   if (buscaEstado == 2) {
     float area = NV_TELA_H - 230.0f;
@@ -7491,7 +8286,6 @@ static void buscaDesenhar(Uint32 agora) {
   }
 #endif
   ajustes_acento(&ar, &ag, &ab);
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, 0.80f * ea);
   { GfxRect p = { x0 - 40.0f, 40.0f, G_BUSCA_W + 80.0f, NV_TELA_H - 80.0f };
     gfx_vidro_ou_solido(p, 28.0f / p.h, GFX_VIDRO_DENS_MODAL, ea, 0.070f, 0.072f, 0.080f, 1.0f);
     if (!ajustes_vidro()) gfx_luz_canto(p, 28.0f / p.h, p.w * 0.30f, -p.w * 0.25f, p.w * 1.45f, ar, ag, ab, 0.06f * ea); }
@@ -7499,15 +8293,16 @@ static void buscaDesenhar(Uint32 agora) {
   txt_desenhar_alpha(txt_linha_corta(TXT_HEADLINE, b, 242, 243, 247, 255, G_BUSCA_W), x0, 72.0f, ea);
   gfx_recorte(x0 - 20.0f, 130.0f, G_BUSCA_W + 40.0f, NV_TELA_H - 230.0f);
   y = 140.0f - buscaRol;
+  gfx_foco_grupo(GFX_FOCO_GUIA_BUSCA, x0, y);   // Casa (2026-12-26): one liquid selection, it scrolls with the rows
   // "Nova busca": foco -1.
   { GfxRect r = { x0, y, G_BUSCA_W, G_BUSCA_ROW - 10.0f };
     int foc = buscaFoco == -1;
     if (buscaEstado == 2 && ea > 0.99f)
       ponteiro_alvo_faixa(r.x, r.y, r.w, r.h, 130.0f, NV_TELA_H - 100.0f, ponteiroBuscaItem, NULL, -1, 0);
-    if (foc) gfx_cor(r, 14.0f / r.h, ar, ag, ab, ea);
+    if (foc) { if (tel) gfx_cor(r, 14.0f / r.h, ar, ag, ab, ea); else plrui_linha_foco(r, 14.0f, ea); }
     gfx_icone((GfxRect){ r.x + 20.0f, r.y + (r.h - 26.0f) * 0.5f, 26.0f, 26.0f }, "menu_search",
-              foc ? 0.06f : 0.9f, foc ? 0.07f : 0.9f, foc ? 0.08f : 0.92f, ea);
-    txt_desenhar_alpha(txt_linha(TXT_BODY, i18n("Nova busca"), foc ? 16 : 232, foc ? 18 : 236, foc ? 22 : 244, 255),
+              foc ? fp / 255.0f : 0.9f, foc ? fp / 255.0f : 0.9f, foc ? fp / 255.0f : 0.92f, ea);
+    txt_desenhar_alpha(txt_linha(TXT_BODY, i18n("Nova busca"), foc ? fp : 232, foc ? fp : 236, foc ? fp : 244, 255),
                        r.x + 62.0f, r.y + 18.0f, ea);
     y += G_BUSCA_ROW; }
   for (i = 0; i < buscaN(); i++) {
@@ -7515,19 +8310,19 @@ static void buscaDesenhar(Uint32 agora) {
     GfxRect r;
     if (i == 0 && buscaNC) {
       snprintf(b, sizeof b, i18n("Canais · %d"), buscaNC);
-      txt_desenhar_alpha(txt_linha(TXT_CAPTION, b, 150, 154, 164, 255), x0, y + 20.0f, ea);
+      txt_desenhar_alpha(txt_linha(GE_APOIO, b, 150, 154, 164, 255), x0, y + 20.0f, ea);
       y += 56.0f;
     }
     if (i == buscaNC && buscaNP) {
       snprintf(b, sizeof b, i18n("Programas · %d"), buscaNP);
-      txt_desenhar_alpha(txt_linha(TXT_CAPTION, b, 150, 154, 164, 255), x0, y + 20.0f, ea);
+      txt_desenhar_alpha(txt_linha(GE_APOIO, b, 150, 154, 164, 255), x0, y + 20.0f, ea);
       y += 56.0f;
     }
     r = (GfxRect){ x0, y, G_BUSCA_W, G_BUSCA_ROW - 10.0f };
     if (r.y > NV_TELA_H || r.y + r.h < 120.0f) { y += G_BUSCA_ROW; continue; }
     if (buscaEstado == 2 && ea > 0.99f)
       ponteiro_alvo_faixa(r.x, r.y, r.w, r.h, 130.0f, NV_TELA_H - 100.0f, ponteiroBuscaItem, NULL, i, 0);
-    if (foc) gfx_cor(r, 14.0f / r.h, ar, ag, ab, ea);
+    if (foc) { if (tel) gfx_cor(r, 14.0f / r.h, ar, ag, ab, ea); else plrui_linha_foco(r, 14.0f, ea); }
     else gfx_cor(r, 14.0f / r.h, 1, 1, 1, 0.04f * ea);
     if (i < buscaNC) {
       const GCanal *c = &canais[buscaCanal[i]];
@@ -7535,9 +8330,9 @@ static void buscaDesenhar(Uint32 agora) {
       guia_logo_desenhar(logoDe(c), c->nome, (GfxRect){ r.x + 14.0f, r.y + 6.0f, 92.0f, r.h - 12.0f },
                          92.0f, r.h - 16.0f, 0.965f, ea);
       snprintf(n, sizeof n, "%d", buscaCanal[i] + 1);
-      txt_desenhar_alpha(txt_linha(TXT_CAPTION, n, foc ? 30 : 150, foc ? 32 : 153, foc ? 38 : 162, 255),
+      txt_desenhar_alpha(txt_linha(GE_APOIO, n, foc ? fs : 150, foc ? fs : 153, foc ? fs : 162, 255),
                          r.x + 124.0f, r.y + 22.0f, ea);
-      txt_desenhar_alpha(txt_linha_corta(gRetrato() ? TXT_V2_ROT : TXT_BODY, c->nome, foc ? 16 : 236, foc ? 18 : 238, foc ? 22 : 244, 255,
+      txt_desenhar_alpha(txt_linha_corta(gRetrato() ? TXT_V2_ROT : TXT_BODY, c->nome, foc ? fp : 236, foc ? fp : 238, foc ? fp : 244, 255,
                                          G_BUSCA_W - 260.0f), r.x + 190.0f, r.y + 16.0f, ea);
     } else {
       int k = i - buscaNC, vivo = buscaProg[k].ini <= agoraT;
@@ -7552,14 +8347,15 @@ static void buscaDesenhar(Uint32 agora) {
         if (m < 60) snprintf(quando, sizeof quando, i18n("daqui a %ld min"), m);
         else snprintf(quando, sizeof quando, i18n("daqui a %ld h %02ld"), m / 60, m % 60);
       }
-      txt_desenhar_alpha(txt_linha_corta(gRetrato() ? TXT_V2_ROT : TXT_BODY, buscaProg[k].titulo, foc ? 16 : 236, foc ? 18 : 238,
-                                         foc ? 22 : 244, 255, G_BUSCA_W - 360.0f), r.x + 24.0f, r.y + 8.0f, ea);
+      txt_desenhar_alpha(txt_linha_corta(gRetrato() ? TXT_V2_ROT : TXT_BODY, buscaProg[k].titulo, foc ? fp : 236, foc ? fp : 238,
+                                         foc ? fp : 244, 255, G_BUSCA_W - 360.0f), r.x + 24.0f, r.y + 8.0f, ea);
       snprintf(b, sizeof b, "%s · %s–%s", c->nome, h1, h2);
-      txt_desenhar_alpha(txt_linha_corta(gRetrato() ? TXT_V2_28 : TXT_CAPTION, b, foc ? 40 : 150, foc ? 42 : 154, foc ? 48 : 164, 255,
+      txt_desenhar_alpha(txt_linha_corta(gRetrato() ? TXT_V2_28 : GE_APOIO, b, foc ? fs : 150, foc ? fs : 154, foc ? fs : 164, 255,
                                          G_BUSCA_W - 360.0f), r.x + 24.0f, r.y + (gRetrato() ? 58.0f : 40.0f), ea);
-      { TxtLinha q = vivo ? txt_linha(TXT_CAPTION, quando, 200, 30, 40, 255)
-                          : txt_linha(TXT_CAPTION, quando, foc ? 30 : 190, foc ? 32 : 196, foc ? 38 : 206, 255);
-        if (vivo && !foc) guia_selo_ao_vivo(r.x + r.w - 24.0f - 120.0f, r.y + (r.h - 32.0f) * 0.5f, ea);
+      { TxtLinha q = vivo ? txt_linha(GE_APOIO, quando, 200, 30, 40, 255)
+                          : txt_linha(GE_APOIO, quando, foc ? fs : 190, foc ? fs : 196, foc ? fs : 206, 255);
+        // Casa (2026-12-22): the live badge also on the focused row, set by its real width (it is not 120 px in every language).
+        if (vivo && (!foc || !tel)) guia_selo_ao_vivo(r.x + r.w - 24.0f - gSeloLargura(gSeloTexto()), r.y + (r.h - 32.0f) * 0.5f, ea);
         else txt_desenhar_alpha(q, r.x + r.w - 24.0f - (float)q.w, r.y + (r.h - (float)q.h) * 0.5f, ea); }
     }
     y += G_BUSCA_ROW;
@@ -7568,9 +8364,11 @@ static void buscaDesenhar(Uint32 agora) {
     txt_desenhar_alpha(txt_linha_corta(TXT_BODY,
         i18n("Nada encontrado nos canais nem na grade das próximas horas."),
         180, 184, 194, 255, G_BUSCA_W), x0, y + 20.0f, ea);
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
-  txt_desenhar_alpha(txt_linha(TXT_CAPTION, buscaPendente.ativa ? i18n("Carregando programação…") : i18n("OK abre  ·  ↑↓ escolhe  ·  Voltar fecha"), 128, 130, 138, 255),
+  txt_desenhar_alpha(txt_linha(GE_APOIO, buscaPendente.ativa ? i18n("Carregando programação…") : i18n("OK abre  ·  ↑↓ escolhe  ·  Voltar fecha"), 190, 192, 200, 255),
                      x0, NV_TELA_H - 84.0f, ea);
+  gfx_janela_fim(ji);
 }
 
 #ifdef NV_TOUCH_UI
@@ -7716,16 +8514,24 @@ void guia_desenhar(Uint32 agora) {
             1.0f); }
 
   // Open the native video hole before drawing header text over the hero.
-  if (temLinhas) desenharHero(a, agoraT, tFoco);
+  // Casa (2026-12-19): in columns the band takes the hero's place, and the left column sits under it.
+  if (gColunas()) desenharHeroFaixa(a, agoraT, tFoco);   // Casa (2026-12-20): the column is drawn later, as a drawer
+  else if (temLinhas) desenharHero(a, agoraT, tFoco);
 
   // Title and clock stand alone; controls and summary each have their row.
   { float chipsX = desenharTopo(a);
     char sub[160];
+    int subAviso = 1;   // Casa (2026-12-20): sub carries a warning (loading, Xtream, M3U, cut), shown on the buttons row
     TxtLinha t = txt_linha(TXT_ILHA_TITULO,
                            overlay ? i18n("Guia de canais") : i18n("Guia TV"),
                            243, 242, 239, 255);
     float sx = G_AREA_X + (float)t.w + 20.0f;
-    txt_desenhar_alpha(t, G_AREA_X, G_TOPO_Y + (G_TOPO_H - (float)t.h) * 0.5f, a);
+    // Casa (2026-12-19): under the top menu bar (Opera, Nuviofy) the profile avatar sits where this title starts
+    // and covered "Guida TV" (seen on the Mi Box: "ida TV"); the bar already names the screen (TV), as the other
+    // screens that skip their title under it (explorar.c, perfil.c, agendaui.c).
+    // Casa (2026-12-19): nor in columns, where the band starts at the top.
+    if (!gColunas() && (overlay || !menu_pilula_titulo()))
+      txt_desenhar_alpha(t, G_AREA_X, G_TOPO_Y + (G_TOPO_H - (float)t.h) * 0.5f, a);
     if (estado == G_BAIXANDO && nCanais > 0)   // cache list on screen, network behind
       snprintf(sub, sizeof sub, i18n("%d canais · %d categorias · atualizando…"), nCanais, nCats);
     else if (estado == G_BAIXANDO)
@@ -7769,16 +8575,40 @@ void guia_desenhar(Uint32 agora) {
                       guiacorte_por_canais(&corte) ? i18n("Mostrando %d de %d canais (o que cabe nesta TV)")
                                                    : i18n("Mostrando %d de %d canais (limite de categorias)"),
                       sub, sizeof sub);
-    else
+    else {
       snprintf(sub, sizeof sub, i18n("%d canais · %d categorias · segure %s para pular seção"),
                nCanais, nCats, "\xe2\x86\x91\xe2\x86\x93");
+      subAviso = 0;   // Casa (2026-12-20): the plain count, not a warning
+    }
     { float subX = G_AREA_X;
       // Casa (2026-12-12): the small clock size was unreadable from the sofa.
-      TxtLinha st = txt_linha_corta(gRetrato() || ajustes_home_nuviofy() ? TXT_DET_META2 : TXT_ILHA_HORA, sub, 150, 153, 162, 255,
+      TxtLinha st = txt_linha_corta(gE(TXT_R_APOIO, gRetrato() || ajustes_home_nuviofy() ? TXT_DET_META2 : TXT_ILHA_HORA), sub, 150, 153, 162, 255,
                                     gRetrato() ? G_AREA_W : G_INFO_W);
       float subY = (gRetrato() ? gTopoFim : G_CHIPS_Y + G_TOPO_H) + 12.0f;
       (void)chipsX; (void)sx;
-      txt_desenhar_alpha(st, subX, subY, a); } }
+      // Casa (2026-12-19): in columns the count is a two-line caption at the foot of the left column.
+      // Casa (2026-12-20): ...now at the foot of the drawer (desenharColuna); the buttons row names the category.
+      if (gColunas()) {
+        snprintf(gSubCol, sizeof gSubCol, "%s", sub);
+        // Casa (2026-12-20): a warning takes the category's place; in the drawer the label follows the category in focus.
+        int lc = focoMenu && menuFoco >= menuNF() ? menuFoco - menuNF() : focoLin;
+        if (subAviso && sub[0]) {
+          float lim = gTopoInicio() - 24.0f - G_AREA_X;
+          if (lim > 80.0f) {
+            TxtLinha ct = txt_linha_corta(GE_ROTULO, sub, 196, 198, 206, 255, lim);
+            txt_desenhar_alpha(ct, G_AREA_X + 4.0f, G_CHIPS_Y + (G_TOPO_H - (float)ct.h) * 0.5f, a);
+          }
+        } else if (lc >= 0 && lc < nLinhas()) {
+          char cab[160];
+          float lim = gTopoInicio() - 24.0f - G_AREA_X;
+          snprintf(cab, sizeof cab, "%s  \xc2\xb7  %d", linhaNome(lc), linhaN(lc));
+          if (lim > 80.0f) {
+            TxtLinha ct = txt_linha_corta(GE_ROTULO, cab, 222, 224, 230, 255, lim);
+            txt_desenhar_alpha(ct, G_AREA_X + 4.0f, G_CHIPS_Y + (G_TOPO_H - (float)ct.h) * 0.5f, a);
+          }
+        }
+      }
+      else txt_desenhar_alpha(st, subX, subY, a); } }
 
   // Channel rows. G_BAIXANDO with published rows and the RELOAD requested by the addons panel: the old list stays on screen until the new one
   // arrives, instead of vanishing for seconds (the subtitle already says "Carregando canais…").
@@ -7795,16 +8625,24 @@ void guia_desenhar(Uint32 agora) {
     int passo;
     float ar, ag, ab;
     ajustes_acento(&ar, &ag, &ab);
+    // Casa (2026-12-19): in columns the rows start right of the left column (rx); gCel follows the row height
+    // (desenharBanda leaves it at the strip's).
+    float rx = gColunas() ? G_COL_X - 12.0f : 0.0f;
+    gCel = G_L_CEL;
     if (fimY > G_L_BASE) fimY = G_L_BASE;
     // Rows share the page surface and extend through the screen edges.
     desenharRegua(a, ini, agoraVis ? agoraX : -1.0f);
-    gfx_recorte(0.0f, G_L_TOPO - 8.0f, NV_TELA_W, G_L_BASE - G_L_TOPO + 8.0f);
+    gfx_recorte(rx, G_L_TOPO - 8.0f, NV_TELA_W - rx, G_L_BASE - G_L_TOPO + 8.0f);
     for (passo = 0; passo < 2; passo++) {
       float y = G_L_TOPO - rolL;
       // Casa (15/12/2026): ONE focus surface that glides (focoSupY, animated in guia_atualizar) instead of one per
       // row appearing at the focused index: holding Up/Down the highlight now moves continuously with the scroll.
-      if (passo == 0 && !focoTopo && focoSupOk)
-        plrui_linha_foco((GfxRect){0, G_L_TOPO - rolL + focoSupY - 4.0f, NV_TELA_W, G_L_CEL + 8.0f}, 0.0f, a);
+      // Casa (2026-12-19): while the focus is in the left column the row keeps a faint surface (where RIGHT returns).
+      if (passo == 0 && !focoTopo && focoSupOk) {
+        GfxRect fr = {rx, G_L_TOPO - rolL + focoSupY - 4.0f, NV_TELA_W - rx, G_L_CEL + 8.0f};
+        if (focoMenu) gfx_cor(fr, 0, 1, 1, 1, 0.07f * a);
+        else plrui_linha_foco(fr, 0.0f, a);
+      }
       for (l = 0; l < nLinhas(); l++) {
         int n = linhaN(l);
         float dim = 1.0f;
@@ -7817,20 +8655,23 @@ void guia_desenhar(Uint32 agora) {
           int at = 0;
           TxtLinha t;
           snprintf(cab, sizeof cab, "%s  \xc2\xb7  %d", linhaNome(l), n);
-          t = txt_linha_corta(TXT_PG_ROTULO, cab, at ? 255 : 150, at ? 255 : 153,
-                              at ? 255 : 162, 255, G_L_COL);
-          txt_desenhar_alpha(t, G_AREA_X + 4.0f, y + G_L_HEAD - 12.0f - (float)t.h, a * dim);
+          t = txt_linha_corta(GE_ROTULO, cab, at ? 255 : 150, at ? 255 : 153,
+                              at ? 255 : 162, 255, gColunas() ? G_AREA_W - 8.0f : G_L_COL);
+          // Casa (2026-12-20): in columns the header row has the whole width (nothing beside it): "Dirette (Rai,
+          // Mediaset, La7) · 36" was cut to "Dirette (Rai, Mediaset, La7) · ..." at the old column width.
+          // Casa (2026-12-20): ...and fades while the drawer is open, or its tail peeked out to the right of it.
+          txt_desenhar_alpha(t, G_COL_X + 4.0f, y + G_L_HEAD - 12.0f - (float)t.h, a * dim * (gColunas() ? 1.0f - colA : 1.0f));
         }
         y += G_L_HEAD;
         for (i = 0; i < n; i++, y += G_L_ROW) {
-          int foc = l == focoLin && i == focoCol && !focoTopo;
+          int foc = l == focoLin && i == focoCol && !focoTopo && !focoMenu;
           GfxRect alvo;
           if (y + G_L_ROW < G_L_TOPO - 8.0f || y > G_L_BASE) continue;
           if (passo == 0 && a > 0.99f)
-            ponteiro_alvo_faixa(G_AREA_X - 14.0f, y - 4.0f, G_AREA_W + 28.0f, G_L_CEL + 8.0f,
+            ponteiro_alvo_faixa(G_COL_X - 14.0f, y - 4.0f, G_AREA_DIR - G_COL_X + 28.0f, G_L_CEL + 8.0f,
                                 G_L_TOPO - 8.0f, G_L_BASE, ponteiroCanal, NULL, l, i);
           if (passo == 0) {
-            GfxRect row = {0, y - 4.0f, NV_TELA_W, G_L_CEL + 8.0f};
+            GfxRect row = {rx, y - 4.0f, NV_TELA_W - rx, G_L_CEL + 8.0f};
             if (!foc) gfx_cor(row, 0, 1, 1, 1, 0.025f * a * dim);
           }
           desenharLinhaLista(linhaItem(l, i), y, foc, a * dim, agoraT, ini, tFoco,
@@ -7852,7 +8693,7 @@ void guia_desenhar(Uint32 agora) {
     (void)agora;
     // Dither the scroll boundary into the page, without stacked alpha strips.
     if (maisAcima)
-      gfx_rect((GfxRect){0, G_L_TOPO - 8.0f, NV_TELA_W, G_L_FADE}, 0, GFX_VEU_CSS, 0, 1, 1, 0,
+      gfx_rect((GfxRect){rx, G_L_TOPO - 8.0f, NV_TELA_W - rx, G_L_FADE}, 0, GFX_VEU_CSS, 0, 1, 1, 0,
                NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, a);
     gfx_sem_recorte();
     // The head of the "now" line: the hour in a pill on the ruler.
@@ -7864,8 +8705,8 @@ void guia_desenhar(Uint32 agora) {
       gfx_cor((GfxRect){ agoraX - 1.0f, G_TOPO + 30.0f, 2.0f, G_L_TOPO - 8.0f - G_TOPO - 30.0f },
               0.0f, ar, ag, ab, 0.85f * a);
       fmtHora(agoraT, hora, sizeof hora);
-      t = txt_linha(TXT_PG_ROTULO, hora, tf, tf, tf, 255);
-      { float lw = txt_largura_fixa(TXT_PG_ROTULO, hora) + 20.0f;
+      t = txt_linha(GE_ROTULO, hora, tf, tf, tf, 255);
+      { float lw = txt_largura_fixa(GE_ROTULO, hora) + 20.0f;
         pl = (GfxRect){ agoraX - lw * 0.5f, G_TOPO + 1.0f, lw, 30.0f }; }
       gfx_cor(pl, 0.5f, ar, ag, ab, a);
       txt_desenhar_alpha(t, pl.x + (pl.w - (float)t.w) * 0.5f, pl.y + (pl.h - (float)t.h) * 0.5f, a);
@@ -7932,7 +8773,7 @@ void guia_desenhar(Uint32 agora) {
       : xtFalha == XT_SEM_RESPOSTA
       ? i18n("A lista de canais do Xtream não respondeu agora. O guia tenta de novo a cada 10 segundos enquanto esta tela estiver aberta.")
       : xtFalha == XT_RECUSOU
-      ? i18n("O Xtream recusou o usuário e a senha. Confira o cadastro em Ajustes › Conta.")
+      ? i18n("O Xtream recusou o usuário e a senha. Confira o cadastro em Ajustes › TV ao vivo.")
       : m3uFalha == M3F_HTTP ? msgM3u
       : m3uFalha == M3F_VAZIA
       ? i18n("O endereço da lista M3U respondeu, mas não traz nenhum canal. Confira o endereço com o provedor.")
@@ -7940,7 +8781,7 @@ void guia_desenhar(Uint32 agora) {
       ? i18n("A lista M3U não respondeu agora. O guia tenta de novo a cada 10 segundos enquanto esta tela estiver aberta.")
       : falhas
       ? i18n("Os addons de canais desta conta não responderam agora. O guia tenta de novo a cada 10 segundos enquanto esta tela estiver aberta.")
-      : i18n("O guia se enche por dois caminhos: um addon de canais (como o FrostView TV) instalado na conta, ou um portal IPTV cadastrado em Ajustes › Conta.");
+      : i18n("O guia se enche por dois caminhos: um addon de canais (como o FrostView TV) instalado na conta, ou um portal IPTV cadastrado em Ajustes › TV ao vivo.");
 #ifdef NV_TOUCH_UI
     if (telefoneui_ativo()) {
       desenharVazioTelefone(msg, !falhas && !xtFalha && !m3uFalha, a);
@@ -7959,7 +8800,7 @@ void guia_desenhar(Uint32 agora) {
         msgY = 560.0f;
       }
       TxtLinha t = txt_linha_corta(TXT_BODY, msg, 200, 202, 210, 255,
-                                   NV_TELA_W - 2 * NV_MARGEM_X);
+                                   G_AREA_W);
       txt_desenhar_alpha(t, G_AREA_X, msgY, a);
     }
   }
@@ -7995,39 +8836,51 @@ void guia_desenhar(Uint32 agora) {
       : (overlay
          ? GUIA_FECHA_G
          : i18n("OK assiste  ·  segure OK = opções  ·  \xe2\x86\x91 fontes  ·  segure \xe2\x86\x91\xe2\x86\x93 pula seção  ·  Voltar sai"));
+    // Casa (2026-12-19): the columns layout has its own keys: LEFT at the start of the grid enters the column.
+    if (gColunas() && !focoMenu)
+      dica = i18n("OK assiste  ·  segure OK = opções  ·  \xe2\x86\x90\xe2\x86\x92 move a grade  ·  \xe2\x86\x90 no começo: categorias  ·  Voltar sai");
+    else if (gColunas() && menuFoco < menuNF())
+      dica = i18n("OK escolhe a fonte  ·  segure OK = opções da fonte  ·  \xe2\x86\x92 ou Voltar: canais");
+    else if (gColunas())
+      dica = i18n("OK ou \xe2\x86\x92 abre a categoria  ·  Voltar: canais");
     if (guiaSemFonte()) dica = i18n("OK conecta os canais  ·  Voltar sai");
-    if (dicaDesde && SDL_GetTicks() - dicaDesde < G_DICA_MS)
+    if (!gColunas() && dicaDesde && SDL_GetTicks() - dicaDesde < G_DICA_MS)
       dica = i18n("← no primeiro canal: opções do guia");
     // Casa (2026-12-12): the last channel row showed through the key hints. A solid strip under
     // them, and a size that reads from the sofa.
     if (ajustes_home_nuviofy() && temLinhas && !gRetrato())
       gfx_cor((GfxRect){0, NV_TELA_H - 60.0f, NV_TELA_W, 60.0f}, 0,
               NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, a);
-    TxtLinha t = txt_linha_corta(ajustes_home_nuviofy() ? TXT_DET_META2 : TXT_CAPTION, dica, 150, 152, 160, 255,
+    TxtLinha t = txt_linha_corta(gE(TXT_R_APOIO, ajustes_home_nuviofy() ? TXT_DET_META2 : TXT_CAPTION), dica, 190, 192, 200, 255,
                                  G_AREA_W);
     txt_desenhar_alpha(t, G_AREA_X, NV_TELA_H - 30.0f - (float)t.h * 0.5f, a);
     // The GREEN of the Live TV diagnostic, on the right end when it fits: only on the LG, which has the key. On Android and in the browser the path is the
     // Diagnostic button of the top bar.
 #if !defined(NV_ANDROID) && !defined(__EMSCRIPTEN__) && !defined(NV_TPK)
     if (!overlay) {
-      TxtLinha v = txt_linha(TXT_CAPTION, i18n("Verde: diagnóstico da Live TV"), 128, 130, 138, 255);
+      TxtLinha v = txt_linha(GE_APOIO, i18n("Verde: diagnóstico da Live TV"), 128, 130, 138, 255);
       if ((float)t.w + 48.0f + (float)v.w <= G_AREA_W)
         txt_desenhar_alpha(v, G_AREA_X + G_AREA_W - (float)v.w, NV_TELA_H - 48.0f, a);
     }
 #endif
     }
 
-  if ((estado == G_PRONTO || estado == G_BAIXANDO) && nLtvF > 0) {
+  menuFonteY = -1.0f;
+  if (gColunas() && colA > 0.01f) desenharColuna(a * colA);   // Casa (2026-12-20): the drawer, over the rows
+  // Casa (2026-12-19): also without IPTV sources (the channel options card lives there, see desenharFontes).
+  if (estado == G_PRONTO || estado == G_BAIXANDO) {
     desenharFontes(a);
-    if (filtro == G_FILTRO_FAV && !nFavOrd) {
+    if (nLtvF > 0 && filtro == G_FILTRO_FAV && !nFavOrd) {
       TxtLinha t = txt_linha_corta(TXT_BODY, i18n("Nenhum favorito ainda. Segure OK num canal para marcar."),
-                                   200, 202, 210, 255, G_INFO_W);
-      txt_desenhar_alpha(t, G_INFO_X, G_HERO_Y + G_FONTES_H + 80.0f, a);
+                                   200, 202, 210, 255, gColunas() ? G_AREA_DIR - G_COL_X - 8.0f : G_INFO_W);
+      if (gColunas()) txt_desenhar_alpha(t, G_COL_X + 8.0f, G_L_TOPO + 20.0f, a);
+      else txt_desenhar_alpha(t, G_INFO_X, G_HERO_Y + G_FONTES_H + 80.0f, a);
     }
   }
   desenharOpcoes(a);
   desenharPainelCategorias(a);
   buscaDesenhar(agora);
+  if (gmTecla) teclado_desenhar(agora);
   if (painel) { if (paModo == 1) desenharPainelFiltros(a); else desenharPainelAddons(a); }
   desenharGrupos(a);
   desenharLimpar(a);
@@ -8047,6 +8900,68 @@ void guia_desenhar(Uint32 agora) {
 void guia_preparar_busca(void) {
   if (!favLido) favLer();   // como guia_carregar: empacotar monta os favoritos
   if (!cacheLido) { cacheLido = 1; if (estado == G_PARADO && nCanais == 0) cacheLer(); }
+}
+
+// Casa (2026-12-22): THE LIVE TV ROW ON HOME (canaisfil.c, R52). Drawing thread only, over the published list.
+unsigned guia_home_rev(void) { return homeRev; }
+
+// app.c calls it once a channel has really been watched (not on zapping or on the guide's preview).
+void guia_home_anotar(const char *id, const char *base) {
+  GCanal *c = canalPorIdBase(id, base);
+  GFav novo;
+  char buf[G_MAX_ULT * (LTV_CHAVE + 84)], nome[48];
+  size_t n = 0;
+  int i;
+  if (!c) return;
+  ultLer();
+  memset(&novo, 0, sizeof novo);
+  snprintf(novo.chave, sizeof novo.chave, "%s", chaveDo(c));
+  snprintf(novo.id, sizeof novo.id, "%s", c->id);
+  for (i = 0; i < nUlt && (strcmp(ult[i].id, novo.id) || strcmp(ult[i].chave, novo.chave)); i++) {}
+  if (i == 0 && nUlt) return;               // already the most recent one
+  if (i == nUlt) { if (nUlt < G_MAX_ULT) nUlt++; else i--; }
+  memmove(&ult[1], &ult[0], (size_t)i * sizeof ult[0]);
+  ult[0] = novo;
+  buf[0] = 0;
+  for (i = 0; i < nUlt && n + sizeof ult[0] + 2 < sizeof buf; i++)
+    n += (size_t)snprintf(buf + n, sizeof buf - n, "%s\t%s\n", ult[i].chave, ult[i].id);
+  arquivoPerfil("ltv-rec", nome, sizeof nome);
+  dados_gravar(nome, buf);
+  homeRev++;
+}
+
+static int homeMostra(int i) {
+  return fonteVisivel(canais[i].fonte) && !categoriaOculta(canais[i].cat);
+}
+// Favorites first, then the recents that are not favorites; with neither, the first channels of the list, so the row is
+// not an empty promise for someone who has just set up a source.
+int guia_home_canais(int *idx, int max) {
+  int i, j, k, n = 0;
+  if (!idx || max <= 0 || nCanais < 1) return 0;
+  ultLer();
+  for (i = 0; i < nFavOrd && n < max; i++) if (homeMostra(favOrd[i])) idx[n++] = favOrd[i];
+  for (j = 0; j < nUlt && n < max; j++)
+    for (i = 0; i < nCanais; i++) {
+      if (strcmp(canais[i].id, ult[j].id) || strcmp(chaveDo(&canais[i]), ult[j].chave)) continue;
+      for (k = 0; k < n && idx[k] != i; k++) {}
+      if (k == n && homeMostra(i)) idx[n++] = i;
+      break;
+    }
+  if (!n) for (i = 0; i < nCanais && n < max && n < G_MAX_ULT; i++) if (homeMostra(i)) idx[n++] = i;
+  return n;
+}
+
+const char *guia_canal_chave(int i) { return i >= 0 && i < nCanais ? chaveDo(&canais[i]) : ""; }
+
+// The channel of a Home card, ready for tocarCanal. The cached list is read here when the session has none yet.
+int guia_home_item(const char *chave, const char *id, const char *nome, CatItem *it) {
+  int i;
+  if (!id || !id[0] || !it) return 0;
+  guia_preparar_busca();
+  for (i = 0; i < nCanais; i++)
+    if (!strcmp(canais[i].id, id) && !strcmp(chaveDo(&canais[i]), chave ? chave : ""))
+      return guia_item_do_canal(id, nome, canais[i].base, it);
+  return guia_item_do_canal(id, nome, "", it);
 }
 
 int guia_buscar_canais(const char *alvoNorm, int *indices, int max) {
@@ -8079,7 +8994,8 @@ void guia_abrir_sessao(void) {
   cargaCancelada = 1;
   estado = G_PARADO; recarregarPend = 0; recargaDoPainel = 0;
   nCanais = nCats = nFontes = nSabe = nFav = nFavOrd = 0;
-  fontesOk = cacheLido = favLido = modoLido = previewLido = 0;
+  ultLido = nUlt = 0; homeRev++;   // Casa (2026-12-22): the recents belong to the profile
+  fontesOk = cacheLido = favLido = modoLido = previewLido = numerosLido = 0;   // Casa (2026-12-19): numbers too
   modoLista = previewLigado = 0; assinaturaPublicada = 0;
   falhas = xtFalha = xtHttp = m3uFalha = m3uHttp = 0;
   memset(&corte, 0, sizeof corte);
@@ -8098,12 +9014,14 @@ void guia_abrir_sessao(void) {
   janelaVis = janelaVelVis = 0.0f; focoSupOk = 0; dirDesde = 0;   // Casa (15/12/2026)
   free(rolXv); rolXv = NULL; capRolX = 0;
   memset(animTopo, 0, sizeof animTopo);
+  gmZerar(); gmFechar();   // Casa (2026-12-24): R69, the groups belong to the profile
   nLtvF = nVis = nZapL = 0; filtro = G_FILTRO_TODAS; filtroChave[0] = 0;
   focoFontes = fontesCol = fopAberto = gpAberto = limparConfirm = 0; perfilPrefs = -999;
   opcoesAberto = opcoesFoco = 0;
   catAberto = catFoco = dirSeg = okLongo = 0;
   catUlt = dirTick = ultNavCat = okDesde = 0;
   catAnim = catRol = catVelRol = 0.0f;
+  memset(&catJan, 0, sizeof catJan); memset(&buscaJan, 0, sizeof buscaJan);
   previewPreso = pedPreview = pedPararPreview = pedRestaurar = pedGuiaCheio = 0;
   previewUltLin = previewUltCol = -1; previewFocoMudou = 0;
   memset(&pedido, 0, sizeof pedido); memset(&pedPreviewItem, 0, sizeof pedPreviewItem);

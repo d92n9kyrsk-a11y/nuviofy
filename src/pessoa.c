@@ -3,7 +3,10 @@
 #include "ajustes.h"
 #include "idbase.h"
 #include "rede.h"
+#include "tmdbtit.h"
 #include "js.h"
+#include "equipe.h"
+#include "idioma.h"
 #include <pthread.h>
 #include <string.h>
 #include <stdio.h>
@@ -22,6 +25,8 @@ typedef struct {
   long tmdb;
   char tipo[8];          // "movie" ou "tv"
   double pop;
+  int equipe;            // Casa (2026-12-23): EQUIPE_* bits when the credit is direction or writing, 0 for a part
+  int ospite;            // Casa (2026-12-22): appears as themselves (talk show, news) or in one or two episodes
 } Credito;
 static Credito cred[PES_MAX];
 static int nCred;
@@ -45,6 +50,58 @@ void pessoa_contexto_titulo(const char *imdb, const char *tipo) {
   snprintf(ctxImdb, sizeof ctxImdb, "%s", imdb ? imdb : "");
   snprintf(ctxTipo, sizeof ctxTipo, "%s", tipo ? tipo : "");
   pthread_mutex_unlock(&trava);
+}
+
+// Casa (2026-12-22): the part is the person as themselves ("Self", "Self - Guest").
+static int papelProprio(const char *papel) {
+  static const char *P[] = { "Self", "Himself", "Herself" };
+  for (int i = 0; i < 3; i++) {
+    size_t n = strlen(P[i]);
+    if (strncmp(papel, P[i], n)) continue;
+    char f = papel[n] | 32;
+    if (!(f >= 'a' && f <= 'z')) return 1;   // "Self - Guest", not "Selfridge"
+  }
+  return 0;
+}
+
+// Casa (2026-12-22): a talk show or news programme, or a part as themselves. TMDB counts these as acting credits and
+// daily shows have a huge popularity: with the whole list read, they would push the real films down.
+static int creditoOspite(const char *p, const char *fim, const char *papel) {
+  char g[160] = "";
+  if (papelProprio(papel)) return 1;
+  if (!js_bruto(p, fim, "genre_ids", g, sizeof g)) return 0;
+  return strstr(g, "10767") || strstr(g, "10763");   // Talk, News
+}
+
+static int creditoAntes(const Credito *a, const Credito *b) {
+  return a->ospite != b->ospite ? a->ospite < b->ospite : a->pop > b->pop;
+}
+
+// Casa (2026-12-22): puts the credit in its place in the sorted list of at most PES_MAX and returns the new count.
+// The same work can come twice (two characters, or a series credited again): the bigger part stays, the first one
+// when they are equal.
+static int guardarCredito(Credito *v, int n, const Credito *novo) {
+  Credito copia = *novo, *c = &copia;
+  int i, j;
+  if (c->tmdb > 0)
+    for (i = 0; i < n; i++)
+      if (v[i].tmdb == c->tmdb && !strcmp(v[i].tipo, c->tipo)) {
+        if (v[i].equipe && c->equipe) {   // Casa (2026-12-23): directed AND written, one card with both
+          v[i].equipe = c->equipe |= v[i].equipe;
+          snprintf(v[i].p, sizeof v[i].p, "%s", equipe_papel(c->equipe));
+          snprintf(c->p, sizeof c->p, "%s", equipe_papel(c->equipe));
+        }
+        // Direction or writing wins over a part in the same work: it is what this person is known for.
+        if (!(c->equipe && !v[i].equipe) && !creditoAntes(c, &v[i])) return n;
+        for (n--; i < n; i++) v[i] = v[i + 1];
+        break;
+      }
+  for (i = n; i > 0 && creditoAntes(c, &v[i - 1]); i--) {}
+  if (i >= PES_MAX) return n;
+  if (n < PES_MAX) n++;
+  for (j = n - 1; j > i; j--) v[j] = v[j - 1];
+  v[i] = *c;
+  return n;
 }
 
 static void codificar(const char *s, char *dst, size_t cap) {
@@ -114,7 +171,7 @@ static long resolverId(const char *nomeAlvo, const char *imdb, const char *tipo)
   if (idTitulo > 0) {
     snprintf(url, sizeof url, "%s/%s/%ld/credits?api_key=%s&language=%s",
              TMDB, serie ? "tv" : "movie", idTitulo, chave, desc_tmdb_idioma());
-    corpo = rede_baixar(url, 20);
+    corpo = tmdb_baixar(url, 20);
     if (corpo) {
       const char *p = js_array(corpo, NULL, "cast");
       while (p && !idPessoa) {
@@ -131,7 +188,7 @@ static long resolverId(const char *nomeAlvo, const char *imdb, const char *tipo)
     codificar(nomeAlvo, enc, sizeof enc);
     snprintf(url, sizeof url, "%s/search/person?api_key=%s&language=%s&query=%s",
              TMDB, chave, desc_tmdb_idioma(), enc);
-    corpo = rede_baixar(url, 20);
+    corpo = tmdb_baixar(url, 20);
     if (corpo) {
       const char *r = js_array(corpo, NULL, "results");
       int correspondencias = 0;
@@ -182,7 +239,7 @@ static void buscarPedido(const Pedido *pedido) {
   snprintf(url, sizeof url,
            "%s/person/%ld?api_key=%s&language=%s"
            "&append_to_response=combined_credits", TMDB, id, chave, desc_tmdb_idioma());
-  corpo = rede_baixar(url, 20);
+  corpo = tmdb_baixar(url, 20);
   if (!corpo) return;
 
   {
@@ -200,39 +257,59 @@ static void buscarPedido(const Pedido *pedido) {
 
     // `combined_credits.cast`, the array comes after the key, and js_array finds the first
     // "cast" in the document. The root object has no other "cast", so it is this one.
-    { const char *p = js_array(corpo, NULL, "cast");
-      while (p && k < PES_MAX) {
+    //
+    // Casa (2026-12-22): EVERY credit is read and the best PES_MAX stay, by popularity as the web does
+    // (`right.popularity - left.popularity`). The loop used to stop at the first 24 of TMDB's own order and sort only
+    // those, so an actor with a long career lost well-known films. guardarCredito keeps the list sorted.
+    //
+    // Casa (2026-12-23): the Title page now opens directors and writers too (equipe.h). For whoever TMDB does not know
+    // as an actor, the works directed or written come from `crew`; an actor's page stays as it was.
+    { int lista, listas = a[0] && strcmp(a, "Acting") ? 2 : 1;
+      for (lista = 0; lista < listas; lista++)
+      for (const char *p = js_array(corpo, NULL, lista ? "crew" : "cast"); p; ) {
         const char *fim = js_fim(p);
+        Credito c;
         char data[16] = "", caminho[128] = "";
-        ach[k].t[0] = ach[k].p[0] = ach[k].y[0] = ach[k].po[0] = ach[k].im[0] = 0;
+        if (!fim) break;
+        memset(&c, 0, sizeof c);
+        if (lista) {
+          char job[48] = "";
+          js_texto(p, fim, "job", job, sizeof job);
+          c.equipe = equipe_papel_do_trabalho(job);
+          if (!c.equipe) { p = js_prox(fim); continue; }
+        }
         // Film has "title"/"release_date"; series has "name"/"first_air_date".
-        if (!js_texto(p, fim, "title", ach[k].t, sizeof ach[k].t))
-          js_texto(p, fim, "name", ach[k].t, sizeof ach[k].t);
-        js_texto(p, fim, "character", ach[k].p, sizeof ach[k].p);
+        if (!js_texto(p, fim, "title", c.t, sizeof c.t))
+          js_texto(p, fim, "name", c.t, sizeof c.t);
+        if (lista) snprintf(c.p, sizeof c.p, "%s", equipe_papel(c.equipe));
+        else js_texto(p, fim, "character", c.p, sizeof c.p);
         if (!js_texto(p, fim, "release_date", data, sizeof data))
           js_texto(p, fim, "first_air_date", data, sizeof data);
-        if (strlen(data) >= 4) { memcpy(ach[k].y, data, 4); ach[k].y[4] = 0; }
+        if (strlen(data) >= 4) { memcpy(c.y, data, 4); c.y[4] = 0; }
         if (js_texto(p, fim, "poster_path", caminho, sizeof caminho) &&
             caminho[0] == '/')
-          snprintf(ach[k].po, sizeof ach[k].po,
-                   "https://image.tmdb.org/t/p/w342%s", caminho);
-        js_texto(p, fim, "imdb_id", ach[k].im, sizeof ach[k].im);
-        ach[k].tmdb = (long)js_num(p, fim, "id", 0.0);
-        ach[k].tipo[0] = 0;
-        js_texto(p, fim, "media_type", ach[k].tipo, sizeof ach[k].tipo);
-        ach[k].pop = js_num(p, fim, "popularity", 0.0);
-        if (ach[k].t[0]) k++;
+          snprintf(c.po, sizeof c.po, "https://image.tmdb.org/t/p/w342%s", caminho);
+        js_texto(p, fim, "imdb_id", c.im, sizeof c.im);
+        c.tmdb = (long)js_num(p, fim, "id", 0.0);
+        js_texto(p, fim, "media_type", c.tipo, sizeof c.tipo);
+        c.pop = js_num(p, fim, "popularity", 0.0);
+        c.ospite = creditoOspite(p, fim, c.p);
+        // Casa (2026-12-22): TMDB's popularity is the SERIES', not the part's. One episode of That '70s Show put it
+        // before the actor's films, and one of The Simpsons before Breaking Bad. One or two episodes count as a guest
+        // part; from there the popularity grows with the episodes and is whole at eight, a short season.
+        if (!strcmp(c.tipo, "tv")) {
+          int eps = (int)js_num(p, fim, "episode_count", 0.0);
+          if (eps > 0 && eps <= 2) c.ospite = 1;
+          if (eps > 0 && eps < 8) c.pop *= eps / 8.0;
+        } else {
+          // Casa (2026-12-22): the same for films, by the place in the cast. The first eight count in full, then the
+          // popularity goes down with the place: the voice of one creature in Star Wars (64th) and of a detective on
+          // TV in Knives Out (24th) came before the films Joseph Gordon-Levitt leads. Without "order" nothing changes.
+          int posto = (int)js_num(p, fim, "order", 0.0);
+          if (posto >= 8) c.pop *= 8.0 / (posto + 1);
+        }
+        if (c.t[0]) k = guardarCredito(ach, k, &c);
         p = js_prox(fim);
-      } }
-
-    // By POPULARITY, as the web does (`right.popularity - left.popularity`). The order TMDB
-    // returns is chronological, and with it the works the person is known for end up at the
-    // bottom of the list.
-    { int i, j;
-      for (i = 1; i < k; i++) {
-        Credito tmp = ach[i];
-        for (j = i; j > 0 && ach[j-1].pop < tmp.pop; j--) ach[j] = ach[j-1];
-        ach[j] = tmp;
       } }
 
     pthread_mutex_lock(&trava);
@@ -251,6 +328,7 @@ static void buscarPedido(const Pedido *pedido) {
         snprintf(cred[i].im,   sizeof cred[i].im,   "%s", ach[i].im);
         cred[i].tmdb = ach[i].tmdb;
         snprintf(cred[i].tipo, sizeof cred[i].tipo, "%s", ach[i].tipo);
+        cred[i].equipe = ach[i].equipe;
       }
       nCred = k;
       pronta = 1;
@@ -314,6 +392,8 @@ int pessoa_falhou(void) {
 int  pessoa_pronta(void)     { return pronta; }
 const char *pessoa_nome(void){ return nome; }
 const char *pessoa_foto(void){ return foto; }
+// Casa (2026-12-21): read under the lock, the worker resolves a name-only request into an id.
+long pessoa_tmdb_atual(void) { long v; pthread_mutex_lock(&trava); v = idPedido; pthread_mutex_unlock(&trava); return v; }
 const char *pessoa_bio(void) { return bio; }
 const char *pessoa_area(void){ return area; }
 
@@ -322,7 +402,8 @@ const char *pessoa_credito_titulo(int i) {
   return (i >= 0 && i < nCred) ? cred[i].t : "";
 }
 const char *pessoa_credito_papel(int i) {
-  return (i >= 0 && i < nCred) ? cred[i].p : "";
+  if (i < 0 || i >= nCred) return "";
+  return cred[i].equipe ? i18n(cred[i].p) : cred[i].p;   // Casa (2026-12-23): a role is an interface key, a character is not
 }
 const char *pessoa_credito_ano(int i) {
   return (i >= 0 && i < nCred) ? cred[i].y : "";

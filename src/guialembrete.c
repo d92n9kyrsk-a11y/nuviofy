@@ -21,7 +21,8 @@
 // 0 = nothing; 1 = card with buttons; 2 = short notice.
 static int    modo, ultimoModo;
 static Uint32 desde, ultConferido;
-static float  anim;
+// Casa (2026-12-22): the notice comes and goes as GlassToaster's do (gfx_aviso_ini), instead of dropping 20 px.
+static GfxJanela glJan;
 static int    foco;                 // 0 = Assistir, 1 = Dispensar
 static int    engolirOkUp;
 static char   aCanal[80], aNome[120], aTitulo[120], aBase[600], aTexto[300];
@@ -29,7 +30,7 @@ static int    pedAssistir;
 
 void glem_abrir_sessao(void) {
   modo = ultimoModo = foco = engolirOkUp = pedAssistir = 0;
-  desde = ultConferido = 0; anim = 0.0f;
+  desde = ultConferido = 0; memset(&glJan, 0, sizeof glJan);
   aCanal[0] = aNome[0] = aTitulo[0] = aBase[0] = aTexto[0] = 0;
   lembrete_carregar(perfis_ativo());
 }
@@ -55,14 +56,14 @@ void glem_teste_cartao(const char *titulo, const char *canal, int curto) {
   snprintf(aTexto, sizeof aTexto, i18n("%s começa agora no %s"), aTitulo, aNome);
   aCanal[0] = 0;
   abrir(curto ? 2 : 1, SDL_GetTicks());
-  anim = 1.0f;
+  glJan = (GfxJanela){ SDL_GetTicks() - 5000u, 1, 1 };   // already settled
 }
 
 int glem_cartao_aberto(void) { return modo == 1; }
 
 void glem_passo(float dt, Uint32 agora) {
   if (modo && agora - desde > (modo == 1 ? GLEM_CARTAO_MS : GLEM_CURTO_MS)) modo = 0;
-  anim = anim_mola(anim, modo ? 1.0f : 0.0f, dt, NV_MOLA_TELA);
+  (void)dt;
   // Perfil trocado: a lista e a do perfil novo.
   if (lembrete_perfil() != perfis_ativo()) lembrete_carregar(perfis_ativo());
   // Once per second, and only that.
@@ -139,9 +140,9 @@ void glem_desenhar(Uint32 agora) {
   ESCALA_FIM();
 }
 static void glem_desenharCorpo_(Uint32 agora) {
-  float a = anim, ar, ag, ab;
+  float a, ji, ar, ag, ab;
   (void)agora;
-  if (a < 0.01f) return;
+  if (!modo && !glJan.viva) return;
   ajustes_acento(&ar, &ag, &ab);
   if ((modo ? modo : ultimoModo) == 2) {
     // SHORT NOTICE: a pill at the top, bell + phrase. Outside the player it leaves through the
@@ -149,16 +150,19 @@ static void glem_desenharCorpo_(Uint32 agora) {
     // the island is not drawn over the video.
     if (modo == 2 && !player_aberto()) {
       ilha_avisar("lembrete-curto", ILHA_ACENTO, "sino", aTexto, GLEM_CURTO_MS, 0);
-      modo = 0; anim = 0.0f; ultimoModo = 0;
+      modo = 0; ultimoModo = 0;
       return;
     }
     TxtLinha t = txt_linha_corta(TXT_BODY, aTexto, 240, 241, 246, 255, 900.0f);
     float w = (float)t.w + 96.0f, h = 60.0f;
-    GfxRect r = { NV_TELA_W - NV_MARGEM_X - w, 44.0f - 16.0f * (1.0f - a), w, h };
+    GfxRect r = { NV_TELA_W - NV_MARGEM_X - w, 44.0f, w, h };
+    ji = gfx_aviso_ini(&glJan, r, modo != 0, &a);
+    if (ji < 0.5f) return;
     gfx_vidro_ou_solido(r, 0.5f, GFX_VIDRO_DENS, a, 0.055f, 0.058f, 0.068f, 0.96f);
     gfx_icone((GfxRect){ r.x + 24.0f, r.y + (h - 28.0f) * 0.5f, 28.0f, 28.0f }, "sino",
               ar, ag, ab, a);
     txt_desenhar_alpha(t, r.x + 68.0f, r.y + (h - (float)t.h) * 0.5f, a);
+    gfx_janela_fim(ji);
     return;
   }
   // GLASS UI (mockup of 03/10, "aovivo-mini"): island at the top right, 40 from the edges:
@@ -168,9 +172,11 @@ static void glem_desenharCorpo_(Uint32 agora) {
     float lead = (float)txt_linha(TXT_G28B, "Ag", 0, 0, 0, 255).h + 4.0f;
     float hT = txt_bloco_corta(TXT_G28B, aTexto, 0, 0, 0, -1.0f, 0.0f, W - 60.0f, lead, 0.0f, 2);
     float H = 28.0f + 22.0f + 10.0f + hT + 22.0f + 60.0f + 22.0f + 3.0f + 28.0f;
-    GfxRect r = { NV_TELA_W - 40.0f - W, 36.0f - 20.0f * (1.0f - a), W, H };
+    GfxRect r = { NV_TELA_W - 40.0f - W, 36.0f, W, H };
     float x = r.x + 30.0f, y = r.y + 28.0f;
     float resta = 1.0f - (float)(SDL_GetTicks() - desde) / (float)GLEM_CARTAO_MS;
+    ji = gfx_aviso_ini(&glJan, r, modo != 0, &a);
+    if (ji < 0.5f) return;
     plrui_material(r, 32.0f, 0, a);
     gfx_icone((GfxRect){ x, y, 22.0f, 22.0f }, "pl_bell", ar, ag, ab, a);
     plrui_kicker("Começa agora", x + 34.0f, y + 2.0f, (int)(ar * 255), (int)(ag * 255), (int)(ab * 255), a);
@@ -188,5 +194,6 @@ static void glem_desenharCorpo_(Uint32 agora) {
       plrui_botao(bx, y, "Dispensar", NULL, foco == 1 ? 1.0f : 0.0f, a); }
     y += 60.0f + 22.0f;
     if (resta < 0.0f) resta = 0.0f;
-    plrui_trilho((GfxRect){ x, y, W - 60.0f, 3.0f }, resta, 0.953f, 0.949f, 0.937f, a * 0.5f); }
+    plrui_trilho((GfxRect){ x, y, W - 60.0f, 3.0f }, resta, 0.953f, 0.949f, 0.937f, a * 0.5f);
+    gfx_janela_fim(ji); }
 }

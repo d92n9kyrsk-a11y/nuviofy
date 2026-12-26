@@ -15,7 +15,6 @@ float svd_foco_visual(float f) {
   f = anim_clamp(f, 0.0f, 1.0f);
   return f * f * (3.0f - 2.0f * f);
 }
-float svd_foco_texto(float f) { return ajustes_vidro() ? 0.0f : svd_foco_visual(f); }
 
 void svd_superficie(GfxRect r, float raio, float f, float a) {
   float cr, cg, cb, v = svd_foco_visual(f);
@@ -202,22 +201,6 @@ float svd_amigos_chip(float x, float y, float h, float maxW, const AmigosTitulo 
   return larg;
 }
 
-void svd_rosto_acao(GfxRect r, const char *icone, float foco, float a) {
-  float esc = 1.0f + 0.08f * svd_foco_visual(foco);
-  float d = r.w * esc;
-  GfxRect fr = { r.x + (r.w - d) * 0.5f, r.y + (r.h - d) * 0.5f, d, d };
-  float esp = 5.0f, folga = 5.0f, ic = d * 0.30f;
-  anelDisco(fr, folga, 3.0f, 0.23f, 0.23f, 0.27f, a);
-  if (foco > 0.01f) {
-    float ar, ag, ab;
-    ajustes_acento(&ar, &ag, &ab);
-    anelDisco(fr, folga + esp + 5.0f, esp, ar, ag, ab, a * svd_foco_visual(foco));
-  }
-  gfx_rect(fr, 0, GFX_DISCO, 0, 0, 0, 0, 0.15f, 0.145f, 0.176f, a);
-  gfx_icone((GfxRect){ fr.x + (d - ic) * 0.5f, fr.y + (d - ic) * 0.5f, ic, ic },
-            icone, 0.74f, 0.73f, 0.78f, a);
-}
-
 void svd_barra(GfxRect r, int pct, float a) {
   float ar, ag, ab, p = anim_clamp((float)pct / 100.0f, 0.0f, 1.0f);
   GfxRect c = r;
@@ -252,7 +235,7 @@ int svd_arte_card(GfxRect r, const char *url, float raio, float a) {
 // THE HOME FOCUS RING: the highlight colour outside the card, with the outer radius
 // = card radius + thickness (the calculation in home.c, "ugly tips").
 void svd_aro_foco(GfxRect r, float raio, float f, float a) {
-  if (f > 0.01f) {
+  if (f > 0.01f && ajustes_borda_foco()) {   // Casa (2026-12-26): "Outline on the focused poster" off = no ring here either
     float ar, ag, ab, menor = r.w < r.h ? r.w : r.h;
     GfxRect b = { r.x - NV_ANEL_FOCO, r.y - NV_ANEL_FOCO,
                   r.w + 2 * NV_ANEL_FOCO, r.h + 2 * NV_ANEL_FOCO };
@@ -268,6 +251,7 @@ void svd_cartao(GfxRect r, const SvEvento *ev, float foco, float a, Uint32 t) {
   const char *arte;
   char status[160];
   if (!ev) return;
+  if (!ajustes_borda_foco()) { float g = 0.03f * f; r.x -= r.w * g; r.y -= r.h * g; r.w *= 1.0f + 2.0f * g; r.h *= 1.0f + 2.0f * g; }   // like escalaDe in home.c: the size marks the focus
   arte = ev->arte[0] ? ev->arte : ev->poster;
   svd_aro_foco(r, raio, f, a);
   svd_poster(r, arte, raio, a);
@@ -295,28 +279,4 @@ void svd_cartao(GfxRect r, const SvEvento *ev, float foco, float a, Uint32 t) {
     txt_desenhar_alpha(ti, x, y - 4.0f - (float)ti.h, a);
     if (barra) svd_barra((GfxRect){ x, r.y + r.h - pad - 5.0f, w, 5.0f }, ev->pct, a);
   }
-}
-
-float svd_chip(float x, float y, const char *texto, int estilo, int escuro, float a) {
-  TxtLinha t;
-  float w;
-  float fr = 1, fg = 1, fb = 1, fa = escuro ? 0.16f : 0.08f;
-  int cr = escuro ? 30 : 216, cg = escuro ? 26 : 213, cb = escuro ? 22 : 224;
-  if (estilo == 1) { fr = .435f; fg = .812f; fb = .592f; fa = .20f;
-                     if (!escuro) { cr = 111; cg = 207; cb = 151; } }
-  if (estilo == 2) { fr = .949f; fg = .635f; fb = .361f; fa = .24f;
-                     if (!escuro) { cr = 247; cg = 192; cb = 138; } }
-  if (escuro) { fr = fg = fb = 0.0f; }
-  t = txt_linha(TXT_MINI, texto, cr, cg, cb, 255);
-  w = (float)t.w + 24.0f;
-  gfx_cor((GfxRect){ x, y, w, SVD_CHIP_H }, 0.5f, fr, fg, fb, fa * a);
-  txt_desenhar_alpha(t, x + 12.0f, y + (SVD_CHIP_H - (float)t.h) * 0.5f, a);
-  return w;
-}
-
-float svd_seta(float x, float y, int escuro, float a) {
-  int c = escuro ? 60 : 124;
-  TxtLinha t = txt_linha(TXT_CAPTION, "\xe2\x80\xba", c, c, c + 12, 255);
-  txt_desenhar_alpha(t, x + 6.0f, y + (SVD_CHIP_H - (float)t.h) * 0.5f, a);
-  return (float)t.w + 12.0f;
 }

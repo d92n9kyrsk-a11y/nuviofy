@@ -20,7 +20,4 @@ void tend_registrar(const CatFileira *f, const CatItem *itens);
 // Variation of `imdb` in row `chave`: 1 when known, with *delta in positions (positive = rose) and *novo = 1 when the title was not in the previous list (delta stays 0). 0 = no history for this row.
 int  tend_delta(const char *chave, const char *imdb, int *delta, int *novo);
 
-// Date of the previous list ("AAAA-MM-DD") or "", so the card can say "since 19/09".
-const char *tend_desde(const char *chave);
-
 #endif

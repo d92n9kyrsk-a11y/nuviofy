@@ -49,6 +49,7 @@ static int filAba, filLista[FIL_MAX + 1], filListaN, filSep, filFoco;
 static int filForaAgrupada = 1;
 static int fileirasBusca;
 void sync_proteger_ajustes_locais(void) {}
+int sync_ajustes_restaurando(void) { return 0; }
 void addons_catalogo_chave(const char *id, const char *base, const char *type,
                            const char *catalog, char *dst, unsigned size) {
   (void)base; snprintf(dst, size, "%s_%s_%s", id, type, catalog);

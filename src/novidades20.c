@@ -1055,7 +1055,6 @@ int  novidades20_aberto(void) { return aberto; }
 int  novidades20_visivel(void) { return aberto || entrada > 0.002f; }
 int  novidades20_pedido(void) { int p = pedido; pedido = N20_PEDIU_NADA; return p; }
 void novidades20_aparelho(int d) { devForcado = d; }
-int  novidades20_dev(void) { return dev(); }
 int  novidades20_telas(void) { return nLista; }
 int  novidades20_tela(void) { return idx; }
 int  novidades20_tela_tipo(int i) { return i >= 0 && i < nLista ? lista[i] : N20_HERO; }
@@ -1064,13 +1063,11 @@ int  novidades20_estados(int c) { return c >= 0 && c < N20_NCAP ? nEst(c) : 0; }
 int  novidades20_essencial(void) { return essencial; }
 int  novidades20_saindo(void) { return saindo; }
 int  novidades20_foco(void) { return saindo ? focoSair : tipo() == N20_HERO ? focoHero : focoFim; }
-const char *novidades20_cap_nome(int c) { return c >= 0 && c < N20_NCAP ? CAP[c].nome : ""; }
 int  novidades20_disponivel(int c, int item) {
   if (c < 0 || c >= N20_NCAP || item < 0 || item >= 9) return 0;
   if (item < 3) return temAqui(CAP[c].l[item].so);
   return CAP[c].e[item - 3].t ? temAqui(CAP[c].e[item - 3].so) : 0;
 }
-void novidades20_ir(int t) { if (t >= 0 && t < nLista) { idx = t; troca = 1.0f; focoFim = 0; } }
 
 void novidades20_abrir(int n) {
   aberto = 1;

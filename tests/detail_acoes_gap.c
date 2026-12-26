@@ -41,6 +41,7 @@ static float anim_clamp(float x,float lo,float hi) { return fminf(hi,fmaxf(lo,x)
 static float anim_mola2(float *v,float x,float target,float dt,float k) { return target; }
 static int ajustes_animacoes_reduzidas(void) { return 1; }
 static int ajustes_vidro(void) { return vidro; }
+static int gfx_lg_glisse(void) { return 0; }   // Casa (2026-12-22): the iOS look off: the row with its growing focus
 static float ajustes_acento_tinta(void *r,void *g,void *b) { return 1; }
 static float botao_cor_foco(float *r,float *g,float *b) { *r=*g=*b=1; return 1; }
 static const char *i18n(const char *s) { return s; }

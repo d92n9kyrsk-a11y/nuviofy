@@ -761,29 +761,41 @@ static void credRecusada(const FlpPedido *p, const char *acessoVelho) {
   pthread_mutex_unlock(&trava);
 }
 
+// Casa (2026-12-22): one renewal at a time. Continue watching, the library and the write queue run on
+// three threads; with the access token expired they all renewed with the same refresh token, and when
+// the server rotates it the second answer is "invalid_grant", which signed the user out right after a
+// good renewal. Whoever waited here takes the token the other thread has just saved.
+// 1 = `c` holds a fresh token, 0 = failed for now, -1 = signed out or refused (already handled).
+static pthread_mutex_t travaRenova = PTHREAD_MUTEX_INITIALIZER;
+static int renovarUnico(const FlpPedido *p, FlpCred *c) {
+  FlpCred atual;
+  int rv;
+  pthread_mutex_lock(&travaRenova);
+  if (!credCopiar(p, &atual)) rv = -1;
+  else if (strcmp(atual.acesso, c->acesso)) { *c = atual; rv = 1; }
+  else {
+    rv = renovar(c);
+    if (rv > 0) credPublicar(p, atual.renova, c);
+    else if (rv < 0) credRecusada(p, atual.acesso);
+  }
+  pthread_mutex_unlock(&travaRenova);
+  memset(&atual, 0, sizeof atual);
+  return rv;
+}
+
 static void enviarPedido(const FlpPedido *p) {
   FlpCred c;
-  char velho[600];
   int st = 0, ok, tentativa, recusado = 0;
   if (!credCopiar(p, &c)) return;   // signed out or forgotten
   if (c.renova[0] && c.expira && (long long)time(NULL) >= c.expira - FLP_RENOVA_MARGEM_S) {
-    int rv;
-    snprintf(velho, sizeof velho, "%s", c.renova);
-    rv = renovar(&c);
-    if (rv > 0) credPublicar(p, velho, &c);
-    else if (rv < 0) { credRecusada(p, c.acesso); memset(&c, 0, sizeof c); memset(velho, 0, sizeof velho); return; }
+    if (renovarUnico(p, &c) < 0) { memset(&c, 0, sizeof c); return; }
   }
   ok = enviarCom(&c, p->corpo, &st, &recusado);
   if (!ok && (st == 401 || st == 403)) {
     if (c.renova[0]) {
-      int rv;
-      snprintf(velho, sizeof velho, "%s", c.renova);
-      rv = renovar(&c);
-      if (rv > 0) { credPublicar(p, velho, &c); ok = enviarCom(&c, p->corpo, &st, &recusado); }
-      else if (rv < 0) credRecusada(p, c.acesso);
+      if (renovarUnico(p, &c) > 0) ok = enviarCom(&c, p->corpo, &st, &recusado);
     } else if (recusado) credRecusada(p, c.acesso);   // app token revoked, or expired without refresh
   }
-  memset(velho, 0, sizeof velho);
   for (tentativa = 0; !ok && p->marca && tentativa < 1 &&
        (st == 0 || st == 429 || st >= 500); tentativa++) {
     usleep(1000 * 1000);
@@ -964,8 +976,8 @@ static char *pegarCom(const FlpCred *c, const char *caminho, int *st, int *recus
 char *floppy_pegar(const char *caminho, int *st) {
   FlpPedido p;
   FlpCred c;
-  char velho[600], *r;
-  int recusado = 0, mudou, rv;
+  char *r;
+  int recusado = 0, mudou;
   *st = 0;
   if (!caminho || caminho[0] != '/') return NULL;
   memset(&p, 0, sizeof p);
@@ -975,22 +987,15 @@ char *floppy_pegar(const char *caminho, int *st) {
   pthread_mutex_unlock(&trava);
   if (!credCopiar(&p, &c) || !c.base[0]) return NULL;   // not linked: no request at all
   if (c.renova[0] && c.expira && (long long)time(NULL) >= c.expira - FLP_RENOVA_MARGEM_S) {
-    snprintf(velho, sizeof velho, "%s", c.renova);
-    rv = renovar(&c);
-    if (rv > 0) credPublicar(&p, velho, &c);
-    else if (rv < 0) { credRecusada(&p, c.acesso); memset(&c, 0, sizeof c); memset(velho, 0, sizeof velho); return NULL; }
+    if (renovarUnico(&p, &c) < 0) { memset(&c, 0, sizeof c); return NULL; }
   }
   r = pegarCom(&c, caminho, st, &recusado);
   if ((*st == 401 || *st == 403) && (c.renova[0] || recusado)) {
     free(r); r = NULL;
     if (c.renova[0]) {
-      snprintf(velho, sizeof velho, "%s", c.renova);
-      rv = renovar(&c);
-      if (rv > 0) { credPublicar(&p, velho, &c); r = pegarCom(&c, caminho, st, &recusado); }
-      else if (rv < 0) credRecusada(&p, c.acesso);
+      if (renovarUnico(&p, &c) > 0) r = pegarCom(&c, caminho, st, &recusado);
     } else credRecusada(&p, c.acesso);
   }
-  memset(velho, 0, sizeof velho);
   memset(&c, 0, sizeof c);
   // A profile switch, sign-out or refusal bumped credGer: that answer is not ours any more.
   pthread_mutex_lock(&trava);

@@ -29,7 +29,6 @@
 void  svd_superficie(GfxRect r, float raio, float f, float a);
 float svd_foco_visual(float f);
 // How much the TEXT inverts to the highlight's ink (0 on glass: it does not invert).
-float svd_foco_texto(float f);
 void  svd_txt_foco(TxtLinha repouso, TxtLinha foco, float x, float y, float f, float a);
 
 // The green dot of "watching now", pulsing in the alpha (still with reduced
@@ -40,8 +39,6 @@ void  svd_ponto_vivo(float cx, float cy, float d, float borda, float a, Uint32 t
 // green = live, grey = nothing) and, on focus, the focus ring in the highlight
 // colour. `r` is the square of the PHOTO; the rings sit outside it.
 void  svd_rosto(GfxRect r, const SvAmigo *am, float foco, float a, Uint32 t);
-// An action face ("+ Adicionar"): neutral disc with the icon.
-void  svd_rosto_acao(GfxRect r, const char *icone, float foco, float a);
 
 // PHOTO ONLY (or the initial on the coloured disc), without a state ring. `r` is
 // the square/disc. The same drawing as the faces of the "Amigos assistindo" row.
@@ -73,8 +70,6 @@ int   svd_arte_card(GfxRect r, const char *url, float raio, float a);
 // ONE PILL OF THE CHAIN ("Voce mandou" = you sent, "viu" = watched, "gostou" =
 // liked) and the separator. Returns the width used. style: 0 neutral, 1 done
 // (green), 2 liked (warm highlight).
-float svd_chip(float x, float y, const char *texto, int estilo, int escuro, float a);
-float svd_seta(float x, float y, int escuro, float a);
 #define SVD_CHIP_H 30.0f
 
 #endif

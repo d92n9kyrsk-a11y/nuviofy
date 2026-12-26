@@ -82,7 +82,6 @@ int  tgraf_coluna(const TgDados *d, int numero);
 // Phrase of the friends card: "Ana e mais 2 estão na sua frente". "" with no friends.
 void tgraf_frase_amigos(const TgDados *d, char *dst, size_t tam);
 
-float tgraf_altura(void);
 float tgraf_altura_dados(const TgDados *d);
 // Draws the block at (x, y), width `w`. `foco` = focused column (-1 = the row does not
 // have the focus); `selNumero` = season chosen on the page.

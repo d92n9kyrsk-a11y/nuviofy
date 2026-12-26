@@ -182,9 +182,9 @@ static float piTelefoneConteudo(float x, float y, float w, float a) {
   if (a > 0) desenhaFigura(x + (w - figura) * .5f, y, figura, a);
   y += 40 + figura * .62f + 24;
   y += telefonecartao_item("aspecto", "O vídeo fica no canto",
-       "Sair do player encolhe o canal para a borda — a imagem e o som continuam.", x, y, w, a);
+       "Sair do player encolhe o canal para a borda: a imagem e o som continuam.", x, y, w, a);
   y += telefonecartao_item("avancar", "Tela cheia",
-       "Toque na miniatura para voltar à tela cheia — a imagem e o som continuam.", x, y, w, a);
+       "Toque na miniatura para voltar à tela cheia: a imagem e o som continuam.", x, y, w, a);
   y += telefonecartao_item("menu_guide", "Guia de TV",
        "Abra o Guia de TV e escolha outro canal.", x, y, w, a);
   y += telefonecartao_item("oculto", "Fechar o vídeo",
@@ -214,45 +214,47 @@ void pipintro_desenhar(Uint32 agora) {
   pipintro_desenharCorpo_(agora);
   ESCALA_SE_COUBER_FIM();
 }
+// Casa (2026-12-19): the card opens and closes with Liquid Glass UI's GlassDialog motion (scale 0.92 to 1 on their
+// spring, 30% backdrop), in place of the old slide and 72% veil.
+static GfxJanela pipJan;
 static void pipintro_desenharCorpo_(Uint32 agora) {
-  float a = anim_suave(entrada), dy, y;
+  float a = anim_suave(entrada), y, ji;
   (void)agora;
-  if (entrada < 0.002f) return;
 
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, 0.72f * entrada);
-
-  dy = (1.0f - a) * 36.0f;
-  { GfxRect p = { PI_X, PI_Y + dy, PI_W, PI_H };
+  gfx_janela_veu(&pipJan, aberto);
+  ji = gfx_janela_ini(&pipJan, (GfxRect){ PI_X, PI_Y, PI_W, PI_H }, aberto, &a);
+  if (!ji) return;
+  { GfxRect p = { PI_X, PI_Y, PI_W, PI_H };
     gfx_vidro_ou_solido(p, 0.030f, GFX_VIDRO_DENS_MODAL, a, 0.075f, 0.078f, 0.088f, 0.98f); }
-  gfx_recorte(PI_X, PI_Y + dy, PI_W, PI_H);
+  gfx_recorte(PI_X, PI_Y, PI_W, PI_H);
 
   // --- coluna da figura -------------------------------------------------
-  { float fx = PI_X + PI_PAD, fy = PI_Y + dy + 190.0f;
+  { float fx = PI_X + PI_PAD, fy = PI_Y + 190.0f;
     { TxtLinha t = txt_linha(TXT_CAPTION2, i18n("NOVO NO NUVIO"),
                            150, 154, 165, 255);
-      txt_desenhar_alpha(t, fx, PI_Y + dy + 64.0f, a * 0.92f); }
+      txt_desenhar_alpha(t, fx, PI_Y + 64.0f, a * 0.92f); }
     { TxtLinha t = txt_linha(TXT_TITULO2, i18n("Canal em miniatura"),
                            246, 247, 252, 255);
-      txt_desenhar_alpha(t, fx, PI_Y + dy + 96.0f, a); }
+      txt_desenhar_alpha(t, fx, PI_Y + 96.0f, a); }
     desenhaFigura(fx, fy, PI_FIG_W, a);
   }
 
   // --- coluna de recursos ------------------------------------------------
-  y = PI_Y + dy + 96.0f;
+  y = PI_Y + 96.0f;
   y += desenhaFeature(PI_TXT_X, y, PI_TXT_W, "aspecto",
         "O vídeo fica no canto",
-        "Sair do player encolhe o canal para a borda — a imagem e o som "
+        "Sair do player encolhe o canal para a borda: a imagem e o som "
         "continuam.", a);
 #ifdef NV_ANDROID
   if (teclach_existe())   // Casa (2026-12-14): see teclach.h
   y += desenhaFeature(PI_TXT_X, y, PI_TXT_W, "avancar",
         "CH+ volta na hora",
-        "O CH+ devolve a tela cheia instantaneamente — a fonte nunca "
+        "O CH+ devolve a tela cheia instantaneamente: a fonte nunca "
         "parou.", a);
 #else
   y += desenhaFeature(PI_TXT_X, y, PI_TXT_W, "avancar",
         "Azul volta na hora",
-        "O botão AZUL devolve a tela cheia instantaneamente — a fonte nunca "
+        "O botão AZUL devolve a tela cheia instantaneamente: a fonte nunca "
         "parou.", a);
 #endif
   if (teclach_existe())
@@ -266,7 +268,7 @@ static void pipintro_desenharCorpo_(Uint32 agora) {
 
   // --- os dois botoes: a pergunta de verdade ------------------------------
   { float bw = (PI_TXT_W - 24.0f) * 0.5f;
-    float by = PI_Y + dy + PI_H - PI_PAD - PI_BTN_H;
+    float by = PI_Y + PI_H - PI_PAD - PI_BTN_H;
     if (aberto && entrada > 0.99f) {   // only once settled (without the entry slide)
       ponteiro_alvo(PI_TXT_X, by, bw, PI_BTN_H, ponteiroFoco, NULL, 0, 0);
       ponteiro_alvo(PI_TXT_X + bw + 24.0f, by, bw, PI_BTN_H, ponteiroFoco, NULL, 1, 0);
@@ -277,4 +279,5 @@ static void pipintro_desenharCorpo_(Uint32 agora) {
                  "Fechar o vídeo", focoBtn == 1, 0, a); }
 
   gfx_sem_recorte();
+  gfx_janela_fim(ji);
 }

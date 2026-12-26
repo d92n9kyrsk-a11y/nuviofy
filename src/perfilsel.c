@@ -16,6 +16,7 @@
 #include "cachearte.h"
 #include "ponteiro.h"
 #include "plrui.h"
+#include "foco_comando.h"
 #include "perfilcont.h"
 #include "psparede.h"
 #include "psestilos.h"
@@ -55,7 +56,7 @@
 #define PS_NOME_GAP      36.0f   // base of the avatar -> top of the name
 #define PS_SELO_GAP      12.0f   // base of the name -> top of the PIN badge
 #define PS_DICA_Y       948.0f
-#define PS_ILHA_H        68.0f
+#define PS_ILHA_H        72.0f   // Casa (2026-12-22): NV_R_ALT_COMANDO (regras_ui.h), was 68
 #define PS_ILHA_PAD      30.0f
 #define PS_ARTE_H       648.0f   // band of the background art of the focused profile
 // "CONTINUAR" UNDER EACH AVATAR (2.0.3, variant D2 approved by the owner): a small
@@ -533,8 +534,11 @@ static void inicialDe(const char *nome, char *dst, size_t tam) {
   dst[z] = 0;
 }
 
+// Casa (2026-12-22): the row keeps the side margin of regras_ui.h; the phone keeps the 80 it had.
+static float psMargem(void) { return telefoneui_ativo() ? NV_MARGEM_X : NV_R_MARGEM_X; }
+
 static float diametro(int m) {
-  float util = NV_TELA_W - 2.0f * NV_MARGEM_X;
+  float util = NV_TELA_W - 2.0f * psMargem();
   float d;
   if (m <= 0) return PS_AV_MAX;
   d = util / ((float)m + PS_VAO_RAZAO * (float)(m - 1));
@@ -542,7 +546,7 @@ static float diametro(int m) {
 }
 
 static float vaoDe(int m, float d) {
-  float util = NV_TELA_W - 2.0f * NV_MARGEM_X;
+  float util = NV_TELA_W - 2.0f * psMargem();
   float g = d * PS_VAO_RAZAO;
   if (m <= 1) return g;
   { float sobra = (util - (float)m * d) / (float)(m - 1);
@@ -624,11 +628,12 @@ static void contDesenhar(int i, float cx, float yTopo, float f, float a, float l
   const PSCont *k = &contCard[i];
   float af = a * (PS_CONT_APAGADO + (1.0f - PS_CONT_APAGADO) * (f > 1.0f ? 1.0f : f));
   float avail, tw, bw, x, y;
-  TxtLinha tit, meta;
+  TxtLinha tit, meta, rot;
+  int temRot;
   if (af < 0.01f) return;
   if (!k->tem) {
     if (nada) {
-      TxtLinha l = txt_linha(TXT_CAPTION, "Nada a continuar", 160, 163, 174, 255);
+      TxtLinha l = txt_linha(TXT_R_APOIO, "Nada a continuar", 160, 163, 174, 255);
       txt_desenhar_alpha(l, cx - (float)l.w * 0.5f,
                          yTopo + (PS_CONT_CAPA_H - (float)l.h) * 0.5f, af);
     }
@@ -638,9 +643,14 @@ static void contDesenhar(int i, float cx, float yTopo, float f, float a, float l
   if (avail > PS_CONT_TEXTO_MAX) avail = PS_CONT_TEXTO_MAX;
   if (avail < 110.0f) avail = 110.0f;
   tit = txt_linha_corta(TXT_G28B, k->c.titulo, 246, 246, 248, 255, avail);
-  meta = txt_linha_corta(TXT_G22M, k->meta, 196, 198, 206, 255, avail);
+  meta = txt_linha_corta(TXT_R_APOIO, k->meta, 196, 198, 206, 255, avail);
+  // Casa (2026-12-22): the label was spaced small caps at 18 px, unreadable from the sofa: now 24 px in plain
+  // case. With many profiles the column is too narrow for it: then it is left out for all of them (`avail` is the
+  // same for every profile), never cut with an ellipsis.
+  rot = txt_linha(TXT_R_APOIO, "Continuar assistindo", 243, 242, 239, 255);
+  temRot = (float)rot.w <= avail;
   tw = (float)(tit.w > meta.w ? tit.w : meta.w);
-  { float kw = plrui_kicker("Continuar assistindo", -1.0f, 0, 0, 0, 0, 0); if (tw < kw) tw = kw; }
+  if (temRot && tw < (float)rot.w) tw = (float)rot.w;
   if (tw < 96.0f) tw = 96.0f;
   bw = PS_CONT_CAPA_W + PS_CONT_GAP + tw;
   x = cx - bw * 0.5f;
@@ -658,14 +668,18 @@ static void contDesenhar(int i, float cx, float yTopo, float f, float a, float l
                    NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, af); }
   x += PS_CONT_CAPA_W + PS_CONT_GAP;
   // Text centered vertically against the cover, the thread just below the goal.
-  // Casa (11/12/2026): a spaced small-caps kicker names the block, in the profile's own light.
-  y = yTopo + (PS_CONT_CAPA_H - (18.0f + 8.0f + (float)tit.h + 4.0f + (float)meta.h + 12.0f + PS_CONT_FIO)) * 0.5f;
-  plrui_kicker("Continuar assistindo", x, y, 243, 242, 239, af * 0.55f);
-  y += 18.0f + 8.0f;
+  // Casa (11/12/2026): a label names the block. Casa (2026-12-22): the lines sit closer (2 and 8 instead of 4 and
+  // 12) so that the three texts at 24, 28 and 24 px stay inside the 120 px of the cover.
+  y = yTopo + (PS_CONT_CAPA_H - ((temRot ? (float)rot.h + 2.0f : 0.0f) + (float)tit.h + 2.0f + (float)meta.h
+                                 + 8.0f + PS_CONT_FIO)) * 0.5f;
+  if (temRot) {
+    txt_desenhar_alpha(rot, x, y, af * 0.72f);
+    y += (float)rot.h + 2.0f;
+  }
   txt_desenhar_alpha(tit, x, y, af);
-  y += (float)tit.h + 4.0f;
+  y += (float)tit.h + 2.0f;
   txt_desenhar_alpha(meta, x, y, af);
-  y += (float)meta.h + 12.0f;
+  y += (float)meta.h + 8.0f;
   { float pr = k->c.progresso > 1.0f ? 1.0f : (k->c.progresso < 0.0f ? 0.0f : k->c.progresso);
     gfx_cor((GfxRect){ x, y, tw, PS_CONT_FIO }, 0.5f, 1, 1, 1, 0.22f * af);
     if (pr > 0.0f)
@@ -967,7 +981,7 @@ void perfilsel_evento(const SDL_Event *e) {
   if (e->type != SDL_KEYDOWN) return;
 #ifdef NV_TOUCH_UI
   if (psToqueLivre && psToquePasso > 0.0f && m > 0) {
-    foco = (int)((psToqueX + (NV_TELA_W - 2.0f * NV_MARGEM_X) * 0.35f) / psToquePasso);
+    foco = (int)((psToqueX + (NV_TELA_W - 2.0f * psMargem()) * 0.35f) / psToquePasso);
     if (foco >= m) foco = m - 1;
   }
   psToqueLivre = 0;
@@ -1336,17 +1350,13 @@ static void desenhaPin(void) {
     if (pinDe >= 0 && !verificando && !preparando)
       ponteiro_alvo(r.x, r.y, r.w, r.h, pinFocar, NULL, i, pinDe);
     TxtLinha l;
-    // SURFACE FOCUS: dark background (--focus-bg #303030) with white text and a 4px ring outside. This screen used
-    // to do the opposite: a white pill with black text, which is exactly the pattern that the NV_COR_FOCO note in
-    // layout.h describes as wrong and says not to repeat.
-    if (f) {
-      gfx_cor(r, NV_RAIO_PILL, NV_COR_FOCO_R, NV_COR_FOCO_G, NV_COR_FOCO_B, a);
-      float ar, ag, ab; ajustes_acento(&ar, &ag, &ab);
-      gfx_anel_fora(r, NV_RAIO_PILL, 0.0f, NV_ANEL_FOCO, ar, ag, ab, a);
-    } else {
-      gfx_cor(r, NV_RAIO_PILL, 1.0f, 1.0f, 1.0f, 0.09f * a);
-    }
-    l = txt_linha(TXT_TITULO3, ROT[i], f ? 255 : 214, f ? 255 : 216, f ? 255 : 224, 255);
+    // Casa (2026-12-22): a key of the PIN is a command like any other, so it takes the one command focus of the app
+    // (foco_comando.h). It had a look of its own, dark with a ring in the theme colour, from the NV_COR_FOCO note in
+    // layout.h, which described the web app and not these rules.
+    if (f) foco_comando(r, NV_RAIO_PILL, 1.0f, a);
+    else gfx_cor(r, NV_RAIO_PILL, 1.0f, 1.0f, 1.0f, NV_R_COMANDO_REPOUSO_A * a);
+    { const int t = foco_comando_tinta();
+      l = txt_linha(TXT_TITULO3, ROT[i], f ? t : 214, f ? t : 216, f ? t : 224, 255); }
     txt_desenhar_alpha(l, r.x + (r.w - l.w) * 0.5f, r.y + (r.h - l.h) * 0.5f, a);
   }
 }
@@ -1426,17 +1436,17 @@ void perfilsel_desenhar(Uint32 agora) {
   largura = (float)m * d + (float)(m - 1) * vao;
   x = (NV_TELA_W - largura) * 0.5f;
 #ifdef NV_TOUCH_UI
-  psToqueMaximo = fmaxf(0.0f, largura - (NV_TELA_W - 2.0f * NV_MARGEM_X));
+  psToqueMaximo = fmaxf(0.0f, largura - (NV_TELA_W - 2.0f * psMargem()));
   psToquePasso = d + vao;
   psToqueX = anim_clamp(psToqueX, 0.0f, psToqueMaximo);
   if (psToqueMaximo > 0.0f) {
     if (!psToqueLivre) {
-      float esq = foco * psToquePasso, dir = esq + d, util = NV_TELA_W - 2.0f * NV_MARGEM_X;
+      float esq = foco * psToquePasso, dir = esq + d, util = NV_TELA_W - 2.0f * psMargem();
       if (dir - psToqueX > util) psToqueX = dir - util;
       if (esq - psToqueX < 0.0f) psToqueX = esq;
     }
-    x = NV_MARGEM_X - psToqueX;
-    psToqueRegiao = (GfxRect){NV_MARGEM_X, PS_FILA_Y - 40.0f, NV_TELA_W - 2.0f * NV_MARGEM_X, 560.0f};
+    x = psMargem() - psToqueX;
+    psToqueRegiao = (GfxRect){psMargem(), PS_FILA_Y - 40.0f, NV_TELA_W - 2.0f * psMargem(), 560.0f};
     if (!preparando && pinDe < 0) ponteiro_rolagem(psToqueRolar);
   }
 #endif
@@ -1487,7 +1497,7 @@ void perfilsel_desenhar(Uint32 agora) {
       // THE WORD in a pill, not a padlock. The emoji U+1F512 does not exist in the embedded font and comes out as an
       // empty rectangle: the same trap that gfx.h already records about U+25B6 ("depending on the font glyph is a
       // lottery"). Text that the font has always draws.
-      TxtLinha sel = txt_linha(TXT_CAPTION, "PIN", 226, 228, 236, 255);
+      TxtLinha sel = txt_linha(TXT_R_APOIO_B, "PIN", 226, 228, 236, 255);
       float sy = y + d + PS_NOME_GAP + (float)nome.h + PS_SELO_GAP
                  - NV_FOCO_LIFT * f * 0.5f;
       GfxRect pilula = { px + (d - ((float)sel.w + 32.0f)) * 0.5f, sy,
@@ -1507,7 +1517,7 @@ void perfilsel_desenhar(Uint32 agora) {
   // NO TIP BAR IN THE FOOTER (owner, 05/10). Only "Preparando o perfil…" stays, because it is a state and not an
   // instruction.
   if (preparando) {
-    TxtLinha l = txt_linha(TXT_ILHA_APOIO, i18n("Preparando o perfil…"), 209, 207, 204, 255);
+    TxtLinha l = txt_linha(TXT_R_APOIO, i18n("Preparando o perfil…"), 209, 207, 204, 255);
     float ilhaW = (float)l.w + PS_ILHA_PAD * 2.0f;
     GfxRect ilha = { (NV_TELA_W - ilhaW) * 0.5f, PS_DICA_Y, ilhaW, PS_ILHA_H };
     plrui_material(ilha, PS_ILHA_H * 0.5f, 0, a);

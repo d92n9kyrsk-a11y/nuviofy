@@ -85,9 +85,20 @@ object QuadroSoft {
             fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, (w * h * 3 / 4).coerceIn(1 shl 20, 6 shl 20))
             fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             val mime = fmt.getString(MediaFormat.KEY_MIME)!!
+            // Casa (2026-12-24): above 1080p, or 10-bit HEVC, the hardware decoder goes first. On the Mi Box both
+            // software HEVC decoders died on Interstellar's 2160p HDR remux ("Released state") after 9 and 1 s, so the
+            // exit frame took 17 s instead of 7; the Amlogic one then worked. Software stays as the fallback, and stays
+            // first for 1080p 8-bit, where it is proven (1080p SDR HEVC: 6.4 s) and leaves the hardware alone.
+            val perfil = if (fmt.containsKey(MediaFormat.KEY_PROFILE)) fmt.getInteger(MediaFormat.KEY_PROFILE) else 0
+            val dezBits = mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true) &&
+                (perfil == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 ||
+                 perfil == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
+                 perfil == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus)
+            val hardPrimeiro = w > 1920 || h > 1088 || dezBits
             val nomes = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
                 .filter { c -> !c.isEncoder && !c.name.contains("secure") && c.supportedTypes.any { it.equals(mime, true) } }
-                .sortedBy { if (it.name.startsWith("c2.android.") || it.name.startsWith("OMX.google.")) 0 else 1 }
+                .sortedBy { val soft = it.name.startsWith("c2.android.") || it.name.startsWith("OMX.google.")
+                            if (soft != hardPrimeiro) 0 else 1 }
                 .map { it.name }.distinct().take(3)
             for (nome in nomes) {
                 if (cancelado()) return null
@@ -165,7 +176,8 @@ object QuadroSoft {
         }
     }
 
-    private fun converter(img: Image, saida: MediaFormat, entrada: MediaFormat): Bitmap {
+    // Casa (2026-12-26): internal, MiniProva measures the same conversion.
+    internal fun converter(img: Image, saida: MediaFormat, entrada: MediaFormat): Bitmap {
         val c = img.cropRect
         val lw = LARGURA; val lh = (LARGURA * c.height() / c.width().coerceAtLeast(1)).coerceIn(1, LARGURA)
         // 10 bits: little endian 16-bit samples, the high byte is enough here.

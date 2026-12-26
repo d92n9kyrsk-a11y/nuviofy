@@ -172,6 +172,15 @@ static char *adResp(const char *url, const char *const *cab, const char *corpo, 
 }
 
 
+// --- TorBox: the single question for a list of hashes (POST checkcached).
+#define H1 "1111111111111111111111111111111111111111"
+#define H2 "2222222222222222222222222222222222222222"
+#define H3 "abcabcabcabcabcabcabcabcabcabcabcabcabca"
+#define H4 "4444444444444444444444444444444444444444"
+static int  loteChamadas, loteSt = 200;
+static const char *loteResp;
+static char loteCorpo[8000];
+
 char *rede_postar_st(const char *url, int s, const char *const *cab,
                      const char *corpo, int *st) {
   int k;
@@ -200,11 +209,18 @@ char *rede_postar_st(const char *url, int s, const char *const *cab,
   }
   // --- TorBox: createtorrent e o unico POST
   if (strstr(url, "api.torbox.app")) {
+    if (strstr(url, "/v1/api/torrents/checkcached?format=list")) {
+      loteChamadas++;
+      assert(!strcmp(ct, "Content-Type: application/json"));
+      assert(!strcmp(cab[0], "Authorization: Bearer " K_TB));
+      snprintf(loteCorpo, sizeof loteCorpo, "%s", corpo);
+      *st = loteSt; return loteResp ? strdup(loteResp) : NULL;
+    }
     assert(strstr(url, "/v1/api/torrents/createtorrent"));
     snprintf(ctCriarTB, sizeof ctCriarTB, "%s", ct);
     // the body is real multipart, with the two fields the API asks for
     assert(strstr(corpo, "name=\"magnet\""));
-    assert(strstr(corpo, "magnet:?xt=urn:btih:deadbeef"));
+    assert(strstr(corpo, "magnet:?xt=urn:btih:deadbeef") || strstr(corpo, "magnet:?xt=urn:btih:" H1));
     assert(strstr(corpo, "name=\"add_only_if_cached\""));
     tbSoCache = strstr(corpo, "name=\"add_only_if_cached\"\r\n\r\ntrue\r\n") ? 1 : 0;
     bateuTB[1]++;
@@ -272,7 +288,7 @@ char *rede_baixar_st(const char *url, int s, const char *const *cab, int *st) {
     if (strstr(url, "torrents/checkcached")) {
       bateuTB[0]++;
       // hash SEMPRE em minusculas: o teste manda "DEADBEEF" e a API compara texto
-      assert(strstr(url, "hash=deadbeef") && strstr(url, "format=list"));
+      assert((strstr(url, "hash=deadbeef") || strstr(url, "hash=" H1) || strstr(url, "hash=" H2)) && strstr(url, "format=list"));
       return dup2s(tbEmCache
         ? "{\"success\":true,\"error\":null,\"data\":"
           "[{\"name\":\"Show S02\",\"size\":3900000000,\"hash\":\"deadbeef\"}]}"
@@ -305,6 +321,17 @@ char *rede_baixar_st(const char *url, int s, const char *const *cab, int *st) {
     }
   }
   *st = 404; return dup2s("{}");
+}
+
+// The brake of debrid.c calls the variants with Retry-After.
+char *rede_postar_st_retry(const char *url, int s, const char *const *cab,
+                           const char *corpo, int *st, int *depois) {
+  if (depois) *depois = 0;
+  return rede_postar_st(url, s, cab, corpo, st);
+}
+char *rede_baixar_st_retry(const char *url, int s, const char *const *cab, int *st, int *depois) {
+  if (depois) *depois = 0;
+  return rede_baixar_st(url, s, cab, st);
 }
 
 // PUT de edicao (Airlock): grava url, Authorization e corpo para o teste conferir
@@ -1118,6 +1145,108 @@ static void airlock(void) {
   OK("Airlock do TorBox: torrent/usenet, sem chave, recusa de plano e success:false");
 }
 
+// Casa (2026-12-22): debrid_tb_conferir_lote.
+static void loteTorbox(void) {
+  static const char *const lista[] = { H1, H2,
+    "ABCABCABCABCABCABCABCABCABCABCABCABCABCA", H2, "deadbeef", "" };
+  char url[4096] = "", serv[32]; int fora, pct;
+  debrid_esquecer(); debrid_nova_busca();
+  loteResp = "{\"success\":true,\"data\":[{\"name\":\"x\",\"size\":1,\"hash\":\"" H1 "\"}]}";
+  loteSt = 200; loteChamadas = 0;
+
+  // No key: no request, and nothing is known.
+  debrid_tb_conferir_lote(lista, 6);
+  assert(!loteChamadas && !debrid_sabido_fora(H2));
+
+  // An HTTP error, no answer, success:false and a `data` that is no list leave everything as it was.
+  debrid_definir_chave("torbox", K_TB);
+  loteSt = 500; debrid_tb_conferir_lote(lista, 6);
+  loteSt = 200;
+  { const char *boa = loteResp;
+    static const char *const ruins[] = { NULL, "{\"success\":false,\"data\":[]}", "{\"success\":true,\"data\":{\"a\":1}}",
+                                         "{\"success\":true}", "<html>" };
+    for (int i = 0; i < 5; i++) { loteResp = ruins[i]; debrid_tb_conferir_lote(lista, 6); }
+    loteResp = boa; }
+  assert(loteChamadas == 6 && !debrid_sabido_fora(H2) && debrid_fora_de_cache() == 0);
+
+  // Casa (2026-12-23): the early question (asked while the add-ons answer) writes the answers down but does
+  // not count the out-of-cache notice; forgotten again so the case below asks as before.
+  loteChamadas = 0;
+  assert(debrid_tb_pronto());
+  debrid_tb_conferir_cedo(lista, 6);
+  assert(loteChamadas == 1 && debrid_sabido_fora(H2) && !debrid_sabido_fora(H1) && debrid_fora_de_cache() == 0);
+  for (int i = 0; i < 3; i++) debrid_tb_esquecer(lista[i]);
+  assert(!debrid_sabido_fora(H2));
+
+  // One POST with the distinct, lower-case, 40-digit hashes.
+  loteChamadas = 0;
+  debrid_tb_conferir_lote(lista, 6);
+  assert(loteChamadas == 1 && !strcmp(loteCorpo, "{\"hashes\":[\"" H1 "\",\"" H2 "\",\"" H3 "\"]}"));
+  assert(!debrid_sabido_fora(H1) && debrid_sabido_fora(H2) && debrid_sabido_fora(lista[2]));
+  assert(!debrid_sabido_fora(H4) && !debrid_sabido_fora("deadbeef") && !debrid_sabido_fora(""));
+  assert(debrid_fora_de_cache() == 1);
+  // Asked again: everything is known, no request.
+  debrid_tb_conferir_lote(lista, 6);
+  assert(loteChamadas == 1);
+  // A single unknown one is left to the resolver.
+  { static const char *const um[] = { H4 }; debrid_tb_conferir_lote(um, 1); assert(loteChamadas == 1); }
+
+  // Known cached: no checkcached of its own. Known absent: no request at all.
+  memset(bateuTB, 0, sizeof bateuTB); tbEmCache = 1; tbCriar403 = 0; tbBaixando = 0;
+  debrid_definir_episodio(2, 5);
+  assert(debrid_resolver_cache(H1, -1, url, sizeof url, &fora) && !fora);
+  assert(bateuTB[0] == 0 && bateuTB[1] == 1 && bateuTB[3] == 1);
+  memset(bateuTB, 0, sizeof bateuTB); memset(pedidosServico, 0, sizeof pedidosServico);
+  assert(!debrid_resolver_cache(H2, -1, url, sizeof url, &fora) && fora && !url[0]);
+  soPedidosDo(-1, 0);
+
+  // With a second usable service the answer of TorBox alone does not exclude anything.
+  debrid_definir_chave_local("premiumize", K_PM);
+  assert(!debrid_sabido_fora(H2));
+  debrid_definir_chave_local("premiumize", "");
+  assert(debrid_sabido_fora(H2));
+
+  // It left the cache in the meantime: createtorrent says so, and it is written down.
+  tbCriar403 = 2;
+  assert(!debrid_resolver_cache(H1, -1, url, sizeof url, &fora) && fora);
+  assert(debrid_sabido_fora(H1));
+  tbCriar403 = 0;
+
+  // The person's own choice asks TorBox again.
+  memset(bateuTB, 0, sizeof bateuTB);
+  assert(debrid_resolver_escolhido(H1, -1, url, sizeof url, serv, sizeof serv, &pct) == 1);
+  assert(bateuTB[0] == 1 && !debrid_sabido_fora(H1));
+
+  // The TV's clock set back: an answer may not live longer than its ten minutes.
+  contaAgora -= 5000; assert(!debrid_sabido_fora(H2)); contaAgora += 5000; assert(debrid_sabido_fora(H2));
+  // Ten minutes later nothing is known any more.
+  contaAgora += 601;
+  assert(!debrid_sabido_fora(H2));
+  // A hash nobody asked for (canonical name): the found ones count, the missing ones stay unknown.
+  loteResp = "{\"success\":true,\"data\":[{\"hash\":\"" H1 "\"},{\"hash\":\"" H4 "\"}]}";
+  loteChamadas = 0;
+  debrid_tb_conferir_lote(lista, 6);
+  assert(loteChamadas == 1 && !debrid_sabido_fora(H2) && !debrid_sabido_fora(H3));
+  memset(bateuTB, 0, sizeof bateuTB);
+  assert(debrid_resolver_cache(H1, -1, url, sizeof url, &fora) && bateuTB[0] == 0);
+  // Nothing cached at all, both spellings.
+  contaAgora += 601; loteResp = "{\"success\":true,\"data\":[]}"; debrid_tb_conferir_lote(lista, 6);
+  assert(debrid_sabido_fora(H1) && debrid_sabido_fora(H2));
+  contaAgora += 601; loteResp = "{\"success\":true,\"data\":null}"; debrid_tb_conferir_lote(lista, 6);
+  assert(debrid_sabido_fora(H1) && debrid_sabido_fora(H3));
+  // More than the table holds: it starts over instead of filling up, and never asks more than 100 at a time.
+  loteResp = "{\"success\":true,\"data\":[]}";
+  for (int l = 0; l < 20; l++) {
+    static char h[150][41]; const char *p[150];
+    for (int i = 0; i < 150; i++) { snprintf(h[i], sizeof h[i], "%07x%033d", l * 1000 + i, i); p[i] = h[i]; }
+    debrid_tb_conferir_lote(p, 150);
+    assert(strlen(loteCorpo) == strlen("{\"hashes\":[]}") + 100 * 43 - 1);
+    assert(debrid_sabido_fora(h[99]) && !debrid_sabido_fora(h[100]));
+  }
+  debrid_esquecer(); debrid_nova_busca(); contaAgora = 1800000000;
+  OK("TorBox: uma pergunta para a lista inteira, e a escolha automatica pula o que nao esta em cache");
+}
+
 int main(void) {
   unsigned scope = debrid_tb_geracao();
   debrid_abrir_sessao(100);
@@ -1168,6 +1297,7 @@ int main(void) {
   servicoEspecifico();
   parser();
   airlock();
+  loteTorbox();
 
   fflush(stdout);
   assert(dup2(velho, 1) >= 0);

@@ -77,6 +77,16 @@ const char *dados_dir(void)             { return fakeDados; }
 char *dados_caminho(char *dst, unsigned size, const char *name) {
   snprintf(dst, size, "%s/%s", fakeDados, name); return dst;
 }
+// Casa (2026-12-18): descoberta.c saves the episode list with dados_gravar_leve since f56034f8e; nothing is written here.
+int dados_gravar_leve(const char *n, const char *c) { (void)n; (void)c; return 1; }
+char *dados_ler(const char *n) { (void)n; return NULL; }
+// Casa (2026-12-18): descoberta.c reads Floppy's Continue Watching and the TVDB episode videos; no Floppy here.
+int floppy_ativo(void) { return 0; }
+int floppy_continuar(CatItem *saida, int max) { (void)saida; (void)max; return 0; }
+int floppy_e_a_seguir(const char *id) { (void)id; return 0; }
+int floppy_continuar_falhou(void) { return 0; }
+int metaep_tvdb_video(const char *video, const char *fim) { (void)video; (void)fim; return 0; }
+int metaep_sinopse(const char *c, int t, int e, char *d, size_t n) { (void)c; (void)t; (void)e; if (n) d[0] = 0; return 0; }   // Casa (2026-12-23)
 int ajustes_nota_episodio(int source) { (void)source; return 1; }
 int ajustes_fonte_biblioteca(void) { return 0; }
 const char *sessao_usuario(void)        { return ""; }
@@ -344,6 +354,13 @@ static void limparCacheMeta(void) {
   for (i = 0; i < META_CACHE_N; i++) { free(metaCache[i].corpo); metaCache[i].corpo = NULL; }
   metaNegLimpar();
   arm_cache_limpar();
+  // Casa (2026-12-24): /meta is kept on disk too (metaDiscoGravar): a "clean" cache has to clear those files as well, or the
+  // series of one case is read from the file the case before left and no request goes out.
+  for (i = 0; i < 64; i++) {
+    char nome[700];
+    snprintf(nome, sizeof nome, "%s/meta-%02d.txt", dados_dir(), i);
+    remove(nome);
+  }
 }
 
 // /meta of a series with `nt` seasons of cont[t] episodes (ids "<tt>:T:E"),
@@ -405,6 +422,13 @@ static void abrir(void) {
   fioEpVivo = 1;
   buscarEps(NULL);
 }
+
+// Casa (2026-12-24): what descoberta.c gained since (row keys, watched episodes, Floppy): not used by these tests.
+void addons_catalogo_chave(const char *id, const char *base, const char *tipo, const char *catalogo, char *dst, unsigned tam) {
+  (void)base; snprintf(dst, tam, "%s_%s_%s", id, tipo, catalogo); }
+int vistoep_estado(const char *imdb, int temporada, int episodio) { (void)imdb; (void)temporada; (void)episodio; return 0; }
+int floppy_lista(CatItem *saida, int max) { (void)saida; (void)max; return -1; }
+int floppy_lista_parcial(void) { return 0; }
 
 int main(void) {
   // #524: provider mappings and nested IDs must not replace catalog identity.
@@ -614,6 +638,8 @@ int main(void) {
     //    (the test only sees the name, "addon").
     limparCacheMeta();
     fakeMetaExterno = 1;
+    // Casa (2026-12-24): the app in Ukrainian: since 14/12 a plot in neither the app's language nor English counts as missing.
+    fakeIdioma = "uk-UA";
     catalogoCom("tt13293588", "series", "Jobless Reincarnation");
     abrir();
     assert(cat_n_episodios(0) == 3);

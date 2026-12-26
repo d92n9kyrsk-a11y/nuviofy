@@ -35,7 +35,7 @@
 </p>
 
 > [!NOTE]
-> **Version 2.1.5 redesigns the interface screen by screen**: a new hero carousel, new cards, a rethought title page, ratings, parental guide and pause screen. See [what changed](https://github.com/jyan1992/nuviofy/releases/latest). Nuviofy is tested mainly on a Xiaomi Mi Box with Android 14; if something looks wrong on your device, please [tell me](#found-a-bug).
+> **Version 2.1.7 adds a redesigned glass interface with three styles**, a sports page, channel groups for live TV, browsing by genre in Search and settings reorganised into eight categories. See [what changed](https://github.com/jyan1992/nuviofy/releases/latest). Nuviofy is tested mainly on a Xiaomi Mi Box with Android 14; if something looks wrong on your device, please [tell me](#found-a-bug).
 
 > [!IMPORTANT]
 > Nuviofy **does not contain, host or distribute any movie, series or channel**. It only plays what your own add-ons, playlists and accounts provide, and you are responsible for the sources you add.

@@ -131,10 +131,10 @@ static float menuEscala(void) {
 // "Inicio" without an accent was a Portuguese error ON SCREEN. And it is "Busca", not "Buscar":
 // the other three are nouns (Biblioteca, Ajustes) and the verb stood out.
 // Labels and order checked against the reference.
-static const char *ROTULOS[MENU_N] = { "Início", "Explorar", "Guia TV", "Busca", "Biblioteca", "Agenda", "Perfil e Stats", "Ajustes", "Filmes", "Séries" };
+static const char *ROTULOS[MENU_N] = { "Início", "Explorar", "Guia TV", "Busca", "Biblioteca", "Agenda", "Perfil e Stats", "Ajustes", "Filmes", "Séries", "Esportes" };   // Casa (2026-12-22): R38, "Esportes"
 
 // HIDDEN ITEM (#162): Explorar, Guia, Agenda and Perfil disappear from the bar when
-// turned off in Ajustes. Inicio, Busca, Biblioteca and Ajustes always stay, since without Ajustes
+// turned off in Ajustes. Inicio, Busca and Ajustes always stay, since without Ajustes
 // there would be no way to bring the others back. Hiding only removes the row: drawing, pointer
 // targets and arrows skip the item, and the panel shrinks.
 static int mostra(int i) {
@@ -143,8 +143,11 @@ static int mostra(int i) {
     case MENU_GUIA:     return ajustes_menu_guia();
     case MENU_AGENDA:   return ajustes_menu_agenda();
     case MENU_PERFIL:   return ajustes_menu_perfil();
-    case MENU_FILMES:
-    case MENU_SERIES:   return ajustes_home_nuviofy();   // Casa (07/12/2026)
+    // Casa (07/12/2026): Nuviofy and Opera homes only. Casa (2026-12-24): Reddit RedVladimir: each one has its own switch, and so does Library.
+    case MENU_FILMES:   return ajustes_home_nuviofy() && ajustes_menu_filmes();
+    case MENU_SERIES:   return ajustes_home_nuviofy() && ajustes_menu_series();
+    case MENU_BIBLIOTECA: return ajustes_menu_biblioteca();
+    case MENU_SPORT:    return ajustes_menu_sport();     // Casa (2026-12-22): R38, off by default
     default:            return 1;
   }
 }
@@ -275,16 +278,26 @@ static GfxRect linhaRect(const MenuGeo *g, float y, float h, float e) {
 // On the SOLID the mockup still gives the row a short shadow (0 10 30 at 40%) and a
 // 1 px light line inside the top edge (inset 0 1px 0 at 6%): the light pill below and the
 // opaque one 1 px lower leave only the line, following the rounded corner.
-static void focoLinha(GfxRect r, float f, float alpha) {
+// Casa (2026-12-26): the drawing itself is focoLinhaCru; focoLinha first asks the panel's liquid selection
+// (gfx_foco_grupo, gfx.c): "the drop movement though will have to be everywhere". The rows keep their `f` springs and
+// only say them; the panel draws one surface, in the box the selection is in on its way to the row whose `f` rises.
+static void focoLinhaCru(GfxRect r, float raioPx, float f, float alpha) {
+  (void)raioPx;   // a full pill
   if (f <= 0.01f || alpha <= 0.01f) return;
   if (gfx_foco_placa(r, 0.5f, f, alpha)) return;
-  if (ajustes_vidro()) { gfx_cor(r, 0.5f, 1, 1, 1, .14f * f * alpha); return; }
+  // Casa (2026-12-19): Liquid Glass UI's list highlight `dark:data-[highlighted]:bg-white/12` (glass-select.tsx).
+  if (ajustes_vidro()) { gfx_cor(r, 0.5f, 1, 1, 1, .12f * f * alpha); return; }
   { GfxRect s = { r.x - MK(30.0f), r.y + MK(10.0f - 30.0f), r.w + MK(60.0f), r.h + MK(60.0f) };
     gfx_rect(s, 0, GFX_SOMBRA, 1.0f, MK(42.0f) * gfx_escala(), 0, (r.h * 0.5f + MK(30.0f)) / s.h,
              0, 0, 0, .40f * f * alpha); }
   gfx_cor(r, 0.5f, .169f + .06f * (1.0f - .169f), .176f + .06f * (1.0f - .176f),
           .204f + .06f * (1.0f - .204f), f * alpha);
   gfx_cor((GfxRect){ r.x, r.y + MK(1.0f), r.w, r.h - MK(1.0f) }, 0.5f, .169f, .176f, .204f, f * alpha);
+}
+static void focoLinha(GfxRect r, float f, float alpha) {
+  if (f <= 0.01f || alpha <= 0.01f) return;
+  if (gfx_foco_viaja(r, 0.5f * r.h, f, alpha, focoLinhaCru)) return;
+  focoLinhaCru(r, 0.5f * r.h, f, alpha);
 }
 
 // POINTER (#99). Moving over the rail OPENS the panel already with the highlight on the
@@ -333,7 +346,8 @@ static void desenhaMaterial(const MenuGeo *g, float a) {
     // The top chrome shares the island shadow: 0 10 30 at 34 %.
     float b = MK(vidro && !topo() ? 40.0f : 30.0f), dy = MK(vidro && !topo() ? 14.0f : 10.0f);
     GfxRect s = { r.x - b, r.y + dy - b, r.w + 2.0f * b, r.h + 2.0f * b };
-    gfx_sombra_sob(s, 1.0f, b * 1.41f * gfx_escala(), (g->raio + b) / s.h,
+    // Casa (2026-12-24): the Pearl bar's shadow is the reference board's, in the glass itself (gfx_lg_perla.inc).
+    if (!(topo() && gfx_lg_perla())) gfx_sombra_sob(s, 1.0f, b * 1.41f * gfx_escala(), (g->raio + b) / s.h,
                    0, 0, 0, (topo() ? 0.34f : vidro ? 0.36f : 0.45f) * a, r, g->raio, vidro ? 0.0f : a); }
   if (topo()) { gfx_vidro_camada = 1; gfx_chrome(r, raio, a); gfx_vidro_camada = 0; }
   else if (ajustes_vidro()) {
@@ -371,6 +385,7 @@ static void desenhaBarra(float e, float a, int focos, float entrada) {
   // Everything from here down stays attached to the panel. Without the clip, the label, which is
   // drawn at the fixed x of the text, leaks into the content while the panel is still narrow.
   gfx_recorte(g.x, g.y, g.w, g.h);
+  gfx_foco_grupo(GFX_FOCO_MENU, g.x, g.y);   // Casa (2026-12-26): one liquid selection for the rows and the footer
   for (int i = 0; i < MENU_N; i++) {
     if (!mostra(i)) continue;
     float y = linhaY(&g, k++);
@@ -416,6 +431,7 @@ static void desenhaBarra(float e, float a, int focos, float entrada) {
     float fx = anim_mistura(icx - MK(20.0f), g.x + NV_MENU_PAD + MK(14.0f), ec);
     gfx_cor((GfxRect){ fx, g.fioY, fw, MK(1.0f) }, 0, 1, 1, 1, anim_mistura(.10f, .08f, ec) * a); }
   desenhaRodape(&g, e, a, focos ? animFoco[MENU_RODAPE] : 0.0f, aRot);
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
 }
 
@@ -432,7 +448,15 @@ int menu_iniciar(void) {
 static int tvDinamica(void);
 static int topoLista(int *ordem);
 static int topoIndice(const int *ordem, int n, int id);
+static void menu_abrir_base(void);
+// Casa (2026-12-20): with the top bar hidden on the Nuviofy/Opera home (ajustes_nuv_sem_barra) the only menu is the
+// glass side panel. Every opening (UP at a page's top edge, the Title page, "See all", touch) goes to it, instead
+// of Legacy's classic panel that those homes never draw.
 void menu_abrir(void) {
+  if (ajustes_nuv_sem_barra()) { menu_abrir_lateral(); return; }
+  menu_abrir_base();
+}
+static void menu_abrir_base(void) {
   if (aberto) return;
 #ifdef NV_TOUCH_UI
   tvToqueLimpar();
@@ -455,16 +479,17 @@ void menu_fechar(void) { aberto = 0; linha = destino; }
 static float tvPilAlfa = 1.0f, tvPilAlvo = 1.0f, tvAbre = 0.0f, tvAbreV = 0.0f;   // Apple TV bar (defined here for menu_abrir_lateral)
 static float latPilAlvo = 1.0f;
 static int latMedida;   // Casa (2026-12-12): the width of the side panel holds until the next opening
+static int tvMostra(int d);
 void menu_abrir_lateral(void) {
   if (aberto) return;
-  if (!ajustes_home_nuviofy() || tvDinamica()) { menu_abrir(); return; }
-  menu_abrir();
+  if (!ajustes_home_nuviofy() || tvDinamica()) { menu_abrir_base(); return; }
+  menu_abrir_base();
   if (!lat) { latPilAlvo = tvPilAlvo; tvAbre = tvAbreV = 0.0f; }
   if (!lat) latMedida = 0;
   lat = 1;
   // No closed pill: the panel is born by opacity from the top-left corner.
   tvPilAlfa = tvPilAlvo = 0.0f;
-  linha = destino;
+  linha = tvMostra(destino) ? destino : MENU_INICIO;   // Casa (2026-12-24): a hidden page (Library off, Calendar) left the panel with nothing lit
 }
 void menu_abrir_sobre(int semRailFixa) {
   if (aberto) return;
@@ -660,7 +685,7 @@ void menu_atualizar(float dt, Uint32 agora) {
 static void icone(int d, float cx, float cy, float s, float r, float g, float b, float a) {
   // `portal` is already an embedded SVG and reads as an entry to a discovery;
   // keeping the real icon avoids inventing an SDF glyph and duplicating the one for Busca.
-  static const char *nomes[MENU_N] = {"menu_home", "portal", "menu_guide", "menu_search", "menu_library", "menu_agenda", "menu_profile", "menu_settings", "aj_film", "aj_tv-minimal-play"};
+  static const char *nomes[MENU_N] = {"menu_home", "portal", "menu_guide", "menu_search", "menu_library", "menu_agenda", "menu_profile", "menu_settings", "aj_film", "aj_tv-minimal-play", "aj_trophy"};   // Casa (2026-12-22): R38, trophy
   if (d < 0 || d >= MENU_N) return;
   gfx_icone((GfxRect){cx-s*.5f, cy-s*.5f, s, s}, nomes[d], r, g, b, a);
 }
@@ -669,7 +694,7 @@ static void icone(int d, float cx, float cy, float s, float r, float g, float b,
 // The icons of the CLASSIC bar: the line ones from the mockup (tools/icones-menu.sh).
 // The Dinamica still calls icone(), with the usual menu_*.png.
 static void iconeTraco(int d, float cx, float cy, float s, float r, float g, float b, float a) {
-  static const char *nomes[MENU_N] = {"mt_inicio", "mt_explorar", "mt_guia", "mt_busca", "mt_biblioteca", "mt_agenda", "mt_perfil", "mt_ajustes", "aj_film", "aj_tv-minimal-play"};
+  static const char *nomes[MENU_N] = {"mt_inicio", "mt_explorar", "mt_guia", "mt_busca", "mt_biblioteca", "mt_agenda", "mt_perfil", "mt_ajustes", "aj_film", "aj_tv-minimal-play", "aj_trophy"};   // Casa (2026-12-22): R38, trophy
   if (d < 0 || d >= MENU_N) return;
   gfx_icone((GfxRect){cx-s*.5f, cy-s*.5f, s, s}, nomes[d], r, g, b, a);
 }
@@ -947,17 +972,27 @@ static int tvAtivo(void) { return tvDinamica() || lat; }
 
 // Order of the original: Inicio, Busca, Explorar... (the rest follows the order of the app).
 static const int TV_ORDEM[MENU_N] = {
-  MENU_INICIO, MENU_FILMES, MENU_SERIES, MENU_BUSCAR, MENU_EXPLORAR, MENU_GUIA, MENU_AGENDA,
-  MENU_BIBLIOTECA, MENU_PERFIL, MENU_AJUSTES
+  MENU_INICIO, MENU_FILMES, MENU_SERIES, MENU_BUSCAR, MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_AGENDA,
+  MENU_BIBLIOTECA, MENU_PERFIL, MENU_AJUSTES   // Casa (2026-12-22): R38, Sport right after the TV guide it opens channels from
 };
 // Casa (07/12/2026): the Nuviofy side menu follows Nuvio Arc: Scout, TV, Home, Movies,
 // Series, Search, Library, Settings. Agenda and Profile stay on the top bar only.
 static const int LAT_ORDEM[MENU_N] = {
-  MENU_EXPLORAR, MENU_GUIA, MENU_INICIO, MENU_FILMES, MENU_SERIES, MENU_BUSCAR,
-  MENU_BIBLIOTECA, MENU_AJUSTES, MENU_AGENDA, MENU_PERFIL
+  MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_INICIO, MENU_FILMES, MENU_SERIES, MENU_BUSCAR,
+  MENU_BIBLIOTECA, MENU_AJUSTES, MENU_AGENDA, MENU_PERFIL   // Casa (2026-12-22): R38, idem
 };
 static int tvOrd(int i) { return lat ? LAT_ORDEM[i] : TV_ORDEM[i]; }
-static int tvMostra(int d) { return lat ? (d != MENU_AGENDA && d != MENU_PERFIL) : mostra(d); }
+// Casa (2026-12-20): without the top bar the side panel is the only menu, so Profile (Opera's avatar in the bar) comes back
+// to it. Its "show in the menu" switch is hidden on these homes, so it is shown unconditionally; Calendar stays out,
+// as in the bar.
+static int tvMostra(int d) {
+  // Casa (2026-12-22): R38, Sport follows its own switch on every bar (the side panel shows the others unconditionally).
+  if (d == MENU_SPORT) return mostra(d);
+  if (lat && ajustes_nuv_sem_barra()) return d == MENU_PERFIL ? 1 : d == MENU_AGENDA ? 0 : mostra(d);
+  // Casa (2026-12-23): Reddit RedVladimir. The side panel ignored the switches and always showed Discover and the TV guide,
+  // even turned off. It now follows them like the bar; Calendar and Profile stay on the bar only.
+  return (!lat || (d != MENU_AGENDA && d != MENU_PERFIL)) && mostra(d);
+}
 static const char *tvRotulo(int d) { return menu_rotulo(d); }
 // Focus in navigation order: header (switch user) and the visible items.
 // STREAMING FOLDERS (home_streaming_barra): the "Streaming" row that the Dinamica layout takes out of the home. col_folder indices, in the order of the row.
@@ -1029,15 +1064,32 @@ static GfxRect tvPilula(void) {
 // Casa (2026-12-15): rectangle of the top bar track in REAL px, filled by topoAtualizar (that already measures the strip
 // every frame, so the screens asking for it pay nothing). 0 until the first update: the screens then use the fixed band.
 static float topoRetaCache[4];
+// Casa (2026-12-18): when the top bar was last really drawn (alpha > 0), its left edge and the right edge of the
+// profile circle, in REAL px, for Opera's clock island (menu_topo_esquerda).
+static Uint32 topoVistoEm;
+static float topoVistoX, topoVistoAv, topoVistoXD;
+// Casa (2026-12-19): the right edge of the bar, same rules: the pill is centred again (ff5ae118a), so Opera's wide
+// island opens from its corner up to here instead of jumping to the left of the pill, next to the profile circle.
+int menu_topo_direita(float *xd) {
+  if (!topoVistoEm || SDL_GetTicks() - topoVistoEm > 150u) return 0;
+  if (xd) *xd = topoVistoXD;
+  return 1;
+}
+int menu_topo_esquerda(float *x, float *avatarDir) {
+  if (!topoVistoEm || SDL_GetTicks() - topoVistoEm > 150u) return 0;
+  if (x) *x = topoVistoX;
+  if (avatarDir) *avatarDir = topoVistoAv;
+  return 1;
+}
 int menu_pilula_rect(float *x, float *y, float *w, float *h) {
   GfxRect r;
   // Casa (2026-12-15): with the top bar the "pill" of the screens is the bar itself: busca, biblioteca and perfil
   // move their content below it (y 32..92) and the screens with a title drop it, as on the Dinamica layout.
   if (ajustes_menu_topo()) {
     if (x) *x = topoRetaCache[2] > 0.0f ? topoRetaCache[0] : NV_CHROME_EDGE;
-    if (y) *y = NV_CHROME_TOP;
     if (w) *w = topoRetaCache[2] > 0.0f ? topoRetaCache[2] : NV_TELA_W - 2.0f * NV_CHROME_EDGE;
-    if (h) *h = NV_CHROME_H;
+    if (y) *y = ajustes_home_opera() ? NV_CHROME_TOP + NV_CHROME_H * 0.5f - 37.0f : NV_CHROME_TOP;   // Casa (2026-12-18): Opera's 74 px bar
+    if (h) *h = ajustes_home_opera() ? 74.0f : NV_CHROME_H;
     return 1;
   }
   if (!tvDinamica()) { if (x) *x = 0; if (y) *y = 0; if (w) *w = 0; if (h) *h = 0; return 0; }
@@ -1183,8 +1235,11 @@ static GfxRect tvPillFoco(GfxRect p, float f) {
 
 // THE CHIP of the row icon: translucent circle at rest, almost faded (and dark) when the
 // white focus pill takes over.
-static void tvChip(float cx, float cy, float foco, float alfa) {
-  float c = 1.0f - limita01(foco);   // white at rest, dark on focus
+// Casa (2026-12-26): `tinta` is the ink of the focused row (0..1, the panel's TINTA_FOCO). Where that ink is white
+// (the glass selection: the Bubble's, the Pearl's, the Classic lens) the chip stays white too; it went dark under a
+// white word, a dark disc on the coloured selection (the owner's photo of the Bubble on the TV).
+static void tvChip(float cx, float cy, float foco, float tinta, float alfa) {
+  float c = tinta > 0.5f ? 1.0f : 1.0f - limita01(foco);   // white at rest, dark on the white focus pill
   float a = anim_mistura(TV_CHIP_REPOUSO, TV_CHIP_FOCO, limita01(foco));
   gfx_cor((GfxRect){ cx - TV_CHIP * 0.5f, cy - TV_CHIP * 0.5f, TV_CHIP, TV_CHIP },
           0.5f, c, c, c, a * alfa);
@@ -1192,8 +1247,11 @@ static void tvChip(float cx, float cy, float foco, float alfa) {
 
 // Row icon, no bubble behind it: white at 85% at rest, the dark ink
 // on the white focus pill.
-static void tvIcone(int d, float cx, float cy, float foco, float alfa) {
-  float lum = foco > 0.5f ? 0.08f : 1.0f;
+// Casa (2026-12-26): on focus the icon takes the ink of its word (`tinta`, 0..1), whatever the selection is. It was
+// always the dark ink of the white pill, so on the glass selection, where the word is white, the icon alone turned
+// black ("I do not like the icon going black when it is selected", the owner on the Bubble).
+static void tvIcone(int d, float cx, float cy, float foco, float tinta, float alfa) {
+  float lum = foco > 0.5f ? tinta : 1.0f;
   icone(d, cx, cy, TV_ICONE, lum, lum, lum, alfa * (foco > 0.5f ? 1.0f : 0.85f));
 }
 
@@ -1281,6 +1339,15 @@ static void tvDica(GfxRect Q, float y, float a) {
   txt_bloco_corta(TXT_DET_META2, "Role para baixo para os streamings", 200, 202, 208, x, cy - h * 0.5f, larg, 28.0f, a, 2);
 }
 
+// Casa (2026-12-26): this menu's focus pill, as its rows draw it, for the liquid selection of the list
+// (gfx_foco_grupo, gfx.c): "the drop movement though will have to be everywhere". The rows keep their `f` springs and
+// say them with the pill at its focused size; the panel draws the one pill, in the box the selection is in on its way.
+static void tvFocoCru(GfxRect r, float raioPx, float f, float a) {
+  (void)raioPx;   // a full pill
+  if (!(ajustes_vidro() && gfx_lg_lente_ok())) gfx_cor(r, 0.5f, 0.97f, 0.97f, 1.00f, f * a);
+  else gfx_vidro_botao_lente(r, 0.5f, 1.0f, f * a);
+  gfx_vidro_foco_visto(r, 0.5f, f * a);
+}
 static void tvDesenhar(void) {
   float s = tvAbre < 0.0f ? 0.0f : (tvAbre > 1.0f ? 1.0f : tvAbre);
   GfxRect P = tvPilula(), Q = tvPainel(), R;
@@ -1392,12 +1459,14 @@ static void tvDesenhar(void) {
     // Focus: a solid WHITE pill a little larger, text and icon dark
     // (as in the original; the photo shows bluish white, not gray).
     const float FR = 0.97f, FG = 0.97f, FB = 1.00f;
-    const int TINTA_FOCO = 22;
+    // Casa (2026-12-20): on the glass focus (tinted in the accent) the accent's contrast ink.
+    const int TINTA_FOCO = (ajustes_vidro() && gfx_lg_lente_ok()) ? gfx_vidro_tinta(1.0f) : 22;
     if (ac <= 0.01f) return;
     if (ac > 1.0f) ac = 1.0f;
     tvLayout(ys, &yRot);
     topo = Q.y - tvRolar;
     gfx_recorte(R.x, R.y, R.w, R.h);
+    gfx_foco_grupo(GFX_FOCO_MENU_TV, Q.x, topo);   // Casa (2026-12-26): one liquid selection for the header and the rows
 
     // Cabecalho: avatar 44, nome 26 Medium, relogio 23 Regular cinza claro.
     // Focavel: e o "trocar de usuario".
@@ -1411,11 +1480,20 @@ static void tvDesenhar(void) {
       f = animFoco[MENU_RODAPE];
       if (f > 0.01f) {
         GfxRect pill = { Q.x + TV_PAD_X, cyCab - TV_PILULA_H * 0.5f, Q.w - TV_PAD_X * 2.0f, TV_PILULA_H };
-        gfx_cor(tvPillFoco(pill, f), 0.5f, FR, FG, FB, f * ac);
+        // Casa (2026-12-26): inside the panel's liquid selection the row only says where its pill is.
+        if (!gfx_foco_viaja(tvPillFoco(pill, 1.0f), 0.5f * tvPillFoco(pill, 1.0f).h, f, ac, tvFocoCru)) {
+        // Casa (2026-12-20): with glass on, the focus is Liquid Glass UI's white tinted GlassButton (the hero and
+        // detail buttons' focus, no swell: the menu clips it); the ink stays dark, as on the white pill.
+        if (!(ajustes_vidro() && gfx_lg_lente_ok())) gfx_cor(tvPillFoco(pill, f), 0.5f, FR, FG, FB, f * ac);
+        else gfx_vidro_botao_lente(tvPillFoco(pill, f), 0.5f, 1.0f, f * ac);
+        gfx_vidro_foco_visto(tvPillFoco(pill, f), 0.5f, f * ac);   // Casa (2026-12-19): OK press pulse
+        }
       }
       emFoco = f > 0.5f;
       c = emFoco ? TINTA_FOCO : 240;
-      cRel = emFoco ? 70 : 200;
+      // Casa (2026-12-26): the clock follows the name's ink: dark grey on the white pill, white where the name is white
+      // (it stayed dark grey on the glass selection, next to a white name).
+      cRel = emFoco ? (TINTA_FOCO == 255 ? 255 : 70) : 200;
       tvAvatar(av, ac);
       tvRelogio(hora, sizeof hora);
       rel = txt_linha(TXT_DET_META2, hora, cRel, cRel, cRel, 255);
@@ -1460,14 +1538,20 @@ static void tvDesenhar(void) {
       f = animFoco[d];
       // CURRENT without focus: translucent light pill, subtle (the gray "bar" of the photo), no heavy pill.
       if (atual && f < 0.99f) gfx_cor(pill, 0.5f, 1.0f, 1.0f, 1.0f, 0.12f * (1.0f - f) * ac);
-      if (f > 0.01f) gfx_cor(tvPillFoco(pill, f), 0.5f, FR, FG, FB, f * ac);
+      if (f > 0.01f && !gfx_foco_viaja(tvPillFoco(pill, 1.0f), 0.5f * tvPillFoco(pill, 1.0f).h, f, ac, tvFocoCru)) {   // Casa (2026-12-26)
+        // Casa (2026-12-20): with glass on, the focus is Liquid Glass UI's white tinted GlassButton (the hero and
+        // detail buttons' focus, no swell: the menu clips it); the ink stays dark, as on the white pill.
+        if (!(ajustes_vidro() && gfx_lg_lente_ok())) gfx_cor(tvPillFoco(pill, f), 0.5f, FR, FG, FB, f * ac);
+        else gfx_vidro_botao_lente(tvPillFoco(pill, f), 0.5f, 1.0f, f * ac);
+        gfx_vidro_foco_visto(tvPillFoco(pill, f), 0.5f, f * ac);   // Casa (2026-12-19): OK press pulse
+      }
       { int emFoco = f > 0.5f;
         int c = emFoco ? TINTA_FOCO : 235;
         const char *rot;
         float ccx = pill.x + TV_COL_CX;
         if (d < MENU_ST0) {
-          tvChip(ccx, cy, f, ac);
-          tvIcone(d, ccx, cy, f, ac);
+          tvChip(ccx, cy, f, (float)TINTA_FOCO / 255.0f, ac);
+          tvIcone(d, ccx, cy, f, (float)TINTA_FOCO / 255.0f, ac);
           rot = tvRotulo(d);
         } else {
           const ColFolder *pf = col_folder(pastas[d - MENU_ST0]);
@@ -1481,6 +1565,7 @@ static void tvDesenhar(void) {
       if (aberto && ponteiro_ativo() && y >= Q.y - 1.0f && y + TV_LINHA_H <= Q.y + Q.h + 1.0f)
         ponteiro_alvo(Q.x, y, Q.w, TV_LINHA_H, ponteiroLinha, NULL, d, 0);
     }
+    gfx_foco_grupo_fim();
     gfx_sem_recorte();
   }
 }
@@ -1503,8 +1588,11 @@ static void tvDesenhar(void) {
 // A27: the track, the avatar chip and the clock island are one 60 px line
 // (NV_CHROME_*), the tab capsules 48 inside a 6 px inset, pad 22, gap 2.
 #define TOPO_X         TK(NV_CHROME_EDGE)
+// Casa (2026-12-18): Opera's bar is Debrid Stream's 74 px line (profile circle and track), kept on the clock's
+// centre line (62) so the clock island stays aligned with it.
+#define TOPO_CHROME_H  (ajustes_home_opera() ? 74.0f : NV_CHROME_H)
 #define TOPO_CY        TK(NV_CHROME_TOP + NV_CHROME_H * 0.5f)   // center line of the island
-#define TOPO_PILULA_H  TK(NV_CHROME_H - 2.0f * NV_CHROME_INSET)
+#define TOPO_PILULA_H  TK(TOPO_CHROME_H - 2.0f * NV_CHROME_INSET)
 #define TOPO_PAD       TK(22.0f)    // on each side of the label
 #define TOPO_VAO       TK(2.0f)     // entre duas pilulas
 #define TOPO_TRILHA    TK(NV_CHROME_INSET)   // trilha -> pilula, igual nos 4 lados
@@ -1534,10 +1622,18 @@ static TopoCapsula topoSel = { .em = -1 }, topoFoc = { .em = -1 };
 // settings. The other destinations stay reachable from inside the app.
 static int topoLista(int *ordem) {
   int n = 0, i;
+  if (ajustes_home_opera()) {
+    // Casa (2026-12-18): Opera, Debrid Stream's pill: search first, then the destinations, Settings as a gear
+    // (the only way back to the settings). TV stays: the live channels have no other door.
+    // Discover (Scout) too, after Home: it is reachable from nowhere else (review of 2026-12-18).
+    static const int OPE[] = { MENU_BUSCAR, MENU_INICIO, MENU_EXPLORAR, MENU_FILMES, MENU_SERIES, MENU_GUIA, MENU_SPORT, MENU_BIBLIOTECA, MENU_AJUSTES };   // Casa (2026-12-22): R38, Sport after TV
+    for (i = 0; i < (int)(sizeof OPE / sizeof OPE[0]); i++) if (mostra(OPE[i])) ordem[n++] = OPE[i];
+    return n;
+  }
   if (ajustes_home_nuviofy()) {
     // Casa (2026-12-11): Discover (the Scout page) joins the top bar, right after Home.
     // Casa (2026-12-12): and so does TV, which from the top of the home could not be reached at all.
-    static const int NUV[] = { MENU_INICIO, MENU_EXPLORAR, MENU_GUIA, MENU_FILMES, MENU_SERIES, MENU_BUSCAR, MENU_AJUSTES };
+    static const int NUV[] = { MENU_INICIO, MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_FILMES, MENU_SERIES, MENU_BUSCAR, MENU_AJUSTES };   // Casa (2026-12-22): R38, Sport after TV
     for (i = 0; i < (int)(sizeof NUV / sizeof NUV[0]); i++) if (mostra(NUV[i])) ordem[n++] = NUV[i];
     return n;
   }
@@ -1548,6 +1644,7 @@ static int topoLista(int *ordem) {
 // The Search pill is a square icon, except in the Nuviofy layout, where it is a word and
 // Settings is the only icon.
 static int topoBuscaIcone(int i) {
+  if (ajustes_home_opera()) return i == MENU_AJUSTES || i == MENU_BUSCAR;   // Casa (2026-12-18): Opera, two icons
   return ajustes_home_nuviofy() ? i == MENU_AJUSTES : i == MENU_BUSCAR;
 }
 
@@ -1560,7 +1657,7 @@ static int topoIndice(const int *ordem, int n, int id) {
 // LEFT/RIGHT: the profile circle is the first in the row, the pill comes after.
 static void topoMover(int dir) {
   int ordem[NV_MENU_FOCOS + 1], n = 0, k, p = 0;
-  if (!ajustes_home_nuviofy()) ordem[n++] = MENU_RODAPE;   // Nuviofy has no profile circle
+  if (!ajustes_home_nuviofy() || ajustes_home_opera()) ordem[n++] = MENU_RODAPE;   // Nuviofy has no profile circle; Opera has it (Casa 2026-12-18)
   n += topoLista(ordem + n);
   for (k = 0; k < n; k++) if (ordem[k] == linha) p = k;
   p += dir;
@@ -1611,6 +1708,9 @@ static void topoMedir(TopoTira *t) {
 // Left edge of the strip: centred on the screen, Nuviofy included (owner 07/12/2026:
 // "in mezzo come faceva Nuvio RS").
 static float topoX0(const TopoTira *t) {
+  // Casa (2026-12-18): Opera kept the pill at the top right, just left of the clock, as Debrid Stream; the owner wants it
+  // centred like every other home, so Opera now uses the same centre. The island still opens left of the pill
+  // when it is wide (ilha.c, operaEspaco), in the room between the profile circle and the pill.
   return floorf((NV_TELA_W - t->larg) * 0.5f);
 }
 
@@ -1684,14 +1784,40 @@ static void topoCapsula(const TopoCapsula *c, float x0, float y, int foco, float
   GfxRect r = { x0 + c->x, y, c->w, TOPO_PILULA_H };
   float ca = limita01(c->a) * a;
   if (ca <= 0.004f || c->w <= 0.5f) return;
+  // Casa (2026-12-18): with glass on, both capsules are Liquid Glass: the focus a light lens (no halo: the bar
+  // clips it) and the selection the quiet white step with a faint ring. The ink stays light (topoDesenhar).
+  // Casa (2026-12-19): the focus capsule is the solid #F3F2EF one again, with dark ink (approved preview); with glass
+  // the selection keeps the quiet glass step.
+  if (ajustes_vidro() && !foco) {
+    gfx_vidro_botao_sel(r, 0.5f, 1.0f, ca);
+    return;
+  }
   gfx_cor(r, 0.5f, 0xf3 / 255.0f, 0xf2 / 255.0f, 0xef / 255.0f, (foco ? 1.0f : .18f) * ca);
+  if (foco) gfx_vidro_foco_visto(r, 0.5f, ca);   // Casa (2026-12-19): OK press pulse
 }
 
+// Casa (2026-12-22): the bar asks for the iOS look of the glass (gfx_lg_estilo, gfx.h), as the title's page does: the
+// owner approved it on 22/12 on a preview whose Home is this bar. There the bar is the glass of the controls and ONE
+// lens marks the chosen section: with the focus on the bar it is at its brightest and slides from tab to tab under the
+// words (gfx_vidro_lente_tira); with the focus on the page it goes back to the chosen section and dims. So in that
+// look there is neither the white capsule with dark ink nor the studio lens over the words: the ink stays light, and
+// the word under the lens is the full one. A chosen section the lens has left keeps a flat white veil, as the chosen
+// season of the title's page. Nothing changes its size: the lens swells only on its way, the words never.
+#define TOPO_LENTE 0x7a02
+static void topoDesenharEm(void);
 static void topoDesenhar(void) {
+  const int est = gfx_lg_estilo(1);
+  topoDesenharEm();
+  gfx_lg_estilo(est);
+}
+static void topoDesenharEm(void) {
   TopoTira t;
   int k;
-  float a, x0, y, fAv;
-  int focos = aberto || desliza >= 0.002f || expande > 0.004f;
+  float a, x0, y, fAv, lop = 0.0f;
+  const int ios = gfx_lg_glisse();
+  int focos = aberto || desliza >= 0.002f || expande > 0.004f, lente;
+  GfxRect hl = { 0, 0, 0, 0 };
+  TopoCapsula focV;
   MenuGeo g = { 0 }, gAv = { 0 };
   topoMedir(&t);
   x0 = topoX0(&t);   // compact and centered on the screen
@@ -1701,6 +1827,12 @@ static void topoDesenhar(void) {
   // Closed, the opacity the screen asked for applies (0 outside the home); when opening it is born on the veil ramp,
   // and when closing it goes back there.
   a = fmaxf(tvPilAlfa, anim_suave(desliza));
+  if (a > 0.01f) {   // Casa (2026-12-18): see menu_topo_esquerda
+    topoVistoEm = SDL_GetTicks();
+    topoVistoX = (x0 - TOPO_TRILHA) * NV_MENU_ESCALA;
+    topoVistoAv = (TOPO_X + TOPO_H) * NV_MENU_ESCALA;
+    topoVistoXD = (g.x + g.w) * NV_MENU_ESCALA;   // Casa (2026-12-19): see menu_topo_direita
+  }
   if (a <= 0.01f) {
     // Hidden: a strip on the top edge opens on hover, like the collapsed rail.
     if (ponteiro_ativo()) ponteiro_alvo(0, 0, NV_TELA_W, MK(20.0f), ponteiroLinha, NULL, destino, 0);
@@ -1715,7 +1847,7 @@ static void topoDesenhar(void) {
     ponteiro_alvo(g.x, g.y, g.w, g.h, NULL, NULL, 0, 0);
   }
   desenhaMaterial(&g, a);
-  if (!ajustes_home_nuviofy()) {   // Casa (07/12/2026): Nuviofy has no profile circle
+  if (!ajustes_home_nuviofy() || ajustes_home_opera()) {   // Casa (07/12/2026): Nuviofy has no profile circle; Opera has it, top left (2026-12-18)
     desenhaMaterial(&gAv, a);
     // The profile: the avatar is the size of a pill, inside its track circle
     // (CHIP_D = TAB_PILL_H); on focus it gets the light ring.
@@ -1724,22 +1856,64 @@ static void topoDesenhar(void) {
     if (fAv > 0.01f) gfx_vidro_borda((GfxRect){ gAv.x, gAv.y, gAv.w, gAv.h }, 0.5f, .75f * fAv * a);
     if (ponteiro_ativo() && a > 0.5f) ponteiro_alvo(gAv.x, gAv.y, gAv.w, gAv.h, ponteiroLinha, NULL, MENU_RODAPE, 0);
   }
+  // Casa (2026-12-19): with glass on, the focus capsule is Liquid Glass UI's GlassLens (glass-tabs.tsx + glass-lens.tsx,
+  // gfx_lg_lente_*): it rests as the solid capsule on the tab under the cursor and, when the cursor moves, travels to
+  // the next one as their clear lens (refraction, magnify, dispersion), frosting again as it lands.
+  lente = 0;
+  if (!ios && focos && ajustes_vidro() && topoFoc.em >= 0 && topoFoc.em < t.n && topoFoc.a > 0.02f)
+    lente = gfx_lg_lente_passo(0x7a01, (GfxRect){ x0 + topoPilulaX(&t, topoFoc.em), y, t.ws[topoFoc.em], TOPO_PILULA_H }, &hl);
+  // Landed, the solid capsule sits where the lens put it (the tab), not where our own capsule spring still is.
+  focV = topoFoc;
+  if (!ios && focos && ajustes_vidro() && gfx_lg_lente_ok() && topoFoc.em >= 0 && topoFoc.em < t.n && topoFoc.a > 0.5f && !lente) {
+    focV.x = hl.x - x0; focV.w = hl.w;
+  }
+  if (ios) {
+    // Casa (2026-12-22): the one lens (see above), on the glass of the bar and under the words; outside the bar's clip,
+    // because on its way it is taller than the bar, as in the preview. On the tab under the cursor while the bar has
+    // the focus, else on the chosen section, dimmed by as much as the focus capsule's own spring has gone out.
+    const int kf = aberto ? topoIndice(t.ordem, t.n, linha) : -1, ks = topoIndice(t.ordem, t.n, destino);
+    const int kl = kf >= 0 ? kf : ks;
+    GfxRect alvo = { 0, 0, 0, 0 };
+    if (kl >= 0) alvo = (GfxRect){ x0 + topoPilulaX(&t, kl), y, t.ws[kl], TOPO_PILULA_H };
+    lop = gfx_vidro_lente_tira(TOPO_LENTE, kl >= 0, alvo, 0.5f, g.x, g.y, 1.0f - limita01(topoFoc.a), a, &hl);
+    if (kf >= 0) gfx_vidro_foco_visto(alvo, 0.5f, a);   // OK press pulse, as the focus capsule
+  }
   gfx_recorte(g.x, g.y, g.w, g.h);
   // As capsulas por BAIXO dos rotulos: selecao, e o foco por cima dela.
-  topoCapsula(&topoSel, x0, y, 0, a);
-  if (focos) topoCapsula(&topoFoc, x0, y, 1, a);
+  if (ios) {
+    // The chosen section while the lens is elsewhere: a flat white veil, gone by as much as the lens covers it.
+    GfxRect rs = { x0 + topoSel.x, y, topoSel.w, TOPO_PILULA_H };
+    float cobre = 0.0f;
+    if (lop > 0.0f && rs.w > 0.5f) cobre = lop * limita01((fminf(rs.x + rs.w, hl.x + hl.w) - fmaxf(rs.x, hl.x)) / rs.w);
+    // Casa (2026-12-24): the Pearl's chosen item is the board's white of 0.08.
+    if (rs.w > 0.5f) gfx_cor(rs, 0.5f, 1.0f, 1.0f, 1.0f, (gfx_lg_perla() ? 0.08f : 0.14f) * limita01(topoSel.a) * (1.0f - cobre) * a);
+  } else {
+    topoCapsula(&topoSel, x0, y, 0, a);
+    if (focos && !lente) topoCapsula(&focV, x0, y, 1, a);
+  }
   for (k = 0; k < t.n; k++) {
     GfxRect r = { x0 + topoPilulaX(&t, k), y, t.ws[k], TOPO_PILULA_H };
     int i = t.ordem[k];
     float px = topoPilulaX(&t, k), fm, sm, tr, tg, tb, ta;
     // A27 ink: #F3F2EF at .74 idle (.80 on the opaque fallback) -> 1.0 as the
     // selection arrives, then #121316 as the focus capsule covers the pill.
-    fm = focos ? limita01(topoFoc.a) * topoCobre(px, t.ws[k], &topoFoc) : 0.0f;
+    fm = focos ? limita01(focV.a) * topoCobre(px, t.ws[k], &focV) : 0.0f;
+    if (lente) fm = 0.0f;   // Casa (2026-12-19): their `through`: under the clear lens the light ink reads better
     sm = limita01(topoSel.a) * topoCobre(px, t.ws[k], &topoSel);
+    // Casa (2026-12-22): iOS look: the ink never turns dark (the lens is lightly tinted glass, not a white capsule), and
+    // a word is at its full white by as much as the lens is near it, as the preview's `near` (20 px past the tab).
+    if (ios) {
+      const float perto = lop * limita01(1.0f - fabsf(hl.x + hl.w * 0.5f - (r.x + r.w * 0.5f)) / (r.w * 0.5f + TK(20.0f)));
+      fm = 0.0f;
+      sm = fmaxf(sm, anim_suave(perto));
+    }
+    // Casa (2026-12-19): the focus capsule is solid again with glass too, so the ink goes dark as before 18/12.
     tr = anim_mistura(0xf3, 0x12, fm) / 255.0f;
     tg = anim_mistura(0xf2, 0x13, fm) / 255.0f;
     tb = anim_mistura(0xef, 0x16, fm) / 255.0f;
-    ta = a * anim_mistura(ajustes_vidro() && !gfx_efeitos_minimos() ? .74f : .80f, 1.0f, fmaxf(sm, fm));
+    // Casa (2026-12-24): the Pearl's board writes every tab in full white (engine.js, fillStyle '#fff'): the page one is
+    // on is told by its capsule alone, and the words read better from the sofa.
+    ta = a * anim_mistura(gfx_lg_perla() ? 1.0f : ajustes_vidro() && !gfx_efeitos_minimos() ? .74f : .80f, 1.0f, fmaxf(sm, fm));
     if (ponteiro_ativo() && a > 0.5f) ponteiro_alvo(r.x, r.y, r.w, r.h, ponteiroLinha, NULL, i, 0);
     if (topoBuscaIcone(i)) iconeTraco(i, r.x + r.w * 0.5f, y + TOPO_PILULA_H * 0.5f, TOPO_ICONE, tr, tg, tb, ta);
     else {
@@ -1748,4 +1922,26 @@ static void topoDesenhar(void) {
     }
   }
   gfx_sem_recorte();
+  // Casa (2026-12-19): the lens over the labels, outside the bar's clip (it swells past the pill as theirs does);
+  // while it is still frosted, the labels in the capsule's dark ink over it, clipped to it (their uFront).
+  if (lente) {
+    float la = a * limita01(topoFoc.a);   // Casa (2026-12-19): fades with the focus capsule when the focus leaves
+    float fr = gfx_lg_lente_desenha(0x7a01, (GfxRect){ g.x, g.y, g.w, g.h }, 0xf3 / 255.0f, 0xf2 / 255.0f, 0xef / 255.0f, la);
+    if (fr < 0.0f) gfx_cor(hl, 0.5f, 0xf3 / 255.0f, 0xf2 / 255.0f, 0xef / 255.0f, la);
+    if (fr < 0.0f || fr > 0.001f) {
+      float fa = la * (fr < 0.0f ? 1.0f : fr);
+      gfx_recorte(hl.x, hl.y, hl.w, hl.h);
+      for (k = 0; k < t.n; k++) {
+        GfxRect r = { x0 + topoPilulaX(&t, k), y, t.ws[k], TOPO_PILULA_H };
+        int i = t.ordem[k];
+        if (r.x > hl.x + hl.w || r.x + r.w < hl.x) continue;
+        if (topoBuscaIcone(i)) iconeTraco(i, r.x + r.w * 0.5f, y + TOPO_PILULA_H * 0.5f, TOPO_ICONE, 0x12 / 255.0f, 0x13 / 255.0f, 0x16 / 255.0f, fa);
+        else {
+          TxtLinha l = txt_linha_corta(TOPO_TXT, topoRotulo(i), 255, 255, 255, 255, t.rotMax);
+          txt_desenhar_tom(l, r.x + (r.w - l.w) * 0.5f, y + (TOPO_PILULA_H - l.h) * 0.5f, 0x12 / 255.0f, 0x13 / 255.0f, 0x16 / 255.0f, fa);
+        }
+      }
+      gfx_sem_recorte();
+    }
+  }
 }

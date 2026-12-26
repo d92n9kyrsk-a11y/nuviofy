@@ -37,6 +37,9 @@ typedef enum {
   // values of the others do not change.
   MENU_FILMES,
   MENU_SERIES,
+  // Casa (2026-12-22): R38, the Sport hub (sportui.c). Off by default (Settings > Sidebar);
+  // appended so that the values of the others do not change.
+  MENU_SPORT,
   MENU_N
 } MenuDestino;
 
@@ -145,6 +148,11 @@ void menu_topo_geo(MenuTopoGeo *g);
 #define NV_MENU_PILULA_SETA  26.0f   // arrow width before the pill
 #define NV_MENU_PILULA_VAO   16.0f
 int   menu_pilula_rect(float *x, float *y, float *w, float *h);
+// Casa (2026-12-18): 1 if the top bar was drawn in the last frames, with its left edge (track included) and the right
+// edge of the profile circle, in REAL px. Opera's clock island opens its wide states (greeting, premiere and friend
+// cards) in the room between the two.
+int   menu_topo_esquerda(float *x, float *avatarDir);
+int   menu_topo_direita(float *xd);   // Casa (2026-12-19): right edge of the top bar, REAL px
 // 1 in the Dinamica layout: the pill says the section name, so the menu screens (Explorar, Busca,
 // Biblioteca, Agenda, Perfil, Ajustes) do NOT draw their own large title: it would be duplicated
 // behind it.

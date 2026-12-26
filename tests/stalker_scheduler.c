@@ -228,6 +228,7 @@ int ajustes_fonte_tocar_conferindo(void) { return 0; }
 int ajustes_dolby_vision(void) { return 0; }
 int ajustes_dv_mkv(void) { return 0; }
 int ajustes_dolby_atmos(void) { return 0; }
+int ajustes_imax(void) { return 0; }   // Casa (2026-12-21): R48 stub
 int ajustes_tamanho_min_gb(void) { return 0; }
 int ajustes_tamanho_max_gb(void) { return 0; }
 int ajustes_buffer_preset(void) { return 0; }

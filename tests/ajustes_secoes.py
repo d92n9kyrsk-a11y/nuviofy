@@ -50,6 +50,19 @@ RETIRADAS = {
     # in "Ordem dos provedores", size/groups in "Filtros de fontes".
     "AJ_FALHA_RD_LIMITE", "AJ_FALHA_TB_LIMITE", "AJ_FALHA_PM_LIMITE", "AJ_FALHA_AD_LIMITE",
     "AJ_FILTRO_TAM_MAX", "AJ_FILTRO_GRUPOS",
+    # Casa (26/12/2026, owner): the reorder. These live inside a row that gathers them
+    # (ajustes_junta.inc: on/off sheets and combined choices); their saved keys stay.
+    "AJ_HERO_NOTAS", "AJ_HERO_ANO", "AJ_HERO_DURACAO", "AJ_HERO_GENERO",
+    "AJ_MENU_EXPLORAR", "AJ_MENU_FILMES", "AJ_MENU_SERIES", "AJ_MENU_BIBLIOTECA",
+    "AJ_MENU_GUIA", "AJ_MENU_SPORT", "AJ_MENU_AGENDA", "AJ_MENU_PERFIL",
+    "AJ_TMDB_ARTE", "AJ_TMDB_BASICO", "AJ_TMDB_FICHA", "AJ_TMDB_DATAS", "AJ_TMDB_ELENCO",
+    "AJ_TMDB_PROD", "AJ_TMDB_REDES", "AJ_TMDB_EPS", "AJ_TMDB_TRAILERS", "AJ_TMDB_MAIS",
+    "AJ_TMDB_COL", "AJ_TMDB_CW",
+    "AJ_DET_SO_CINEMETA", "AJ_DET_META_EXT", "AJ_LEG2_POS", "AJ_LEG2_POSICAO",
+    "AJ_FONTE_AQUECER", "AJ_FONTE_PREPARAR", "AJ_FONTE_PRECARREGAR",
+    # Same day: no effect or a duplicate of the key row's own test.
+    "AJ_LEG_CONTORNO_COR", "AJ_ESPACO",
+    "AJ_DEBRID_RD_TESTAR", "AJ_DEBRID_TB_TESTAR", "AJ_DEBRID_PM_TESTAR", "AJ_DEBRID_AD_TESTAR",
 }
 opcoes = [op for op in opcoes if op not in RETIRADAS]
 
@@ -59,6 +72,7 @@ if not tabela:
 corpo_tela = re.sub(r"//[^\n]*", "", tabela.group(1))
 # Casa (07/12/2026): ROTA/ROTSA are ROT/ROTS with the block's scene family and art.
 corpo_tela = re.sub(r"\bROTS?A\(", "ROT(", corpo_tela)
+corpo_tela = re.sub(r"\bOPCA\(", "OPC(", corpo_tela)   # Casa (26/12/2026): option with its own scene
 itens = re.findall(r'\b(SEC|GRP|ROT|OPC)\(\s*("(?:[^"\\]|\\.)*"|AJ_[A-Z_0-9]+)', corpo_tela)
 
 falhas = []
@@ -96,8 +110,8 @@ for t, v in itens + [("SEC", "<fim>")]:
             abertos[tipo][1] += 1
 
 n_sec = sum(1 for t, _ in itens if t == "SEC")
-if n_sec != 5:   # Casa (07/12/2026): five sections
-    falhas.append("esperadas 5 categorias, encontradas %d" % n_sec)
+if n_sec != 8:   # Casa (26/12/2026): eight sections, approved by the owner
+    falhas.append("esperadas 8 categorias, encontradas %d" % n_sec)
 
 ajuda = re.search(r"static const char \*SECAO_AJUDA\[\] = \{(.*?)\n\};", catalogo, re.S)
 if not ajuda:

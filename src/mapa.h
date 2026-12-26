@@ -1,23 +1,11 @@
 #include "arteurl.h"
 #include "catalogo.h"
-// TASTE MAP: what the person watched, crossed with what the stories have in common. It is the DATA layer of the
-// Explore screen (explorar.c only draws).
+// TASTE DATA: what the stories have in common. It is the DATA layer of the Explore screen
+// (explorar.c only draws) and of the neighbourhood of a title.
+// Casa (2026-12-26): the "map" crossing of the seeds had no caller left and was removed; what remains is
+// the parsing, the crossing itself (mapa_cruzar, pure) and the neighbourhood/moods further down.
 //
-// WHERE EACH THING COMES FROM
-//   Seeds     local progress (prog_ler, most recent first), catalog items with progress or in the list, salvos.txt. Without any of that,
-//             the strongest titles in the catalog: the map never opens empty.
-//   Crosses   TMDB, one call per seed with append_to_response of
-//             keywords, credits and recommendations (+ /find to leave IMDb).
-//             A person who crosses two seeds gets a /combined_credits.
-//   Fallback  without a TMDB key (or without network), the same crossing runs only with
-//             what the catalog already has: genres, director and cast of the CatItem, and
-//             the catalog itself as the source of candidates.
-//
-// COST. The local assembly runs on the main thread and is cheap (dozens of items,
-// no file, no network). Everything that does network or reads/writes the disk cache runs
-// on its own thread; the drawing only copies the published portrait when the revision
-// changes. The cache (dados_dir()/explorar-mapa.txt) keeps the ALREADY PARSED result of each
-// seed for 7 days, so the second opening makes no network call at all.
+// COST. Everything that does network or reads/writes the disk cache runs on its own thread.
 #ifndef NV_MAPA_H
 #define NV_MAPA_H
 #include <stddef.h>
@@ -109,15 +97,6 @@ typedef struct {
   MapaObra sorte[MAPA_SORTE_MAX];
   int anoMin, anoMax;
 } Mapa;
-
-// Builds the local map right away (main thread) and, if there is a TMDB key,
-// fires the thread that really crosses. Call it when opening the screen. Repeating it with the same
-// seeds makes no network call.
-void mapa_pedir(void);
-
-// Copies the published portrait when the revision differs from `*revisao`.
-// 1 when it copied (and updates `*revisao`).
-int  mapa_copiar(Mapa *dst, unsigned *revisao);
 
 // Logout: apaga o cache em disco e o retrato em memoria.
 void mapa_esquecer(void);
@@ -257,10 +236,6 @@ unsigned mapa_hash_titulo(const char *titulo);
 // TMDB keyword (always in English) in Portuguese, which is the i18n() key. NULL when the word is not in the table:
 // better not to show it than to mix raw English into a Portuguese sentence.
 const char *mapa_tema_nome(const char *kw);
-
-// Only for screenshots (tests/explorar_shot.c): publishes a ready crossing, with no
-// network, as if the TMDB thread had finished.
-void mapa_publicar_teste(const MapaSemente *s, int n, const MapaCreditos *c, int nc);
 
 // --- vizinhanca e climas: as partes puras --------------------------------------
 

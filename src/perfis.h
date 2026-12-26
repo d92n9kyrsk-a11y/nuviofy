@@ -101,6 +101,9 @@ void perfis_carregar_ativo(void);
 // dismissing with Back, it returns 0 for the rest of the run, so going back to the home never
 // reopens the question.
 int  perfis_precisa_escolher(void);
+// Casa (2026-12-23): the app was left with Back but the process stays alive. The next opening must ask the same
+// question a new process would ask (two profiles, or a PIN), so the "once per session" flag goes back to zero.
+void perfis_nova_abertura(void);
 // Casa (2026-12-14): opt-in of this TV. Never confirms a PIN and never closes an explicit "Switch profile".
 void perfis_lembrar_ultimo_configurar(int ligado);
 

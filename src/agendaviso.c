@@ -131,17 +131,20 @@ void agendaviso_desenhar(Uint32 agora) {
   agendaviso_desenharCorpo_(agora);
   ESCALA_SE_COUBER_FIM();
 }
+// Casa (2026-12-19): the card opens and closes with Liquid Glass UI's GlassDialog motion (scale 0.92 to 1 on their
+// spring, 30% backdrop), in place of the old slide and 72% veil.
+static GfxJanela avisoJan;
 static void agendaviso_desenharCorpo_(Uint32 agora) {
-  float a = anim_suave(entrada), dy, x, y, h;
+  float a = anim_suave(entrada), x, y, h, ji;
   int i;
-  if (entrada < 0.002f) return;
 
   h = alturaCartao();
-  dy = (1.0f - a) * 36.0f;
   x = (NV_TELA_W - AV_W) * 0.5f;
-  y = (NV_TELA_H - h) * 0.5f + dy;
+  y = (NV_TELA_H - h) * 0.5f;
 
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, 0.72f * entrada);
+  gfx_janela_veu(&avisoJan, aberto);
+  ji = gfx_janela_ini(&avisoJan, (GfxRect){ x, y, AV_W, h }, aberto, &a);
+  if (!ji) return;
   { GfxRect c = { x, y, AV_W, h };
     // FLOATING CARD in the "cara nova" (menu.c, 21/09/2026): the gfx_cor radius is a FRACTION OF THE SHORTER
     // SIDE, 28 px on it, translucent background and ONE diffuse light in the highlight color entering through
@@ -231,4 +234,5 @@ static void agendaviso_desenharCorpo_(Uint32 agora) {
       txt_desenhar_alpha(t, x + AV_W - AV_PAD - (float)t.w, y + h - 72.0f,
                          a * 0.85f); } }
   gfx_sem_recorte();
+  gfx_janela_fim(ji);
 }

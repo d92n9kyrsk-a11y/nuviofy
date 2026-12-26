@@ -5,9 +5,10 @@
 
 // Cada marca com o conteudo que o proprio cartao grava (o da apresentacao do
 // diagnostico e "versao=1"; os outros, "1").
+// Casa (2026-12-22): the cards themselves are gone, the marks stay: they tell an update from a new install.
 static const struct { const char *arq, *conteudo; } ANTIGAS[] = {
-  { "novidades-guia.txt", "1\n" },              // novidades.c (Guia de TV)
-  { "novidades-11.txt", "1\n" },                // novidades11.c
+  { "novidades-guia.txt", "1\n" },   // Guia de TV
+  { "novidades-11.txt", "1\n" },
   { "novidades-12.txt", "1\n" },
   { "novidades-13.txt", "1\n" },
   { "novidades-131.txt", "1\n" },
@@ -15,14 +16,14 @@ static const struct { const char *arq, *conteudo; } ANTIGAS[] = {
   { "novidades-133.txt", "1\n" },
   { "novidades-134.txt", "1\n" },
   { "novidades-139.txt", "1\n" },
-  { "novidades-14-celebracao.txt", "1\n" },     // novidades1312.c
+  { "novidades-14-celebracao.txt", "1\n" },
   { "novidades-142.txt", "1\n" },
-  { "novidades-150.txt", "1\n" },               // novidades148.c (saiu como 1.5.0)
-  { "novidades-152-ui.txt", "1\n" },            // novidades151.c
-  { "novidades-160-ui.txt", "1\n" },            // novidades160.c
-  { "novidades-170-ui.txt", "1\n" },            // novidades170.c
-  { "novidades-172-ui.txt", "1\n" },            // novidades172.c (published as 1.7.3)
-  { "novidades-174-ui.txt", "1\n" },            // novidades174.c
+  { "novidades-150.txt", "1\n" },   // saiu como 1.5.0
+  { "novidades-152-ui.txt", "1\n" },
+  { "novidades-160-ui.txt", "1\n" },
+  { "novidades-170-ui.txt", "1\n" },
+  { "novidades-172-ui.txt", "1\n" },   // published as 1.7.3
+  { "novidades-174-ui.txt", "1\n" },
   { "salvos-intro.txt", "1\n" },                // salvosintro.c
   { "aviso-log.txt", "1\n" },                   // registro.c
   { "recintro-social.txt", "1\n" },             // recintro.c

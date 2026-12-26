@@ -15,6 +15,19 @@ int m3u_definir_lista(const char *url);
 int m3u_definir_epg(const char *url);
 int m3u_conta_definir(const char *lista,const char *epg);
 int m3u_url_valida(const char *url);
+// Casa (2026-12-26): A LIST FROM A FILE (GitHub issue 30). The file received from the phone is moved next to the
+// account's settings and the account's address becomes "arquivo:<name>", written only here: the keyboard still
+// accepts http/https only. The name depends on the account alone, so sending a newer file keeps favourites and
+// groups (the channel id is made from the address).
+#include <stddef.h>
+#define M3U_ARQUIVO_MAX (100LL << 20)
+#define M3U_ARQUIVO_CHEGOU "m3u-arq-chegou.tmp"   // where the phone page leaves the file (data folder)
+#define M3U_ARQUIVO_NOVO "m3u-arq-novo.tmp"       // a good one, waiting for Save in the form of a new account
+int m3u_arquivo_local(const char *url);
+int m3u_arquivo_parece(const char *caminho);  // the first 64 KB look like a playlist
+int m3u_arquivo_adotar(const char *caminho, const char *epg);  // account selected now; epg NULL = keep
+// The file of a local address in pieces, with the callback of rede_baixar_fluxo. 1 = read (or stopped by cb).
+int m3u_arquivo_fluxo(const char *url, int (*cb)(const char *d, size_t n, void *u), void *u, long long *bytes);
 void m3u_esquecer(void);
 void m3u_esquecer_todos(void);
 int m3u_url_epg(char *saida,unsigned n);

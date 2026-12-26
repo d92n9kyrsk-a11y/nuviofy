@@ -9,10 +9,8 @@
 // recurso, "Onde fica" e os atalhos. Todo botao faz o que diz:
 //   Abrir em Ajustes  fecha o guia e pousa na linha da opcao (focarOpcao);
 //   Abrir <tela>      pede a tela ao app.c (ajustes_pediu_tela);
-//   Ver exemplo       mostra a cena de demonstracao das Novidades da 1.8.0 ou
-//                     da 1.7 — so entra em quem tem cena de verdade.
-// Aberto pelo cartao da 1.8.0, o cabecalho ganha "Voltar às novidades" e o
-// Voltar devolve ao cartao (ajustes_pediu_novidades).
+//   Ver exemplo       mostra a cena de demonstracao de novidades180.c ou
+//                     novidades170.c — so entra em quem tem cena de verdade.
 //
 // AS IMAGENS DO INSPETOR sao telas de verdade em miniatura (gfx_mini_*): a
 // folha de Fontes, os avisos da ilha, a folha de fileiras (a de Ajustes), uma
@@ -64,13 +62,12 @@ static const char *guiaTxt(const GuiaEnt *g) {
 #define GI_BUSCA 0
 #define GI_NOVO  1
 #define GI_CAP0  2
-enum { GC_INDICE = 0, GC_LISTA, GC_BOTOES, GC_CHIP };
+enum { GC_INDICE = 0, GC_LISTA, GC_BOTOES };
 typedef struct {
   int idx;      // item do indice (GI_*), capitulo = idx - GI_CAP0
   int col;      // GC_*
   int ent;      // entrada em foco (indice em GUIA_ENT), -1 sem
   int botao;    // botao do inspetor em foco
-  int daNov;    // aberto pelo cartao da 1.8.0
   int rotulos;  // miniatura do proprio guia com os rotulos de anatomia
 } GuiaVista;
 static int guiaExemplo;
@@ -159,14 +156,13 @@ static const char *guiaIcTela(int t) {
   }
 }
 
-static void guiaAbrir(int daNov) {
+static void guiaAbrir(void) {
   guiaAberto = 1;
   guiaExemplo = 0;
   memset(&gv, 0, sizeof gv);
-  gv.daNov = daNov;
   gv.idx = GI_CAP0;
-  if (daNov) { gv.col = GC_LISTA; gv.ent = guiaPrimeira(GI_CAP0); }
-  else { gv.col = GC_INDICE; gv.ent = -1; }
+  gv.col = GC_INDICE;
+  gv.ent = -1;
   guiaRol = guiaRolAlvo = guiaRolV = 0;
   guiaInspOff = guiaInspTotal = guiaInspVis = 0;   // Casa (2026-12-15): inspector scroll and picture measured again
   guiaInspDe = guiaVisDe = -2;
@@ -182,13 +178,12 @@ static void guiaFechar(void) {
   gfx_mini_liberar(&guiaMiniVis);
   gfx_mini_liberar(&guiaMiniEx);
 }
-// Sai pelo Voltar: para o cartao, se veio dele; senao, a linha do guia em
+// Sai pelo Voltar: para a grade, se veio dela; senao, a linha do guia em
 // Sobre e ajuda.
 static void guiaSair(void) {
-  int nov = gv.daNov, doIndice = guiaDoIndice;
+  int doIndice = guiaDoIndice;
   guiaFechar();
-  if (nov) pediuNovidades = 1;
-  else if (doIndice) focoIndice = 1;   // volta ao cartao da grade (uxTopo ficou nele)
+  if (doIndice) focoIndice = 1;   // volta ao cartao da grade (uxTopo ficou nele)
   else focarOpcao(AJ_GUIA);
 }
 // "Resolver um problema" (grade, 2.0.3): o guia ja no capitulo cujo icone e
@@ -594,7 +589,7 @@ static int guiaMiniCena(GfxMini *m, int tipo, int ent, GfxRect r, float x0, floa
   gfx_mini_comecar(m, x0, y0, esc);
   gfx_cor((GfxRect){ x0, y0, r.w / esc, r.h / esc }, 0, 0.047f, 0.051f, 0.063f, 1);
   switch (tipo) {
-    case GV_GUIA: guiaCenaGuia(gv.daNov || ent >= 0); break;
+    case GV_GUIA: guiaCenaGuia(ent >= 0); break;
     case GV_FONTES: guiaCenaFontes(); break;
     case GV_ILHA: guiaCenaIlha(); break;
     case GV_ASS: guiaCenaASS(); break;
@@ -751,7 +746,6 @@ static void guiaDesenharLista(const GuiaVista *v, float a) {
   int l[GUIA_NENT + GUIA_NCAPS], n = guiaLista(v->idx, l), i;
   float topo, base = fr.y + fr.h, y, x = fr.x + 16, w = fr.w - 32;
   char kick[160], tit[96], sub[160];
-  float reserva = 0;
   ajIlha(fr, 36, a, 0);
   if (v->idx == GI_NOVO) {
     snprintf(kick, sizeof kick, "%s", "Guia de uso");
@@ -759,19 +753,9 @@ static void guiaDesenharLista(const GuiaVista *v, float a) {
     snprintf(sub, sizeof sub, i18n("%d recursos novos ou que mudaram nesta versão"), guiaNovos());
   } else {
     int c = v->idx >= GI_CAP0 ? v->idx - GI_CAP0 : 0;
-    if (v->daNov) snprintf(kick, sizeof kick, "%s › %s", i18n("Novidades da 1.8.0"), i18n("Guia de uso"));
-    else snprintf(kick, sizeof kick, i18n("Guia de uso · Capítulo %d de %d"), c + 1, GUIA_NCAPS);
+    snprintf(kick, sizeof kick, i18n("Guia de uso · Capítulo %d de %d"), c + 1, GUIA_NCAPS);
     snprintf(tit, sizeof tit, "%s", GUIA_CAPS[c].titulo);
     snprintf(sub, sizeof sub, "%s", GUIA_CAPS[c].sub);
-  }
-  if (v->daNov && !guiaTelefone()) {
-    TxtLinha t = ajTxt(TXT_AJ_SEG, "Voltar às novidades");
-    float cw = 22 + 20 + 10 + t.w + 22;
-    ajChip("Voltar às novidades", "aj_corner-up-left", fr.x + fr.w - 30 - cw, fr.y + 34, v->col == GC_CHIP, a);
-#ifdef NV_TOUCH_UI
-    if (ajTelaCheia() && !guiaDesenhandoMini) ponteiro_alvo(fr.x + fr.w - 30 - cw, fr.y + 34, cw, 56, NULL, guiaPontVoltar, 0, 0);
-#endif
-    reserva = cw + 20;
   }
   if (guiaTelefone()) {
     TxtLinha k = ajTxtC(TXT_AJ_KBD, kick, fr.w - 48), t = ajTxtC(TXT_AJ_INSP, tit, fr.w - 48);
@@ -782,7 +766,7 @@ static void guiaDesenharLista(const GuiaVista *v, float a) {
     topo = fr.y + 144;
     base -= 16;
   } else {
-    topo = ajCabecalhoFolha(fr, kick, tit, sub, reserva, a) - 0.0f;
+    topo = ajCabecalhoFolha(fr, kick, tit, sub, 0, a) - 0.0f;
     // Casa (2026-12-15): always reserve two description lines (116 + 2 * 26.6 + 18) so a wrapped description never sits under
     // the first entry and the list does not move between chapters.
     topo = fr.y + 188.0f;
@@ -936,10 +920,6 @@ static float guiaInspTexto(const GuiaEnt *g, const GuiaVista *v, float x, float 
   ajCaps(TXT_AJ_CAPS13, "Onde fica", 1.82f, x, y, 0.5f * a);
   y += 16 + 12;
   y += guiaTrilha(g->onde, x, y, w, a);
-  if (v->daNov && !strcmp(g->id, "g-guia")) {
-    y += 18;
-    y += ajEf("aj_corner-up-left", i18n("Voltar fecha o guia e devolve ao cartão das Novidades da 1.8.0. Depois, o guia fica em Ajustes › Sobre e ajuda › Guia de uso."), x, y, w, a);
-  }
   return y - y0;
 }
 static void guiaDesenharInspetor(const GuiaVista *v, float a) {
@@ -1009,7 +989,7 @@ static void guiaDesenharInspetor(const GuiaVista *v, float a) {
       else if (guiaInspRola()) d[nd++] = (AjDica){ "→", "Rolar o texto" };
       d[nd++] = (AjDica){ "←", "Capítulos" };
     }
-    d[nd++] = (AjDica){ "Voltar", v->daNov ? "Novidades da 1.8.0" : "Ajustes" };
+    d[nd++] = (AjDica){ "Voltar", "Ajustes" };
   } else if (v->idx >= GI_CAP0) {
     int c = v->idx - GI_CAP0, vis = guiaVisualCap(c);
     char k[64], q[16], q2[16];
@@ -1029,7 +1009,7 @@ static void guiaDesenharInspetor(const GuiaVista *v, float a) {
     if (vis && !guiaDesenhandoMini && y + 28 + w * 9.0f / 16.0f <= dicasY - 20) guiaVisual(vis, -1, x, y + 28, w);
     d[nd++] = (AjDica){ "→", "Recursos" };
     d[nd++] = (AjDica){ "↑ ↓", "Capítulos" };
-    d[nd++] = (AjDica){ "Voltar", v->daNov ? "Novidades da 1.8.0" : "Ajustes" };
+    d[nd++] = (AjDica){ "Voltar", "Ajustes" };
   } else {
     // "Buscar no guia" e "Novo no Nuviofy" com o foco no indice.
     int novo = v->idx == GI_NOVO;
@@ -1046,7 +1026,7 @@ static void guiaDesenharInspetor(const GuiaVista *v, float a) {
       guiaVisual(GV_GUIA, -1, x, y + 28, w);
     d[nd++] = (AjDica){ "OK", novo ? "Abrir" : "Buscar" };
     d[nd++] = (AjDica){ "↑ ↓", "Capítulos" };
-    d[nd++] = (AjDica){ "Voltar", v->daNov ? "Novidades da 1.8.0" : "Ajustes" };
+    d[nd++] = (AjDica){ "Voltar", "Ajustes" };
   }
   guiaDicas(d, nd, ir, a);
 }
@@ -1187,7 +1167,6 @@ static void guiaMoverEnt(int d) {
   int l[GUIA_NENT + GUIA_NCAPS], n = guiaLista(gv.idx, l), i, at = -1;
   for (i = 0; i < n; i++) if (l[i] == gv.ent) at = i;
   for (i = at + d; i >= 0 && i < n; i += d) if (l[i] >= 0) { gv.ent = l[i]; return; }
-  if (d < 0 && gv.daNov) gv.col = GC_CHIP;   // acima da primeira: o chip "Voltar às novidades"
 }
 #ifdef NV_TOUCH_UI
 static void guiaPontIndice(int i, int b) {
@@ -1251,11 +1230,6 @@ static void guiaEvento(const SDL_Event *e) {
       else if ((k == SDLK_RIGHT || ok) && gv.idx != GI_BUSCA) {
         gv.col = GC_LISTA; gv.ent = guiaPrimeira(gv.idx); guiaRol = guiaRolV = 0;
       }
-      break;
-    case GC_CHIP:
-      if (ok) { guiaSair(); return; }
-      if (k == SDLK_DOWN) gv.col = GC_LISTA;
-      else if (k == SDLK_LEFT) gv.col = GC_INDICE;
       break;
     case GC_LISTA: {
       int bs[3], nb = guiaBotoes(gv.ent, bs);
@@ -1322,7 +1296,7 @@ void ajustes_guia_imagem(int e, float x, float y, float w, float h) {
 // Abre o guia ja na entrada `e` (o OK num resultado do Spotlight).
 void ajustes_guia_ir(int e) {
   if (e < 0 || e >= GUIA_NENT) return;
-  if (!guiaAberto) guiaAbrir(0);
+  if (!guiaAberto) guiaAbrir();
   gv.idx = GI_CAP0 + GUIA_ENT[e].cap;
   gv.col = GC_LISTA;
   gv.ent = e;

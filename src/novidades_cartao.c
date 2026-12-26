@@ -1,6 +1,6 @@
 // THE WHAT'S NEW CARD OF THE CURRENT VERSION. See novidades_cartao.h.
 //
-// THE ENGINE is the 2.0.2 card (novidades202.c, approved by the owner) with what
+// THE ENGINE is the 2.0.2 card (approved by the owner, removed on 2026-12-22: see git) with what
 // belonged to a single version taken out: the title, the subtitle, the groups and
 // the preview scenes come from the content (src/novidades/<versao>.inc, included
 // further down). The rest is the same: the measurements, the glass, the preview
@@ -16,8 +16,6 @@
 // texture. Shared frosted sheets read it even with glass disabled; no live blur.
 #include "novidades_cartao.h"
 #include "dicascontrole.h"
-#include "novidades201.h"
-#include "novidades202.h"
 #include "apoio.h"
 #include "dvtela.h"
 #include "ajustes.h"
@@ -145,7 +143,7 @@ __attribute__((unused)) static float lerp(float a, float b, float t) { return a 
 // The dark glass of the islands: an almost opaque core and a light thread on the edge.
 __attribute__((unused)) static void vidro(GfxRect r, float raioPx, float a) {
   gfx_vidro_ou_solido(r, raioPx / r.h, GFX_VIDRO_DENS, a, 0.070f, 0.073f, 0.082f, 0.90f);
-  gfx_anel(r, raioPx / r.h, 1.0f, 1, 1, 1, 0.09f * a);
+  if (ajustes_vidro_contorno()) gfx_anel(r, raioPx / r.h, 1.0f, 1, 1, 1, 0.09f * a);   // Casa (2026-12-26): the glass outline setting rules here too
 }
 
 static const char *artePorNumero(int n);
@@ -358,7 +356,10 @@ float novcartao_teste_inicio_cena(int i) {
   return t;
 }
 
+// Casa (2026-12-22): the card opens and closes with Liquid Glass UI's GlassDialog motion.
+static GfxJanela novJan;
 static void comecar(float e) {
+  memset(&novJan, 0, sizeof novJan);
   idiomaMontado = -1;
   montar();
   aberto = 1;
@@ -380,8 +381,7 @@ static void comecar(float e) {
 
 void novcartao_abrir(void) { comecar(0.0f); }
 
-// Old cards stay seen: none opens after this one (nor before, in the same frame:
-// app.c calls this decision first).
+// Old cards stay seen (see N201_ARQ in the header).
 static void marcarAntigos(void) {
   static const char *const ANTIGOS[] = { N202_ARQ, N201_ARQ };
   int i;
@@ -488,7 +488,7 @@ static void desenhaPrevia(float x, float y, float a) {
   float total = 0.0f, ini = 0.0f, dentro, dur, e;
   int i, agora = 0, antes;
   gfx_vidro_folha(p, PV_RAIO / p.h, a);
-  if (nCen <= 0) { gfx_anel(p, PV_RAIO / p.h, 1.0f, 1, 1, 1, 0.07f * a); return; }
+  if (nCen <= 0) { if (ajustes_vidro_contorno()) gfx_anel(p, PV_RAIO / p.h, 1.0f, 1, 1, 1, 0.07f * a); return; }
   for (i = 0; i < nCen; i++) total += duracaoCena(i);
   { float tc = fmodf(relogio, total);
     for (i = 0; i < nCen; i++) {
@@ -536,7 +536,7 @@ static void desenhaPrevia(float x, float y, float a) {
         if (tr.w > 1.0f) gfx_cor(tr, 0.5f, 1, 1, 1, 0.9f * a);
       }
     } }
-  gfx_anel(p, PV_RAIO / p.h, 1.0f, 1, 1, 1, 0.07f * a);
+  if (ajustes_vidro_contorno()) gfx_anel(p, PV_RAIO / p.h, 1.0f, 1, 1, 1, 0.07f * a);   // Casa (2026-12-26): see vidro() above
 }
 
 // ------------------------------------------------------------- as mudancas
@@ -698,6 +698,13 @@ static void rodape(float y0, float altura, float a) {
   rot[0] = i18n(pagina ? "Voltar" : "Agora não");
   rot[1] = i18n(pagina >= paginaApoio() ? "Concluir" : "Continuar");
   for (i = 0; i < 2; i++) w[i] = botao_largura(rot[i], NULL, i == 1);
+  // Casa (2026-12-26): one selection for the two buttons, that goes from one to the other (gfx_vidro_grupo, gfx.h):
+  // the pair is drawn twice, bodies then labels; the pointer targets are told once, in the second pass.
+  { const float xd0 = xd;
+    const int duas = gfx_vidro_grupo(0x4E43, 1);
+    int ps;
+    for (ps = duas ? 0 : 1; ps < 2; ps++) {
+  xd = xd0;
   for (i = 1; i >= 0; i--) {
     int prim = i == 1;
     GfxRect r;
@@ -706,9 +713,12 @@ static void rodape(float y0, float altura, float a) {
     r.x = xd - r.w;
     r.y = yBase - BOTAO_H_PRIMARIO * 0.5f - r.h * 0.5f;
     botao_pilula(r, rot[i], NULL, foco == i ? 1.0f : 0.0f, prim, 0, a);
-    if (aberto) ponteiro_alvo(r.x, r.y, r.w, r.h, ptFoco, NULL, i, 0);
+    if (aberto && ps) ponteiro_alvo(r.x, r.y, r.w, r.h, ptFoco, NULL, i, 0);
     xd = r.x - BOTAO_GAP;
   }
+      if (!ps) gfx_vidro_grupo(0x4E43, 2);
+    }
+    if (duas) gfx_vidro_grupo(0x4E43, 0); }
   // The pages, as strokes at the start of the footer. They disappear when the
   // buttons (long labels, Japanese) reach them.
   tracos = 40.0f + (float)(nPag - 1) * (14.0f + 10.0f);
@@ -737,7 +747,7 @@ static void visPagina(int i, float *alfa, float *dx) {
 }
 
 static void desenharCorpo(void) {
-  float a = sai3(entrada), y0, altura = N_H;
+  float a = sai3(entrada), y0, altura = N_H, ji;
   GLuint fonteAnterior;
   int efeitosAnteriores;
   float largura = compacto() ? COMPACTO_W : N_W;
@@ -778,7 +788,12 @@ static void desenharCorpo(void) {
                 : anim_clamp(t / 0.35f, 0, 1);
     altura = lerp(hp, hq, t);
   }
-  y0 = (NV_TELA_H - altura) * 0.5f + (1.0f - a) * 28.0f;
+  y0 = (NV_TELA_H - altura) * 0.5f;
+  ji = gfx_janela_ini(&novJan, (GfxRect){ x0, y0, largura, altura }, aberto, &a);
+  if (!ji) {   // gone already, the veil is still fading
+    gfx_vidro_fonte_fixa(fonteAnterior); gfx_definir_efeitos_minimos(efeitosAnteriores);
+    return;
+  }
   // The card: the dark glass of the islands, a thread of light and a cold light at the top.
   { GfxRect c = { x0, y0, largura, altura };
     float ar, ag, ab;
@@ -786,8 +801,10 @@ static void desenharCorpo(void) {
     gfx_rect((GfxRect){ c.x - 40.0f, c.y - 20.0f, c.w + 80.0f, c.h + 70.0f }, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.12f,
              0, 0, 0, 0.6f * a);
     gfx_vidro_folha(c, N_RAIO / altura, a);
-    gfx_luz_canto(c, N_RAIO / altura, c.w * 0.78f, -c.h * 0.25f, c.h * 0.95f, ar, ag, ab, 0.10f * a);
-    gfx_anel(c, N_RAIO / altura, 1.2f, 1, 1, 1, 0.07f * a); }
+    if (!ajustes_vidro()) {   // Casa (2026-12-22): the library's glass has its own edge and light
+      gfx_luz_canto(c, N_RAIO / altura, c.w * 0.78f, -c.h * 0.25f, c.h * 0.95f, ar, ag, ab, 0.10f * a);
+      gfx_anel(c, N_RAIO / altura, 1.2f, 1, 1, 1, 0.07f * a);
+    } }
 
   frasesCortadas = 0;
   itensDesenhados = 0;
@@ -810,6 +827,7 @@ static void desenharCorpo(void) {
     else paginaApoioDesenho(y0, a * al, dx);
   }
   rodape(y0, altura, a);
+  gfx_janela_fim(ji);
   gfx_vidro_fonte_fixa(fonteAnterior);
   gfx_definir_efeitos_minimos(efeitosAnteriores);
 }

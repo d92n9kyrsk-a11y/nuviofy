@@ -119,7 +119,8 @@ void ctx_abrir_lista(const LstLista *l);
 // 1 ONCE when the person chose "Open list"; whoever opened it does the rest.
 int  ctx_pediu_lista(void);
 // Casa (2026-12-15): "Ver detalhes" or "Ver o trailer em tela cheia" chosen in the title's menu: the catalogue
-// index, once (-1 = nothing asked). `trailer` 1 = the page must start the trailer full screen.
+// index, once (-1 = nothing asked). `trailer` 1 = the page must start the trailer full screen; 2 = the page must open
+// its source sheet (Casa 2026-12-22, R50, only from the Continue watching row).
 int  ctx_pediu_titulo(int *trailer);
 // 1 ONCE when the menu pinned/unpinned or turned on/off the Home, so that the
 // list grid rebuilds (the Pinned tab loses the list that left).
@@ -148,6 +149,8 @@ void  ctx_menu_desenhar(GfxRect m, const char *nome, const char *meta, float met
 // The two loose pieces, for the shape that is not a rectangular menu (the panel in
 // which the season tab opens): the island surface is an option row.
 void  ctx_menu_ilha(GfxRect p, float raioPx, float a);
+// Casa (2026-12-22): the same island in the glass of a menu (GlassPopup) instead of a dialog's.
+void  ctx_menu_vidro(GfxRect p, float raioPx, float a);
 // `tinta` < 0: the island's line (light text). 0..1: the line over a
 // full color surface, with text, icon and focus in that ink.
 void  ctx_menu_linha(GfxRect r, const char *rot, const char *icone, float f, float a,

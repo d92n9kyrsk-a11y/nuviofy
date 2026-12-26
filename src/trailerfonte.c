@@ -107,7 +107,6 @@ int trailerfonte_depois_destaque(int ajuste,int tizen,int qual) {
 // il trailer YouTube nella lingua dei trailer; se non c'e', nessun trailer e
 // resta l'immagine. Lo imposta chi sceglie (home, pagina del titolo).
 void trailerfonte_definir_so_idioma(int sim) { soIdioma = sim ? 1 : 0; }
-int  trailerfonte_so_idioma(void) { return soIdioma; }
 
 static TrailerDecisao escolherNaOrdem(const int *ordem, int n, const TrailerCandidatos *c,
                                       const char **url, int *qual) {

@@ -58,7 +58,7 @@ int main(void) {
 
   printf("\nbooleanos (true do web = LIGADO):\n");
   confere("modernLandscapePostersEnabled:true -> ligado", ajustes_posteres_deitados(), 1);
-  confere("modernHeroFullScreenBackdropEnabled:false",    ajustes_hero_cheio(), 0);
+  confere("modernHeroFullScreenBackdropEnabled:false",    ajustes_hero_cheio(), ajustes_home_nuviofy());   // Casa (2026-12-24): our starting layout forces it on
   confere("modernSidebar:false -> desligado",             ajustes_rail_moderna(), 0);
   confere("heroSectionEnabled:false -> desligado",        ajustes_hero_ligado(), 0);
   confere("posterLabelsEnabled:false",                    ajustes_rotulos_poster(), 0);
@@ -79,7 +79,7 @@ int main(void) {
 
   printf("\nnumeros:\n");
   confere("focusedPosterBackdropExpandDelaySeconds 4",
-          (int)(ajustes_expandir_poster_atraso() + 0.5f), 4);
+          (int)(ajustes_expandir_poster_atraso() + 0.5f), ajustes_home_opera() ? 0 : 4);   // Casa (2026-12-24): Opera opens at once
   confere("cardDepthEdgeStrength 80 -> 0.80",
           (int)(ajustes_profundidade_borda() * 100.0f + 0.5f), 80);
   confere("posterCardWidthDp 150",                        ajustes_largura_poster_dp(), 150);

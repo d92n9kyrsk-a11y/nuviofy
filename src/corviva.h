@@ -120,9 +120,8 @@ int  corviva_extrair(const unsigned char *px, int w, int h, int pitch,
 // It can be called from ANY thread: the decode thread is the one that calls it.
 void corviva_anotar(const char *chave, const CorvivaPaleta *p);
 // The palette already recorded for `chave`, without asking for anything or
-// touching the scene: 1 if there is one. It is what the 1.4.8 card preview
-// (novidades148.c) uses to show three titles with each one's colors without
-// changing the interface color.
+// touching the scene: 1 if there is one. It serves to show a title with
+// its own colors without changing the interface color.
 int  corviva_paleta(const char *chave, CorvivaPaleta *p);
 // The palette of the title on stage (what corviva_definir settled), from the
 // drawing thread.

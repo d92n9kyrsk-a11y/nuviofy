@@ -28,8 +28,10 @@ static const struct { const char *nivel, *rotulo; } NIVEIS[] = {
 
 static struct { const char *rotulo, *gravidade; } linhas[PG_MAX];
 static int  nLinhas;
-static char idPedido[16];
-static char idEmCurso[16];
+// Casa (2026-12-18): 24 like the callers' buffers; at 16 a longer id never matched itself, so every frame reset
+// the lines and started a new search.
+static char idPedido[24];
+static char idEmCurso[24];
 static int  fioVivo;
 static pthread_t fio;
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
@@ -83,7 +85,7 @@ static const char *dominante(const char *ini, const char *fim) {
 // The fix is the same pattern as desc_episodios/desc_episodios_pendente: instead of giving
 // up, the thread looks again before dying and restarts if the target changed.
 static void *buscar(void *arg) {
-  char url[160], id[16];
+  char url[160], id[24];
   char *corpo;
   (void)arg;
   for (;;) {
@@ -140,30 +142,63 @@ static void *buscar(void *arg) {
   }
 }
 
-void parental_pedir(const char *imdbPedido) {
+// Casa (2026-12-22): THE SEARCH CAN WAIT FOR THE END OF THE OPENING ANIMATION. The title page asked for the guide in
+// the same call that starts the animation: one more thread, with its DNS, TLS handshake and JSON parse, running exactly
+// while the page slides in. parental_reservar does everything parental_pedir does EXCEPT starting the thread: the id is
+// recorded at once (parental_e_de is true from the first frame, so the page lays its line out as before) and the
+// previous title's rows are dropped. parental_soltar starts the postponed search. A plain parental_pedir for the same
+// title (the player) also starts it, so a reservation never leaves a title without its guide.
+static int adiado;   // under `trava`: idPedido was recorded but its search has not started
+static void lancar(void) {
+  if (pthread_create(&fio, NULL, buscar, NULL) != 0) {
+    // Casa (2026-12-18): under the lock, and the id forgotten so the next request tries again.
+    pthread_mutex_lock(&trava);
+    fioVivo = 0; idPedido[0] = 0;
+    pthread_mutex_unlock(&trava);
+  } else pthread_detach(fio);
+}
+static void pedir(const char *imdbPedido, int adiar) {
   // AN EPISODE ASKS FOR THE SERIES' GUIDE (Casa, 01/12/2026). The player passes
   // "tt17491088:1:6" and the API answers 400 to that id: the guide never appeared in any
   // series, and with no log (rede_baixar returns NULL). The ARC uses the series' one.
   char imdb[24];
-  if (!imdbPedido || imdbPedido[0] != 't') return;
+  // Casa (2026-12-18): only IMDb ids ("tt..."): "tmdb:123" also starts with 't' and asked the API for "tmdb".
+  if (!imdbPedido || imdbPedido[0] != 't' || imdbPedido[1] != 't') return;
   snprintf(imdb, sizeof imdb, "%s", imdbPedido);
   { char *dp = strchr(imdb, ':'); if (dp) *dp = 0; }
   pthread_mutex_lock(&trava);
-  if (!strcmp(idPedido, imdb)) { pthread_mutex_unlock(&trava); return; }
-  snprintf(idPedido, sizeof idPedido, "%s", imdb);
-  nLinhas = 0;
-  if (fioVivo) { pthread_mutex_unlock(&trava); return; }
+  if (!strcmp(idPedido, imdb)) {
+    // Same title: nothing to do, unless its search was postponed and this caller wants it now.
+    if (adiar || !adiado) { pthread_mutex_unlock(&trava); return; }
+  } else {
+    snprintf(idPedido, sizeof idPedido, "%s", imdb);
+    nLinhas = 0;
+  }
+  // A live thread serves the last request before it ends (see buscar): nothing is left postponed.
+  if (fioVivo) { adiado = 0; pthread_mutex_unlock(&trava); return; }
+  if (adiar) { adiado = 1; pthread_mutex_unlock(&trava); return; }
+  adiado = 0;
   snprintf(idEmCurso, sizeof idEmCurso, "%s", imdb);
   fioVivo = 1;
   pthread_mutex_unlock(&trava);
-  if (pthread_create(&fio, NULL, buscar, NULL) != 0) fioVivo = 0;
-  else pthread_detach(fio);
+  lancar();
+}
+void parental_pedir(const char *imdbPedido) { pedir(imdbPedido, 0); }
+void parental_reservar(const char *imdbPedido) { pedir(imdbPedido, 1); }
+void parental_soltar(void) {
+  pthread_mutex_lock(&trava);
+  if (!adiado || fioVivo || !idPedido[0]) { adiado = 0; pthread_mutex_unlock(&trava); return; }
+  adiado = 0;
+  snprintf(idEmCurso, sizeof idEmCurso, "%s", idPedido);
+  fioVivo = 1;
+  pthread_mutex_unlock(&trava);
+  lancar();
 }
 
 int parental_e_de(const char *imdb) {
   char id[24];
   int r;
-  if (!imdb || imdb[0] != 't') return 0;
+  if (!imdb || imdb[0] != 't' || imdb[1] != 't') return 0;
   snprintf(id, sizeof id, "%s", imdb);
   { char *dp = strchr(id, ':'); if (dp) *dp = 0; }
   pthread_mutex_lock(&trava);

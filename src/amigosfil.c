@@ -30,13 +30,13 @@
 #define AF_PAD       14.0f
 #define AF_GAP_CART  16.0f
 #define AF_RAIO_PAINEL 22.0f
-// The island spring (ilha.c, ILHA_MOLA_*): underdamped, with the "bounce".
-#define AF_MOLA_W    10.0f
-#define AF_MOLA_Z    0.72f
 // Quanto tempo o painel aberto apaga o anel laranja de novidade.
 #define AF_VISTO_MS 1500u
 
-static float abre[SV_AMIGOS_MAX + 1], vAbre[SV_AMIGOS_MAX + 1];
+static float abre[SV_AMIGOS_MAX + 1];
+// Casa (2026-12-22): the panel beside a face opens as the glass library reveals what sits next to an icon (GLASS_REVEAL,
+// 320 ms): the one that opens and the one that closes always add up to the same width, so the row does not wobble.
+static GfxTransita trAbre[SV_AMIGOS_MAX + 1];
 static float fRosto[SV_AMIGOS_MAX + 1];
 static float fCartao[SV_TIT_MAX];
 static float scroll, vScroll;
@@ -74,18 +74,6 @@ int amigosfil_n_colunas(void) {
   int n = socialvis_n_amigos();
   if (ajustes_amigos_estilo() != 5) return n > 0 ? afNum() : 1;
   return n > 0 ? n : 1;
-}
-
-static float molaIlha(float *v, float x, float alvo, float dt) {
-  int k;
-  if (anim_politica_reduzida || ajustes_animacoes_reduzidas()) { *v = 0.0f; return alvo; }
-  if (dt > 0.05f) dt = 0.05f;
-  for (k = 0; k < 4; k++) {
-    float h = dt * 0.25f, ac = AF_MOLA_W * AF_MOLA_W * (alvo - x) - 2.0f * AF_MOLA_Z * AF_MOLA_W * (*v);
-    *v += ac * h;
-    x += *v * h;
-  }
-  return x;
 }
 
 static float alturaCartao(float alt) { return alt - 4.0f - 2.0f * AF_PAD; }
@@ -288,7 +276,8 @@ void amigosfil_atualizar(float dt, int focada, int *colunaP) {
     float alvoAbre = (alvo > 0.0f && ai && ai->nTit > 0) ? 1.0f : 0.0f;
     fRosto[i] = red ? alvo : anim_mola(fRosto[i], (alvo > 0.0f && dentro < 0) ? 1.0f : 0.0f, dt,
                                        NV_MOLA_FOCO);
-    abre[i] = molaIlha(&vAbre[i], abre[i], alvoAbre, dt);
+    if (red) gfx_lg_transita_ja(&trAbre[i], alvoAbre);
+    abre[i] = red ? alvoAbre : gfx_lg_transita(&trAbre[i], alvoAbre, 1);
   }
   for (i = 0; i < SV_TIT_MAX; i++) {
     float alvo = (focada && i == dentro) ? 1.0f : 0.0f;
@@ -319,7 +308,7 @@ static void desenhaConvite(float x0, float y, float alt, int focada, Uint32 agor
   (void)agora;
   if (w > 1180.0f) w = 1180.0f;
   r = (GfxRect){ x0, y + 12.0f, w, h };
-  if (f > 0.01f) {
+  if (f > 0.01f) {   // the invitation keeps its ring: it is a button, not a poster
     float ar, ag, ab;
     GfxRect b = { r.x - NV_ANEL_FOCO, r.y - NV_ANEL_FOCO, r.w + 2 * NV_ANEL_FOCO, r.h + 2 * NV_ANEL_FOCO };
     ajustes_acento(&ar, &ag, &ab);

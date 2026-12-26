@@ -316,14 +316,11 @@ int main(void) {
     CONFERE(!agenda_pode_lembrar("tt9999991"), "cancelada nao ganha botao de lembrete");
   }
 
-  // A series that returns but has no announced date: the sentence exists and does NOT invent any day. It is the case TMDB returns between seasons.
+  // Casa (2026-12-26): a series that returns without an announced date has NO sentence (owner, 18/12). TMDB returns this between seasons.
   agenda_registrar("tt7777777", "Entre temporadas", "", "Returning Series",
                    0, 0, "", "", "2026-05-02");
   { char frase[200];
-    CONFERE(agenda_frase("tt7777777", frase, sizeof frase), "ha frase para 'sem data'");
-    printf("frase (sem data): %s\n", frase);
-    CONFERE(!strcmp(frase, i18n("Sem data anunciada para o próximo episódio")),
-            "diz que nao ha data: [%s]", frase);
+    CONFERE(!agenda_frase("tt7777777", frase, sizeof frase) && !frase[0], "sem data nao tem frase: [%s]", frase);
     CONFERE(!agenda_pode_lembrar("tt7777777"), "sem data nao ganha botao"); }
 
   // Unknown title: there is NO sentence. The line disappears, instead of inventing one.

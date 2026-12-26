@@ -58,7 +58,6 @@ int trakt_historico_aplicar(const char *imdb, const char *tipo, int visto,
 int  trakt_recusada(void);
 // Sessao confirmada morta: para os pedidos autenticados ate trakt_definir/esquecer.
 void trakt_sessao_morta(void);
-int  trakt_sessao_e_morta(void);
 
 // Credential coming from the ACCOUNT, in place of the file. The token comes out of
 // sync_pull_provider_credentials (provider "trakt"); the clientId belongs to the
@@ -163,14 +162,6 @@ int  trakt_lista_cresc(const char *qual, CatItem **saida, int max);
 // what was missing was writing back: the "+" button only changed a local vector and the
 // list on the other devices never knew.
 void trakt_watchlist(const char *imdb, int adicionar);
-
-// Marks (or unmarks) the title as WATCHED in /sync/history.
-//
-// DO NOT confuse with trakt_marcar, which is /scrobble/pause ("stopped here") and serves
-// the player. The eye button means "I have already seen this", and it used trakt_marcar with
-// duration 1.0, a value that the very guard of that function rejects, so nothing
-// reached Trakt.
-void trakt_assistido(const char *imdb, int marcar);
 
 // Reads the body of /sync/watched/movies and marks each film as watched in the
 // catalog's history (cat_visto). Returns how many went in; -1 without a body,

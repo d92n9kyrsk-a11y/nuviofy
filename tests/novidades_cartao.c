@@ -1,13 +1,11 @@
 // The CURRENT VERSION'S NEWS CARD (novidades_cartao.h), with no window and no network:
-// when it opens, what it records, the chain with the old cards (2.0.1 and 2.0.2 never
-// open after it), the Home door (never over the player or the title page), the pages
+// when it opens, what it records, the marks of the old cards (2.0.1 and 2.0.2, which
+// no longer exist, stay seen), the Home door (never over the player or the title page), the pages
 // and the buttons, and what each platform sees. Each scenario clears the marks and
 // forgets the decisions, like a fresh app launch.
 //   bash tests/novidades_cartao.sh
 #include "novidades_cartao.h"
 #include "novidades20.h"
-#include "novidades201.h"
-#include "novidades202.h"
 #include "dados.h"
 #include "apoio.h"
 #include "qr.h"
@@ -32,8 +30,6 @@ static void tecla(SDL_Keycode k) {
 // One app launch: the disk marks stay, the session's decisions do not.
 static void novaSessao(void) {
   novcartao_teste_esquecer();
-  novidades202_teste_esquecer();
-  novidades201_teste_esquecer();
 }
 
 static void limpar(void) {
@@ -46,14 +42,9 @@ static void limpar(void) {
   novaSessao();
 }
 
-// THE HOME FRAME AS app.c RUNS IT (refresh, "primeira vez"): the current card decides
-// first, with its door; the old ones only with the same door.
+// THE HOME FRAME AS app.c RUNS IT (refresh, "primeira vez"): the card decides, with its door.
 static void quadroHome(int homePronta, int player, int detalhe) {
   novcartao_decidir(homePronta, player, detalhe);
-  if (homePronta && !player && !detalhe) {
-    novidades202_primeira_vez();
-    novidades201_primeira_vez();
-  }
 }
 
 static void instalacaoNova(void) {
@@ -61,7 +52,6 @@ static void instalacaoNova(void) {
   quadroHome(1, 0, 0);
   assert(!novcartao_aberto());
   assert(existe(novcartao_arquivo()));
-  assert(!novidades202_aberto() && !novidades201_aberto());
   assert(existe(N202_ARQ) && existe(N201_ARQ));
   puts("PASS: instalacao nova: o guia da 2.0 abre, este cartao fica visto (e os antigos)");
 }
@@ -79,7 +69,7 @@ static void vindoDa202(void) {
   // Another session: it does not open again, and the old ones don't either.
   novaSessao();
   quadroHome(1, 0, 0);
-  assert(!novcartao_aberto() && !novidades202_aberto() && !novidades201_aberto());
+  assert(!novcartao_aberto());
   puts("PASS: vindo da 2.0.2: abre uma vez, grava a marca, nao volta");
 }
 
@@ -122,24 +112,22 @@ static void correnteAntigos(void) {
   dados_gravar("novidades-20-guia.txt", "1\n");
   quadroHome(1, 0, 0);
   assert(novcartao_aberto());
-  assert(!novidades202_aberto() && !novidades201_aberto());
   assert(existe(N202_ARQ) && existe(N201_ARQ));
   tecla(SDLK_LEFT);
   tecla(SDLK_RETURN);                      // Agora nao
   assert(!novcartao_aberto());
   quadroHome(1, 0, 0);
-  assert(!novidades202_aberto() && !novidades201_aberto());
   novaSessao();
   quadroHome(1, 0, 0);
-  assert(!novcartao_aberto() && !novidades202_aberto() && !novidades201_aberto());
+  assert(!novcartao_aberto());
   // Even with the current mark and WITHOUT the old ones (disk of a test version, file
   // deleted by hand): the old one does not open after the current one.
   dados_apagar(N202_ARQ);
   dados_apagar(N201_ARQ);
   novaSessao();
   quadroHome(1, 0, 0);
-  assert(!novcartao_aberto() && !novidades202_aberto() && !novidades201_aberto());
-  puts("PASS: o cartao da 2.0.2 (e o da 2.0.1) nunca abre depois do da versao atual");
+  assert(!novcartao_aberto());
+  puts("PASS: as marcas da 2.0.2 e da 2.0.1 ficam gravadas; o cartao atual abre uma vez");
 }
 
 static void portaDaHome(void) {

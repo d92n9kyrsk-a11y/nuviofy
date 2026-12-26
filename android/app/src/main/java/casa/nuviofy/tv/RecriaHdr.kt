@@ -22,4 +22,8 @@ object RecriaHdr {
         if (decoders.any { it.startsWith("OMX.amlogic.") || it.startsWith("c2.amlogic.") }) return "Amlogic"
         return null
     }
+
+    // Casa (2026-12-21): MediaTek video decoders (c2.mtk.*, OMX.MTK.*, C2MtkVdecTv...).
+    fun mediatek(decoders: List<String>): Boolean =
+        decoders.any { it.startsWith("c2.mtk", true) || it.startsWith("OMX.MTK", true) || it.contains("Mtk", false) }
 }

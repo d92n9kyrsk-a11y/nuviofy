@@ -13,6 +13,11 @@
 // Pede o guia de `imdb` (formato "tt1234567"). Nao bloqueia: dispara um fio e
 // devolve na hora. Chamar de novo com o MESMO id nao refaz o pedido.
 void parental_pedir(const char *imdb);
+// Casa (2026-12-22): the same request in two steps, for the title page: parental_reservar records the title now
+// (parental_e_de answers 1 at once, the previous title's rows are dropped) without starting the search, and
+// parental_soltar starts it once the opening animation is over. parental_pedir for the same title also starts it.
+void parental_reservar(const char *imdb);
+void parental_soltar(void);
 
 // Quantas linhas ja chegaram (0 enquanto busca, ou quando o titulo nao tem
 // dado). `rotulo` e a categoria traduzida, `gravidade` o nivel.

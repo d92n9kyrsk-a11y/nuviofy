@@ -6,6 +6,7 @@
 #include "nuvem.h"
 #include "descoberta.h"
 #include "colecoes.h"
+#include "prontas.h"
 #include "addons.h"
 #include "fileiras.h"
 #include "dados.h"
@@ -468,6 +469,7 @@ static int montarNuvio(void) {
     // The folder THIS SCREEN created for the Home does not come back as a "Nuvio list":
     // it is a Trakt list pinned here, and it would appear twice.
     if (!strcmp(f->group, LST_GRUPO_HOME)) continue;
+    if (prontas_pasta(f)) continue;   // Casa (2026-12-22): made by the app, not a list of the account
     d = &tabela[n];
     memset(d, 0, sizeof *d);
     d->fonte = LST_NUVIO;

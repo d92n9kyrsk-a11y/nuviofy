@@ -23,7 +23,7 @@
 
 void novidades20_dir(const char *dirArte);
 // Once, with the home on its feet: prepares the old queue (novidadesfila_preparar),
-// writes the 1.8.0 mark (its card no longer appears) and opens the guide if 2.0 has
+// writes the 1.8.0 mark (its card is gone) and opens the guide if 2.0 has
 // not been seen yet.
 void novidades20_primeira_vez(void);
 int  novidades20_aberto(void);
@@ -44,7 +44,6 @@ enum { N20_DEV_ANDROID = 0, N20_DEV_LG, N20_DEV_TPK, N20_DEV_WGT, N20_NDEV };
 enum { N20_HERO = -1, N20_RESUMO = -2, N20_FIM = -3 };
 #define N20_NCAP 11
 void novidades20_aparelho(int dev);   // forces the device (-1 = the one from the build)
-int  novidades20_dev(void);
 int  novidades20_telas(void);         // telas na lista atual (hero..fim)
 int  novidades20_tela(void);          // index of the current screen
 int  novidades20_tela_tipo(int i);    // capitulo 0..9 ou N20_HERO/RESUMO/FIM
@@ -55,6 +54,4 @@ int  novidades20_saindo(void);        // "Sair do guia?" aberto
 int  novidades20_foco(void);          // botao em foco (hero, fim ou dialogo)
 // 1 = the line `l` (0..2) or the "Também" `e` (3..) of the chapter exists here.
 int  novidades20_disponivel(int cap, int item);
-const char *novidades20_cap_nome(int cap);
-void novidades20_ir(int tela);        // pula sem transicao (capturas)
 #endif

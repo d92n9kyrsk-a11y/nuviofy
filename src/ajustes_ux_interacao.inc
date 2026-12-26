@@ -39,31 +39,83 @@ static void uxLayoutDisponibilidade(void) {
   if (uxTopo == AJ2_T_LAYOUT) uxTopo = AJ2_T_PERFIL;
 }
 static void uxListarDiferencas(void) {
-  int i;
+  int i, k, it[JT_MAX];
   uxNDifs = 0;
   for (i = 0; i < AJ_N_TELA; i++)
+    if (TELA[i].tipo == IT_OPC && ajLista(TELA[i].op)) {   // Casa (2026-12-26): item by item, each goes back on its own
+      for (k = 0; k < ajListaItens(TELA[i].op, it); k++) if (uxDiferente(it[k])) uxDifs[uxNDifs++] = it[k];
+    } else
     if (TELA[i].tipo == IT_OPC && ajOpcaoDisponivel(TELA[i].op) && uxDiferente(TELA[i].op) &&
         (TELA[i].op != AJ_ICONE_APP || apoiador_ativo())) uxDifs[uxNDifs++] = TELA[i].op;
   if (uxDifFoco >= uxNDifs) uxDifFoco = uxNDifs ? uxNDifs - 1 : 0;
 }
 static int uxRequisito(int op) {
+  // Casa (2026-12-26): every greyed row names what it is waiting for; with several conditions, the first that fails.
+  if (ajustes_fonte_prioridade() == 3 &&
+      (op == AJ_FONTE_AUTO || op == AJ_FONTE_GRUPO || op == AJ_FONTE_GRUPO_SESSOES || op == AJ_LINK_REUSAR || op == AJ_LINK_PRAZO)) return AJ_FONTE_PRIORIDADE;
   switch (op) {
+    case AJ_HERO_NOTAS: case AJ_HERO_ANO: case AJ_HERO_DURACAO: case AJ_HERO_PASTA_DETALHES: case AJ_HERO_TAMANHO: case AJ_HERO_TRAILER: return AJ_HERO;
+    case AJ_HERO_SINOPSE: return !ajustes_hero_ligado() ? AJ_HERO : AJ_HERO_ESTILO;
+    case AJ_HERO_TRANSICAO: return !ajustes_hero_ligado() ? AJ_HERO : ajustes_home_opera() ? AJ_HOME_LAYOUT : AJ_HERO_ESTILO;
+    case AJ_HERO_PARADO: return !ajustes_hero_ligado() ? AJ_HERO : AJ_OPERA_FAIXA;
+    case AJ_VIDRO_QUALIDADE: return vidroDesligado() ? AJ_VIDRO : vidroBolha() ? AJ_VIDRO_ESTILO : AJ_VIDRO_FOSCO;   // Casa (2026-12-26): + Bubble
+    case AJ_VIDRO_FOSCO: return vidroDesligado() ? AJ_VIDRO : AJ_VIDRO_ESTILO;
+    case AJ_LARGURA_DP: return AJ_CARTAZ_TAM;
+    case AJ_CARTAZ_TAM: case AJ_EP_TAMANHO: case AJ_EXPANDIR: case AJ_DET_IMERSIVA: return AJ_HOME_LAYOUT;
+    case AJ_COR_LOGO: return AJ_TEMA;
+    case AJ_POPULARES: return AJ_TMDB_LIGADO;
+    case AJ_JF_SERVIDOR: case AJ_JF_SAIR: case AJ_EM_SERVIDOR: case AJ_EM_SAIR: case AJ_PX_ENTRAR: case AJ_PX_SAIR: return AJ_JF_LIGADO;
+    case AJ_PX_SERVIDOR: return !ajustes_jellyfin_ligado() ? AJ_JF_LIGADO : AJ_PX_ENTRAR;
+    case AJ_JF_ENTRAR: return !ajustes_jellyfin_ligado() ? AJ_JF_LIGADO : AJ_JF_SERVIDOR;
+    case AJ_EM_ENTRAR: return !ajustes_jellyfin_ligado() ? AJ_JF_LIGADO : AJ_EM_SERVIDOR;
+    case AJ_FONTE_GRUPO_IDIOMA: return ajustes_fonte_prioridade() == 3 ? AJ_FONTE_PRIORIDADE : AJ_FONTE_ORDEM_ADDON;
+    case AJ_FONTE_ORDEM_ADDON: return AJ_FONTE_PRIORIDADE;
+    case AJ_FONTE_CONFERIR_VARIAS: return ajustes_fonte_manual() ? AJ_FONTE_MANUAL : ajustes_fonte_prioridade() == 3 ? AJ_FONTE_PRIORIDADE : AJ_FONTE_AUTO;
+    case AJ_FONTE_TOCAR_CONFERINDO: case AJ_LINK_REUSAR: return AJ_FONTE_MANUAL;
+    case AJ_FONTE_OUTROS: return AJ_FONTE_ADDONS_PERM;
+    case AJ_FONTE_PRECARREGAR: return AJ_FONTE_MANUAL;
+    case AJ_FONTE_REGEX_PADRAO: case AJ_FONTE_REGEX_MODELO: return AJ_FONTE_REGEX;
+    case AJ_FONTE_ORDEM_USO: return AJ_FONTE_ORDEM;
+    case AJ_FALHA_PROVEDOR_ORDEM: return AJ_FALHA_PROVEDORES;
+    case AJ_FALHA_ADDON_ORDEM: return AJ_FALHA_ADDONS;
+    case AJ_SELO_ESTILO: return AJ_SELO_IDADE;
+    case AJ_PAUSA_COMENTARIOS: return !lig(AJ_PAUSA_OVERLAY) ? AJ_PAUSA_OVERLAY : AJ_SOCIAL;
+    case AJ_PAUSA_NOTAS: case AJ_PAUSA_ELENCO: case AJ_PAUSA_ESPERA: return AJ_PAUSA_OVERLAY;
+    case AJ_PLR_FORMATO_POS: case AJ_PLR_CODEC: return AJ_PLR_FORMATO;
+    case AJ_DESCANSO_ESTILO: return AJ_ESMAECER;
+    case AJ_DESCANSO_FONTE: return valor[AJ_ESMAECER] == 0 ? AJ_ESMAECER : AJ_DESCANSO_ESTILO;
+    case AJ_MENU_BIBLIOTECA: return AJ_BARRA_TOPO;
+    case AJ_LEG1_COR_BORDA: return AJ_LEG1_BORDA;
+    case AJ_LEG2_COR_BORDA: return valor[AJ_LEG2_BORDA] == 0 ? AJ_LEG1_BORDA : AJ_LEG2_BORDA;
+    case AJ_MANTER_PRAZO: return !ajustes_retomar_agora() ? AJ_RETOMAR_AGORA : AJ_MANTER_VIDEO;
+    case AJ_AUDIO_OFFSET: case AJ_AUDIO_PROVA: return AJ_TUNNELING;
+    case AJ_ABERTURA_ADDON: case AJ_ABERTURA_FUNDO: case AJ_ABERTURA_ESTILO: case AJ_ABERTURA_ANIM: return AJ_TELA_ABERTURA;
     case AJ_PROXIMO_CONTAGEM: return AJ_PROXIMO_AUTO;
     case AJ_FONTE_GRUPO_SESSOES: return AJ_FONTE_GRUPO;
-    case AJ_LINK_PRAZO: return AJ_LINK_REUSAR;
-    case AJ_VIDRO_CONTORNO: case AJ_VIDRO_OPAC: case AJ_VIDRO_FOSCO: case AJ_VIDRO_QUALIDADE: return AJ_VIDRO;
+    case AJ_LINK_PRAZO: return ajustes_fonte_manual() ? AJ_FONTE_MANUAL : AJ_LINK_REUSAR;
+    case AJ_VIDRO_CONTORNO: case AJ_VIDRO_OPAC: case AJ_VIDRO_ESTILO: return AJ_VIDRO;   // Casa (2026-12-24): + style
     case AJ_RAIL: case AJ_RAIL_BLUR: return AJ_RAIL_MODERNA;
     case AJ_HERO_CHEIO: return AJ_HOME_LAYOUT;
-    case AJ_HERO_ESTILO: case AJ_FUNDO_NUV: return AJ_HOME_LAYOUT;   // Casa (2026-12-14)
-    case AJ_CW_VISUAL: case AJ_HERO_CW: return ajustes_home_nuviofy() ? AJ_CW_LIGADO : AJ_HOME_LAYOUT;
+    case AJ_FUNDO_NUV: return AJ_HOME_LAYOUT;   // Casa (2026-12-14)
+    case AJ_HERO_ESTILO: return !ajustes_hero_ligado() ? AJ_HERO : AJ_HOME_LAYOUT;
+    case AJ_CW_FORMA_OPERA: return AJ_CW_LIGADO;   // Casa (2026-12-22)
+    case AJ_GOL_FILME: case AJ_GOL_ATRASO: case AJ_GOL_SILENCIO: case AJ_GOL_FIM: case AJ_GOL_LEMBRETE: case AJ_GOL_PLACAR: return AJ_GOL_AVISOS;   // Casa (2026-12-22): R38
+    // Casa (2026-12-26): merge of the two fixes: the first condition that fails, so with the hero on and "Palinsesto"
+    // the row names the hero style, not "Show hero" (seen on the Mi Box).
+    case AJ_HERO_RIQUADRO: return !ajustes_hero_ligado() ? AJ_HERO : !ajustes_home_nuviofy() ? AJ_HOME_LAYOUT : AJ_HERO_ESTILO;
+    case AJ_OPERA_FAIXA: return AJ_HERO;   // Casa (2026-12-22)
+    case AJ_CW_VISUAL:
+    case AJ_HERO_CW: return ajustes_home_nuviofy() ? AJ_CW_LIGADO : AJ_HOME_LAYOUT;
     case AJ_HERO_CATALOGOS: return AJ_HERO;
-    case AJ_HERO_TRAILER_ESPERA: return AJ_HERO_TRAILER;
+    case AJ_HERO_TRAILER_ESPERA: return !ajustes_hero_ligado() ? AJ_HERO : AJ_HERO_TRAILER;
     // #509: um ajuste de som para todo trailer; ativo sempre que algum trailer
     // automatico pode tocar. Sem nenhum, o OK leva ao trailer do destaque.
     case AJ_HERO_TRAILER_SOM:
+      if (lig(AJ_HERO_TRAILER) && !ajustes_hero_ligado() && valor[AJ_FOCO_TRAILER] == AJ_TRAILER_CARTAZ_DESLIGADO && !lig(AJ_DET_TRAILER_AUTO)) return AJ_HERO;   // Casa (2026-12-26)
       return (lig(AJ_HERO_TRAILER) || valor[AJ_FOCO_TRAILER] != AJ_TRAILER_CARTAZ_DESLIGADO ||
               lig(AJ_DET_TRAILER_AUTO)) ? -1 : AJ_HERO_TRAILER;
-    case AJ_EXPANDIR_ATRASO: return AJ_EXPANDIR;
+    case AJ_EXPANDIR_ATRASO: return ajustes_home_opera() ? AJ_HOME_LAYOUT : AJ_EXPANDIR;
+    case AJ_EXPANDIR_ZOOM: return AJ_EXPANDIR;   // Casa (2026-12-19)
     case AJ_CW_OK: case AJ_CW_FONTE: case AJ_CW_PROXIMO: case AJ_CW_ESTILO: case AJ_CW_THUMB:
     case AJ_CW_FURTHEST: case AJ_CW_NAO_EXIBIDOS: case AJ_CW_ORDEM: case AJ_CW_RETIDO_TAMBEM:
     case AJ_CW_CONCLUIDO: case AJ_CW_MINIMO: return AJ_CW_LIGADO;
@@ -72,9 +124,11 @@ static int uxRequisito(int op) {
     case AJ_PROF_POSTERS: case AJ_PROF_CW: case AJ_PROF_EPS:
     case AJ_PROF_ELENCO: case AJ_PROF_TRAILERS: return AJ_PROF;
     case AJ_SEEKR_FITA: case AJ_SEEKR_AJUSTE: return AJ_SEEKR_LIGADO;
-    case AJ_SAIDA_PLAYER: return AJ_RELOGIO;
-    case AJ_MANTER_VIDEO: return !lig(AJ_RELOGIO) ? AJ_RELOGIO : AJ_SAIDA_PLAYER;
-    case AJ_TMDB_IDIOMA: case AJ_TMDB_ARTE: case AJ_TMDB_FICHA: case AJ_TMDB_DATAS:
+    case AJ_MEDIDOR: return AJ_RELOGIO;
+    case AJ_SAIDA_PLAYER: return !lig(AJ_RELOGIO) ? AJ_RELOGIO : AJ_RETOMAR_AGORA;
+    case AJ_MANTER_VIDEO: return !ajustes_retomar_agora() ? AJ_RETOMAR_AGORA : !lig(AJ_RELOGIO) ? AJ_RELOGIO : AJ_SAIDA_PLAYER;
+    case AJ_TMDB_ITENS:   // Casa (2026-12-26)
+    case AJ_TMDB_IDIOMA: case AJ_TMDB_ARTE: case AJ_TMDB_BASICO: case AJ_TMDB_FICHA: case AJ_TMDB_DATAS:
     case AJ_TMDB_ELENCO: case AJ_TMDB_PROD: case AJ_TMDB_REDES: case AJ_TMDB_EPS:
     case AJ_TMDB_TRAILERS: case AJ_TMDB_MAIS: case AJ_TMDB_COL: case AJ_TMDB_CW:
       return AJ_TMDB_LIGADO;
@@ -102,6 +156,8 @@ static int uxLigarRequisitos(int op, int aplicar) {
   memcpy(salvo, valor, sizeof salvo);
   for (k = 0; k < 3 && inativa(op); k++) {
     int req = uxRequisito(op);
+    if (req >= 0 && ajFalhaBackend(req)) break;   // Casa (2026-12-26): kept by fontefalha.c, valor[] is only its mirror
+    if (req == AJ_SOCIAL) break;   // Casa (2026-12-26): nobody joins the social features with an OK on another row
     if (req < 0 || (!ehInterruptor(req) && OPCOES[req].valores != V_LIGA_AUTO) || lig(req) || inativa(req)) break;
     valor[req] = 0; ligar[n++] = req;
   }
@@ -162,6 +218,8 @@ static void ajIptvNovaAbrir(int op) {
   iptvForm.sessao=nv_perfil_sessao_ler();
   iptvTipoPagina=tipo;valor[AJ_IPTV_ATIVA]=0;
   focarOpcao(ajIptvPrimeiroCampo(tipo));scrollY=velY=0;
+  // Casa (2026-12-26): a list can also be a file, so M3U shows its two ways instead of jumping into the keyboard.
+  if(tipo==IPTV_M3U && celb_disponivel())return;
   // Add already identifies the provider: start its blank address input now.
   stCampo=ajIptvPrimeiroCampo(tipo);iptvForm.entradaInicial=1;
   teclado_contexto(i18n(ajIptvAdicionarNome(tipo)));
@@ -192,21 +250,25 @@ static void ajIptvEsquecer(const IptvConta *c) {
 static void ajIptvSalvar(void) {
   if(!iptvForm.tipo || !iptvForm.nova || !nv_perfil_sessao_atual(iptvForm.sessao))return;
   int tipo=iptvForm.tipo,anterior=iptv_conta_indice(),ok;
+  char caminho[1024]="";   // Casa (2026-12-26): a received file takes the place of the URL
+  if(iptvForm.arquivo[0] && !dados_caminho(caminho,sizeof caminho,M3U_ARQUIVO_NOVO))return;
   if((tipo==IPTV_XTREAM && (!iptvForm.servidor[0] || !iptvForm.usuario[0] || !iptvForm.senha[0])) ||
      (tipo==IPTV_STALKER && (!iptvForm.servidor[0] || strlen(iptvForm.mac)!=17)) ||
-     (tipo==IPTV_M3U && (!iptvForm.url[0] || !m3u_url_valida(iptvForm.url) ||
+     (tipo==IPTV_M3U && ((!caminho[0] && (!iptvForm.url[0] || !m3u_url_valida(iptvForm.url))) ||
                         (iptvForm.epg[0] && !m3u_url_valida(iptvForm.epg))))) {
     uxNotificar("Não foi possível agora. Tente novamente.");return;
   }
   if(!iptv_conta_adicionar(tipo)) { uxNotificar("Não foi possível agora. Tente novamente.");return; }
   ajIptvEspelhar();
   ok=tipo==IPTV_XTREAM?xtream_conta_definir(iptvForm.servidor,iptvForm.usuario,iptvForm.senha):
-     tipo==IPTV_M3U?m3u_conta_definir(iptvForm.url,iptvForm.epg):stalker_conta_definir(iptvForm.servidor,iptvForm.mac);
+     tipo==IPTV_M3U?(caminho[0]?m3u_arquivo_adotar(caminho,iptvForm.epg):m3u_conta_definir(iptvForm.url,iptvForm.epg)):stalker_conta_definir(iptvForm.servidor,iptvForm.mac);
   if(ok && iptvForm.nome[0])ok=iptv_conta_renomear(iptvForm.nome);
   if(ok && !iptvForm.ativa)ok=iptv_conta_ativar(0);
   if(!ok) {
     IptvConta c;
     if(iptv_conta_remover(&c)) { ajIptvEsquecer(&c);iptv_conta_selecionar(anterior); }
+    // Casa (2026-12-26): undone after the file had already moved: it went away with the account.
+    if(caminho[0] && access(caminho,F_OK))iptvForm.arquivo[0]=0;
     ajIptvEspelhar();uxNotificar("Não foi possível salvar. O valor anterior foi mantido.");return;
   }
   ajIptvEspelhar();guia_recarregar(1);registro_aviso_legal();
@@ -403,6 +465,8 @@ static int uxEvento(SDL_Keycode k) {
         uxPendente = limita(uxOp, uxPendente + d * OPCOES[uxOp].passo);
       else {
         int ant = uxPendente;
+        // Casa (2026-12-18): up/down walk the list in screen order (ajOrdemValor), not by stored value.
+        uxPendente = ajOrdemPos(uxOp, uxPendente);
         do uxPendente += d;
         // Casa (2026-12-14): the library-source rows of an unlinked account are no longer skipped: the focus lands on
         // them (they are drawn dimmed, with the reason) and OK explains it (see uxAplicar). Skipping them silently was
@@ -410,6 +474,7 @@ static int uxEvento(SDL_Keycode k) {
         while (uxOp == AJ_TEX_MB && uxPendente >= 0 && uxPendente < nValores(uxOp) && texAcima(uxPendente));
         if (uxPendente < 0) uxPendente = 0;
         if (uxPendente >= nValores(uxOp)) uxPendente = nValores(uxOp) - 1;
+        uxPendente = ajOrdemValor(uxOp, uxPendente);
         if (uxOp == AJ_TEX_MB && texAcima(uxPendente)) uxPendente = ant;
       }
     }
@@ -453,7 +518,7 @@ static int uxEvento(SDL_Keycode k) {
         // Os cartoes de descoberta abrem o Guia de uso (o tour completo, com
         // "Ligar agora" por funcao, e da 2.1): o do problema ja no capitulo
         // "Problemas comuns". Voltar devolve a este cartao.
-        guiaAbrir(0); guiaDoIndice = 1;
+        guiaAbrir(); guiaDoIndice = 1;
         if (t == AJ2_T_RESOLVER) guiaIrCapitulo("aj_life-buoy");
         return 1;
       }
@@ -529,6 +594,7 @@ static int uxEvento(SDL_Keycode k) {
       if (focavel(i)) { focar(i); return 1; }
     return 1;
   }
+  if (k == SDLK_RIGHT && focoOp == AJ_COPIAR_TV) { ajCopiarTvProxima(); return 1; }   // Casa (2026-12-21): R44, Right picks the other TV
   if (k == SDLK_RIGHT) return 1;
   if (uxOk(k) && focoOp >= 0 && uxAlternarDireto(focoOp)) return 1;
   // Linha apagada (2.0.3): OK liga o que falta, como a propria linha diz; quando

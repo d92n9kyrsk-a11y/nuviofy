@@ -172,51 +172,111 @@ static void apoioDesenhar(void) {
 // their message. Same build as the Support panel: fixed measures, the QR on a white card on the left, the
 // text on the right, the address on one line under both; nothing moves with a translation or the address.
 // OK and Back close and the focus stays on the row.
-static void segnalaAbrir(void) { logrede_segnala_aprire(); segnalaAberto = 1; }
-static void segnalaFechar(void) { segnalaAberto = 0; focarOpcao(AJ_SEGNALA); }
+static void segnalaAbrir(void) { logrede_segnala_aprire(); segnalaAberto = 1; segnalaFase = 0; logpublica_zerar(); }
+static void segnalaFechar(void) { segnalaAberto = 0; segnalaFase = 0; logpublica_zerar(); focarOpcao(AJ_SEGNALA); }
+// Casa (2026-12-19): "Publish on GitHub" (logpublica.h), owner's choice after a Reddit user's log never reached
+// us. Phase 0 is the home-network QR of before, with OK now meaning "publish"; phase 1 says plainly that the
+// report becomes public and what is removed, and only its OK uploads; phase 2 follows the upload and ends
+// with the QR of a new GitHub issue already filled in. Back always goes one step back. Same panel, same
+// measures in every phase: only the card's content and the text change.
 static void segnalaEvento(const SDL_Event *e) {
   SDL_Keycode k;
+  int ok, est;
   if (!e || e->type != SDL_KEYDOWN) return;
   k = e->key.keysym.sym;
-  if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE || guiaVoltar(k, e)) segnalaFechar();
+  ok = k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE;
+  est = logpublica_estado(NULL, 0, NULL, 0);
+  if (guiaVoltar(k, e)) {
+    if (segnalaFase == 0) segnalaFechar();
+    else { segnalaFase = 0; logpublica_zerar(); }
+    return;
+  }
+  if (!ok) return;
+  if (segnalaFase == 0) segnalaFase = 1;
+  else if (segnalaFase == 1) { logpublica_iniciar(); segnalaFase = 2; }
+  else if (est == LOGPUB_ERRO) logpublica_iniciar();
+  else if (est == LOGPUB_PRONTO) segnalaFechar();
 }
 #ifdef NV_TOUCH_UI
 static void segnalaPontFechar(int a, int b) { (void)a; (void)b; if (segnalaAberto) segnalaFechar(); }
 #endif
+// An empty card of the QR's size with one icon in the middle (no address, the warning, the upload, an error).
+static void segnalaCartaoVazio(GfxRect tile, const char *icone, float alfa) {
+  gfx_cor(tile, 32.0f / tile.w, 1, 1, 1, 0.08f);
+  ajIcone(icone, tile.x + (tile.w - 120.0f) * 0.5f, tile.y + (tile.h - 120.0f) * 0.5f, 120, alfa);
+}
+static void segnalaCartaoQr(GfxRect tile, const char *u) {
+  qrVinTex(u);
+  gfx_cor(tile, 32.0f / tile.w, 1, 1, 1, 1);
+  if (texQrVin && !strcmp(qrVinDe, u)) {
+    gfx_tex_aspect_atual = 0.0f;
+    gfx_rect((GfxRect){ tile.x + 20, tile.y + 20, tile.w - 40, tile.h - 40 }, texQrVin, GFX_SNAP, 0, 0, 0, 0, 0, 0, 0, 1);
+  }
+}
 static void segnalaDesenhar(void) {
   // Casa (2026-12-16): couch sizes, like the Support window: 40 px title, 34 px body, 600 px QR, the address
   // in 40 px under both; the panel covers the inspector, so nothing of the page sticks out behind it.
   const float lado = 600.0f, pad = 64.0f, vao = 72.0f, urlH = 56.0f;
   const char *u = logrede_segnala_url();
+  char issue[160] = "", paste[96] = "";
+  int est = logpublica_estado(issue, sizeof issue, paste, sizeof paste);
   GfxRect m = ajModalGrande(124.0f + lado + 32.0f + urlH + 48.0f), tile;
   float y, tx, textoW = m.w - 2 * pad - lado - vao;
-  AjDica d[1] = { { "Voltar", "Fechar" } };
+  AjDica d[2];
+  int nd = 0;
+  const char *rodape = "";
+  // Hints first: they are part of the header.
+  if (segnalaFase == 0) { d[nd++] = (AjDica){ "OK", "Publicar no GitHub" }; d[nd++] = (AjDica){ "Voltar", "Fechar" }; }
+  else if (segnalaFase == 1) { d[nd++] = (AjDica){ "OK", "Publicar" }; d[nd++] = (AjDica){ "Voltar", "Cancelar" }; }
+  else if (est == LOGPUB_ERRO) { d[nd++] = (AjDica){ "OK", "Tentar de novo" }; d[nd++] = (AjDica){ "Voltar", "Voltar" }; }
+  else if (est == LOGPUB_PRONTO) { d[nd++] = (AjDica){ "OK", "Fechar" }; d[nd++] = (AjDica){ "Voltar", "Voltar" }; }
+  else d[nd++] = (AjDica){ "Voltar", "Cancelar" };
   ajVeuModal();
   // Casa (2026-12-15): a SOLID panel (seen on the TV: the glass at 0.97 still let the rows and preview behind show through).
   apoioIlhaOpaca(m, 40);
-  y = ajModalGrandeTesta(m, pad, "aj_life-buoy", "Relatar um problema", d, 1);
+  y = ajModalGrandeTesta(m, pad, "aj_life-buoy", "Relatar um problema", d, nd);
 #ifdef NV_TOUCH_UI
   ponteiro_camada(); ajToqueCamada();
   ponteiro_alvo(0, 0, NV_VTELA_W, NV_VTELA_H, NULL, segnalaPontFechar, 0, 0);
 #endif
   tile = (GfxRect){ m.x + pad, y, lado, lado };
   tx = m.x + pad + lado + vao;
-  if (u[0]) {
-    qrVinTex(u);
-    gfx_cor(tile, 32.0f / lado, 1, 1, 1, 1);
-    if (texQrVin && !strcmp(qrVinDe, u)) {
-      gfx_tex_aspect_atual = 0.0f;
-      gfx_rect((GfxRect){ tile.x + 20, tile.y + 20, lado - 40, lado - 40 }, texQrVin, GFX_SNAP, 0, 0, 0, 0, 0, 0, 0, 1);
-    }
+  if (segnalaFase == 1) {
+    // The warning: the person must know the report becomes public BEFORE anything is sent.
+    segnalaCartaoVazio(tile, "aj_globe", 0.6f);
+    ajBloco(TXT_V2_ROT, "O relatório será publicado no dpaste.com: qualquer pessoa com o link poderá lê-lo por 30 dias. "
+                        "Antes do envio são removidos chaves, senhas, endereços de servidores privados, IP e e-mail.",
+            tx, y + 4, textoW, 48.0f, 0.92f, 7);
+    ajBloco(TXT_V2_28, "Depois, um QR abre no celular um novo relato no GitHub do Nuviofy, já com o link.",
+            tx, y + lado - 3 * 40.0f, textoW, 40.0f, 0.65f, 3);
+  } else if (segnalaFase == 2 && est == LOGPUB_PRONTO && issue[0]) {
+    segnalaCartaoQr(tile, issue);
+    ajBloco(TXT_V2_ROT, "Aponte a câmera do celular: abre um novo relato no GitHub com o link do registro. "
+                        "Descreva o que aconteceu e envie (precisa de uma conta GitHub).",
+            tx, y + 4, textoW, 48.0f, 0.92f, 7);
+    ajBloco(TXT_V2_28, "Registro público por 30 dias neste endereço:", tx, y + lado - 2 * 40.0f, textoW, 40.0f, 0.65f, 2);
+    rodape = paste;
+  } else if (segnalaFase == 2 && est == LOGPUB_ERRO) {
+    segnalaCartaoVazio(tile, "aj_triangle-alert", 0.6f);
+    ajBloco(TXT_V2_ROT, "Não foi possível publicar o relatório. Verifique a conexão e tente de novo.",
+            tx, y + 4, textoW, 48.0f, 0.92f, 6);
+  } else if (segnalaFase == 2) {
+    segnalaCartaoVazio(tile, "aj_loader", 0.45f);
+    ajBloco(TXT_V2_ROT, "Enviando o relatório…", tx, y + 4, textoW, 48.0f, 0.92f, 6);
+  } else if (u[0]) {
+    segnalaCartaoQr(tile, u);
     ajBloco(TXT_V2_ROT, "Aponte a câmera do celular para baixar o relatório e anexe-o à sua mensagem. Celular e TV na mesma rede.",
             tx, y + 4, textoW, 48.0f, 0.92f, 6);
     ajBloco(TXT_V2_28, "O endereço fica ativo por 15 minutos.", tx, y + lado - 2 * 40.0f, textoW, 40.0f, 0.65f, 2);
-    { TxtLinha l = ajTxtC(TXT_ILHA_TITULO, u, m.w - 2 * pad);
-      txt_desenhar(l, m.x + (m.w - (float)l.w) * 0.5f, y + lado + 32.0f + (urlH - (float)l.h) * 0.5f); }
+    rodape = u;
   } else {
     // No home-network address (or the server still coming up): an empty card of the same size, no QR.
-    gfx_cor(tile, 32.0f / lado, 1, 1, 1, 0.08f);
-    ajIcone("aj_life-buoy", tile.x + (lado - 120.0f) * 0.5f, tile.y + (lado - 120.0f) * 0.5f, 120, 0.35f);
+    // Casa (2026-12-19): publishing on GitHub still works (OK), it needs the internet, not the home network.
+    segnalaCartaoVazio(tile, "aj_life-buoy", 0.35f);
     ajBloco(TXT_V2_ROT, "Conecte a TV à rede para gerar o relatório.", tx, y + 4, textoW, 48.0f, 0.92f, 6);
+  }
+  if (rodape[0]) {
+    TxtLinha l = ajTxtC(TXT_ILHA_TITULO, rodape, m.w - 2 * pad);
+    txt_desenhar(l, m.x + (m.w - (float)l.w) * 0.5f, y + lado + 32.0f + (urlH - (float)l.h) * 0.5f);
   }
 }

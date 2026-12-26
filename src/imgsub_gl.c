@@ -9,10 +9,17 @@
 static unsigned id;
 static GLuint tex[PGS_MAX_OBJ];
 
-void imgsub_gl_limpar(void) {
-  if (!id) return;
+// Casa (2026-12-22): each one forgotten by its name too (it can come back with another picture under a glass).
+static void apagar(void) {
+  int i;
+  for (i = 0; i < PGS_MAX_OBJ; i++) if (tex[i]) gfx_tex_esquecer(tex[i]);
   glDeleteTextures(PGS_MAX_OBJ, tex);
   memset(tex, 0, sizeof tex);
+}
+
+void imgsub_gl_limpar(void) {
+  if (!id) return;
+  apagar();
   id = 0;
   gfx_tex_esquecer(0);
 }
@@ -31,8 +38,7 @@ int imgsub_desenhar(double t, float x, float y, float w, float h, float alpha) {
     return 0;
   }
   if (f->id != id) {
-    glDeleteTextures(PGS_MAX_OBJ, tex);
-    memset(tex, 0, sizeof tex);
+    apagar();
     for (i = 0; i < f->n; i++) {
       glGenTextures(1, &tex[i]);
       glBindTexture(GL_TEXTURE_2D, tex[i]);

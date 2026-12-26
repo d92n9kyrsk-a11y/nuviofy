@@ -11,10 +11,11 @@ static int falhas;
 
 int main(void) {
   NesteElenco el;
-  const char *ok = "{\"cast\":[],\"guest_stars\":[{\"name\":\"Ana Souza\",\"character\":\"Dr. Lima\",\"order\":0},"
+  const char *ok = "{\"cast\":[],\"guest_stars\":[{\"credit_id\":\"5f\",\"id\":4711,\"name\":\"Ana Souza\",\"character\":\"Dr. Lima\",\"order\":0},"
     "{\"name\":\"Bob Roe\",\"character\":\"\"},{\"character\":\"x\"}]}";
   CK(neste_interpretar(ok, &el) == 2);
   CK(!strcmp(el.p[0].nome, "Ana Souza") && !strcmp(el.p[0].personagem, "Dr. Lima"));
+  CK(el.p[0].tmdb == 4711 && el.p[1].tmdb == 0);
   CK(!strcmp(el.p[1].nome, "Bob Roe") && !el.p[1].personagem[0]);
   CK(neste_interpretar("{\"guest_stars\":[]}", &el) == 0);
   CK(neste_interpretar("lixo", &el) == 0);

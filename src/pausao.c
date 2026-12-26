@@ -15,6 +15,7 @@
 #include "pausacom.h"
 #include "extras.h"
 #include "notasui.h"
+#include "polegar.h"   // Casa (2026-12-18): the green thumb
 #include "imdbnota.h"
 #include "agendaui.h"
 #include "comentordem.h"
@@ -58,7 +59,13 @@
 // there to be looked at.
 #define PAUSAO_FOTO       112.0f
 #define PAUSAO_FOTO_VAO    38.0f
-#define PAUSAO_CARTA_H    (PAUSAO_FOTO + 10.0f + 26.0f + 48.0f)   // name and up to two lines of role
+// Casa (2026-12-22): height of one cast card: photo, name (one line, or two when a name of this row needs them) and the
+// role lines. It depends only on the title's cast, never on time or keys, so nothing moves while the panel is up.
+#define PAUSAO_NOME_LD     23.0f
+#define PAUSAO_CARTA_W    (PAUSAO_FOTO + PAUSAO_FOTO_VAO - 6.0f)   // 144: the column, 6 px apart from the next
+#define PAUSAO_CARTA_W_MAX 220.0f
+#define PAUSAO_CARTA_H(nomes, papeis) (PAUSAO_FOTO + 10.0f + 26.0f + PAUSAO_NOME_LD * ((nomes) - 1) + 24.0f * ((papeis) - 1) + 30.0f)
+#define PAUSAO_ELENCO_DESCE 18.0f  // Casa (2026-12-22): how much lower the sheet sits with the cast and the controls
 #define PAUSAO_COM_PAD     24.0f
 #define PAUSAO_COM_LINHAS      2
 #define PAUSAO_COM_H      142.0f   // 24 + 2 x 30 + 12 + rodape 22 + 24
@@ -233,13 +240,87 @@ void pausao_desenhar(Uint32 agora, const PausaoCena *cena) {
   pausao_desenharCorpo_(agora, cena);
   ESCALA_FIM();
 }
+// Casa (2026-12-22): CAST NAMES IN FULL (owner's TV: "Leonardo...", "Joseph...", "Pete..."). A name wider than its
+// column goes on two lines, split where the longer half is the shortest; a hyphen is a split point only when the
+// spaces are not enough. If a half is still too wide the whole row gets wider columns, and shows fewer people:
+// nobody is cut and the text keeps its size.
+typedef struct { char nome[64]; int corte; } ElencoNome;   // corte = bytes in the first line, 0 = one line
+static struct { ElencoNome n[PAUSAO_ELENCO_MAX]; int total, mostra, linhas; float cw, tela; } elencoRow;
+
+static float nomeMetade(const char *s, size_t n) {
+  char b[64];
+  while (n && s[n - 1] == ' ') n--;
+  if (n >= sizeof b) n = sizeof b - 1;
+  memcpy(b, s, n); b[n] = 0;
+  return (float)txt_largura(TXT_G19M, b);
+}
+// Width the name needs in at most two lines; `corte` receives the split.
+static float nomeDividir(const char *s, float w, int *corte) {
+  float melhor = (float)txt_largura(TXT_G19M, s);
+  *corte = 0;
+  if (melhor <= w) return melhor;
+  for (int hifen = 0; hifen < 2 && melhor > w; hifen++) {
+    size_t k = 0, t;
+    while ((t = txt_token_tam(s + k)) > 0) {
+      if (hifen) { const char *h = memchr(s + k, '-', t); if (h && (size_t)(h - s) + 1 < k + t) t = (size_t)(h - s) + 1 - k; }
+      k += t;
+      while (s[k] == ' ') k++;
+      if (!s[k]) break;
+      { float a = nomeMetade(s, k), b = nomeMetade(s + k, strlen(s + k)), m = a > b ? a : b;
+        if (m < melhor) { melhor = m; *corte = (int)k; } }
+    }
+  }
+  return melhor;
+}
+// Measured once per cast (and per screen scale), not on every frame.
+static void elencoMedir(const CatItem *c) {
+  float disp = NV_TELA_W - 2.0f * PAUSAO_X, cw = PAUSAO_CARTA_W;
+  int total = c->nElenco < PAUSAO_ELENCO_MAX ? c->nElenco : PAUSAO_ELENCO_MAX, i, n = 0;
+  int igual = elencoRow.total == total && elencoRow.tela == disp && elencoRow.cw > 0.0f;
+  for (i = 0; igual && i < total; i++) igual = !strcmp(elencoRow.n[i].nome, c->elenco[i].nome);
+  if (igual) return;
+  memset(&elencoRow, 0, sizeof elencoRow);
+  elencoRow.total = total; elencoRow.tela = disp; elencoRow.linhas = 1;
+  for (i = 0; i < total; i++) snprintf(elencoRow.n[i].nome, sizeof elencoRow.n[i].nome, "%s", c->elenco[i].nome);
+  for (i = 0; i < total; i++) {
+    int corte;
+    float w;
+    if (!c->elenco[i].nome[0]) { elencoRow.mostra = i + 1; continue; }
+    w = nomeDividir(c->elenco[i].nome, PAUSAO_CARTA_W, &corte);
+    if (w > PAUSAO_CARTA_W_MAX) w = PAUSAO_CARTA_W_MAX;
+    if (w < cw) w = cw;
+    if ((float)(n + 1) * (w + 6.0f) - 6.0f > disp) break;   // one row only
+    cw = w; n++;
+    elencoRow.n[i].corte = corte;
+    if (corte) elencoRow.linhas = 2;
+    elencoRow.mostra = i + 1;
+  }
+  elencoRow.cw = cw;
+}
+static void elencoNome(const ElencoNome *e, float x, float y, float w, float a) {
+  const char *s = e->nome;
+  TxtLinha l;
+  if (e->corte) {
+    char b[64];
+    size_t n = (size_t)e->corte;
+    memcpy(b, s, n);
+    while (n && b[n - 1] == ' ') n--;
+    b[n] = 0;
+    l = txt_linha_corta(TXT_G19M, b, 240, 240, 240, 255, w);
+    txt_desenhar_alpha(l, x + (w - (float)l.w) * 0.5f, y, a);
+    y += PAUSAO_NOME_LD; s += e->corte;
+  }
+  l = txt_linha_corta(TXT_G19M, s, 240, 240, 240, 255, w);
+  txt_desenhar_alpha(l, x + (w - (float)l.w) * 0.5f, y, a);
+}
+
 // The role of one cast member, centred under the name: one line when it fits, otherwise split at the
 // space that lets the first line hold the most; only the second one may end with "…".
-static void pausaoPapel(const char *s, float x, float y, float w, float a) {
+static void pausaoPapel(const char *s, float x, float y, float w, float a, int linhas) {
   char l1[128];
   size_t corte = 0, k;
   TxtLinha l;
-  if (txt_largura(TXT_CAPTION2, s) > w) {
+  if (linhas > 1 && txt_largura(TXT_CAPTION2, s) > w) {
     for (k = 1; s[k] && k < sizeof l1; k++) {
       if (s[k] != ' ') continue;
       memcpy(l1, s, k); l1[k] = 0;
@@ -264,13 +345,16 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   const char *marca, *sin;
   GLuint logo = 0;
   TxtLinha lEp = { 0 };
-  int temEp = 0, temCast, nCom, i;
+  int temEp = 0, temCast, nCom, i, papeis = 2;
   NotasPlano notas;
+  int polegar = 0;   // Casa (2026-12-18): the green thumb's frozen average (polegar.h)
+  int polEspera = 0;   // Casa (2026-12-18): 1 while a title's thumb may still land (polegar_espera): keep its slot
+  float wPol = 0.0f;
   // Casa (2026-12-14): with the controls on screen (see PausaoCena) the text column ends before the buttons in
   // the middle, the cast passes below them, and the comment moves to the free side on the right.
   int comControles = cena && cena->barraY > 0.0f;
   float larg = PAUSAO_LARG, baseY = NV_TELA_H - PAUSAO_BASE;
-  float comX = PAUSAO_X, comW = PAUSAO_LARG;
+  float comX = PAUSAO_X, comW = PAUSAO_LARG, comBase, elencoAte = NV_TELA_W;
   int comLado = 0;
   if (comControles) {
     baseY = cena->barraY - 36.0f;
@@ -280,6 +364,8 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
       comLado = 1; comW = larg; comX = NV_TELA_W - PAUSAO_X - larg;
     }
   }
+
+  comBase = baseY;
 
   if (a <= 0.004f) return;
   if (visivel && !comControles) ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, ponteiroFicha, NULL, 0, 0);
@@ -334,6 +420,11 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
         if (ep && ep->temporada == epTemp && ep->episodio == epEp) {
           cru[EX_IMDB] = ep->notaImdb;      // x10, like the title's IMDb
           cru[EX_TMDB] = ep->nota * 10;     // a escala do site (79 = 7,9 -> 790)
+          // Casa (2026-12-18): the episode's thumb, under the same key as its card on the title page (detail.c epPol).
+          { char kp[40]; const int dp[2] = { ep->notaImdb, ep->nota };
+            snprintf(kp, sizeof kp, "%.24s:%d:%d", c->imdb, epTemp, epEp);
+            polegar = polegar_fixo(kp);
+            if (!polegar) polegar = polegar_valor(kp, polegar_media_decimos(dp, 2), 1, SDL_GetTicks()); }
           break;
         }
       }
@@ -343,16 +434,27 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
         for (f = 0; f < EX_NFONTES; f++) cru[f] = r.cru[f];
       if (!cru[EX_IMDB] && ajustes_mdblist_fonte(EX_IMDB) && c->imdb[0])
         cru[EX_IMDB] = imdbnota_obter(c->imdb, c->nota, !strcmp(c->tipo, "series"));
+      // Casa (2026-12-18): the title's thumb, the same frozen value as the title page and the home hero.
+      { ExResumo rp; int pronto = idItem[0] && extras_resumo_obter(idItem, &rp) && rp.pronto;
+        polegar = polegar_fixo(c->imdb);
+        if (!polegar) polegar = polegar_valor(c->imdb, polegar_media(cru), pronto, SDL_GetTicks());
+        polEspera = !polegar && polegar_espera(c->imdb, pronto, SDL_GetTicks()); }
     }
+    // Casa (2026-12-18): the green thumb opens the row (owner: only the thumb by default, everywhere); the sources
+    // turned on in Settings share what is left of the width.
+    // A fixed slot (the width of "100%") whenever the row may have a thumb, so neither the row nor the sheet above it
+    // moves when the average lands (owner's rule: nothing jumps).
+    wPol = ajustes_pausa_notas() && (polegar > 0 || polEspera) ? notasui_polegar(0.0f, 0.0f, 100, 0.0f) : 0.0f;
+    if (wPol > 0.0f) disp -= wPol + PAUSAO_NOTAS_VAO;
     notasui_modo_icone(1);
     // The layout fits with a 24 gap; with 40 it may not: it squeezes the space until it fits (one rating drops), instead of
     // joining the ones that remain.
     do {
       notasui_planejar(&notas, cru, disp, 0.0f, querer);
       disp -= 16.0f;
-    } while (notas.n > 0 && notasui_plano_largura(&notas, PAUSAO_NOTAS_VAO) > larg);
+    } while (notas.n > 0 && notasui_plano_largura(&notas, PAUSAO_NOTAS_VAO) > larg - (wPol > 0.0f ? wPol + PAUSAO_NOTAS_VAO : 0.0f));
     notasui_modo_icone(0);
-    if (notas.n > 0) alt += 14.0f + PAUSAO_NOTAS_H; }
+    if (notas.n > 0 || wPol > 0.0f) alt += 14.0f + PAUSAO_NOTAS_H; }
   sin = epSinopse[0] ? epSinopse : c->sinopse;
   if (sin[0]) {
     hSin = sinopse_bloco_corta(TXT_DET_META2, sin, 0, 0, 0, -1.0f, 0.0f,
@@ -366,12 +468,25 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   if (nCom > 0 && !comLado) alt += 16.0f + PAUSAO_COM_H;
   // Casa (2026-12-15): the estimate uses the same card height as the bottom anchor of the cast row (photo, name,
   // two role lines), otherwise a short estimate pushed the cast up onto the synopsis or the comments.
-  if (temCast) alt += 28.0f + 18.0f + 14.0f + (PAUSAO_FOTO + 10.0f + 26.0f + 24.0f + 30.0f);
+  if (temCast) { elencoMedir(c); alt += 28.0f + 18.0f + 14.0f + PAUSAO_CARTA_H(elencoRow.linhas, papeis); }
+  // Casa (2026-12-22): with two name lines the faces came within 5 px of the focused play disc, while some 40 px were
+  // free between the roles and the bar: with the cast on, the sheet sits 18 lower, which leaves about the same air
+  // above the faces and under the roles. The comment card keeps its own line (comBase).
+  if (temCast && comControles) baseY += PAUSAO_ELENCO_DESCE;
   // Interface or large-text scale shrinks the virtual screen (escala.h): the sheet REFLOWS instead of leaving through the top:
   // first the comment drops, then the cast.
   { float teto = baseY - 24.0f;
     if (alt > teto && nCom > 0 && !comLado) { alt -= 16.0f + PAUSAO_COM_H; nCom = 0; }
-    if (alt > teto && temCast) { alt -= 28.0f + 18.0f + 14.0f + (PAUSAO_FOTO + 10.0f + 26.0f + 24.0f + 30.0f); temCast = 0; } }
+    // Casa (2026-12-22): the second name line is paid by the second role line before giving up the cast.
+    if (alt > teto && temCast && elencoRow.linhas > 1) { alt -= 24.0f; papeis = 1; }
+    if (alt > teto && temCast) { alt -= 28.0f + 18.0f + 14.0f + PAUSAO_CARTA_H(elencoRow.linhas, papeis); temCast = 0; } }
+  // On an enlarged interface the row cannot pass below the disc (or below the 10 s icons at its sides, half as tall):
+  // it then ends before them instead of running underneath.
+  if (temCast && comControles && cena->raioCentro > 0.0f) {
+    float topo = baseY - PAUSAO_CARTA_H(elencoRow.linhas, papeis) - 3.0f, meio = NV_TELA_H * 0.5f, r = cena->raioCentro;
+    if (topo < meio + r * 0.52f + 8.0f) elencoAte = PAUSAO_X + larg;
+    else if (topo < meio + r + 8.0f) elencoAte = NV_TELA_W * 0.5f - r - 16.0f;
+  }
 
   // Sobe 24px entrando. E o unico movimento do painel.
   sobe = (1.0f - a) * 24.0f;
@@ -386,10 +501,13 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   y += lh;
   if (temEp) { y += 20.0f; txt_desenhar_alpha(lEp, PAUSAO_X, y, a); y += lEp.h; }
   if (hMeta > 0.0f) { y += 12.0f; metaPontos(c->meta, PAUSAO_X, y, larg, a); y += hMeta; }
-  if (notas.n > 0) {
+  if (notas.n > 0 || wPol > 0.0f) {
+    float xn = PAUSAO_X;
     y += 14.0f;
+    if (wPol > 0.0f) { notasui_polegar(xn, y + PAUSAO_NOTAS_H * 0.5f, polegar, a);   // Casa (2026-12-18), 0 draws nothing
+                       xn += wPol + PAUSAO_NOTAS_VAO; }
     notasui_modo_icone(1);
-    notasui_desenhar_linha_vao(&notas, PAUSAO_X, y + PAUSAO_NOTAS_H * 0.5f, PAUSAO_NOTAS_VAO, a);
+    if (notas.n > 0) notasui_desenhar_linha_vao(&notas, xn, y + PAUSAO_NOTAS_H * 0.5f, PAUSAO_NOTAS_VAO, a);
     notasui_modo_icone(0);
     y += PAUSAO_NOTAS_H;
   }
@@ -413,7 +531,7 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
     float yVolta = y;
     // Casa (2026-12-16): the owner found the card "badly placed": floating at mid height, against the +10 icon.
     // It now sits bottom-right, its lower edge on the same line where the synopsis ends, above the bar.
-    if (comLado) y = baseY + sobe - PAUSAO_COM_H;
+    if (comLado) y = comBase + sobe - PAUSAO_COM_H;
     else y += 16.0f;
     plrui_cartao((GfxRect){ comX, y, comW, PAUSAO_COM_H }, 20.0f, a);
     if (pausacom_obter(k, &cm)) {
@@ -468,18 +586,18 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
     // Casa (2026-12-15): the owner saw the second role line ("Kate Wyler", "Grace Penn") lying on the progress
     // bar: the estimate of the blocks above can fall short. The cast row is now also anchored from the bottom,
     // so its lowest line (photo, name, two role lines of 24 + one line height) always ends above baseY.
-    { float cartaReal = PAUSAO_FOTO + 10.0f + 26.0f + 24.0f + 30.0f;
+    { float cartaReal = PAUSAO_CARTA_H(elencoRow.linhas, papeis);
       y = fminf(y + 28.0f, baseY + sobe - 18.0f - 14.0f - cartaReal); }
     plrui_kicker("Elenco", PAUSAO_X, y, 243, 242, 239, a * 0.45f);
     y += 18.0f + 14.0f;
-    for (i = 0; i < c->nElenco && i < PAUSAO_ELENCO_MAX; i++) {
+    for (i = 0; i < elencoRow.mostra; i++) {
       const char *nome = c->elenco[i].nome, *foto = c->elenco[i].foto;
-      float cw = PAUSAO_FOTO + PAUSAO_FOTO_VAO - 6.0f;
-      GfxRect av = { x + (PAUSAO_FOTO + PAUSAO_FOTO_VAO - 6.0f - PAUSAO_FOTO) * 0.5f, y, PAUSAO_FOTO, PAUSAO_FOTO };
+      float cw = elencoRow.cw;
+      GfxRect av = { x + (cw - PAUSAO_FOTO) * 0.5f, y, PAUSAO_FOTO, PAUSAO_FOTO };
       GLuint tf;
       float ai = a;
       if (!nome[0]) continue;
-      if (x + cw > NV_TELA_W - PAUSAO_X) break;   // one row only
+      if (av.x + av.w + 3.0f > elencoAte) break;   // Casa (2026-12-22): the play disc is in the way
       tf = foto[0] ? tex_obter_larg(foto, PAUSAO_FOTO) : 0;
       // Casa (11/12/2026): faces enter one after the other (90 ms apart) with a thin light ring, so the cast reads as
       // a row of circles and not as a list. Reduced motion: all at once.
@@ -503,13 +621,12 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
         { TxtLinha li = txt_linha(TXT_TITULO3, ini, 210, 212, 220, 255);
           txt_desenhar_alpha(li, av.x + (av.w - li.w) * 0.5f, av.y + (av.h - li.h) * 0.5f, ai * 0.9f); }
       }
-      { TxtLinha ln = txt_linha_corta(TXT_G19M, nome, 240, 240, 240, 255, cw);
-        txt_desenhar_alpha(ln, x + (cw - (float)ln.w) * 0.5f, y + PAUSAO_FOTO + 10.0f, ai); }
+      elencoNome(&elencoRow.n[i], x, y + PAUSAO_FOTO + 10.0f, cw, ai);
       if (c->elenco[i].papel[0]) {
         // Casa (2026-12-13): long roles were cut to "Ambassador Kat..."; a second line has room.
-        pausaoPapel(c->elenco[i].papel, x, y + PAUSAO_FOTO + 10.0f + 26.0f, cw, ai * 0.95f);
+        pausaoPapel(c->elenco[i].papel, x, y + PAUSAO_FOTO + 10.0f + 26.0f + PAUSAO_NOME_LD * (float)(elencoRow.linhas - 1), cw, ai * 0.95f, papeis);
       }
-      x += PAUSAO_FOTO + PAUSAO_FOTO_VAO;
+      x += cw + 6.0f;
     }
   }
 

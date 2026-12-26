@@ -256,11 +256,17 @@ static void cartao(GfxRect r, float a) {
 }
 // THE FOCUSED ROW inside a card (.row.foco): white at 12% on glass, the opaque gray of rule 2 on solid. No outline and no
 // highlight: focus is surface.
-static void linhaFoco(GfxRect r, float raio, float f, float a) {
-  if (f <= 0.01f) return;
+// Casa (2026-12-26): the drawing itself is linhaFocoCru; linhaFoco first asks the list's liquid selection
+// (gfx_foco_grupo, gfx.c). The owner: "the drop movement though will have to be everywhere".
+static void linhaFocoCru(GfxRect r, float raioPx, float f, float a) {
+  const float raio = raioPx / (r.h > 1.0f ? r.h : 1.0f);
   if (gfx_foco_placa(r, raio, f, a)) return;
   if (ajustes_vidro()) gfx_cor(r, raio, 1, 1, 1, .12f * f * a);
   else gfx_cor(r, raio, .169f, .176f, .204f, f * a);
+}
+static void linhaFoco(GfxRect r, float raio, float f, float a) {
+  if (f <= 0.01f) return;
+  if (!gfx_foco_viaja(r, raio * r.h, f, a, linhaFocoCru)) linhaFocoCru(r, raio * r.h, f, a);
 }
 static void numero(char *s, size_t n, int v) { snprintf(s, n, "%d", v < 0 ? 0 : v); }
 static void tempo(char *s, size_t n, int minutos) {
@@ -317,7 +323,6 @@ void perfil_definir_estado(PerfilEstado novo, const char *m) {
   if ((novo == PERFIL_ESTADO_PRIVADO || novo == PERFIL_ESTADO_DESCONECTADO || novo == PERFIL_ESTADO_INDISPONIVEL) && temDados)
     estado = PERFIL_ESTADO_STALE;
 }
-PerfilEstado perfil_estado(void) { return estado; }
 int perfil_pediu_atualizar(void) { int p=pedirAtualizar; pedirAtualizar=0; return p; }
 
 void perfil_definir_dados(const PerfilDados *d) {
@@ -978,6 +983,7 @@ static void desenharDestaques(float a) {
   y = tituloCartao(r, "Mais vistos", a) + 8.0f;
   if (!n) { escrever(TXT_CAPTION2, "Nenhum destaque neste período.", PF_APOIO,
                      r.x + PF_PAD_X, y + 8.0f, r.w - PF_PAD_X * 2.0f, PF_ESC_AMIGO, a); return; }
+  gfx_foco_grupo(GFX_FOCO_PERFIL_VISTOS, r.x, r.y);   // Casa (2026-12-26): one liquid selection for the rows
   for (int i = 0; i < n; i++) {
     float f = focoItem[i];
     GfxRect lr = { r.x + PF_PAD_X, y, r.w - PF_PAD_X * 2.0f, PF_LIN_H };
@@ -1010,6 +1016,7 @@ static void desenharDestaques(float a) {
                PF_ESC_APOIO, a); }
     y += PF_LIN_H + PF_LIN_GAP;
   }
+  gfx_foco_grupo_fim();
 }
 
 // FRIENDS: the faces (the same drawing as the "Amigos assistindo" row and the Social panel, with the red ring of whoever is live), how many there are and how

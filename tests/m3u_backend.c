@@ -31,6 +31,7 @@ char *dados_ler(const char *nome){char cam[1024];assert(dados_caminho(cam,sizeof
 int dados_gravar(const char *nome,const char *body){char cam[1024];assert(dados_caminho(cam,sizeof cam,nome));FILE *f=fopen(cam,"wb");if(!f)return 0;size_t n=strlen(body);int ok=fwrite(body,1,n,f)==n;return fclose(f)==0&&ok;}
 int dados_gravar_leve(const char *nome,const char *body){return dados_gravar(nome,body);}
 int dados_apagar(const char *nome){char cam[1024];assert(dados_caminho(cam,sizeof cam,nome));return unlink(cam)==0;}
+const char *rede_ultimo_erro(void){return "";}
 int rede_saude_offline(void){return 0;}   // Casa (2026-12-15): stub for the M3U warning
 char *rede_baixar_bin_medido_controle(const char *url,int prazo,const char *const *cab,const RedeControle *ctl,long *bytes,RedeMedida *med){
   (void)url;(void)prazo;(void)cab;assert(ctl->max_bytes>0);pedidos++;
@@ -75,6 +76,51 @@ static void listaGrande(void){
   http=503;assert(!m3u_resolver_sessao(muitos[6].id,url,sizeof url,sessao,0));http=200;limitar=0;
   m3u_esquecer();free(l);
 }
+// Casa (2026-12-26): the list sent as a file (issue 30).
+static void escrever(const char *cam,const char *s,size_t n){FILE *f=fopen(cam,"wb");assert(f&&fwrite(s,1,n,f)==n&&!fclose(f));}
+static int arquivosNoDisco(void){DIR *d=opendir(pasta);struct dirent *e;int n=0;assert(d);while((e=readdir(d)))if(!strncmp(e->d_name,"m3u-arq-",8))n++;closedir(d);return n;}
+static int contar(const char *b,size_t n,void *u){(void)b;*(size_t *)u+=n;return 1;}
+static void listaArquivo(void){
+  char novo[1024],url[4096],interno[1100],epg[1100];size_t visto=0;long long bytes=0;
+  assert(dados_caminho(novo,sizeof novo,M3U_ARQUIVO_NOVO));
+  assert(!m3u_arquivo_parece(novo));                       // missing
+  escrever(novo,"<html>#EXTINF</html>",20);assert(!m3u_arquivo_parece(novo));
+  escrever(novo,"PK\3\4\0\0zip",9);assert(!m3u_arquivo_parece(novo));
+  assert(m3u_definir_lista("https://before.invalid/l.m3u")&&m3u_definir_epg("https://before.invalid/e.xml"));
+  escrever(novo,resposta,strlen(resposta));assert(m3u_arquivo_parece(novo));
+  pedidos=fluxos=0;http=500;                               // no network at all from here on
+  assert(m3u_arquivo_adotar(novo,NULL)&&access(novo,F_OK)&&arquivosNoDisco()==1);
+  snprintf(interno,sizeof interno,"%s",m3u_lista());
+  assert(m3u_configurado()&&m3u_arquivo_local(interno)&&!m3u_url_valida(interno));
+  assert(!strcmp(m3u_epg(),"https://before.invalid/e.xml"));   // kept
+  assert(!m3u_arquivo_local("arquivo:m3u-arq-p1/../x")&&!m3u_arquivo_local("arquivo:avatar.txt")&&!m3u_arquivo_local("https://a.invalid/"));
+  assert(!m3u_definir_lista(interno));                     // never typed as an address
+  assert(m3u_canais_sessao(canais,8,sessao)==2);
+  assert(m3u_resolver_sessao(canais[0].id,url,sizeof url,sessao,0)&&!strcmp(url,"https://cdn.invalid/one.ts"));
+  assert(m3u_arquivo_fluxo(interno,contar,&visto,&bytes)&&visto==strlen(resposta)&&bytes==(long long)visto);
+  m3u_esquecer();assert(!m3u_configurado()&&!arquivosNoDisco());
+  // Read again after a restart of the module (another session of the same profile), then replaced by another file.
+  escrever(novo,resposta,strlen(resposta));assert(m3u_arquivo_adotar(novo,"https://new.invalid/e.xml"));
+  sessao++;assert(!strcmp(m3u_lista(),interno)&&!strcmp(m3u_epg(),"https://new.invalid/e.xml"));
+  assert(m3u_canais_sessao(canais,8,sessao)==2);
+  { const char *outra="#EXTM3U\n#EXTINF:-1,Three\nhttps://cdn.invalid/three.ts\n";
+    escrever(novo,outra,strlen(outra));assert(m3u_arquivo_adotar(novo,NULL)&&arquivosNoDisco()==1);
+    assert(m3u_canais_sessao(canais,8,sessao)==1&&!strcmp(canais[0].nome,"Three")); }
+  // Over the in-memory ceiling: found by reading the file as a stream.
+  { size_t alvo=17u<<20,n=0;char *l=malloc(alvo+400);M3uCanal v[4];char *copia=strdup(resposta);int t2=0;assert(l&&copia);
+    n+=(size_t)sprintf(l,"#EXTM3U\n");while(n<alvo)n+=(size_t)sprintf(l+n,"#EXTINF:-1,Filler\nhttps://cdn.invalid/%zu.ts\n",n);
+    assert(m3u_processar(copia,interno,v,4,epg,sizeof epg,&t2)==2);free(copia);
+    // Not in this file; the "not found" must not outlive it when a second file (same address) has the channel.
+    escrever(novo,l,n);assert(m3u_arquivo_adotar(novo,NULL)&&!m3u_resolver_sessao(v[1].id,url,sizeof url,sessao,0));
+    n+=(size_t)sprintf(l+n,"%s",resposta+strcspn(resposta,"\n")+1);
+    escrever(novo,l,n);free(l);assert(m3u_arquivo_adotar(novo,NULL));
+    assert(m3u_resolver_sessao(v[1].id,url,sizeof url,sessao,0)&&!strcmp(url,"https://cdn.invalid/two.m3u8")); }
+  assert(!pedidos&&!fluxos);http=200;
+  // A failed move changes nothing; a URL in its place takes the file away.
+  assert(!m3u_arquivo_adotar(novo,NULL)&&!strcmp(m3u_lista(),interno)&&arquivosNoDisco()==1);
+  assert(m3u_definir_lista("https://after.invalid/l.m3u")&&!arquivosNoDisco());
+  escrever(novo,resposta,strlen(resposta));assert(m3u_arquivo_adotar(novo,"")&&m3u_definir_lista("")&&!arquivosNoDisco()&&!m3u_configurado());
+}
 static void *refresh(void *unused){(void)unused;assert(m3u_canais_sessao(canais,8,sessao)==2);return NULL;}
 int main(int argc,char **argv){
   assert(argc==2 && strlen(argv[1])<sizeof pasta);snprintf(pasta,sizeof pasta,"%s",argv[1]);assert(!mkdir(pasta,0700));
@@ -98,6 +144,7 @@ int main(int argc,char **argv){
   assert(m3u_definir_epg(""));assert(m3u_canais_sessao(canais,8,sessao)==2);
   assert(m3u_url_epg(url,sizeof url)&&!strcmp(url,"https://epg.invalid/auto.xml"));
   { const char *antes=resposta;listaGrande();resposta=antes; }
+  listaArquivo();
   // Casa (2026-12-15): a panel that only serves players gets one more request as VLC, and the stream search asks the same way.
   assert(m3u_definir_lista("https://vlc-only.invalid/get.php?u=x"));soVlc=1;pedidos=0;fluxos=0;
   assert(m3u_canais_sessao(canais,8,sessao)==2&&pedidos==2);
@@ -116,7 +163,9 @@ int main(int argc,char **argv){
   assert(perfil==2&&!m3u_configurado());assert(!m3u_resolver_sessao(id,url,sizeof url,sessao,0));
   assert(m3u_definir_lista("https://second.invalid/list"));
   resposta="<html>Login required</html>";assert(!m3u_canais_sessao(canais,8,sessao));
-  m3u_esquecer_todos();assert(!m3u_configurado());perfil=1;sessao++;assert(!m3u_configurado());
+  { char novo[1024];assert(dados_caminho(novo,sizeof novo,M3U_ARQUIVO_NOVO));escrever(novo,"#EXTINF:-1,A\nhttps://a.invalid/a\n",34);
+    assert(m3u_arquivo_adotar(novo,NULL)&&arquivosNoDisco()==1); }
+  m3u_esquecer_todos();assert(!arquivosNoDisco());assert(!m3u_configurado());perfil=1;sessao++;assert(!m3u_configurado());
   DIR *d=opendir(pasta);assert(d);struct dirent *e;int restantes=0;while((e=readdir(d)))if(e->d_name[0]!='.')restantes++;closedir(d);assert(restantes==0);assert(!rmdir(pasta));
   puts("m3u backend: cached playback, headers, refresh failure, profile cancellation and logout cleanup PASS");
 }

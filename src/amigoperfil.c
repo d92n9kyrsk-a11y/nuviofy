@@ -161,7 +161,8 @@ void amigoperfil_atualizar(float dt, Uint32 agora) {
 // Poster with the home's focus ring on the outside.
 static void cartaz(GfxRect r, const char *url, float f, float a) {
   float raio = NV_RAIO_CARD;
-  if (f > 0.01f) {
+  if (f > 0.01f && !ajustes_borda_foco()) { float g = 0.03f * f; r.x -= r.w * g; r.y -= r.h * g; r.w *= 1.0f + 2.0f * g; r.h *= 1.0f + 2.0f * g; }   // Casa (2026-12-26): no ring, the size marks the focus
+  if (f > 0.01f && ajustes_borda_foco()) {
     float ar, ag, ab, menor = r.w;
     GfxRect b = { r.x - NV_ANEL_FOCO, r.y - NV_ANEL_FOCO, r.w + 2 * NV_ANEL_FOCO, r.h + 2 * NV_ANEL_FOCO };
     ajustes_acento(&ar, &ag, &ab);

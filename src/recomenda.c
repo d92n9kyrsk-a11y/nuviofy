@@ -292,9 +292,6 @@ static const char *const GENERO_ROT[REC_GENEROS_N] = {
   "Família", "Fantasia", "Ficção científica", "Mistério", "Romance", "Suspense",
   "Terror"
 };
-const char *rec_genero_id(int i) {
-  return (i >= 0 && i < REC_GENEROS_N) ? GENERO_ID[i] : "";
-}
 const char *rec_genero_rotulo(int i) {
   return (i >= 0 && i < REC_GENEROS_N) ? GENERO_ROT[i] : "";
 }
@@ -651,13 +648,6 @@ static int contatoCanonico(const char *id, RecContato *saida) {
       if (!strcmp(contatos[i].id, c)) { *saida = contatos[i]; ok = 1; break; }
   SDL_UnlockMutex(mtx);
   return ok;
-}
-
-int recomenda_pessoa_canonica(const char *id, char *dst, size_t tam) {
-  RecContato c;
-  if (!contatoCanonico(id, &c)) return 0;
-  if (dst && tam) snprintf(dst, tam, "%s", c.id);
-  return 1;
 }
 
 int recomenda_identidade_situacao(void) {
@@ -3122,7 +3112,6 @@ static int  nAtivN;
 static RecEvento feedN[REC_FEED_MAX];
 static int  nFeedN;
 static char etagFeed[96];
-static int  pedirFeed;
 static RecAmigo amigo;
 static int  temAmigo, amigoEstado, amigoBuscar;
 static char amigoPedido[96];
@@ -3383,7 +3372,7 @@ static void socNovoLimpar(int apagar) {
   alcance = REC_ALCANCE_NAO_PERGUNTADO; alcancePendente = -2;
   nomePendente[0] = 0; temNomePendente = 0;
   nAtivN = 0;
-  nFeedN = 0; etagFeed[0] = 0; pedirFeed = 0;
+  nFeedN = 0; etagFeed[0] = 0;
   temAmigo = 0; amigoEstado = REC_SOC_NADA; amigoBuscar = 0; amigoPedido[0] = 0;
   if (apagar) {
     recApagar(REC_ARQ_ALCANCE); recApagar(REC_ARQ_FEED); recApagar(REC_ARQ_AMIGO);
@@ -3527,13 +3516,6 @@ int recomenda_atividade(const RecAtiv *a) {
   // Progresso espera o ciclo de 60 s; o resto (comecou, terminou, reagiu) sai ja.
   if (!progresso) acordar();
   return 1;
-}
-
-void recomenda_feed_pedir(void) {
-  if (!recomenda_ativo()) return;
-  if (!mtx) mtx = SDL_CreateMutex();
-  SDL_LockMutex(mtx); pedirFeed = 1; SDL_UnlockMutex(mtx);
-  acordar();
 }
 
 int recomenda_feed_n(void) {
@@ -3783,15 +3765,14 @@ static void enviarAtivNova(const char **cab) {
   }
 }
 
-static void lerFeedNovo(const char **cab, int forcar) {
+static void lerFeedNovo(const char **cab) {
   const char *cabs[5];
   char cabEtag[160], etagNovo[96] = "", *r = NULL;
   unsigned ger;
   int st = 0, k = 0, n;
   RecEvento *tmp = NULL;
   if (!recTravarFio()) { free(r); free(tmp); return; }
-  if (!forcar && !pedirFeed) { recDestravarFio(); return; }
-  pedirFeed = 0;
+ 
   ger = geracao;
   while (k < 3 && cab[k]) { cabs[k] = cab[k]; k++; }
   cabs[k] = NULL; cabs[k + 1] = NULL;
@@ -3909,7 +3890,7 @@ static int ciclo(void) {
     lerSugestoes(cab);
     conciliarPerfil(cab);
     lerPedidos(cab);
-    lerFeedNovo(cab, 1);
+    lerFeedNovo(cab);
     if (!recTravarFio()) return 0;
     contatosMs = SDL_GetTicks() + REC_CONTATOS_MS;
     recDestravarFio();
@@ -3917,7 +3898,7 @@ static int ciclo(void) {
     if (forcarContatos || (Sint32)(SDL_GetTicks() - contatosMs) >= 0) {
       lerContatos(cab);
       lerSugestoes(cab);
-      lerFeedNovo(cab, 1);
+      lerFeedNovo(cab);
       if (!recTravarFio()) return 0;
       contatosMs = SDL_GetTicks() + REC_CONTATOS_MS;
       recDestravarFio();
@@ -3929,7 +3910,6 @@ static int ciclo(void) {
     // the moment the tab opens): a small GET, the size of the feed that already goes out every cycle.
     lerPedidos(cab);
   }
-  lerFeedNovo(cab, 0);
   enviarAparecer(cab);
   enviarAlcance(cab);
   enviarNomeNovo(cab);
@@ -4309,21 +4289,23 @@ void recomenda_desenhar(Uint32 agora) {
   recomenda_desenharCorpo_(agora);
   ESCALA_SE_COUBER_FIM();
 }
+// Casa (2026-12-19): the card opens and closes with Liquid Glass UI's GlassDialog motion (scale 0.92 to 1 on their
+// spring, 30% backdrop), in place of the old slide and 72% veil.
+static GfxJanela recomendaJan;
 static void recomenda_desenharCorpo_(Uint32 agora) {
-  float a, dy, x, y;
+  float a, x, y, ji;
   char buf[320];
   (void)agora;
-  if (cartaoEntrada < 0.002f) return;
   a = anim_suave(cartaoEntrada);
-  dy = (1.0f - a) * 36.0f;
 
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0,
-          0.72f * cartaoEntrada);
-  { GfxRect c = { RC_X, RC_Y + dy, RC_W, RC_H };
+  gfx_janela_veu(&recomendaJan, cartaoAberto);
+  ji = gfx_janela_ini(&recomendaJan, (GfxRect){ RC_X, RC_Y, RC_W, RC_H }, cartaoAberto, &a);
+  if (!ji) return;
+  { GfxRect c = { RC_X, RC_Y, RC_W, RC_H };
     gfx_vidro_ou_solido(c, 0.030f, GFX_VIDRO_DENS_MODAL, a, 0.075f, 0.078f, 0.088f, 0.98f); }
-  gfx_recorte(RC_X, RC_Y + dy, RC_W, RC_H);
+  gfx_recorte(RC_X, RC_Y, RC_W, RC_H);
 
-  { GfxRect p = { RC_X + RC_PAD, RC_Y + dy + (RC_H - RC_POSTER_H) * 0.5f,
+  { GfxRect p = { RC_X + RC_PAD, RC_Y + (RC_H - RC_POSTER_H) * 0.5f,
                   RC_POSTER_W, RC_POSTER_H };
     // Poster requested by the width it is drawn at (RC_POSTER_W=220, cap 288): the single 640 decoded 2.4 MB per card poster.
     // See tests/artemenor.c.
@@ -4338,7 +4320,7 @@ static void recomenda_desenharCorpo_(Uint32 agora) {
     } }
 
   x = RC_X + RC_PAD + RC_POSTER_W + 44.0f;
-  y = RC_Y + dy + 66.0f;
+  y = RC_Y + 66.0f;
   { TxtLinha t = txt_linha(TXT_CAPTION2, i18n("RECOMENDAÇÃO DE UM AMIGO"),
                            150, 154, 165, 255);
     txt_desenhar_alpha(t, x, y, a * 0.92f); y += t.h + 14.0f; }
@@ -4378,13 +4360,14 @@ static void recomenda_desenharCorpo_(Uint32 agora) {
       txt_desenhar_alpha(t, sx, y + (REC_SELO_H - t.h) * 0.5f, a * 0.85f);
     } }
 
-  y = RC_Y + dy + RC_H - 70.0f;
+  y = RC_Y + RC_H - 70.0f;
   { TxtLinha t = txt_linha(TXT_CAPTION2, i18n("OK para abrir"), 200, 204, 214, 255);
     txt_desenhar_alpha(t, x, y, a * 0.9f); }
   { TxtLinha t = txt_linha(TXT_CAPTION2, i18n("Voltar para depois"),
                            150, 154, 165, 255);
     txt_desenhar_alpha(t, RC_X + RC_W - RC_PAD - t.w, y, a * 0.85f); }
   gfx_sem_recorte();
+  gfx_janela_fim(ji);
 }
 
 void recomenda_abrir_sessao(void) {

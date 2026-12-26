@@ -12,6 +12,9 @@
 // End of the object/array that starts at `p` (which points to '{' or '['), respecting quotes
 // and escapes.
 const char *js_fim(const char *p);
+// Casa (2026-12-22): the end of a list element that may be a text. js_fim gives back the start of a text and js_prox
+// stops there, so a list of texts ended at the first one.
+const char *js_fim_elemento(const char *p);
 
 // Presence of the key in [ini,fim), including null or malformed values. It lets you tell a
 // missing field from an invalid number without converting.
@@ -30,6 +33,10 @@ int js_texto_linhas(const char *ini, const char *fim, const char *chave,
 // The same decoder for a JSON string already in hand: `p` points to the opening quote (an array
 // element, with no key for js_texto to find).
 int js_cadeia(const char *p, char *dst, size_t tam);
+// Casa (2026-12-19): js_cadeia for a short array element (a genre): same decoder, but the scan is
+// bounded to 1 KB instead of a strlen of the whole document, so a catalogue of hundreds of items
+// does not walk its body once per genre. Writes "" when the element is not a string.
+int js_cadeia_curta(const char *p, char *dst, size_t tam);
 
 // Number of "chave". It requires the character after the key to be a digit or sign, which avoids
 // matching an OBJECT with the same name: the real case is {"currentTime":{"currentTime":8580}},
@@ -93,5 +100,23 @@ int js_texto_raiz(const char *corpo, const char *chave, char *dst, size_t tam);
 // "up to the end of the string".
 int js_texto_raiz_em(const char *ini, const char *fim, const char *chave,
                      char *dst, size_t tam);
+
+// Casa (2026-12-23): TITLES THE APP CANNOT DRAW (legivel.h), in a TMDB answer. TMDB gives the original title when nobody
+// translated it, and a Hindi or Georgian one came out as squares. The three below work on the raw text of the answer, so
+// that every reader of TMDB (rows, title page, collections, a person's films) gets the right title without knowing.
+//
+// "Title" is the `title` or `name` of an object that has an `id` and an `original_title`/`original_name`: films, series and
+// people, and nothing else of the answer.
+//
+// How many films and series cannot be drawn (a person's name is the same in every language: not worth a request, but
+// js_titulos_trocar puts it right when there is another answer anyway). One pass over the text, nothing allocated.
+int js_titulos_ilegiveis(const char *corpo);
+// Which one: the first still unreadable film or series (people are skipped) after skipping `pular` of them. 1 if there is one.
+int js_titulo_ilegivel(const char *corpo, int pular, long *id, int *serie);
+// Replaces in `*corpo` (malloc, may be reallocated) each unreadable title with the one `outro` has for the same id, when that
+// one can be drawn. `outro` is the same request in another language. Returns how many it replaced; the rest is untouched.
+int js_titulos_trocar(char **corpo, const char *outro);
+// From the answer of /movie|tv/<id>/translations: the English title if it can be drawn, else the first one in Latin letters.
+int js_titulo_traducao(const char *corpo, int serie, char *dst, size_t tam);
 
 #endif

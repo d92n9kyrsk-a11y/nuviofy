@@ -43,6 +43,15 @@ int extplayer_escolher(int anime, int modoFilme, const char *pkgFilme,
 
 static struct { char pkg[96]; char nome[48]; } apps[EXTPLAYER_APPS_MAX];
 static int nApps;
+// Casa (2026-12-23): the list is only asked again when it may have changed. Asking is a blocking call to
+// Android's PackageManager on the draw thread (32 ms measured on the Mi Box at every opening of Settings,
+// inside a first frame of 116 ms; the same call at every source open when the saved mode names an app).
+// A player is installed or removed by leaving the app, so the list is marked old when the app comes back
+// to the foreground (main.c) and stays valid otherwise. What this misses: a package installed from
+// outside with the app in front (adb, a remote install) shows up after the next return or restart.
+static int appsVelhos = 1;
+void extplayer_apps_envelhecer(void) { appsVelhos = 1; }
+void extplayer_atualizar_apps_se_preciso(void) { if (appsVelhos) extplayer_atualizar_apps(); }
 
 void extplayer_atualizar_apps(void) {
   char *lista = android_listar_players(), *linha = lista;
@@ -59,7 +68,7 @@ void extplayer_atualizar_apps(void) {
     }
     linha = nl ? nl + 1 : NULL;
   }
-  if (lista) nApps = n;   // consulta que falhou mantem a lista anterior
+  if (lista) { nApps = n; appsVelhos = 0; }   // consulta que falhou mantem a lista anterior (and is asked again)
   free(lista);
 }
 int extplayer_n_apps(void) { return nApps; }
@@ -95,7 +104,14 @@ int extplayer_tentar(const char *url, const char *titulo, int anime,
   const char *pkg;
   if (!url || !url[0]) return 0;
   if (perguntaAberta) return 1;   // modal aberto: o segundo pedido espera a resposta
-  extplayer_atualizar_apps();
+  // Casa (2026-12-22): the list of installed players is a blocking question to Android's PackageManager
+  // (one label load per app) and it was asked here, on the draw thread, at EVERY source open: films,
+  // episodes and each channel the guide's preview opens. It is the only blocking call between the marks
+  // "fonte escolhida" and "abrir: url ao pipeline", and on the Mi Box that frame lasted 180 ms (243 ms with
+  // the box short of memory), all of it in the update. The list only matters when the saved mode names an
+  // app (EXTPLAYER_APP), to see that it is still installed: the other modes never look at it.
+  if (ajustes_player_externo(0) == EXTPLAYER_APP || ajustes_player_externo(1) == EXTPLAYER_APP)
+    extplayer_atualizar_apps_se_preciso();   // Casa (2026-12-23): see appsVelhos
   d = extplayer_escolher(anime, ajustes_player_externo(0), ajustes_player_pacote(0),
                          ajustes_player_externo(1), ajustes_player_pacote(1),
                          extplayer_app_instalado, &pkg, &recuou);

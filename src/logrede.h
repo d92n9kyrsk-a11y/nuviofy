@@ -36,5 +36,9 @@ void logrede_segnala_aprire(void);
 const char *logrede_segnala_url(void);
 // Casa (2026-12-15): 1 = the line goes into the report (exposed for tests). `linha` is not changed.
 int logrede_segnala_linha(const char *linha);
+// Casa (2026-12-19): the "Report a problem" text itself (header, filtered lines, previous session), already
+// cleaned like /segnala.txt; malloc'd, NUL-terminated, *n = its length. NULL without a log or memory.
+// It exists for the public upload (logpublica.h), which cleans it once more before sending.
+char *logrede_segnala_texto(size_t *n);
 
 #endif

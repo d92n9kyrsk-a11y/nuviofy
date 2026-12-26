@@ -31,7 +31,8 @@ typedef enum {
   FILEIRA_POSTER_GRANDE,
   // 16/10: the landscape panel of the focus on the left (art, logo and card) and the poster row on the right; the panel follows the row's focus.
   FILEIRA_HEROI_DIVIDIDO,
-  FILEIRA_POSTER       // Explicit portrait row style, independent of global landscape.
+  FILEIRA_POSTER,      // Explicit portrait row style, independent of global landscape.
+  FILEIRA_CANAIS       // Casa (2026-12-22): live channels (canaisfil.h, R52); the columns are not catalog items
 } TipoFileira;
 
 // The item under focus, with the rectangle it occupies on screen IN THIS FRAME. The transition to the detail starts from there: the card
@@ -53,11 +54,8 @@ int  home_cartao_foco_por_cima(int indice); // repinta o cartao focado (menu do 
 int  home_item_focado(HomeItem *out);      // 0 if the focus has not been drawn yet
 // Rectangle (real screen) of the focused card in any row, stack and folder included. 0 with no focused card in this frame (highlight, empty row).
 int  home_ancora_foco(GfxRect *out);
-int  home_n_artes(void);                   // acervo de backdrops, usado pelo detalhe
 // Is there a row built? It lets the app know the catalog ARRIVED after startup, not only that it existed when opening.
 int  home_tem_fileiras(void);
-const char *home_arte(int i);
-const char *home_backdrop(int i);   // art of the title i of the catalog
 void home_evento(const SDL_Event *e);
 void home_atualizar(float dt, Uint32 agora);
 // Stage: the veil over the whole screen with the light on the focused title; above everything on the home (the bar included), before the
@@ -101,6 +99,11 @@ int home_foco_hero(void);
 int home_streaming_barra(const int **pastas);
 // The home keeps assembling but is NOT on screen (profile choice): the highlight neither rotates nor prefetches while it is hidden.
 void home_oculta(int oculta);
+// Casa (2026-12-18): draws Home into an invisible thumbnail behind the profile choice, so its art is decoded before it opens.
+void home_aquecer(Uint32 agora);
+int home_abertura_pronta(void);
+void home_aquecer_invalidar(void);
+void home_aquecer_soltar(void);
 void home_painel_aberto(int aberto);   // Saved/Social panel in front: the carousel does not rotate
 void home_encerrar(void);
 // Records the interrupted title for the contextual "Retomar agora" (Resume now) strip. The strip exists only while the progress makes sense
@@ -116,15 +119,17 @@ const char *home_retomar_imdb(void);
 void home_retomar_dispensar(void);
 void home_retomar_esquecer(void);
 int  home_quer_sair(void);
+// Casa (2026-12-23): 1 once when the person confirmed the exit with Back. home_quer_sair stays for the system quit.
+int  home_pediu_sair(void);
 int  home_pediu_abrir(void);   // OK pressionado: consome o pedido
-void home_pedir_abrir(void);   // asks for the focused title's page (card menu)
 int  home_foco_retomada(void); // card focado e de retomada (OK nele toca)
 int  home_pediu_tocar(void);   // OK on a resume card with "OK on the card" = Resume
 int  home_pediu_menu(void);    // LEFT in the first column: calls the menu
 int home_pediu_social(void);
-int home_pediu_pessoa_social(CatItem *saida);
 // OK on a channel row ("See all" of it, or on a channel card, which then receives the id so the guide opens already focused on it). `id` may be NULL.
 int  home_pediu_guia(char *id, int tam);
+// Casa (2026-12-22): OK on a card of the Live TV row (R52): the source key, id and name of the channel to play.
+int  home_pediu_canal(char *chave, size_t nc, char *id, size_t ni, char *nome, size_t nn);
 
 // OK on the "See all" of the Library row (#672): the router switches to TELA_BIBLIOTECA.
 int  home_pediu_biblioteca(void);

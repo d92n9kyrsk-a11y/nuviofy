@@ -173,7 +173,11 @@ static void irPara(int pg) {
   memset(colAnim, 0, sizeof colAnim);
 }
 
+// Casa (2026-12-22): opens and closes with Liquid Glass UI's GlassDialog motion (scale 0.92 to 1 on their spring, 30 %
+// backdrop), in place of the slide and the heavier veil.
+static GfxJanela pessoasJan;
 static void abrirComum(void) {
+  if (!aberto) memset(&pessoasJan, 0, sizeof pessoasJan);
   aberto = 1;
   aviso[0] = 0; avisoAte = 0; avisoErro = 0;
   opAtual = 0; confirmando = -1; voltaPara = -1; tecladoPara = 0;
@@ -519,8 +523,10 @@ static void abrirTeclado(int alvo) {
     teclado_abrir_com("Apelido", "Como as pessoas vão te achar. Use - entre as palavras.",
                       REC_APELIDO_MAX, ALFA_TEXTO, rasc.apelido[0] ? rasc.apelido : NULL);
   else
+    // Casa (2026-12-19): the bio is a sentence, so its alphabet has the space. Without it the text typed on a phone
+    // (Shield app, our QR page) lost every space, and reopening a saved bio dropped the spaces the '-' had become.
     teclado_abrir_com("Bio curta", "Uma frase sobre você. Sem e-mail nem link.",
-                      REC_BIO_MAX, ALFA_TEXTO, rasc.bio[0] ? rasc.bio : NULL);
+                      REC_BIO_MAX, "abcdefghijklmnopqrstuvwxyz0123456789- ", rasc.bio[0] ? rasc.bio : NULL);
 }
 
 // Asks for a list and goes straight to it, with the skeleton: the response arrives on the
@@ -1365,7 +1371,7 @@ void pessoas_desenhar(Uint32 agora) {
   ESCALA_SE_COUBER_FIM();
 }
 static void pessoas_desenharCorpo_(Uint32 agora) {
-  float a = anim_suave(anim), alt, x, y, cab, jh, hx, hy, ly;
+  float a, alt, x, y, cab, jh, hx, hy, ly, ji;
   int i;
   RecPessoa c;
   int temC = 0;
@@ -1376,10 +1382,12 @@ static void pessoas_desenharCorpo_(Uint32 agora) {
   jh = janelaH(cab);
   alt = PE_PAD * 2.0f + cab + jh + PE_RODAPE;
   x = (NV_TELA_W - PE_W) * 0.5f;
-  y = (NV_TELA_H - alt) * 0.5f + (1.0f - a) * 40.0f;
+  y = (NV_TELA_H - alt) * 0.5f;
 
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, (ajustes_vidro() ? 0.55f : 0.66f) * anim);
+  gfx_janela_veu(&pessoasJan, aberto);
   gfx_vidro_cobrir();
+  ji = gfx_janela_ini(&pessoasJan, (GfxRect){ x, y, PE_W, alt }, aberto, &a);
+  if (!ji) return;
   // The ISLAND in the material of the other Glass UI ones (plrui_material): the same core
   // as the Fonts sheet and the player, glass or solid depending on the setting.
   plrui_material((GfxRect){ x, y, PE_W, alt }, PE_RAIO, 1, a);
@@ -1409,6 +1417,9 @@ static void pessoas_desenharCorpo_(Uint32 agora) {
     ponteiro_rolagem(toqueRolar);
   }
 #endif
+  // Casa (2026-12-26): one liquid selection for the rows (gfx_foco_grupo, gfx.c): "the drop movement though will have
+  // to be everywhere". The point scrolls with the rows.
+  gfx_foco_grupo(GFX_FOCO_PESSOAS, hx, ly - rolagem);
   for (i = 0; i < nL; i++) {
     float ry = ly + linhaY[i] - rolagem, h = alturaLinha(&linhas[i]);
     if (ry + h < ly - 8.0f || ry > ly + jh + 8.0f) continue;
@@ -1425,6 +1436,7 @@ static void pessoas_desenharCorpo_(Uint32 agora) {
       default:       desenhaNav(hx, ry, i, a); break;
     }
   }
+  gfx_foco_grupo_fim();
   gfx_sem_recorte();
   // There is more above/below: the thread on the window's edge lights up.
   if (rolagem > 1.0f)
@@ -1434,5 +1446,6 @@ static void pessoas_desenharCorpo_(Uint32 agora) {
 
   pnRegistrar = 0;
   desenhaRodape(hx, y + alt - PE_PAD - PE_RODAPE + 18.0f, a);
+  gfx_janela_fim(ji);
   teclado_desenhar(agora);
 }

@@ -183,9 +183,15 @@ int  sync_home_fontes_prontas(void);
 // It is cleared in sync_reaplicar_ajustes (login / profile switch / "Atualizar" ("Refresh")), which also
 // discards the pending upload: it belongs to the previous profile.
 void sync_proteger_ajustes_locais(void);
+int  sync_ajustes_restaurando(void);   // Casa (2026-12-26): 1 while the account's settings are still on the way
 // 2.1: marks settings pending for ANOTHER profile (copy or edit by the administrator). It only writes the
 // local mark; the push happens when that profile is the active one.
 void sync_marcar_ajustes_pendentes_perfil(int perfil);
+// Casa (21/12/2026): R44, "Copy settings from another TV". A malloc'd copy of the last account blob pulled for the
+// active profile (NULL when there is none yet), and a number that changes with each new blob so the settings screen
+// can cache what it read from it.
+char *sync_ajustes_blob_copia(void);
+unsigned sync_ajustes_blob_geracao(void);
 
 // Sends a service credential to the ACCOUNT, so the person's other devices inherit the link. `credJson`
 // is the ready object (the server stores whatever comes). BLOCKS: call it from a thread, or accept the
@@ -211,7 +217,5 @@ long sync_copia_quando(void);
 // The addons in use, for the same reason: 0 = came from the account; 1 = from the copy (server down);
 // 2 = the server failed and there is no copy on this device.
 int  sync_addons_fora(void);
-
-void sync_encerrar(void);
 
 #endif

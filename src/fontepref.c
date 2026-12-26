@@ -3,6 +3,7 @@
 // addon, then provider + audio track), why the key cannot be the
 // url, and why the preference wins.
 #include "fontepref.h"
+#include "fontenota.h"
 #include "idbase.h"
 #include "dados.h"
 #include "ajustes.h"
@@ -219,8 +220,11 @@ void fontepref_trilha(const Stream *s, char *dst, unsigned tam) {
   // in one place: Torrentio sends the flags in `title` (which becomes the
   // description), AIOStreams writes "Dual Audio" in `name`, and some groups only
   // leave the mark in the file name.
+  int itunes;
   { char bruto[6000];
     snprintf(bruto, sizeof bruto, "%s %s %s", s->rotulo, s->descricao, s->arquivo);
+    // Casa (2026-12-18): "iT" is iTunes; its Italian flag is not an audio mark (fontenota_it_itunes).
+    itunes = fontenota_it_itunes(bruto);
     normalizar(bruto, texto, sizeof texto); }
   len = (int)strlen(texto);
 
@@ -232,7 +236,7 @@ void fontepref_trilha(const Stream *s, char *dst, unsigned tam) {
     // function called per source in the list.
     if ((unsigned char)texto[i] == 0xF0 && i + 8 <= len &&
         bandeira((const unsigned char *)texto + i, cod)) {
-      if (!jaTem(marcas, n, cod)) snprintf(marcas[n++], 6, "%s", cod);
+      if (!jaTem(marcas, n, cod) && !(itunes && !strcmp(cod, "IT"))) snprintf(marcas[n++], 6, "%s", cod);
       i += 7;
     }
   }
@@ -1009,6 +1013,15 @@ static int contemMarcas(const char *t, const char *lembrada) {
   return 1;
 }
 
+// Casa (2026-12-18): "approximate audio" means today's label keeps every remembered mark and adds some. A
+// remembered source WITHOUT marks has nothing to keep, so every label of the same addon passed, audio
+// marks included: on the Mi Box a film remembered as "Flusso / no mark" (an Italian release) started on a
+// Flusso release marked for other languages, in Ukrainian (owner, 18/12). With no remembered mark only a
+// label without marks counts as the same audio; the release fingerprint keeps its own rule.
+static int marcasAproximadas(const char *t, const char *lembrada) {
+  return lembrada[0] ? contemMarcas(t, lembrada) : !t[0];
+}
+
 static int porTrilha(const FontePref *p) {
   int i, melhor = -1, melhorNota = -1, total = stream_n(), passo;
   // TWO STEPS. 1: provider AND track equal (the strict match as always). 2: same provider and today's track CONTAINS the marks of the
@@ -1026,7 +1039,7 @@ static int porTrilha(const FontePref *p) {
       if (!s || !s->provedor[0]) continue;
       if (strcasecmp(s->provedor, p->provedor)) continue;
       fontepref_trilha(s, t, sizeof t);
-      if (passo == 0 ? strcmp(t, p->trilha) != 0 : !contemMarcas(t, p->trilha)) continue;
+      if (passo == 0 ? strcmp(t, p->trilha) != 0 : !marcasAproximadas(t, p->trilha)) continue;
       n = nota(s, p);
       if (n > melhorNota) { melhorNota = n; melhor = i; }
     }
@@ -1112,7 +1125,9 @@ static int casar(const FontePref *p, const Stream *s, const char **como) {
   if ((lp = pontosLanc(p->provedor, p->lancamento, s)) > 0) {
     char t[FONTEPREF_TRILHA];
     fontepref_trilha(s, t, sizeof t);
-    if (!contemMarcas(t, p->trilha)) lp = 0;
+    // Casa (2026-12-18): a remembered source without marks only matches an
+    // unmarked release too (review of the Ukrainian-audio fix).
+    if (!marcasAproximadas(t, p->trilha)) lp = 0;
   }
   if (lp > 0) {
     pts += lp; best = lp; c = lp >= 1000 ? "lancamento" : "lancamento sem grupo";
@@ -1127,13 +1142,13 @@ static int casar(const FontePref *p, const Stream *s, const char **como) {
     // resolution as the remembered one, and only when the remembered one had
     // a tier — the scan costs nothing for everything else. Same audio guard as
     // the release.
-    if (p->nivel[0] && s->altura == p->altura && contemMarcas(t, p->trilha)) {
+    if (p->nivel[0] && s->altura == p->altura && marcasAproximadas(t, p->trilha)) {
       char nv[FONTEPREF_NIVEL];
       fontepref_nivel(s, nv, sizeof nv);
       if (nv[0] && !strcmp(nv, p->nivel)) { pts += 400; if (400 > best) { best = 400; c = "nivel (SeaDex/tier)"; } }
     }
     if (!strcmp(t, p->trilha)) { pts += 200; if (200 > best) { best = 200; c = "provedor e audio"; } }
-    else if (contemMarcas(t, p->trilha)) { pts += 100; if (100 > best) { best = 100; c = "provedor e audio aproximado"; } }
+    else if (marcasAproximadas(t, p->trilha)) { pts += 100; if (100 > best) { best = 100; c = "provedor e audio aproximado"; } }
   }
   if (!pts) return -1;
   if (como) *como = c;
@@ -1209,6 +1224,18 @@ const FontePref *fontepref_memoria(const char *id) {
   fontepref_id_base(id, base, sizeof base);
   k = autoAchar(base);
   return autoUsavel(k) ? &tabAuto[k].p : NULL;
+}
+
+// Casa (2026-12-24): is `s` the source the person picked by hand for this title? The same match the sheet uses, held to
+// the release (with its group) or the bingeGroup, so a mere same-provider hit does not count. tocarFonteGuardada asks it
+// before dropping a saved link as too heavy for Balanced: a hand pick is the person's own choice.
+int fontepref_e_escolha_manual(const char *id, const Stream *s) {
+  char base[24];
+  const FontePref *p;
+  if (!id || !s) return 0;
+  fontepref_id_base(id, base, sizeof base);
+  p = fontepref_do_titulo(base);
+  return p && casar(p, s, NULL) >= 1000;
 }
 
 int fontepref_escolher_manual(const char *id) {
@@ -1301,6 +1328,10 @@ static int escolherManual(const FontePref *p) {
   // ONE pass over the whole list, by points (fontepref.h). Nothing matched:
   // -1, and the automatic takes over as always: the remembered one never locks the choice.
   int melhor = melhorManual(p, stream_n(), itemGlobal, NULL, &como);
+  // Casa (2026-12-22): the detail page re-asks every second, which filled the log with the same line once a second.
+  static char ultId[sizeof p->id]; static int ultMelhor = -2;
+  if (melhor == ultMelhor && !strcmp(ultId, p->id)) return melhor;
+  ultMelhor = melhor; snprintf(ultId, sizeof ultId, "%s", p->id);
   if (melhor >= 0)
     printf("[fonte] preferida de %s na posicao %d por %s (lancamento=%s)\n", p->id, melhor, como,
            p->lancamento[0] ? p->lancamento : "-");

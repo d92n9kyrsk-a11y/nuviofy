@@ -1,5 +1,6 @@
 // Pecas do player no Glass UI — ver plrui.h.
 #include "plrui.h"
+#include "pausavidro.h"   // Casa (2026-12-18)
 #include "ajustes.h"
 #include "anim.h"
 #include "idioma.h"
@@ -42,13 +43,33 @@ void plrui_cartao(GfxRect r, float raioPx, float a) {
   if (r.w <= 0.0f || r.h <= 0.0f || a <= 0.002f) return;
   gfx_rect((GfxRect){ r.x - 20.0f, r.y - 6.0f, r.w + 40.0f, r.h + 40.0f }, 0, GFX_SOMBRA,
            1.0f, 0, 0, 0.5f, 0, 0, 0, 0.36f * a);
-  gfx_vidro_material(r, raio, GFX_VIDRO_DENS, a);
+  gfx_vidro_material_cartao(r, raio, a);   // Casa (2026-12-19): Liquid Glass UI's card glass
 }
 
-void plrui_linha_foco(GfxRect r, float raioPx, float a) {
+// Casa (2026-12-19): a popup (the "..." menu, the rating pill) takes Liquid Glass UI's popup glass, whose unit is
+// the trigger's height; glass off falls back to plrui_cartao.
+void plrui_popup(GfxRect r, float raioPx, float gatilhoH, float a) {
   float raio = raioDe(r, raioPx);
+  if (!ajustes_vidro()) { plrui_cartao(r, raioPx, a); return; }
+  if (r.w <= 0.0f || r.h <= 0.0f || a <= 0.002f) return;
+  gfx_rect((GfxRect){ r.x - 20.0f, r.y - 6.0f, r.w + 40.0f, r.h + 40.0f }, 0, GFX_SOMBRA,
+           1.0f, 0, 0, 0.5f, 0, 0, 0, 0.36f * a);
+  gfx_vidro_material_popup(r, raio, gatilhoH, a);
+}
+
+// Casa (2026-12-26): the drawing itself is plrui_linha_foco_cru; plrui_linha_foco first asks the list's liquid selection
+// (gfx_foco_grupo, gfx.c). The owner: "the drop movement though will have to be everywhere". Inside a list that has
+// one, the row only says where its focus is and how strong (its alpha is its strength, so in a cross-fade the row
+// that comes up is where the selection goes) and the list draws this same surface in the box the selection is in on
+// its way. Outside such a list, and wherever the Bubble's liquid movement is off, nothing changes.
+void plrui_linha_foco_cru(GfxRect r, float raioPx, float f, float a) {
+  float raio = raioDe(r, raioPx);
+  a *= f;
   if (a <= 0.002f) return;
   if (gfx_foco_placa(r, raio, 1.0f, a)) return;
+  // Casa (2026-12-20): the focused row is Liquid Glass UI's GlassCard (Live TV guide rows, player lists); with
+  // their shader off, or over live video, the white 12% plate as before.
+  if (gfx_lg_cartao(r, raio, a)) return;
   if (ajustes_vidro()) { gfx_cor(r, raio, 1, 1, 1, 0.12f * a); return; }
   gfx_rect((GfxRect){ r.x - 14.0f, r.y - 2.0f, r.w + 28.0f, r.h + 30.0f }, 0, GFX_SOMBRA,
            1.0f, 0, 0, 0.5f, 0, 0, 0, 0.40f * a);
@@ -56,6 +77,16 @@ void plrui_linha_foco(GfxRect r, float raioPx, float a) {
   // inset 0 1px 0 rgba(255,255,255,.06): o filete claro de cima.
   gfx_brilho_topo(r, raio, 2.0f / (r.h > 2.0f ? r.h : 2.0f), 1, 1, 1, 0.06f * a);
 }
+void plrui_linha_foco(GfxRect r, float raioPx, float a) {
+  if (a <= 0.002f) return;
+  if (gfx_foco_viaja(r, raioPx, a, 1.0f, plrui_linha_foco_cru)) return;
+  plrui_linha_foco_cru(r, raioPx, a, 1.0f);
+}
+
+// Casa (2026-12-20): every row focus is dark underneath (glass card, white 12% plate, solid #2B2D34, and even the
+// accent plate, at most ~0.28 bright), so the dark ink (18) of a light accent vanished on it (category drawer of the
+// TV guide, Mi Box). Light ink always; pure white only where the accent already asks for it.
+int plrui_linha_foco_tinta(void) { return ajustes_tinta_foco() == 255 ? 255 : 245; }
 
 static void pilulaFoco(GfxRect r, float a, int video);
 void plrui_pilula_foco(GfxRect r, float a) {
@@ -67,6 +98,10 @@ void plrui_pilula_foco_video(GfxRect r, float a) {
 static void pilulaFoco(GfxRect r, float a, int video) {
   float ar, ag, ab;
   if (a <= 0.002f) return;
+  // Casa (2026-12-19): with glass on, the focused pill is Liquid Glass UI's tinted GlassButton glass, the same as every
+  // other button (gfx_vidro_botao_lente: no swell, these sit in clipped strips and rows). Its ink stays the accent's
+  // contrast ink (gfx_vidro_tinta == ajustes_tinta_foco).
+  if (!video && ajustes_vidro()) { gfx_vidro_botao_lente(r, 0.5f, 1.0f, a); return; }
   ajustes_acento(&ar, &ag, &ab);
   gfx_rect((GfxRect){ r.x - 22.0f, r.y - 4.0f, r.w + 44.0f, r.h + 40.0f }, 0, GFX_SOMBRA,
            1.0f, 0, 0, 0.5f, ar, ag, ab, 0.42f * a);
@@ -76,7 +111,9 @@ static void pilulaFoco(GfxRect r, float a, int video) {
 }
 
 void plrui_botao_repouso(GfxRect r, float a) {
-  if (ajustes_vidro()) { gfx_vidro_painel(r, 0.5f, 0.55f, a); return; }
+  // Casa (2026-12-19): announcing the drop shadow first lets Liquid Glass UI's GlassButton draw the resting body
+  // (gfx_vidro_sombra + gfx_vidro_painel, as on the detail page); without their shader the old glass is drawn.
+  if (ajustes_vidro()) { gfx_vidro_sombra(r, 0.5f, a); gfx_vidro_painel(r, 0.5f, 0.55f, a); return; }
   gfx_cor(r, 0.5f, 0.141f, 0.149f, 0.173f, a);
 }
 
@@ -106,7 +143,50 @@ void plrui_disco_osd(GfxRect r, float a) {
   gfx_anel(r, 0.5f, 1.0f, 1.0f, 1.0f, 1.0f, 0.14f * a);
 }
 
-int plrui_tinta(void) { return ajustes_tinta_foco(); }
+// Casa (2026-12-18): LIQUID GLASS (owner's request: "Apple glass" bar, version D of the preview). The video is a
+// hardware plane behind the GL surface, so nothing can be blurred: the glass is drawn as light (a thin white
+// body, a rim whose brightness runs along a 135-degree gradient, a soft inner glow, a dark inner shade at the
+// base, a top reflection and a corner light), which is what makes the iOS material read as glass over a clear
+// picture. Off ("Glass interface" off or minimum effects) the callers keep the previous veil.
+int plrui_vidro_liquido_ok(void) {
+  return ajustes_plr_estilo() == PLR_ESTILO_NETFLIX && ajustes_vidro() && !gfx_efeitos_minimos();
+}
+// The inner glow (inset soft white) as two stacked rings, then the gradient rim on the outer edge.
+static void vidroLiquidoAro(GfxRect r, float raio, float a) {
+  gfx_anel(r, raio, 8.0f, 1, 1, 1, 0.035f * a);
+  gfx_anel(r, raio, 3.0f, 1, 1, 1, 0.05f * a);
+  // Casa (2026-12-18): 2 px, at 1.5 the bottom-right end of the rim faded into the video in the photo test.
+  if (ajustes_vidro_contorno()) gfx_anel_luz(r, raio, 2.0f, a);   // Casa (2026-12-26): the glass outline setting rules here too
+}
+void plrui_vidro_liquido(GfxRect r, float raioPx, float a) { plrui_vidro_liquido_grupo(0, r, r, raioPx, 0.0f, a); }
+// Casa (2026-12-22): the body is Liquid Glass UI's clear glass now (gfx_lg_grupo: over the live video their black tint
+// lets the picture through; paused, the still frame blurred stands behind it). id, corpo and luzX as in gfx.h; the lit
+// glass below is what remains where their shader does not run.
+void plrui_vidro_liquido_grupo(int id, GfxRect r, GfxRect corpo, float raioPx, float luzX, float a) {
+  float raio = raioDe(r, raioPx);
+  if (r.w <= 0.0f || r.h <= 0.0f || a <= 0.002f) return;
+  if (gfx_lg_ok()) {
+    pausavidro_desenhar(corpo, raio, a);
+    if (gfx_lg_grupo(id, r, corpo, raio, luzX, a)) return;
+  }
+  // box-shadow 0 18 48 rgba(0,0,0,.32): it falls below, never a halo.
+  gfx_rect((GfxRect){ r.x - 30.0f, r.y + 2.0f, r.w + 60.0f, r.h + 50.0f }, 0, GFX_SOMBRA,
+           1.0f, 0, 0, 0.5f, 0, 0, 0, 0.32f * a);
+  // Casa (2026-12-18): paused, the still frame blurred behind the glass (nothing when there is none).
+  pausavidro_desenhar(r, raio, a);
+  gfx_cor(r, raio, 1, 1, 1, 0.07f * a);
+  // radial-gradient(at top left, white .16, transparent 55%)
+  gfx_luz_canto(r, raio, 0.0f, 0.0f, 0.55f * sqrtf(r.w * r.w + r.h * r.h), 1, 1, 1, 0.16f * a);   // vidro-ok: only where their shader does not run
+  // inset dark shade at the base (.30): GFX_BRILHO_TOPO turned bottom-up, black, fading out at 45% of the height.
+  gfx_rect(r, 0, GFX_BRILHO_TOPO, 0, 0.45f, 0.001f, raio, 0, 0, 0, 0.30f * a);
+  // inset 0 1px 0 white .22: the top reflection.
+  gfx_brilho_topo(r, raio, 2.0f / r.h, 1, 1, 1, 0.22f * a);
+  vidroLiquidoAro(r, raio, a);
+}
+// Casa (2026-12-22): under the lens of the iOS look (gfx_lg_glisse, gfx.h) the ink is white, as gfx_vidro_tinta answers.
+// Only for a label over plrui_pilula_foco (the lens, with glass on): over plrui_pilula_foco_video or a fill of one's
+// own the ink is ajustes_tinta_foco.
+int plrui_tinta(void) { return gfx_lg_glisse() ? 255 : ajustes_tinta_foco(); }
 
 void plrui_decimal(char *s) {
   idioma_decimal_texto(s, ajustes_idioma());
@@ -130,6 +210,12 @@ static float botao(float x, float y, const char *rotulo, const char *icone, floa
   // reacao.c) e os que ainda passam 0/1 cravado simplesmente param nos extremos.
   // Repouso esvai enquanto a pilula do acento cresce; o TEXTO rasterizado nao
   // pode trocar de cor a cada passo (cache), entao a tinta troca no ponto medio.
+  // Casa (2026-12-22): in the iOS look of the glass the focus is the library's lens OVER the button, so the resting
+  // body stays whole under it (it does not fade out while the lens fades in) and comes first.
+  if (!video && gfx_lg_glisse()) {
+    plrui_botao_repouso(r, a);
+    if (f > 0.005f) plrui_pilula_foco(r, a * f);
+  } else {
   if (f > 0.005f) {
     if (video) plrui_pilula_foco_video(r, a * f);
     else plrui_pilula_foco(r, a * f);
@@ -138,7 +224,10 @@ static float botao(float x, float y, const char *rotulo, const char *icone, floa
     if (video) plrui_botao_repouso_video(r, a * (1.0f - f));
     else plrui_botao_repouso(r, a * (1.0f - f));
   }
-  if (f > 0.5f) c = plrui_tinta();
+  }
+  // Casa (2026-12-22): over the video the focus stays the pill filled with the accent (plrui_pilula_foco_video), so
+  // its ink is the accent's also in the iOS look, now that the look is on everywhere.
+  if (f > 0.5f) c = video ? ajustes_tinta_foco() : plrui_tinta();
   if (icone) {
     float k = c / 255.0f;
     gfx_icone((GfxRect){ tx, y + (BT_H - BT_ICONE) * 0.5f, BT_ICONE, BT_ICONE }, icone, k, k, k, a);
@@ -165,18 +254,19 @@ float plrui_kicker(const char *s, float x, float y, int r, int g, int b, float a
 
 #define KBD_H   30.0f
 static float dicas(const char *const *teclas, const char *const *rotulos, int n,
-                   float x, float yc, int alinhaDir, float a, int video) {
+                   float x, float yc, int alinhaDir, float a, int video, int grande) {
   float tot = 0.0f, xx;
   int i, pass;
+  const float kh = grande ? 36.0f : KBD_H;
   for (pass = 0; pass < 2; pass++) {
     xx = pass == 0 ? 0.0f : (alinhaDir ? x - tot : x);
     for (i = 0; i < n; i++) {
-      TxtLinha k = txt_linha(TXT_G14B, teclas[i], 209, 207, 204, 255);
-      TxtLinha l = txt_linha(TXT_ILHA_APOIO, rotulos[i], 188, 187, 184, 255);   // Casa (2026-12-12): 128 vanished over a video
+      TxtLinha k = txt_linha(grande ? PLRL_FORTE24 : TXT_G14B, teclas[i], 209, 207, 204, 255);
+      TxtLinha l = txt_linha(grande ? PLRL_APOIO : TXT_ILHA_APOIO, rotulos[i], 188, 187, 184, 255);   // Casa (2026-12-12): 128 vanished over a video
       float kw = (float)k.w + 18.0f;
       if (kw < 34.0f) kw = 34.0f;
       if (pass == 1 && x >= 0.0f) {
-        GfxRect kr = { xx, yc - KBD_H * 0.5f, kw, KBD_H };
+        GfxRect kr = { xx, yc - kh * 0.5f, kw, kh };
         if (ajustes_vidro()) gfx_cor(kr, 0.5f, 1, 1, 1, 0.09f * a);
         else if (video) gfx_cor(kr, 0.5f, 0.082f, 0.086f, 0.102f,
                                 (0.30f + 0.45f * ajustes_vidro_opacidade()) * a);
@@ -193,11 +283,15 @@ static float dicas(const char *const *teclas, const char *const *rotulos, int n,
 
 float plrui_dicas(const char *const *teclas, const char *const *rotulos, int n,
                   float x, float yc, int alinhaDir, float a) {
-  return dicas(teclas, rotulos, n, x, yc, alinhaDir, a, 0);
+  return dicas(teclas, rotulos, n, x, yc, alinhaDir, a, 0, 0);
+}
+float plrui_dicas_g(const char *const *teclas, const char *const *rotulos, int n,
+                    float x, float yc, int alinhaDir, float a) {
+  return dicas(teclas, rotulos, n, x, yc, alinhaDir, a, 0, 1);
 }
 float plrui_dicas_video(const char *const *teclas, const char *const *rotulos, int n,
                         float x, float yc, int alinhaDir, float a) {
-  return dicas(teclas, rotulos, n, x, yc, alinhaDir, a, 1);
+  return dicas(teclas, rotulos, n, x, yc, alinhaDir, a, 1, 0);
 }
 
 #define SEG_PAD  5.0f
@@ -220,36 +314,132 @@ static GfxRect segPilulaRect(const float *w, int n, float sel, float x, float y)
                   anim_mistura(w[lo], w[hi], t), SEG_IH };
     return r; }
 }
-float plrui_seg(const char *const *rotulos, const int *contagem, int n, float sel, float ed,
-                float x, float y, float a) {
-  float w[8], tot = SEG_PAD * 2.0f, xx;
+// Casa (2026-12-22): THE CHOICE OF A SEGMENTED CONTROL with glass on is Liquid Glass UI's GlassTabs (glass-tabs.tsx):
+// the bar is a flat white 8% pill, the resting highlight #404040 (dark:bg-neutral-700), or the accent when the control
+// has the focus, and a change makes their GlassLens carry it to the new segment (gfx_lg_lente_*). Shared by plrui_seg
+// and the two segmented controls of Settings. The caller draws: track, highlight (only when plrui_lente says 0), the
+// labels in the light ink, then plrui_lente_sobre; when that is > 0 it draws the labels once more in the highlight's
+// ink with that opacity (it is already clipped to the lens) and closes with gfx_recorte_volta.
+// plrui_lente_id names a control by its labels and its x, which unlike y do not change while a list scrolls. Two with
+// the same x and number of segments used to share one lens, which then landed (and lit up) again on every frame.
+int plrui_lente_id(const char *const *rotulos, int n, float x) {
+  static struct { unsigned quadro; int n, id[12]; } vistos;
+  unsigned h = 2166136261u ^ (unsigned)(int)x;
+  int i, id;
+  for (i = 0; i < n; i++) { const char *c = rotulos[i]; for (; c && *c; c++) h = (h ^ (unsigned char)*c) * 16777619u; h = (h ^ 1u) * 16777619u; }
+  id = (int)(0x40000000u | (h & 0x0fffffffu));
+  if (vistos.quadro != gfx_quadro_n) { vistos.quadro = gfx_quadro_n; vistos.n = 0; }
+  for (i = 0; i < vistos.n; i++) if (vistos.id[i] == id) id++;   // its twin in another row, drawn after it
+  if (vistos.n < 12) vistos.id[vistos.n++] = id;
+  return id;
+}
+int plrui_lente(int id, GfxRect alvo, GfxRect *agora) { return gfx_lg_lente_passo(id, alvo, agora); }
+void plrui_lente_repouso(GfxRect r, int foco, float a) {
+  if (foco) plrui_pilula_foco(r, a);
+  else gfx_cor(r, 0.5f, 0.251f, 0.251f, 0.251f, a);
+}
+float plrui_lente_sobre(int id, GfxRect trilho, GfxRect agora, int foco, float a, int antes[5]) {
+  float r = 0.251f, g = 0.251f, b = 0.251f, fr;
+  if (foco) ajustes_acento(&r, &g, &b);
+  fr = gfx_lg_lente_desenha(id, trilho, r, g, b, a);
+  // Over a live video (or without their shader) nothing can be bent: the flat highlight makes the same trip.
+  if (fr < 0.0f) { plrui_lente_repouso(agora, foco, a); fr = 1.0f; }
+  if (fr <= 0.001f) return 0.0f;
+  gfx_recorte_dentro(agora, antes);
+  return fr * a;
+}
+static float seg(const char *const *rotulos, const int *contagem, int n, float sel, float ed,
+                 float x, float y, float a, int grande) {
+  const TxtEstilo eT = grande ? PLRL_FORTE24 : TXT_ILHA_SEG, eC = grande ? PLRL_APOIO : TXT_ILHA_NUM;
+  float w[8], tot = SEG_PAD * 2.0f, xx, tA[8], cA[8];
   TxtLinha t[8], c[8];
   int i, vid = ajustes_vidro(), tinta = plrui_tinta();
   // `sel` e `ed` podem ser FRACIONARIOS: quem chama anima (mola) e a pilula
   // desliza/esmaece entre os chips em vez de saltar. Inteiros cravados
   // continuam desenhando exatamente como antes.
   float pos = sel, fEd = anim_clamp(ed, 0.0f, 1.0f);
-  int selI = pos < 0.0f ? -1 : (int)(pos + 0.5f);
+  int selI = pos < 0.0f ? -1 : (int)(pos + 0.5f), lente = 0, id, k;
+  GfxRect tr = { x, y, 0, SEG_IH + SEG_PAD * 2.0f }, luz;
   if (n > 8) n = 8;
   for (i = 0; i < n; i++) {
     int s = i == selI, f = s && fEd > 0.5f;
     int cor = f ? tinta : 243;
-    t[i] = txt_linha(TXT_ILHA_SEG, rotulos[i], cor, cor, cor, f || s ? 255 : 140);
+    // Casa (2026-12-22): the text cache does not tell two opacities of one colour apart: the first one drawn stayed, so a
+    // label chosen once kept its full white (and the chosen one could stay dim). The opacity now goes on at drawing time.
+    t[i] = txt_linha(eT, rotulos[i], cor, cor, cor, 255);
+    tA[i] = f || s ? 1.0f : 140.0f / 255.0f;
+    cA[i] = f ? 150.0f / 255.0f : 89.0f / 255.0f;
     memset(&c[i], 0, sizeof c[i]);
     w[i] = (float)t[i].w + 40.0f;
     if (contagem && contagem[i] >= 0) {
       char b[16];
       int cc = f ? tinta : 243;
       snprintf(b, sizeof b, "%d", contagem[i]);
-      c[i] = txt_linha(TXT_ILHA_NUM, b, cc, cc, cc, f ? 150 : 89);
+      c[i] = txt_linha(eC, b, cc, cc, cc, 255);
       w[i] += 9.0f + (float)c[i].w;
     }
     tot += w[i] + (i ? SEG_VAO : 0.0f);
   }
   if (x < 0.0f) return tot;
-  { GfxRect tr = { x, y, tot, SEG_IH + SEG_PAD * 2.0f };
-    if (vid) gfx_vidro_folha(tr, 0.5f, a);
-    else gfx_cor(tr, 0.5f, 0.114f, 0.118f, 0.137f, a); }
+  tr.w = tot;
+  if (vid && gfx_lg_glisse()) {
+    // Casa (2026-12-22): in the iOS look the choice is the ONE lens of the Home bar (gfx_vidro_lente_tira), under the
+    // labels: whole while the control has the focus, dimmed while it only marks the chosen segment, sliding to the
+    // next one. GlassTabs' own lens (below) passes over the labels and lands frosted in the accent: under the white
+    // ink of the iOS look that was a white pill flashing at every landing, then swapped for the resting lens.
+    gfx_cor(tr, 0.5f, 1, 1, 1, 0.08f * a);
+    if (selI >= 0 && selI < n)
+      gfx_vidro_lente_tira(plrui_lente_id(rotulos, n, x), 1, segPilulaRect(w, n, (float)selI, x, y), 0.5f, x, y,
+                           1.0f - fEd, a, NULL);
+    xx = x + SEG_PAD;
+    for (i = 0; i < n; i++) {
+      const float yb = y + SEG_PAD + (SEG_IH - (float)t[i].h) * 0.5f;
+      txt_desenhar_alpha(t[i], xx + 20.0f, yb, a * tA[i]);
+      if (c[i].w) txt_desenhar_alpha(c[i], xx + 20.0f + (float)t[i].w + 9.0f,
+                                     yb + (float)t[i].h - (float)c[i].h - 1.0f, a * cA[i]);
+      xx += w[i] + SEG_VAO;
+    }
+    return tot;
+  }
+  if (vid) {
+    // Casa (2026-12-22): GlassTabs and its lens. The choice goes straight to its segment, the
+    // lens has its own springs.
+    int foco = fEd > 0.5f;
+    luz = segPilulaRect(w, n, gfx_lg_lente_ok() ? (float)selI : pos, x, y);
+    id = plrui_lente_id(rotulos, n, x);
+    gfx_cor(tr, 0.5f, 1, 1, 1, 0.08f * a);
+    if (selI >= 0 && selI < n) {
+      lente = plrui_lente(id, luz, &luz);
+      if (!lente && fEd < 0.995f) plrui_lente_repouso(luz, 0, (1.0f - fEd) * a);
+      if (!lente && fEd > 0.005f) plrui_lente_repouso(luz, 1, fEd * a);
+    }
+    for (k = 0; k <= lente; k++) {   // the labels, and once more over the lens in the highlight's ink
+      int antes[5], ink = k && foco ? tinta : 243;
+      float al = k ? plrui_lente_sobre(id, tr, luz, foco, a, antes) : a;
+      if (al <= 0.0f) break;
+      xx = x + SEG_PAD;
+      for (i = 0; i < n; i++) {
+        TxtLinha l = t[i], q = c[i];
+        float lA = tA[i], qA = cA[i];
+        if (lente && (k || i == selI)) {
+          lA = 1.0f; qA = k && foco ? 150.0f / 255.0f : 89.0f / 255.0f;
+          l = txt_linha(eT, rotulos[i], ink, ink, ink, 255);
+          if (q.w) {
+            char b[16];
+            snprintf(b, sizeof b, "%d", contagem[i]);
+            q = txt_linha(eC, b, ink, ink, ink, 255);
+          }
+        }
+        { float yb = y + SEG_PAD + (SEG_IH - (float)l.h) * 0.5f;
+          txt_desenhar_alpha(l, xx + 20.0f, yb, al * lA);
+          if (q.w) txt_desenhar_alpha(q, xx + 20.0f + (float)l.w + 9.0f, yb + (float)l.h - (float)q.h - 1.0f, al * qA); }
+        xx += w[i] + SEG_VAO;
+      }
+      if (k) gfx_recorte_volta(antes);
+    }
+    return tot;
+  }
+  gfx_cor(tr, 0.5f, 0.114f, 0.118f, 0.137f, a);
   xx = x + SEG_PAD;
   for (i = 0; i < n; i++) {
     GfxRect ir = { xx, y + SEG_PAD, w[i], SEG_IH };
@@ -257,11 +447,9 @@ float plrui_seg(const char *const *rotulos, const int *contagem, int n, float se
     // ao entrar/sair do segmentado; o realce de SELECAO fica no chip inteiro.
     if (i == selI) {
       if (fEd < 0.5f) {
-        if (vid) gfx_cor(ir, 0.5f, 1, 1, 1, 0.14f * a);
-        else gfx_cor(ir, 0.5f, 0.204f, 0.212f, 0.243f, a);
+        gfx_cor(ir, 0.5f, 0.204f, 0.212f, 0.243f, a);
       } else if (fEd < 0.995f) {
-        if (vid) gfx_cor(ir, 0.5f, 1, 1, 1, 0.14f * (1.0f - fEd) * a);
-        else gfx_cor(ir, 0.5f, 0.204f, 0.212f, 0.243f, (1.0f - fEd) * a);
+        gfx_cor(ir, 0.5f, 0.204f, 0.212f, 0.243f, (1.0f - fEd) * a);
       }
     }
     xx += w[i] + SEG_VAO;
@@ -272,23 +460,47 @@ float plrui_seg(const char *const *rotulos, const int *contagem, int n, float se
   xx = x + SEG_PAD;
   for (i = 0; i < n; i++) {
     float yb = y + SEG_PAD + (SEG_IH - (float)t[i].h) * 0.5f;
-    txt_desenhar_alpha(t[i], xx + 20.0f, yb, a);
+    txt_desenhar_alpha(t[i], xx + 20.0f, yb, a * tA[i]);
     if (c[i].w) txt_desenhar_alpha(c[i], xx + 20.0f + (float)t[i].w + 9.0f,
-                                   yb + (float)t[i].h - (float)c[i].h - 1.0f, a);
+                                   yb + (float)t[i].h - (float)c[i].h - 1.0f, a * cA[i]);
     xx += w[i] + SEG_VAO;
   }
   return tot;
 }
+float plrui_seg(const char *const *rotulos, const int *contagem, int n, float sel, float ed,
+                float x, float y, float a) { return seg(rotulos, contagem, n, sel, ed, x, y, a, 0); }
+float plrui_seg_g(const char *const *rotulos, const int *contagem, int n, float sel, float ed,
+                  float x, float y, float a) { return seg(rotulos, contagem, n, sel, ed, x, y, a, 1); }
 
 void plrui_barra(float x, float y, float w, float frac, float buf, int foco,
                  const float *caps, int nCaps, float a) {
   float ar, ag, ab, h = foco ? 10.0f : 6.0f, yy = foco ? y - 2.0f : y;
-  int i;
-  if (a <= 0.002f) return;
+  int i, liquido = plrui_vidro_liquido_ok();
+  // Casa (2026-12-22): the invisible warm-up of the controls (player.c aquecerOsd) also builds the slider's shader.
+  if (a <= 0.002f) { if (liquido) gfx_lg_aquecer_controles(); return; }
   if (frac < 0.0f) frac = 0.0f;
   if (frac > 1.0f) frac = 1.0f;
+  // Casa (2026-12-22): with the Liquid Glass this is the library's RangeSlider: a white pill for thumb, a clear lens
+  // while the position moves (foco & 2 = the remote is moving it). Their sizes: `md` (12 px) with the focus, `sm` (8 px)
+  // without, on the same middle line as before. The watched part stays white, as the owner chose on 18/12.
+  if (liquido) {
+    static const float BRANCO[3] = { 1.0f, 1.0f, 1.0f };
+    float ht = foco ? 12.0f : 8.0f;
+    GfxRect tr = { x, y + 3.0f - ht * 0.5f, w, ht }, dedo;
+    if (gfx_lg_cursor(0x7a11, tr, frac, 0.0f, buf, (foco & 2) != 0, BRANCO, a, &dedo)) {
+      // The chapter marks go over the track; the thumb hides the one it is on.
+      for (i = 0; i < nCaps; i++) {
+        float mx = x + w * caps[i], k = caps[i] < frac ? 0.0f : 1.0f;
+        if (mx > dedo.x - 3.0f && mx < dedo.x + dedo.w + 3.0f) continue;
+        gfx_cor((GfxRect){ mx - 1.5f, tr.y - 4.0f, 3.0f, ht + 8.0f }, 0.5f, k, k, k, (k > 0.5f ? 0.55f : 0.45f) * a);
+      }
+      return;
+    }
+  }
   // Casa (05/12/2026): Netflix red fill, independent of the theme accent.
   ar = 229.0f / 255.0f; ag = 9.0f / 255.0f; ab = 20.0f / 255.0f;
+  // Casa (2026-12-18): with the Liquid Glass bar the watched part is solid white (version D); buffered and track stay.
+  if (liquido) ar = ag = ab = 1.0f;
   gfx_cor((GfxRect){ x, yy, w, h }, 0.5f, 1, 1, 1, 0.20f * a);
   if (buf > frac + 0.002f) {
     if (buf > 1.0f) buf = 1.0f;
@@ -300,8 +512,11 @@ void plrui_barra(float x, float y, float w, float frac, float buf, int foco,
     if (fw < h) gfx_cor((GfxRect){ x, yy, fw, h }, 0.0f, ar, ag, ab, a);
     else gfx_cor((GfxRect){ x, yy, fw, h }, 0.5f, ar, ag, ab, a);
   }
-  for (i = 0; i < nCaps; i++)
-    gfx_cor((GfxRect){ x + w * caps[i] - 1.5f, yy - 4.0f, 3.0f, h + 8.0f }, 0.5f, 1, 1, 1, 0.55f * a);
+  // Casa (2026-12-18): a chapter mark on the white watched part would vanish: there it is dark.
+  for (i = 0; i < nCaps; i++) {
+    float k = liquido && caps[i] < frac ? 0.0f : 1.0f;
+    gfx_cor((GfxRect){ x + w * caps[i] - 1.5f, yy - 4.0f, 3.0f, h + 8.0f }, 0.5f, k, k, k, (k > 0.5f ? 0.55f : 0.45f) * a);
+  }
   // Casa (05/12/2026): the position dot is always shown (smaller without
   // focus), so the current point is readable at a glance.
   {
@@ -324,12 +539,6 @@ void plrui_trilho(GfxRect r, float frac, float cr, float cg, float cb, float a) 
 static void anelPontos(float cx, float cy, float d, int cinza, int sombra, Uint32 agora, float a);
 void plrui_anel(float cx, float cy, float d, int cinza, Uint32 agora, float a) {
   anelPontos(cx, cy, d, cinza, 0, agora, a);
-}
-// O ANEL SOLTO: so os pontos girando, sem disco por tras (dono, 05/10: "tira o
-// fundo cinza opaco"). Sem placa, o contraste sobre cena clara vem de uma
-// sombra suave sob CADA ponto (um disco preto maior e fraco), nao de um fundo.
-void plrui_anel_solto(float cx, float cy, float d, Uint32 agora, float a) {
-  anelPontos(cx, cy, d, 0, 1, agora, a);
 }
 // Casa (11/12/2026): the ring was 12 dots stepping every 83 ms, which read as
 // jerky on the TV. Now one smooth arc (gfx_arco, one quad) that spins while its

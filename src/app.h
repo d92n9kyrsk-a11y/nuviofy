@@ -22,11 +22,13 @@ typedef enum {
   TELA_PLAYER, TELA_SOCIAL, TELA_ADDONS, TELA_AGENDA,
   TELA_AUDIO_CALIB,  // Casa (2026-12-12): audio sync check (audcalib.c)
   TELA_LIVETV_DIAG,  // diagnostico da Live TV (livetvdiag.c)
-  TELA_PLUGINS       // plugins Nuvio (pluginsui.c, F09)
+  TELA_PLUGINS,      // plugins Nuvio (pluginsui.c, F09)
+  TELA_SPORT         // Casa (2026-12-22): R38, Sport hub (sportui.c). Appended: the order is used as a number elsewhere.
 } Tela;
 
 int  app_iniciar(const char *dirArte);
 void app_evento(const SDL_Event *e);
+void app_voltou_primeiro_plano(void);   // Casa (2026-12-18): restarts opening deadlines, see app.c
 void app_atualizar(float dt, Uint32 agora);
 void app_desenhar(Uint32 agora);
 int  app_quer_sair(void);

@@ -34,6 +34,27 @@ int  ajustes_quer_sair(void);
 // 1 quando a linha "Addons" foi acionada. Lido e zerado na chamada.
 int  ajustes_pediu_addons(void);
 int  ajustes_pediu_dicascontrole(void); // Settings > About and help
+// Casa (2026-12-22): what the sources guide (guiafontes.h) needs from this screen. The audio language is an index of
+// ling_opcao_codigo. The key goes through the same cleaning and the same file as the Settings row; `desfazer` puts back
+// the key that was there before (a refused one must not take its place), `esquecer` drops that copy. The test runs on
+// its own thread: `testar` returns 0 while another is still in the air (ask again next frame), `teste` reads the result.
+// What the entry on top of the groups needs, given by app.c before each drawing: this file does not depend on the
+// guide. Whether the entry is there is decided once per visit (and again by `voltou`, when the guide closes), so the
+// groups never move while someone is on them.
+void ajustes_guia_estado(int faltam, const char *idioma, int servico, int addon);
+void ajustes_guia_voltou(void);
+// 1 + the step to start from, read once.
+int ajustes_pediu_guia_fontes(void);
+int  ajustes_guia_audio(void);
+int  ajustes_guia_audio_definir(int i);
+int  ajustes_guia_chave_definir(int servico, const char *txt);
+void ajustes_guia_chave_desfazer(void);
+void ajustes_guia_chave_esquecer(void);
+void ajustes_guia_chave_largar(void);
+enum { AJ_GUIA_TESTE_NADA = 0, AJ_GUIA_TESTE_CORRE, AJ_GUIA_TESTE_OK, AJ_GUIA_TESTE_RECUSADA,
+       AJ_GUIA_TESTE_SEM_PLANO, AJ_GUIA_TESTE_SEM_RESPOSTA };
+int  ajustes_guia_testar(int servico);
+int  ajustes_guia_teste(int servico, char *data, size_t n);
 int  ajustes_pediu_novidades20(void);   // OK em Sobre e ajuda › Novidades 2.0: o app.c abre o guia
 int  ajustes_pediu_plugins(void);   // OK em Plugins (F09): o app.c abre a tela   // 1 quando o Back deve fechar a tela
 int  ajustes_pediu_diagnostico(void);
@@ -41,8 +62,12 @@ int  ajustes_pediu_diagnostico(void);
 int  ajustes_pediu_velocidade(void);
 // Itens da barra lateral que a pessoa pode esconder (#162). 1 = aparece.
 int  ajustes_menu_explorar(void);
+int  ajustes_menu_filmes(void);       // Casa (2026-12-24): Movies / TV Shows / Library in the menu, on by default
+int  ajustes_menu_series(void);
+int  ajustes_menu_biblioteca(void);
 int  ajustes_menu_guia(void);
 int  ajustes_menu_agenda(void);
+int  ajustes_menu_sport(void);   // Casa (2026-12-22): R38, the Sport hub shows in the menu (off by default)
 int  ajustes_menu_perfil(void);
 // "Trailer do cartaz em foco" (#124; tres modos desde 08/10/2026). Na conta
 // continua o booleano do web (focusedPosterBackdropTrailerEnabled): true =
@@ -58,16 +83,11 @@ int  ajustes_trailer_cartaz(void);
 int  ajustes_itens_fileira(void);
 // Effects, all platforms/resolutions: 0 automatic, 1 full, 2 light, 3 minimal.
 int  ajustes_gpu_efeitos(void);
-// A proxima abertura da tela (ajustes_iniciar) pousa o foco em "Cor de
-// destaque" em vez da primeira linha. E o "Experimentar a cor viva" do cartao
-// da 1.4.8: chamar ANTES de trocar para TELA_AJUSTES.
-void ajustes_abrir_na_cor(void);
-// Atalho do cartão de novidades para a tipografia da interface.
+// The next opening of the screen (ajustes_iniciar) puts the focus on the interface
+// font instead of the first row: call it BEFORE switching to TELA_AJUSTES.
 void ajustes_abrir_na_fonte(void);
-// Atalhos do cartao da 1.6.0: Ajustes › Layout na linha "Layout da home", e
-// Ajustes › Aparência na linha "Interface de vidro". Mesma regra da cor.
+// Same rule, on the "Layout da home" row.
 void ajustes_abrir_no_layout(void);
-void ajustes_abrir_no_vidro(void);
 // O "Reconectar" do modal do Trakt na ilha (02/10): pousa na linha do Trakt,
 // onde o OK comeca o pareamento.
 void ajustes_abrir_no_trakt(void);
@@ -76,11 +96,8 @@ void ajustes_abrir_no_iptv(void);   // Casa (2026-12-12): from the empty TV guid
 // do OK na explicacao da espera na ilha do player (#202).
 void ajustes_abrir_na_espera_fonte(void);
 // GUIA DE USO (Ajustes › Sobre e ajuda): a proxima abertura vai direto ao
-// guia. `daNovidades` = 1 quando quem abriu foi o cartao da 1.8.0: o guia
-// ganha "Voltar às novidades" e o Voltar dele devolve ao cartao
-// (ajustes_pediu_novidades, lido e zerado pelo app.c).
-void ajustes_abrir_no_guia(int daNovidades);
-int  ajustes_pediu_novidades(void);
+// guia.
+void ajustes_abrir_no_guia(void);
 // O guia esta na tela (por cima das ilhas de Ajustes).
 int  ajustes_guia_aberto(void);
 // Os atalhos "Abrir o Guia de TV / a Biblioteca / a Agenda / o Explorar /
@@ -103,7 +120,7 @@ void ajustes_guia_ir(int e);
 // conferirem onde a tela abriu.
 int  ajustes_opcao_em_foco(void);
 // 1 = o foco esta na coluna de categorias, que e onde a tela abre sempre —
-// menos logo depois de ajustes_abrir_na_cor, que pousa na lista.
+// menos logo depois de ajustes_abrir_na_fonte, que pousa na lista.
 int  ajustes_foco_no_indice(void);
 // Testes do ponteiro (#99): o editor aberto (0 fechado, 1 painel/linha,
 // 2 dependencia), o valor pendente, se o foco esta no rodape "Restaurar
@@ -147,6 +164,7 @@ unsigned ajustes_pausa_espera_ms(void);
 int ajustes_classif_player(void);   // 1 = mostra a classificacao/guia parental no player (padrao)
 // "O que achou?" nos creditos (reacao.h). Ligado de fabrica.
 int ajustes_reacao_creditos(void);
+int ajustes_reacao_botao(void);      // Casa (2026-12-22): R30, 1 = "what did you think?" only from the Rate button of the end panel
 // Formato do player (4K, HDR, Atmos, idioma do audio). Estilo: PLR_FMT_*; padrao
 // Pilula; a posicao e outro ajuste (PLR_POS_*).
 enum { PLR_FMT_TEXTO = 0, PLR_FMT_PILULA, PLR_FMT_MARCAS, PLR_FMT_SELOS, PLR_FMT_OFF, PLR_FMT_N };
@@ -156,6 +174,13 @@ enum { PLR_POS_ABAIXO = 0, PLR_POS_CANTO, PLR_POS_N };
 // Casa: estilo dos botoes do player (Ajustes > Reproducao), gravado em "plrEstiloLocal".
 enum { PLR_ESTILO_NETFLIX = 0, PLR_ESTILO_CLASSICO, PLR_ESTILO_N };
 int ajustes_plr_estilo(void);
+// Casa (2026-12-24): Reddit RedVladimir (R76): the buttons of the player bar in the order the viewer wants, each one
+// shown or not. The ids are stable and written in the file, in the factory order; append only. Play is not here: it
+// always comes first and never hides.
+enum { PLRB_PROXIMO, PLRB_INICIO, PLRB_LEGENDAS, PLRB_AUDIO, PLRB_PROPORCAO, PLRB_VELOCIDADE, PLRB_FONTES,
+       PLRB_EPISODIOS, PLRB_ELENCO, PLRB_N };
+int ajustes_plr_botao(int pos);          // PLRB_* at this position, -1 outside
+int ajustes_plr_botao_visivel(int id);
 int ajustes_plr_formato(void);
 int ajustes_plr_formato_pos(void);
 // Mostra o codec do audio (E-AC-3, DTS-HD MA...) na fileira de formato. Ligado de fabrica.
@@ -192,6 +217,8 @@ int ajustes_fonte_manual(void);
 int ajustes_fonte_primeira(void);
 // #400: ordem visual do addon, local; nao altera autoplay.
 int ajustes_fonte_ordem_addon(void);
+// Casa (2026-12-18): 1 = Sources sheet grouped by language (ignored with the addon order).
+int ajustes_fonte_grupo_idioma(void);
 // 1 = a folha de Fontes mostra o nome e a descricao do addon como vieram.
 int ajustes_fonte_texto_addon(void);
 int ajustes_fonte_texto_logo(void);
@@ -371,8 +398,12 @@ int   ajustes_hero_estilo(void);        // 0..3, AJ_HERO_ESTILO_*; clamped
 // Casa (2026-12-14): shape of "Continue watching" on the Nuviofy home (cwVisualLocal2). Append-only values.
 // Casa (2026-12-15): ZOOM (3) is the owner's new default (items 22-23 of the 15/12 test): a sharp 16:9 card that
 // grows a lot under the focus, the details written over its foot and a red progress bar.
-enum { AJ_CW_VISUAL_PILULAS = 0, AJ_CW_VISUAL_EPISODIO = 1, AJ_CW_VISUAL_PAINEL = 2, AJ_CW_VISUAL_ZOOM = 3, AJ_CW_VISUAL_N = 4 };
-int   ajustes_cw_visual(void);          // 0..3; clamped
+// Casa (2026-12-19): OPERA (4) brings Opera's Continue watching to the Nuviofy home (owner's request): standing
+// posters that open into the episode's still, a glass progress strip and the resume line under the focused card.
+enum { AJ_CW_VISUAL_PILULAS = 0, AJ_CW_VISUAL_EPISODIO = 1, AJ_CW_VISUAL_PAINEL = 2, AJ_CW_VISUAL_ZOOM = 3,
+       AJ_CW_VISUAL_OPERA = 4, AJ_CW_VISUAL_N = 5 };
+int   ajustes_cw_visual(void);          // 0..4; clamped
+int   ajustes_cw_opera(void);           // Casa (2026-12-19): Continue watching drawn as Opera's (Opera home, or the Opera shape)
 int   ajustes_hero_cw(void);            // the hero follows "Continue watching" too (default on)
 int   ajustes_fundo_nuv(void);          // Nuviofy home with the page tinted by the hero's art (default on)
 int   ajustes_amoled(void);             // Casa (2026-12-16): pure black page background (Nuviofy background = "Preto AMOLED")
@@ -382,13 +413,17 @@ int   ajustes_amoled(void);             // Casa (2026-12-16): pure black page ba
 // cartaz que se abre). ajustes_home_layout() devolve MODERNA para ela; so o que
 // e do Cinema pergunta ajustes_home_cinema().
 enum { HOME_LAYOUT_MODERNA = 0, HOME_LAYOUT_PADRAO = 1, HOME_LAYOUT_DINAMICA = 2,
-       HOME_LAYOUT_CINEMA = 3, HOME_LAYOUT_NUVIOFY = 4, HOME_LAYOUT_N = 5 };
+       HOME_LAYOUT_CINEMA = 3, HOME_LAYOUT_NUVIOFY = 4, HOME_LAYOUT_OPERA = 5, HOME_LAYOUT_N = 6 };
+// Casa (2026-12-18): "Opera" (5) is the Nuviofy home (ajustes_home_nuviofy() is 1 for it too) drawn with
+// Debrid Stream's proportions: one big rounded card hero that closes when the rows get the focus, a glass pill
+// menu at the top right and the Details page with the art on the right. Its own code asks ajustes_home_opera().
 // Casa (07/12/2026): "Nuviofy" (4) is also the Moderna geometry, with a taller
 // hero, two buttons, Continue Watching always first and Home/Movies/Series/Search
 // tabs at the top left. Only its own code asks ajustes_home_nuviofy().
 int   ajustes_home_layout(void);
 int   ajustes_home_cinema(void);
 int   ajustes_home_nuviofy(void);
+int   ajustes_home_opera(void);         // Casa (2026-12-18): the Opera look (HOME_LAYOUT_OPERA)
 int   ajustes_hero_fonte(void);         // origem local da arte do hero (ARTEHERO_*)
 // 1 = destaque/detalhe com foto diferente da do card (regra em artehero.h).
 int   ajustes_hero_arte_diferente(void);
@@ -694,6 +729,8 @@ int   ajustes_selo_visto_modo(void);   // 0 desligado, 1 icone (check), 2 escrit
 // #366: oculta filmes vistos so na descoberta, por perfil neste aparelho.
 // Desligado de fabrica; busca, biblioteca e historico nao sao filtrados.
 int   ajustes_ocultar_filmes_vistos(void);
+int   ajustes_hero_quadro(void);   // Casa (2026-12-22): R5, R32, the highlight as a framed banner of fixed height
+int   ajustes_canais_home(void);   // Casa (2026-12-22): Live TV row on Home (R52)
 int   ajustes_bib_home(void);   // #507: Library row on Home
 void  ajustes_definir_ocultar_filmes_vistos(int ligado);
 // MODO SEGURO (seguro.h). Chamar no arranque, DEPOIS de ajustes_dir e de
@@ -726,6 +763,16 @@ int   ajustes_dv7(void);
 int   ajustes_cw_retido_tambem(void);   // 1 = o titulo da ilha/Retomar tambem fica em Continuar assistindo
 int   ajustes_canal_alfa(void);         // Casa (2026-12-14): 1 = update channel Alpha (pre-releases too), 0 = Beta
 int   ajustes_live_setas_lista(void);   // Casa (2026-12-15): 1 = Up/Down on a live channel open the list instead of zapping
+int   ajustes_selo_idade(void);         // Casa (2026-12-17): 0 = no age badge on the Title page, home cards and highlight
+int   ajustes_opera_sem_faixa(void);    // Casa (2026-12-22): R55, Opera without the short highlight above the rows
+int   ajustes_hero_parado(void);        // Casa (2026-12-17): 1 = the highlight does not follow the focused card nor rotate while in the rows
+int   ajustes_cartaz_tamanho(void);     // Casa (2026-12-17): poster size of the Nuviofy home rows, 0 small, 1 medium, 2 large
+int   ajustes_titulos_cartaz(void);     // Casa (2026-12-18): names under the Nuviofy home posters, 0 never, 1 focused card only, 2 all
+int   ajustes_resumo_fontes(void);    // Casa (2026-12-18): 1 = Title page source summary pills (off by default)
+int   ajustes_det_frases(void);       // Casa (2026-12-23): 1 = quotes (Wikiquote) on the Title page next to the production sheet (default); 0 = only the sheet
+int   ajustes_det_imersiva(void);     // Casa (2026-12-22): R34, 1 = immersive series Title page: compact hero, glass panel with Episodes | More info (off by default)
+int   ajustes_vidro_estilo(void);     // Casa (2026-12-24): the glass in use, in gfx's numbering: 0 Classic (the glass of before), 1 Pearl (default), 2 Bubble
+int   ajustes_notas_secao(void);      // Casa (2026-12-22): R27, Ratings section of the Title page: 0 large cards, 1 one line, 2 off
 int   ajustes_selo_icones(void);        // Casa (2026-12-15): 1 = the Details badge line also shows the content icons (violence, sex, language...); the age badge itself is always shown
 int   ajustes_selo_oficial(void);       // Casa (2026-12-15): item 52, 1 = Details age badge shows the official Italian age (T/6+/14+/18+), 0 = old TV badges
 int   ajustes_retomar_agora(void);      // Casa (2026-12-14): 0 = no "Retomar agora" strip / mini window; the title stays in Continue watching
@@ -749,6 +796,26 @@ int   ajustes_meta_so_cinemeta(void);
 // --- LAYOUT: foco no poster --------------------------------------------------
 int   ajustes_expandir_poster(void);         // focusedPosterBackdropExpandEnabled
 float ajustes_expandir_poster_atraso(void);  // em segundos
+int   ajustes_nuv_sem_barra(void);       // Casa (2026-12-20): Nuviofy/Opera home with its top bar hidden (side panel only)
+int   ajustes_imagens_rapidas(void);     // Casa (2026-12-20): small metahub backgrounds on the cards (slow connections)
+int   ajustes_populares(void);          // Casa (2026-12-22): ready-made collections per streaming service (prontas.h)
+int   ajustes_canal_tv(void);           // Casa (2026-12-22): row on the home screen of Android TV (R49)
+int   ajustes_avisos_relogio(void);     // Casa (2026-12-22): notices open from the clock's place, top right (R62)
+// Casa (2026-12-22): R38, goal alerts from the clock (sportgol.c); all six only matter with the Sport hub on.
+int   ajustes_gol_avisos(void);         // the alerts themselves (on by default)
+int   ajustes_gol_filme(void);          // also over a film or an episode (off by default)
+int   ajustes_gol_atraso_s(void);       // seconds to hold an alert back: 0, 15, 30, 60, 120, 180 or 300
+int   ajustes_gol_silencio(void);       // nothing about the match being watched on a live channel (on by default)
+int   ajustes_gol_fim(void);            // the final whistle (on by default)
+int   ajustes_gol_lembrete(void);       // "starts in 10 min" (on by default)
+int   ajustes_gol_placar(void);         // the live score of the followed teams stays in a corner of the player (off by default)
+int   ajustes_relogio_player(void);      // Casa (2026-12-21): clock pill always visible during playback
+int   ajustes_grade_densa(void);         // Casa (2026-12-21): R26, two more columns in the See all Grid
+int   ajustes_imax(void);                // Casa (2026-12-21): R48, IMAX sources first within the resolution step
+int   ajustes_audio_noite(void);         // Casa (2026-12-21): R42 night mode (Android player compressor): 0 off, 1 light, 2 medium, 3 strong
+int   ajustes_audio_falas(void);         // Casa (2026-12-22): R42 dialogue volume in dB: 0, 3, 6 or 9
+int   ajustes_mpv(void);                 // Casa (2026-12-22): R15 second player (Android): 0 off, 1 only when needed, 2 always
+int   ajustes_expandir_zoom(void);         // Casa (2026-12-19): the expanding poster only zooms (same cover), off by default
 int   ajustes_navegacao_horizontal_rapida(void); // fastHorizontalNavigationEnabled
 // 1 = desenhar o anel colorido no cartaz em foco da Home. Desligado, o foco
 // continua dito pelo TAMANHO do cartaz e pela animacao; o que sai e so a borda.
@@ -856,6 +923,12 @@ void ajustes_perfil_esquecer(void);
 int  ajustes_escopo(int op);
 // Migracao unica para o escopo por perfil (ver ajustes.c). Devolve 1 quando rodou.
 int  ajustes_migrar_escopo(void);
+// Casa (2026-12-26): at start, after the settings and the active profile were read: gives each profile its own values back
+// when ajustes.txt still holds the previous one's.
+void ajustes_conferir_dono(void);
+// Casa (2026-12-26): the account's settings have just been applied. How many were changed on this TV while waiting for them
+// (they were kept, and have to go up); the note is cleared.
+int  ajustes_tocados_fim(void);
 int  ajustes_migrar_escopo_para(const int *perfis, int n, int ativo);
 // 2.1: copia dos ajustes DO PERFIL (escopos 2 e 3; nunca os da TV) de `origem`
 // para `destino`. Devolve quantas opcoes mudaram no destino, ou -1 se falhou.
@@ -883,6 +956,7 @@ void ajustes_padroes_infantis(int perfil);
 // live under c_settings_v1. Device/display/decoder budgets, local endpoints
 // and credentials are excluded; see ajustePortavel in ajustes_sync.inc.
 int ajustes_mesclar_blob(const char *base, char **saida);
+int ajustes_mescla_igual(void);   // Casa (2026-12-21): last merge found the account already equal (see ajustes_sync.inc)
 // Main-thread local edit detector; avoids building the account JSON snapshot.
 unsigned long long ajustes_sync_hash(void);
 // #187: uma linha "[tmdb] idioma dos metadados: ..." com o que a TV pede ao

@@ -13,6 +13,9 @@ int desc_montando(void) { return montando; }
 SyncEstado sync_estado(void) { return estado; }
 unsigned sync_ultimo_ok(void) { return ultimo; }
 int sync_manual_addons(void) { pedidos++; return 1; }
+static int canaisLig, canaisN = 1;   // Casa (2026-12-22): the Live TV row (R52)
+int ajustes_canais_home(void) { return canaisLig; }
+int canaisfil_n(void) { return canaisN; }
 int main(void) {
   SDL_Event e = {0}; Qr q;
   assert(qr_gerar(&q, HOMEVAZIO_URL));
@@ -23,6 +26,10 @@ int main(void) {
   assert(homevazio_ativo(0));
   ultimo = 1; estado = SYNC_RODANDO;
   assert(homevazio_ativo(0));
+  canaisLig = 1; assert(homevazio_ativo(0));    // only the guide's card: still empty
+  canaisN = 3; assert(!homevazio_ativo(0));     // channels, no add-on: not empty
+  canaisLig = 0; assert(homevazio_ativo(0));
+  canaisN = 1;
   n = 1;
   assert(homevazio_ativo(0)); // stream-only addon
   assert(!homevazio_ativo(1)); // existing rows remain available

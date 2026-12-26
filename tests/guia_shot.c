@@ -391,8 +391,8 @@ int main(int argc, char **argv) {
     assert(dir&&*dir);snprintf(nome,sizeof nome,"%s/ajustes.txt",dir);f=fopen(nome,"w");assert(f);
     fprintf(f,"idioma 0\nselected_theme 2\nvidroLocal %d\n",getenv("NUVIO_SHOT_SOLIDO")?1:0);fclose(f);
     ajustes_dir(dir);ajustes_teste_vidro_env();vidroFundoPreparar();
-    semearGuia();catAnim=1;catFoco=1;focoLin=0;
-    snprintf(nome,sizeof nome,"%s-categories.png",saida);capturaPainel(nome,w,0);
+    semearGuia();catAberto=1;catAnim=1;catFoco=1;focoLin=0;   // Casa (2026-12-22): the drawer opens by catAberto and time
+    snprintf(nome,sizeof nome,"%s-categories.png",saida);capturaPainel(nome,w,0);catAberto=0;
     paN=0;nRec=3;paFoco=0;
     for(i=0;i<3;i++) {
       snprintf(rec[i].nome,sizeof rec[i].nome,"%s",i==0?"FrostView":i==1?"Minha TV":"Canais ao vivo");
