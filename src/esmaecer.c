@@ -26,6 +26,7 @@ void esmaecer_protetor_publicador(void (*publicar)(void)) {
 }
 static unsigned ultimaEntrada;
 static int   temEntrada;
+static unsigned ultimaTecla;     // esmaecer_parado_ms: only a person moves it
 static unsigned acordouEm;
 static int   acordou;
 static int   estagio;
@@ -77,7 +78,7 @@ static void definirEstagio(int e) {
 
 int esmaecer_entrada(unsigned agora, int consumivel) {
   int dimmed = estagio != ESM_ACESO || veu > 0.001f;
-  ultimaEntrada = agora; temEntrada = 1;
+  ultimaEntrada = agora; temEntrada = 1; ultimaTecla = agora;
   if (dimmed) {
     // WAKES UP AT ONCE and swallows the key that woke it.
     definirEstagio(ESM_ACESO);
@@ -120,18 +121,22 @@ int   esmaecer_mudou_escuro(int *escuro) {
   return 1;
 }
 
+unsigned esmaecer_parado_ms(unsigned agora) { return agora > ultimaTecla ? agora - ultimaTecla : 0u; }
+
 float esmaecer_brilho_base(int escolha) {
   static const float B[4] = { 1.0f, 0.80f, 0.65f, 0.50f };
   return escolha >= 0 && escolha < 4 ? B[escolha] : 0.80f;
 }
 
 float esmaecer_brilho_osd(int escolha, unsigned parado_ms, int tocando) {
-  float f = esmaecer_brilho_base(escolha);
-  if (tocando && parado_ms > BRILHO_AUTO_MS) {
+  // Casa (2026-12-27): full while in use, the setting only once still (see esmaecer.h).
+  float f = 1.0f, fim = esmaecer_brilho_base(escolha);
+  if (tocando && fim > BRILHO_AUTO_PASSO) fim = BRILHO_AUTO_PASSO;
+  if (parado_ms > BRILHO_AUTO_MS) {
     float t = (float)(parado_ms - BRILHO_AUTO_MS) / (float)BRILHO_AUTO_RAMPA;
     if (t > 1.0f) t = 1.0f;
     t = t * t * (3.0f - 2.0f * t);
-    f *= 1.0f - (1.0f - BRILHO_AUTO_PASSO) * t;
+    f = 1.0f - (1.0f - fim) * t;
   }
   return f < 0.40f ? 0.40f : f;
 }

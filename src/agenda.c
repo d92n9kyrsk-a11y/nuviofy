@@ -14,6 +14,7 @@
 #include "addons.h"
 #include "streams.h"
 #include "perfisessao.h"
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -950,7 +951,7 @@ static void poe(const char *imdb, const char *titulo, const char *poster) {
   const AgItem *r;
   char id[24];
   serieDe(id, sizeof id, imdb);
-  if (!id[0] || nLista >= AG_MAX || jaNaLista(id)) return;
+  if (!id[0] || nLista >= AG_MAX || jaNaLista(id) || nv_idade_oculta_id(id, 1)) return;   // Casa (2026-12-27): R81
   it = &lista[nLista++];
   memset(it, 0, sizeof *it);
   snprintf(it->imdb, sizeof it->imdb, "%s", id);

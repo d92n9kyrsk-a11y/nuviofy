@@ -83,6 +83,7 @@ const char *video_erro_texto(void) { return "fixture playback error"; }
 void video_estatisticas(VideoStats *s) { video_stats_vazio(s); }
 #endif
 int stream_atual(void) { return 0; }
+int stream_preferida(void) { return -1; }   // Casa (2026-12-27): lembradaEmVigor
 unsigned stream_lista_geracao(void) { return lista; }
 int stream_n(void) { return 2; }
 const Stream *stream_item(int i) { return i >= 0 && i < 2 ? &fontes[i] : NULL; }
@@ -172,6 +173,7 @@ int ajustes_fonte_usar_outros(void) { return 0; }
 int ajustes_fonte_ordem_uso(void) { return 0; }
 int ajustes_fonte_prioridade(void) { return 0; }
 int ajustes_fonte_hdr(void) { return 0; }
+int stream_pref_hdr(void) { return 0; }
 int ajustes_fonte_conferir_varias(void) { return 0; }
 int ajustes_fonte_tocar_conferindo(void) { return 0; }
 int ajustes_dolby_vision(void) { return 0; }

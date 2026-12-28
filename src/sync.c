@@ -2531,6 +2531,9 @@ void sync_esquecer_usuario(void) {
   ajustes_perfil_esquecer();
   { char nome[40]; int i;
     for (i = 1; i <= 32; i++) { nomeLocaisPerfil(nome, sizeof nome, i); dados_apagar(nome); } }
+  // Casa (2026-12-27): the rows each profile's Home foresees (homeplano.c): their titles are the lists of whoever left.
+  { char nome[40]; int i;
+    for (i = 1; i <= 32; i++) { snprintf(nome, sizeof nome, "homeplano-p%d.txt", i); dados_apagar(nome); } }
   perfilAplicado = 0;
   perfis_esquecer();
   perfil_infantil_esquecer();   // tambem apaga as marcas de ajustes travados

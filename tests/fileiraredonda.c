@@ -45,16 +45,21 @@ TxtLinha txt_linha(TxtEstilo e, const char *s, int r, int g, int b, int a) {
   l.w = 10; l.h = 10;
   return l;
 }
+// Casa (2026-12-28): titles and names are drawn by the _crua twins (text.h).
+TxtLinha txt_linha_crua(TxtEstilo e, const char *s, int r, int g, int b, int a) { return txt_linha(e, s, r, g, b, a); }
 TxtLinha txt_linha_corta(TxtEstilo e, const char *s, int r, int g, int b, int a, float maxW) {
   (void)maxW; return txt_linha(e, s, r, g, b, a); }
+TxtLinha txt_linha_corta_crua(TxtEstilo e, const char *s, int r, int g, int b, int a, float maxW) { return txt_linha_corta(e, s, r, g, b, a, maxW); }
 void txt_desenhar(TxtLinha l, float x, float y) { (void)l; (void)x; (void)y; }
 void txt_desenhar_alpha(TxtLinha l, float x, float y, float al) { (void)l; (void)x; (void)y; (void)al; }
 float txt_bloco(TxtEstilo e, const char *s, int r, int g, int b, float x, float y, float w,
                 float ld, float a, int n) {
   (void)e; (void)s; (void)r; (void)g; (void)b; (void)x; (void)y; (void)w; (void)ld; (void)a; (void)n;
   return 0; }
+float txt_bloco_crua(TxtEstilo e, const char *s, int r, int g, int b, float x, float y, float w, float ld, float a, int n) { return txt_bloco(e, s, r, g, b, x, y, w, ld, a, n); }
 float txt_bloco_corta(TxtEstilo e, const char *s, int r, int g, int b, float x, float y, float w,
                       float ld, float a, int n) { return txt_bloco(e, s, r, g, b, x, y, w, ld, a, n); }
+float txt_bloco_corta_crua(TxtEstilo e, const char *s, int r, int g, int b, float x, float y, float w, float ld, float a, int n) { return txt_bloco_corta(e, s, r, g, b, x, y, w, ld, a, n); }
 float badge_desenhar(float x, float y, const char *t, BadgeEstilo e, float a) {
   (void)x; (void)y; (void)t; (void)e; (void)a; return 0; }
 float badge_imdb(float x, float y, int n, int e, float a) { (void)x; (void)y; (void)n; (void)e; (void)a; return 0; }

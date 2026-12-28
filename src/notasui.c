@@ -431,6 +431,33 @@ static void medir(const NotasSecao *s, Medidas *m) {
 int notasui_fontes_n(const NotasSecao *s)   { Medidas m; medir(s, &m); return m.nFontes; }
 float notasui_fontes_altura(const NotasSecao *s) { Medidas m; medir(s, &m); return m.h; }
 
+// Casa (2026-12-27): G609, see notasui.h. Measured with the four sources almost every title has, so the scores land in it.
+static void medirSagoma(Medidas *m) {
+  NotasSecao s;
+  memset(&s, 0, sizeof s);
+  s.cru[EX_IMDB] = s.cru[EX_TRAKT] = s.cru[EX_TOMATOES] = s.cru[EX_METACRITIC] = 70;
+  medir(&s, m);
+}
+float notasui_sagoma_altura(void) { Medidas m; medirSagoma(&m); return m.h; }
+void notasui_sagoma_desenhar(float x, float y, float a) {
+  enum { BLOCOS = 6 };
+  Medidas m;
+  medirSagoma(&m);
+  if (y >= NV_TELA_H || y + m.h <= 0.0f) return;
+  if (notasLinha()) {
+    gfx_esqueleto((GfxRect){ x, y, SEC_W, NL_H }, NL_RAIO / NL_H, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
+    return;
+  }
+  gfx_esqueleto((GfxRect){ x, y, SCORE_W, m.scoreH }, SCORE_RAIO / m.scoreH,
+                NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
+  for (int i = 0; i < BLOCOS; i++) {
+    GfxRect c = notasEmpilhadas() ? gradeCelula(BLOCOS, i, x, y + m.scoreH + COL_GAP)
+                                  : gradeCelula(BLOCOS, i, x + SCORE_W + COL_GAP, y);
+    if (c.y >= NV_TELA_H || c.y + c.h <= 0.0f) continue;
+    gfx_esqueleto(c, TILE_RAIO / c.h, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
+  }
+}
+
 // Brand of a single source inside a `cw` x 40 box, centered.
 static void marcaCaixa(int f, int cru, float x, float yc, float cw, float a) {
   if (marcaNativa(f)) {

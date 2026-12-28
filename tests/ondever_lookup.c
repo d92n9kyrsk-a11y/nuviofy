@@ -2,6 +2,7 @@
 // mocked TMDB transport so no credentials or network access are required.
 #include "../src/ondever.c"
 #include <assert.h>
+#include <unistd.h>
 
 static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake=PTHREAD_COND_INITIALIZER;
@@ -28,6 +29,8 @@ static void actions(void) {
 #endif
 const char *desc_chave_tmdb_reserva(void) { return "test-only"; }
 const char *ajustes_tmdb_idioma(void) { return "pt-BR"; }
+static const char *chosenCountry = "";
+const char *ajustes_onde_pais(void) { return chosenCountry; }
 char *dados_ler(const char *name) { (void)name; return NULL; }
 int dados_gravar_leve(const char *name,const char *body) { (void)name;(void)body; return 1; }
 char *rede_baixar(const char *url,int timeout) {
@@ -40,7 +43,7 @@ char *rede_baixar(const char *url,int timeout) {
     pthread_mutex_unlock(&gate);
     return strdup("{\"results\":{\"BR\":{\"flatrate\":[{\"provider_name\":\"Netflix\"}]}}}");
   }
-  return strdup("{\"results\":{\"BR\":{\"flatrate\":[{\"provider_name\":\"Disney Plus\"}]}}}");
+  return strdup("{\"results\":{\"BR\":{\"flatrate\":[{\"provider_name\":\"Disney Plus\"}]},\"CO\":{\"flatrate\":[{\"provider_name\":\"Star Plus\"}]}}}");
 }
 static Pedido *request(const char *id,long tmdb,unsigned version) {
   Pedido *p=calloc(1,sizeof *p);assert(p);
@@ -86,7 +89,21 @@ static void generation(void) {
   fioLista(request("tt4",4,4));
   assert(ondever_status("tt4")==ONDE_PRONTO && ondever_n("tt4")==0);
 }
-int main(void) { parser();generation();
+// Casa (2026-12-27): R84, the country of Settings wins over the network and the language, and changing it asks again at once.
+static void waitFor(const char *id) { int i;for(i=0;i<500 && ondever_status(id)==ONDE_BUSCANDO;i++) usleep(10000);assert(ondever_status(id)==ONDE_PRONTO); }
+static void country(void) {
+  char c[3];unsigned before;OndeVer o;
+  assert(!atomic_load(&paisOk) && !ondever_pais_certo());ondever_pais(c,sizeof c);assert(!strcmp(c,"BR"));
+  chosenCountry="CO · Colombia";ondever_pais(c,sizeof c);assert(!strcmp(c,"CO") && ondever_pais_certo());
+  memcpy(paisRede,"IT",3);atomic_store(&paisOk,1);ondever_pais(c,sizeof c);assert(!strcmp(c,"CO"));
+  chosenCountry="";ondever_pais(c,sizeof c);assert(!strcmp(c,"IT") && ondever_pais_certo());atomic_store(&paisOk,0);
+  ondever_pedir("tt5",0,5);waitFor("tt5");assert(ondever_n("tt5")==1);before=geracao;
+  ondever_pedir("tt5",0,5);assert(geracao==before);
+  chosenCountry="CO · Colombia";ondever_pedir("tt5",0,5);assert(geracao==before+1);waitFor("tt5");
+  assert(ondever_n("tt5")==1 && ondever_item("tt5",0,&o) && !strcmp(o.nome,"Star Plus"));
+  chosenCountry="";
+}
+int main(void) { parser();generation();country();
 #if defined(NV_TPK)
   actions();
 #endif

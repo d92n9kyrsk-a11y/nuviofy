@@ -6,6 +6,7 @@
 #include "gfx.h"
 #include "text.h"
 #include "tex_cache.h"
+#include "sagoma.h"
 #include "gif.h"
 #include "anim.h"
 #include "layout.h"
@@ -19,6 +20,7 @@
 #include "foco_comando.h"
 #include "perfilcont.h"
 #include "psparede.h"
+#include "idadefiltro.h"   // Casa (2026-12-28): R81
 #include "psestilos.h"
 #include <math.h>
 #include <stdio.h>
@@ -55,9 +57,10 @@
 #define PS_FILA_Y       396.0f   // top of the avatar WITHOUT focus
 #define PS_NOME_GAP      36.0f   // base of the avatar -> top of the name
 #define PS_SELO_GAP      12.0f   // base of the name -> top of the PIN badge
-#define PS_DICA_Y       948.0f
-#define PS_ILHA_H        72.0f   // Casa (2026-12-22): NV_R_ALT_COMANDO (regras_ui.h), was 68
-#define PS_ILHA_PAD      30.0f
+// Casa (2026-12-27): the chosen profile opening (see giro). Slack + stroke stay above the name (PS_NOME_GAP).
+#define PS_GIRO_FOLGA     6.0f   // white focus ring -> arc
+#define PS_GIRO_ESP       6.0f
+#define PS_PREPARO_APAGA  0.30f  // opacity of the other profiles and of the title meanwhile
 #define PS_ARTE_H       648.0f   // band of the background art of the focused profile
 // "CONTINUAR" UNDER EACH AVATAR (2.0.3, variant D2 approved by the owner): a small
 // block under the name, 2:3 cover on the left, title and "T2 · E5 · 23 min" on the
@@ -189,6 +192,7 @@ static Uint32 preparandoDesde;
 static float animFoco[CONTA_PERFIL_MAX];
 static float animEntrada;        // 0..1: the screen rises and appears only once
 static float animPin;            // 0..1: o veu e o teclado do PIN
+static float animPreparo;        // Casa (2026-12-27): 0..1, the chosen profile is opening (arc in, the rest dims)
 
 // PIN state: -1 = no profile asking for a PIN.
 static char pin[PS_PIN_MAX + 1];
@@ -238,7 +242,10 @@ static void muralRecriar(void) {
   PSMuralCapa anteriores[PS_MURAL_MAX];
   float fades[PS_MURAL_MAX];
   int anteriorN = muralN, total, i, mesmoConjunto;
-  if (muralRevisao == rev) return;
+  { static unsigned idadeRev;   // Casa (2026-12-28): R81
+    unsigned r = nv_idade_revisao();
+    if (muralRevisao == rev && idadeRev == r) return;
+    idadeRev = r; }
   memcpy(anteriores, muralCapas, sizeof anteriores);
   memcpy(fades, muralFade, sizeof fades);
   muralRevisao = rev;
@@ -248,7 +255,7 @@ static void muralRecriar(void) {
   total = cat_n();
   for (i = 0; i < total && muralN < PS_MURAL_MAX; i++) {
     const CatItem *item = cat_item(i);
-    if (!item || !item->poster[0] || muralTemUrl(item->poster)) continue;
+    if (!item || !item->poster[0] || muralTemUrl(item->poster) || nv_idade_oculta(item)) continue;
     snprintf(muralCapas[muralN].url, sizeof muralCapas[muralN].url, "%s",
              item->poster);
     muralCapas[muralN].fase = (float)muralN * 0.83f;
@@ -642,7 +649,7 @@ static void contDesenhar(int i, float cx, float yTopo, float f, float a, float l
   avail = larg - PS_CONT_CAPA_W - PS_CONT_GAP - 12.0f;
   if (avail > PS_CONT_TEXTO_MAX) avail = PS_CONT_TEXTO_MAX;
   if (avail < 110.0f) avail = 110.0f;
-  tit = txt_linha_corta(TXT_G28B, k->c.titulo, 246, 246, 248, 255, avail);
+  tit = txt_linha_corta_crua(TXT_G28B, k->c.titulo, 246, 246, 248, 255, avail);
   meta = txt_linha_corta(TXT_R_APOIO, k->meta, 196, 198, 206, 255, avail);
   // Casa (2026-12-22): the label was spaced small caps at 18 px, unreadable from the sofa: now 24 px in plain
   // case. With many profiles the column is too narrow for it: then it is left out for all of them (`avail` is the
@@ -657,15 +664,16 @@ static void contDesenhar(int i, float cx, float yTopo, float f, float a, float l
   { GfxRect capa = { x, yTopo, PS_CONT_CAPA_W, PS_CONT_CAPA_H };
     GfxRect sombra = { x - 14.0f, yTopo - 6.0f, PS_CONT_CAPA_W + 28.0f, PS_CONT_CAPA_H + 28.0f };
     gfx_rect(sombra, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f, 0, 0, 0, 0.55f * af);
+    float rv = sagoma_revela(k->c.poster, k->tex != 0, SDL_GetTicks());
+    if (!k->tex || rv < 0.995f) sagoma_arte(k->c.poster, capa, PS_CONT_CAPA_RAIO / PS_CONT_CAPA_H, af);   // Casa (2026-12-27)
     if (k->tex) {
       gfx_tex_aspect_atual = tex_aspecto(k->c.poster);
       gfx_card_forcar_cover_atual = 1.0f;
       gfx_rect(capa, k->tex, GFX_CARD, 0.0f, 0.0f, 0.0f, PS_CONT_CAPA_RAIO / PS_CONT_CAPA_H,
-               0, 0, 0, af);
+               0, 0, 0, af * rv);
       gfx_card_forcar_cover_atual = 0.0f;
       gfx_tex_aspect_atual = 0.0f;
-    } else gfx_cor(capa, PS_CONT_CAPA_RAIO / PS_CONT_CAPA_H, NV_COR_ESQUELETO_R,
-                   NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, af); }
+    } }
   x += PS_CONT_CAPA_W + PS_CONT_GAP;
   // Text centered vertically against the cover, the thread just below the goal.
   // Casa (11/12/2026): a label names the block. Casa (2026-12-22): the lines sit closer (2 and 8 instead of 4 and
@@ -823,6 +831,7 @@ void perfilsel_iniciar(void) {
   verificando = 0;
   animEntrada = 0.0f;
   animPin = 0.0f;
+  animPreparo = 0.0f;
   cachearte_limpar_referencias_grupo(NV_CACHE_ARTE_GRUPO_PERFIL);
   muralN = 0;
   muralConfigurar();
@@ -881,6 +890,24 @@ static void escolher(int i) {
       return;
     default:
       return;
+  }
+}
+
+// Casa (2026-12-27): R85, see perfilsel.h.
+void perfilsel_iniciar_em(int indice) {
+  int i, k;
+  perfilsel_iniciar();
+  for (i = 0; i < perfis_n() && i < CONTA_PERFIL_MAX; i++) {
+    const ContaPerfil *p = perfis_item(i);
+    if (!p || p->indice != indice) continue;
+    foco = i;
+    for (k = 0; k < CONTA_PERFIL_MAX; k++) animFoco[k] = k == foco ? 1.0f : 0.0f;
+    muralAtualizarAlvosLuz();
+    memcpy(muralLuz, muralLuzAlvo, sizeof muralLuz);
+    memcpy(muralLuzInicio, muralLuzAlvo, sizeof muralLuzInicio);
+    memcpy(muralLuzAlvoAnterior, muralLuzAlvo, sizeof muralLuzAlvoAnterior);
+    escolher(i);
+    return;
   }
 }
 
@@ -1097,6 +1124,8 @@ void perfilsel_atualizar(float dt, Uint32 agora) {
                               1.0f, reduzida);
   animPin = anim_reduzida(anim_mola(animPin, pinDe >= 0 ? 1.0f : 0.0f, dt, NV_MOLA_TELA),
                           pinDe >= 0 ? 1.0f : 0.0f, reduzida);
+  animPreparo = anim_reduzida(anim_mola(animPreparo, preparando ? 1.0f : 0.0f, dt, NV_MOLA_TELA),
+                              preparando ? 1.0f : 0.0f, reduzida);
   for (i = 0; i < CONTA_PERFIL_MAX; i++) {
     float alvo = (i == foco && pinDe < 0) ? 1.0f : 0.0f;
     animFoco[i] = anim_mola(animFoco[i], alvo, dt,
@@ -1189,11 +1218,15 @@ static void disco(GfxRect a, const ContaPerfil *p, float f, float alfa,
   float cr = 0.12f, cg = 0.53f, cb = 0.90f;
   float vivo = 0.55f + 0.45f * f;
   GLuint foto;
+  float rv;
   corDe(p->corHex, &cr, &cg, &cb);
   corLegivel(&cr, &cg, &cb);
-  gfx_rect(a, 0, GFX_DISCO, 0, 0, 0, 0, 0.09f, 0.09f, 0.10f, alfa);
-  gfx_rect(a, 0, GFX_DISCO, 0, 0, 0, 0, cr, cg, cb, vivo * alfa);
   foto = p->avatarUrl[0] ? tex_obter_larg(p->avatarUrl, a.w) : 0;
+  rv = sagoma_revela(p->avatarUrl, foto != 0, SDL_GetTicks());
+  gfx_rect(a, 0, GFX_DISCO, 0, 0, 0, 0, 0.09f, 0.09f, 0.10f, alfa);
+  // Casa (2026-12-27): colour and initial are for who has no photo; one that is coming gets the skeleton and fades in on it.
+  if (sagoma_vem(p->avatarUrl) && (!foto || rv < 0.995f)) sagoma_caixa(a, 0.5f, vivo * alfa);
+  else gfx_rect(a, 0, GFX_DISCO, 0, 0, 0, 0, cr, cg, cb, vivo * alfa);
   // Static avatars also end the previous focus session (#660).
   if (focado && gifDono != p) { gifReset(); gifDono = p; }
   if (focado && gif_pode_animar() && !ajustes_animacoes_reduzidas()
@@ -1213,9 +1246,9 @@ static void disco(GfxRect a, const ContaPerfil *p, float f, float alfa,
   if (foto) {
     // Both decoders preserve the source aspect; share the static cover crop (#621).
     gfx_tex_aspect_atual = tex_aspecto(p->avatarUrl);
-    gfx_rect(a, foto, GFX_AVATAR, 0, 0, 0, 0, 1, 1, 1, vivo * alfa);
+    gfx_rect(a, foto, GFX_AVATAR, 0, 0, 0, 0, 1, 1, 1, vivo * alfa * (gifTex && foto == gifTex ? 1.0f : rv));
     gfx_tex_aspect_atual = 0;
-  } else {
+  } else if (!sagoma_vem(p->avatarUrl)) {
     char ini[8];
     TxtLinha l;
     inicialDe(p->nome, ini, sizeof ini);
@@ -1249,27 +1282,14 @@ static void halo(GfxRect a, const ContaPerfil *p, float f) {
   }
 }
 
-// THE LOADING INDICATOR over the chosen avatar: the same twelve-dot ring as the player (anelCarregando), on a
-// dark veil so it reads over any photo. With reduced animations the dots stay still and only the brightness
-// pulses: it still says "waiting" without any spinning motion.
-static void giro(GfxRect av, Uint32 agora, float alfa, int reduzida) {
-  float cx = av.x + av.w * 0.5f, cy = av.y + av.h * 0.5f;
-  float raio = av.w * 0.24f, ponto = av.w * 0.05f;
-  float t = (float)(agora - preparandoDesde);
-  float giroAng = reduzida ? 0.0f : t * 0.006f;
-  float pulso = reduzida ? 0.75f + 0.25f * sinf(t * 0.004f) : 1.0f;
-  float ar, ag, ab;
-  int k;
-  if (ponto < 6.0f) ponto = 6.0f;
-  gfx_rect(av, 0, GFX_DISCO, 0, 0, 0, 0, 0.0f, 0.0f, 0.0f, 0.70f * alfa);
-  ajustes_acento(&ar, &ag, &ab);
-  for (k = 0; k < 12; k++) {
-    float ang = k * 6.2831853f / 12.0f + giroAng;
-    float br = .18f + .82f * k / 11.0f;
-    GfxRect pt = { cx + cosf(ang) * raio - ponto * 0.5f,
-                   cy + sinf(ang) * raio - ponto * 0.5f, ponto, ponto };
-    gfx_cor(pt, .5f, ar, ag, ab, br * pulso * alfa);
-  }
+// THE LOADING INDICATOR around the chosen avatar. Casa (2026-12-27): it was a 70% black veil over the photo with
+// twelve stepping dots on it; now the photo stays clean and the app's own arc (plrui_anel_esp) turns just outside the
+// white focus ring. Drawn at the FINAL size of the focused avatar and not at `av`, so it never grows with the focus
+// spring (after a PIN the avatar comes back from the unfocused size). Reduced animations: a still arc.
+static void giro(float px, float y, float d, Uint32 agora, float alfa) {
+  float fora = d * (1.0f + NV_FOCO_ESCALA_P) + 2.0f * (NV_ANEL_FOCO + PS_GIRO_FOLGA + PS_GIRO_ESP);
+  plrui_anel_esp(px + d * 0.5f, y + d * 0.5f - NV_FOCO_LIFT, fora, PS_GIRO_ESP,
+                 agora - preparandoDesde, alfa);
 }
 
 static void desenhaFundo(void) {
@@ -1363,7 +1383,7 @@ static void desenhaPin(void) {
 
 void perfilsel_desenhar(Uint32 agora) {
   int i, m = perfis_n();
-  float d, vao, largura, x, subida, a;
+  float d, vao, largura, x, subida, a, aFora;
   int reduzida = ajustes_animacoes_reduzidas();
 
   ponteiro_camada();
@@ -1378,6 +1398,8 @@ void perfilsel_desenhar(Uint32 agora) {
   // NV_MOLA_TELA) and it is what stops the switch from the login/home to this screen from reading as a video cut.
   subida = (1.0f - animEntrada) * 28.0f;
   a = animEntrada;
+  // Casa (2026-12-27): while the chosen profile opens, everything that is not it steps back.
+  aFora = a * (1.0f - (1.0f - PS_PREPARO_APAGA) * animPreparo);
 
   // The covers are context at low opacity; the profile row remains the first thing the eye finds and receives
   // all the legibility. AJ_PS_FUNDO off: no mural. The setting existed and was not being read.
@@ -1403,33 +1425,47 @@ void perfilsel_desenhar(Uint32 agora) {
   { TxtLinha t = txt_linha(TXT_TITULO1, "Quem está assistindo?", 255, 255, 255, 255);
     TxtLinha sombra = txt_linha(TXT_TITULO1, "Quem está assistindo?", 0, 0, 0, 230);
     txt_desenhar_alpha(sombra, (NV_TELA_W - sombra.w) * 0.5f + 2.0f,
-                       PS_TITULO_Y + subida + 3.0f, a * 0.78f);
-    txt_desenhar_alpha(t, (NV_TELA_W - t.w) * 0.5f, PS_TITULO_Y + subida, a); }
+                       PS_TITULO_Y + subida + 3.0f, aFora * 0.78f);
+    txt_desenhar_alpha(t, (NV_TELA_W - t.w) * 0.5f, PS_TITULO_Y + subida, aFora); }
 
   // No mark in the corner (owner, 05/10): the screen is only the question and the people.
 
-  // While the list has not arrived, say so. A screen with a title and nothing below it reads as a freeze.
-  if (m == 0) {
-    const char *msg = sync_estado() == SYNC_FALHOU
-      ? "Não foi possível carregar os perfis. OK: tentar novamente"
-      : "Carregando os perfis da sua conta…";
-    TxtLinha e = txt_linha(TXT_BODY, msg, 176, 179, 190, 255);
-    if (!preparando && sync_estado() == SYNC_FALHOU)
-      ponteiro_alvo((NV_TELA_W - e.w) * 0.5f, 450.0f + subida,
-                    (float)e.w, (float)e.h + 40.0f, NULL, perfisRetentar, 0, 0);
-    txt_desenhar_alpha(e, (NV_TELA_W - e.w) * 0.5f, 470.0f + subida, a);
-    return;
-  }
-
-  { TxtLinha s = txt_linha(TXT_CALLOUT,
+  // Casa (2026-12-27): the sentence is there from the first frame, also while the list is coming.
+  if (m > 0 || sync_estado() != SYNC_FALHOU) {
+    TxtLinha s = txt_linha(TXT_CALLOUT,
                            "Cada perfil tem sua própria lista e seu progresso.",
                            166, 169, 180, 255);
     TxtLinha sombra = txt_linha(TXT_CALLOUT,
                                 "Cada perfil tem sua própria lista e seu progresso.",
                                 0, 0, 0, 230);
     txt_desenhar_alpha(sombra, (NV_TELA_W - sombra.w) * 0.5f + 2.0f,
-                       PS_SUB_Y + subida + 3.0f, a * 0.78f);
-    txt_desenhar_alpha(s, (NV_TELA_W - s.w) * 0.5f, PS_SUB_Y + subida, a); }
+                       PS_SUB_Y + subida + 3.0f, aFora * 0.78f);
+    txt_desenhar_alpha(s, (NV_TELA_W - s.w) * 0.5f, PS_SUB_Y + subida, aFora); }
+
+  // While the list has not arrived, say so. A screen with a title and nothing below it reads as a freeze.
+  // Casa (2026-12-27): three round placeholders where the avatars go, like every other loading in the app; words only
+  // for the failure, because that one asks for a key.
+  if (m == 0 && sync_estado() != SYNC_FALHOU) {
+    d = diametro(3);
+    vao = vaoDe(3, d);
+    x = (NV_TELA_W - (3.0f * d + 2.0f * vao)) * 0.5f;
+    for (i = 0; i < 3; i++) {
+      float px = x + (float)i * (d + vao);
+      gfx_esqueleto((GfxRect){ px, PS_FILA_Y + subida, d, d }, 0.5f,
+                    NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
+      sagoma_linha(px + d * 0.2f, PS_FILA_Y + subida + d + PS_NOME_GAP, d * 0.6f, 40.0f, a);   // Casa (2026-12-27): the name
+    }
+    return;
+  }
+  if (m == 0) {
+    TxtLinha e = txt_linha(TXT_BODY, "Não foi possível carregar os perfis. OK: tentar novamente",
+                           176, 179, 190, 255);
+    if (!preparando)
+      ponteiro_alvo((NV_TELA_W - e.w) * 0.5f, 450.0f + subida,
+                    (float)e.w, (float)e.h + 40.0f, NULL, perfisRetentar, 0, 0);
+    txt_desenhar_alpha(e, (NV_TELA_W - e.w) * 0.5f, 470.0f + subida, a);
+    return;
+  }
 
   d = diametro(m);
   vao = vaoDe(m, d);
@@ -1459,6 +1495,7 @@ void perfilsel_desenhar(Uint32 agora) {
     float y = PS_FILA_Y + subida;
     GfxRect av = { px - cresce * 0.5f, y - cresce * 0.5f - NV_FOCO_LIFT * f,
                    d + cresce, d + cresce };
+    float ap = i == foco ? a : aFora;   // Casa (2026-12-27): the others dim while the chosen one opens
     TxtLinha nome, sombra;
     int c;
     if (!p) continue;
@@ -1469,29 +1506,29 @@ void perfilsel_desenhar(Uint32 agora) {
     if (f > 0.02f) {
       float e = NV_ANEL_FOCO * f;
       gfx_rect((GfxRect){ av.x - e, av.y - e, av.w + e * 2, av.h + e * 2 },
-               0, GFX_DISCO, 0, 0, 0, 0, 0.97f, 0.97f, 0.99f, f * a);
+               0, GFX_DISCO, 0, 0, 0, 0, 0.97f, 0.97f, 0.99f, f * ap);
     }
     // Only the focused avatar animates, and not while the PIN keypad is on top: gif.c holds one animation at a time,
     // and the two discs would fight over the texture.
-    disco(av, p, f, a, i == foco && pinDe < 0);
-    if (preparando && i == foco) giro(av, agora, a, reduzida);
+    disco(av, p, f, ap, i == foco && pinDe < 0);
+    if (preparando && i == foco) giro(px, y, d, agora, a * animPreparo);
 
     // 176 and not 140 in the unfocused state: the contrast note is worth 3 m, and dark gray on near-black is
     // unreadable from the sofa.
     c = 176 + (int)(79.0f * f);
-    nome = txt_linha_corta(d >= 230.0f ? TXT_TITULO3 : TXT_HEADLINE, p->nome,
+    nome = txt_linha_corta_crua(d >= 230.0f ? TXT_TITULO3 : TXT_HEADLINE, p->nome,
                            c, c, c + 6 > 255 ? 255 : c + 6, 255, d + vao * 0.9f);
     if (!preparando && pinDe < 0)
       ponteiro_alvo(av.x, av.y, av.w,
                     av.h + PS_NOME_GAP + (float)nome.h + PS_CONT_NOME_GAP + contAltura(),
                     perfilFocar, perfilAtivar, i, p->indice);
-    sombra = txt_linha_corta(d >= 230.0f ? TXT_TITULO3 : TXT_HEADLINE, p->nome,
+    sombra = txt_linha_corta_crua(d >= 230.0f ? TXT_TITULO3 : TXT_HEADLINE, p->nome,
                              0, 0, 0, 220, d + vao * 0.9f);
     txt_desenhar_alpha(sombra, px + (d - sombra.w) * 0.5f + 2.0f,
                        y + d + PS_NOME_GAP + 3.0f - NV_FOCO_LIFT * f * 0.5f,
-                       a * 0.90f);
+                       ap * 0.90f);
     txt_desenhar_alpha(nome, px + (d - nome.w) * 0.5f,
-                       y + d + PS_NOME_GAP - NV_FOCO_LIFT * f * 0.5f, a);
+                       y + d + PS_NOME_GAP - NV_FOCO_LIFT * f * 0.5f, ap);
 
     if (p->temPin) {
       // THE WORD in a pill, not a padlock. The emoji U+1F512 does not exist in the embedded font and comes out as an
@@ -1502,8 +1539,8 @@ void perfilsel_desenhar(Uint32 agora) {
                  - NV_FOCO_LIFT * f * 0.5f;
       GfxRect pilula = { px + (d - ((float)sel.w + 32.0f)) * 0.5f, sy,
                          (float)sel.w + 32.0f, (float)sel.h + 10.0f };
-      gfx_cor(pilula, NV_RAIO_PILL, 1.0f, 1.0f, 1.0f, (0.10f + 0.10f * f) * a);
-      txt_desenhar_alpha(sel, pilula.x + 16.0f, pilula.y + 5.0f, a);
+      gfx_cor(pilula, NV_RAIO_PILL, 1.0f, 1.0f, 1.0f, (0.10f + 0.10f * f) * ap);
+      txt_desenhar_alpha(sel, pilula.x + 16.0f, pilula.y + 5.0f, ap);
     }
     // The "continue" block only exists for a profile without a PIN (perfilcont_de: what someone watched is the
     // profile's content). "Nothing to continue" only when the setting is on and the profile is opened.
@@ -1514,15 +1551,8 @@ void perfilsel_desenhar(Uint32 agora) {
     }
   }
 
-  // NO TIP BAR IN THE FOOTER (owner, 05/10). Only "Preparando o perfil…" stays, because it is a state and not an
-  // instruction.
-  if (preparando) {
-    TxtLinha l = txt_linha(TXT_R_APOIO, i18n("Preparando o perfil…"), 209, 207, 204, 255);
-    float ilhaW = (float)l.w + PS_ILHA_PAD * 2.0f;
-    GfxRect ilha = { (NV_TELA_W - ilhaW) * 0.5f, PS_DICA_Y, ilhaW, PS_ILHA_H };
-    plrui_material(ilha, PS_ILHA_H * 0.5f, 0, a);
-    txt_desenhar_alpha(l, ilha.x + PS_ILHA_PAD, ilha.y + (ilha.h - (float)l.h) * 0.5f, a);
-  }
+  // NO TIP BAR IN THE FOOTER (owner, 05/10). Casa (2026-12-27): "Preparando o perfil…" is gone too, the arc around the
+  // avatar says it.
 
   if (animPin > 0.004f) desenhaPin();
 }

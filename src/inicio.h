@@ -8,6 +8,7 @@
 // Pure (no SDL), for the Mac test (tests/inicio_rapido.sh).
 #ifndef NV_INICIO_H
 #define NV_INICIO_H
+#include <string.h>
 
 // --- OPENING WATCHDOG (movie/series, automatic source) -----------------------
 // With no sign of life at all the deadline is SHORT (15 s: a 10 GB 4K MKV took
@@ -28,6 +29,17 @@
 // longer to read them, so it keeps its time (Interstellar read 3 MB in its first 10 s and must not lose).
 #define INICIO_ABRE_PRESO_BYTES  (128ll * 1024 * 1024)
 #define INICIO_ABRE_PRESO_MS     8000u
+// Casa (2026-12-26): B55, SOURCES THAT PREPARE THE VIDEO. An add-on that remuxes on the fly holds the request for its
+// playlist until the first segments exist, up to 29 s (MeuStreamMux), and the player then still has to load them. All
+// that time there is no sign of life, so 15 s dropped a source that was about to start, and the next one made the
+// add-on prepare another film. Only for playlists (inicio_url_prepara): a file answers at once or is dead.
+#define INICIO_ABRE_PREPARA_MS   45000u
+#define INICIO_SONDA_PREPARA_S   35      // the check of the link before opening; a server that is off still fails in 10 s
+static inline int inicio_url_prepara(const char *url) {
+  const char *f = url ? strstr(url, ".m3u8") : NULL;
+  // The path, not a file name quoted inside the query of another address.
+  return f && !memchr(url, '?', (size_t)(f - url));
+}
 
 typedef struct {
   int tocou;             // the source has already played in this session (never loses)
@@ -36,6 +48,7 @@ typedef struct {
   int quadro;            // the player has already drawn a frame of this source (never loses)
   int pesado;            // fonte 4K ou Dolby Vision
   unsigned desdeMs;      // since the source was handed to the player
+  int prepara;           // Casa (2026-12-26): inicio_url_prepara() of the address
   long long bytesLidos;  // Casa (2026-12-23): socket bytes since the open; -1 = unknown
   long long amostrasBytes; // Casa (2026-12-23): bytes in the player's sample queue; -1 = unknown
 } InicioAbertura;

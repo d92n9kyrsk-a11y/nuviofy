@@ -481,10 +481,10 @@ int main(int argc, char **argv) {
     snprintf(nome, sizeof nome, "%s-episode.png", saida); gravar(nome);
     escolher("notaTituloFontes 0 0 0 0 0 0 0 0 0 0 0\n");
     assert(ajustes_nota_fonte(0) == EX_IMDB);
-    // Episode card source: 0 follows the title line, 1-4 = IMDb / TMDB / both / off.
+    // Episode card source: 0 follows the title line; the old 1-4 (IMDb / TMDB / both / off) are migrated, never IMDb (R78).
     escolher("notaTituloImdb 1\nnotaTituloTrakt 0\nnotaTituloTmdb 1\n");
     assert(!ajustes_nota_episodio(EX_IMDB) && ajustes_nota_episodio(EX_TRAKT) && !ajustes_nota_episodio(EX_TMDB));
-    { static const int quer[5][3] = { {0,1,0}, {1,0,0}, {0,0,1}, {1,0,1}, {0,0,0} };  // IMDb, Trakt, TMDB
+    { static const int quer[5][3] = { {0,1,0}, {0,0,0}, {0,0,1}, {0,0,1}, {0,0,0} };  // IMDb, Trakt, TMDB
       for (int m = 1; m < 5; m++) {
         char l[40]; snprintf(l, sizeof l, "notaEpisodio %d\n", m); escolher(l);
         assert(ajustes_nota_episodio(EX_IMDB) == quer[m][0] && ajustes_nota_episodio(EX_TRAKT) == quer[m][1]

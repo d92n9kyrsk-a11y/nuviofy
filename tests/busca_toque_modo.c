@@ -20,6 +20,8 @@
 #define spotpessoa_pedir limite_pessoa_pedir
 #define spotpessoa_geracao limite_pessoa_geracao
 #define spotpessoa_n limite_pessoa_n
+#define spotpessoa_pendente limite_pessoa_pendente
+#define desc_buscando limite_buscando
 #include "../src/busca.c"
 #undef st_ime_disponivel
 #undef st_voz_disponivel
@@ -40,6 +42,8 @@
 #undef spotpessoa_pedir
 #undef spotpessoa_geracao
 #undef spotpessoa_n
+#undef spotpessoa_pendente
+#undef desc_buscando
 
 static int limiteAtivo;
 static CatItem limiteRemotos[DESC_BUSCA_POR_ALVO];
@@ -58,6 +62,8 @@ int limite_chegou(const char *t) { return limiteAtivo && !strcmp(t, "bigg"); }
 void limite_pessoa_pedir(const char *t, unsigned a) { (void)t; (void)a; }
 unsigned limite_pessoa_geracao(void) { return 0; }
 int limite_pessoa_n(const char *t) { (void)t; return 0; }
+int limite_pessoa_pendente(const char *t) { (void)t; return 0; }
+int limite_buscando(void) { return 0; }
 
 static void resultadosAte24(void) {
   memset(limiteRemotos, 0, sizeof limiteRemotos);
@@ -80,30 +86,33 @@ static void resultadosAte24(void) {
     layout_modo_definir(mobile);
     strcpy(consulta, "bigg"); consultaFiltrada[0] = 0;
     painel = 0; nVelho = 0;
-    refiltrar();
+    refiltrarJa();   // Casa (2026-12-27): the page is built when the request has gone out and come back
     // The first item becomes its own Best result; all other 23 stay navigable.
-    assert(nFil == 2 && fil[0].melhor && fil[0].n == 1 && fil[1].n == 23);
-    assert(focoRes.nColunas[1] == 23);
-    assert(!strcmp(cat_item(fil[1].itens[12])->imdb, "tmdb:11436"));
-    painel = 1; focoRes.fileira = 1; focoRes.coluna = 0;
+    // Casa (2026-12-27): the best result and the people keep their places even with nobody in them: the titles come after.
+    int r = 0;
+    while (r < nFil && (fil[r].melhor || fil[r].pessoas)) r++;
+    assert(r + 1 == nFil && fil[0].melhor && fil[0].n == 1 && fil[r].n == 23);
+    assert(focoRes.nColunas[r] == 23);
+    assert(!strcmp(cat_item(fil[r].itens[12])->imdb, "tmdb:11436"));
+    painel = 1; focoRes.fileira = r; focoRes.coluna = 0;
     SDL_Event e = {0}; e.type = SDL_KEYDOWN; e.key.keysym.sym = SDLK_RIGHT;
     for (int i = 0; i < 30; i++) busca_evento(&e);
     assert(focoRes.coluna == 22);
-    assert(!strcmp(cat_item(fil[1].itens[22])->imdb, "tmdb:7023"));
+    assert(!strcmp(cat_item(fil[r].itens[22])->imdb, "tmdb:7023"));
     e.key.keysym.sym = SDLK_RETURN; busca_evento(&e);
     e.type = SDL_KEYUP; busca_evento(&e); e.type = SDL_KEYDOWN;
-    assert(pedido == fil[1].itens[22]);
+    assert(pedido == fil[r].itens[22]);
     assert(!strcmp(cat_item(pedido)->imdb, "tmdb:7023"));
     pedido = -1;
     focoRes.coluna = 12;
     e.key.keysym.sym = SDLK_RETURN; busca_evento(&e);
     e.type = SDL_KEYUP; busca_evento(&e); e.type = SDL_KEYDOWN;
-    assert(pedido == fil[1].itens[12]);
+    assert(pedido == fil[r].itens[12]);
     assert(!strcmp(cat_item(pedido)->imdb, "tmdb:11436"));
     pedido = -1;
     // Rebuild the same term while focused: selection follows its catalogue identity.
     refiltrar();
-    assert(focoRes.fileira == 1 && focoRes.coluna == 12);
+    assert(focoRes.fileira == r && focoRes.coluna == 12);
   }
   limiteAtivo = 0;
   puts("PASS: Busca retains and opens 14th/24th results in TV and Mobile");

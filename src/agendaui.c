@@ -88,6 +88,7 @@
 #include "menu.h"
 #include "agendaui.h"
 #include "agenda.h"
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
 #include "gfx.h"
 #include "text.h"
 #include "sinopse.h"
@@ -110,6 +111,7 @@
 #include "layout.h"
 #include "escala.h"
 #include "ponteiro.h"
+#include "segurar.h"
 #include "rolagemtoque.h"
 #include <stdlib.h>
 #include <time.h>
@@ -395,6 +397,7 @@ static int    ctxFoco, ctxItem, notFoco;
 static int    ctxUltimo;
 static float  ctxA;
 static char   pediuAbrir[40];
+static Uint32 okDesde;   // OK down on a title, waiting for the release or the hold (see okAlvo)
 // Headlines and news: when focus has stopped on the row (the excerpt is only requested after AGN_ESPERA_MS), the text scroll and the text gates.
 static Uint32 notDesde;
 static float  notRol, notRolAlvo, notRolMax, notVel;
@@ -645,6 +648,7 @@ int agendaui_iniciar(void) {
   toqueManchetesReiniciar();
   toqueModalOffset = 0; toquerol_limpar(&toqueModal);
 #endif
+  okDesde = 0;
   ctxAberto = 0; ctxUltimo = 0; ctxFoco = 0; ctxA = 0.0f; notFoco = 0;
   notRol = notRolAlvo = notRolMax = notVel = 0.0f;
   for (i = 0; i < AG_MAX; i++) animFoco[i] = 0.0f;
@@ -785,6 +789,24 @@ static void acaoModal(int ac) {
   }
 }
 
+// Casa (2026-12-27): OK ON A TITLE OPENS THE TITLE and held OK opens its actions, as on every poster of the app; here OK
+// opened the actions and the page was one of them. The release decides, unless the threshold won first.
+static int okAlvo(void) {   // the title under the focus, -1 when the focus is on something else
+  int itens[AG_MAX], qtd;
+  if (ctxAberto || focoCabecalho) return -1;
+  if (!vistaMes) return foco < agenda_n() ? foco : -1;
+  if (!calPainel) return -1;
+  qtd = eventosDoDia(itens, AG_MAX);
+  return calEvento < qtd ? itens[calEvento] : -1;
+}
+static void okLongo(void) {
+  int i = okAlvo();
+  okDesde = 0;
+  if (i < 0) return;
+  abrirModal(i);
+  segurar_engolir();
+}
+
 static void ponteiroAcao(int i, int b) {
   AgModal m;
   (void)b;
@@ -840,7 +862,15 @@ void agendaui_evento(const SDL_Event *e) {
   k = e->key.keysym.sym;
   volta = (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == SDLK_BACKSPACE || k == SDLK_DELETE);
   ok = (k == SDLK_RETURN || k == SDLK_KP_ENTER);
+  if (e->type == SDL_KEYUP && ok && okDesde) {
+    int longo = ponteiro_ok_longo() || SDL_GetTicks() - okDesde >= NV_HOLD_MS, i = okAlvo();
+    okDesde = 0;
+    if (longo) okLongo();
+    else if (i >= 0) snprintf(pediuAbrir, sizeof pediuAbrir, "%s", agenda_lista(i)->imdb);
+    return;
+  }
   if (e->type != SDL_KEYDOWN) return;
+  if (!ok) okDesde = 0;
   if (!ok) calIniFixo = -1;   // arrow: the day window goes back to following the focus
   if (ctxAberto == 3) {           // a noticia aberta
     if (volta || k == SDLK_LEFT) { ctxAberto = 2; return; }
@@ -938,8 +968,7 @@ void agendaui_evento(const SDL_Event *e) {
         if (calEvento > 0) calEvento--;
         else calPainel = 0;
       } else if (k == SDLK_DOWN && calEvento < qtd - 1) calEvento++;
-      else if (ok && !e->key.repeat && calEvento < qtd)
-        abrirModal(itens[calEvento]);
+      else if (ok && !e->key.repeat && !okDesde && calEvento < qtd) okDesde = segurar_desde();
       return;
     }
     if (k == SDLK_UP && calCelula < 7) {
@@ -969,6 +998,7 @@ void agendaui_evento(const SDL_Event *e) {
       if (agColunaUnica()) toquerol_limpar(&toqueCalendario);
 #endif
       calPainel = 1; calEvento = 0;
+      segurar_engolir();   // the same press, still held, must not reach the first title
     }
     return;
   }
@@ -984,6 +1014,7 @@ void agendaui_evento(const SDL_Event *e) {
       vistaMes = focoCabecalho == AG_CAB_MES;
       focoCabecalho = 0;
       calPainel = 0;
+      segurar_engolir();
     }
     return;
   }
@@ -991,8 +1022,7 @@ void agendaui_evento(const SDL_Event *e) {
   if (k == SDLK_UP && foco == 0) { focoCabecalho = AG_CAB_LISTA; return; }
   if (k == SDLK_DOWN && foco < n - 1) foco++;
   else if (k == SDLK_UP && foco > 0)  foco--;
-  // ON KEYDOWN, and not on KEYUP as the hold gesture required: without two actions on the same button there is no duration to measure, and the modal appears the instant it is pressed. The KEYUP that comes after falls on the `return` at the top (only KEYDOWN passes), and the repeat of a held OK is ignored both here and in the actions.
-  else if (ok && !e->key.repeat) abrirModal(foco);
+  else if (ok && !e->key.repeat && !okDesde && foco < n) okDesde = segurar_desde();
   // LEFT leaves from here and reaches the side menu, as on the other screens.
 }
 
@@ -1019,10 +1049,13 @@ void agendaui_atualizar(float dt, Uint32 agora) {
   agInterfaceAtualizar();
   int i, n;
   float alvoY, topo, base, y, h;
-  (void)agora;
+  if (segurar_venceu(agora, okDesde, "agenda")) okLongo();
   // THE THREAD FINISHED: rebuilds, so what it brought shows AT ONCE. Until now the result only came in on the next opening of the screen: the owner opened the Agenda, the thread filled in name, poster and date in the cache, and the screen kept showing "TV Show" and the grey rectangle until he left and came back. The order can change (the series gained a date), so the focus follows the TITLE, not the index.
   { int v = agenda_versao();
-    if (v != versaoVista) {
+    static unsigned idadeVista;   // Casa (2026-12-27): R81: and when an age comes in, for a kids profile
+    const unsigned idade = nv_idade_revisao();
+    if (v != versaoVista || idade != idadeVista) {
+      idadeVista = idade;
       char id[24] = "";
       const AgItem *f = agenda_lista(foco);
       versaoVista = v;
@@ -1897,7 +1930,7 @@ static void desenhaHistorico(const AgItem *it, const AgModal *m, float x, float 
       snprintf(cod, sizeof cod, i18n("T%dE%d"), e->temporada, e->episodio);
       l = txt_linha_corta(TXT_CAPTION2, cod, 132, 134, 142, 255, wCod - 8.0f);
       txt_desenhar_alpha(l, x, cy - (float)l.h * 0.5f, a);
-      l = txt_linha_corta(TXT_CALLOUT, e->nome[0] ? e->nome : cod, c, c, c + 4 > 255 ? 255 : c + 4, 255, wNome);
+      l = txt_linha_corta_crua(TXT_CALLOUT, e->nome[0] ? e->nome : cod, c, c, c + 4 > 255 ? 255 : c + 4, 255, wNome);
       txt_desenhar_alpha(l, x + wCod, cy - (float)l.h * 0.5f, a);
       dataCurtaIso(e->data, dia, sizeof dia);
       l = txt_linha_corta(TXT_CAPTION2, dia, 150, 153, 162, 255, wDia);
@@ -1957,7 +1990,7 @@ static void desenhaModalSerie(const AgItem *it, float a) {
   wTxt = r.x + r.w - AGC_PAD - xTxt;
   { char ep[220], linha[300], falta[64];
     float yt = y + 6.0f;
-    TxtLinha t = txt_linha_corta(TXT_TITULO3, it->titulo[0] ? it->titulo : i18n("Série"),
+    TxtLinha t = txt_linha_corta_crua(TXT_TITULO3, it->titulo[0] ? it->titulo : i18n("Série"),
                                  246, 247, 250, 255, wTxt);
     txt_desenhar_alpha(t, xTxt, yt, a);
     yt += (float)t.h + 6.0f;
@@ -2147,7 +2180,7 @@ static void desenhaManchetes(const AgItem *it, float a) {
       if (quando[0] && nt->fonte[0]) snprintf(sub, sizeof sub, "%s \xc2\xb7 %s", nt->fonte, quando);
       else snprintf(sub, sizeof sub, "%s%s", nt->fonte, quando);
       if (!f) {
-        TxtLinha t = txt_linha_corta(TXT_CALLOUT, nt->titulo, 238, 240, 244, 255, tw);
+        TxtLinha t = txt_linha_corta_crua(TXT_CALLOUT, nt->titulo, 238, 240, 244, 255, tw);
         txt_desenhar_alpha(t, tx, y + 14.0f, a);
         t = txt_linha_corta(TXT_CAPTION, sub, 150, 153, 162, 255, tw);
         txt_desenhar_alpha(t, tx, y + 14.0f + 40.0f, a);
@@ -2345,7 +2378,7 @@ static void desenhaNoticia(const AgItem *it, float a) {
       txt_desenhar_alpha(l, xR, yy, a); yy += l.h + 16;
     }
     // The RSS headline first (it is already in hand); with the page ready, the og:title, which comes without the " - Veiculo" and is sometimes more complete.
-    yy += txt_bloco_corta(TXT_TITULO3, est == NTC_PRONTA ? titulo : nt->titulo,
+    yy += txt_bloco_corta_crua(TXT_TITULO3, est == NTC_PRONTA ? titulo : nt->titulo,
                           246, 247, 250, xR, yy, wR, 58.0f, est == NTC_PRONTA ? gAlpha : a, 3);
     yy += 22.0f;
     if (est == NTC_PRONTA && nx) {
@@ -2659,7 +2692,7 @@ static void desenhaEventoCalendario(GfxRect r, const AgItem *it, int foco) {
          r.w - P(agTelefonePx(132)), 1);
     return;
   }
-  t = txt_linha_corta(TXT_HERO_SEC, it->titulo[0] ? it->titulo : i18n("Série"),
+  t = txt_linha_corta_crua(TXT_HERO_SEC, it->titulo[0] ? it->titulo : i18n("Série"),
                       foco ? 250 : 224, foco ? 250 : 224, foco ? 250 : 224, 255,
                       r.w - 68.0f);
   txt_desenhar_alpha(t, r.x + 58.0f, r.y + 9.0f, 1.0f);

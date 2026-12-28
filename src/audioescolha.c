@@ -119,7 +119,8 @@ static int parecenca(const AudioCand *c, const AudioLembrada *m) {
   if (m->idioma[0]) {
     if (!c->idioma || !c->idioma[0]) return rot ? 4 : 0;
     if (!ling_casa(c->idioma, m->idioma) || !ling_casa(m->idioma, c->idioma)) return 0;
-    p = 1;
+    // Casa (2026-12-27): of the two Spanish the one chosen by hand comes before the likeness of codec and channels.
+    p = 1 + 8 * ling_variante_nota(c->idioma, m->idioma);
   } else if (!rot && !(cod && ch)) return 0;
   return p + (rot ? 4 : 0) + (cod ? 2 : 0) + (ch ? 1 : 0);
 }
@@ -133,13 +134,17 @@ static int parecenca(const AudioCand *c, const AudioLembrada *m) {
 static int ehComentario(const AudioCand *c) {
   return c->comentario || audioesc_eh_comentario(c->rotulo);
 }
-static int noIdioma(const AudioCand *c, int n, const char *pref) {
+// Casa (2026-12-27): with a preference for one of the two Spanish, that track first, then the one that does not say, and the
+// other one only when `oposta`: the second language of the person comes before it.
+static int noIdioma(const AudioCand *c, int n, const char *pref, int oposta) {
   int i, melhor = -1, nota = 0;
   for (i = 0; i < n; i++) {
-    int p;
+    int p, v;
     if (!c[i].pode || !c[i].idioma || !c[i].idioma[0] || !ling_casa(c[i].idioma, pref)) continue;
     if (ehComentario(&c[i])) continue;
-    p = (c[i].dts ? 1 : 3) + (c[i].predefinita ? 1 : 0);   // DTS/TrueHD class first, then default
+    v = ling_variante_nota(c[i].idioma, pref);
+    if (v == 1 && !oposta) continue;
+    p = 8 * v + (c[i].dts ? 1 : 3) + (c[i].predefinita ? 1 : 0);   // DTS/TrueHD class first, then default
     if (p > nota) { nota = p; melhor = i; }
   }
   return melhor;
@@ -189,10 +194,17 @@ int audioesc_escolher_binge(const AudioCand *c, int n, const AudioLembrada *m, c
   for (k = 0; k < 3; k++) {
     const char *p = prefs[k];
     int repetida = 0;
+    // Casa (2026-12-27): neither language of the person as asked for: the other Spanish, before the original.
+    if (k == 2) for (j = 0; j < 2; j++)
+      if (prefs[j] && ling_variante(prefs[j]) && (i = noIdioma(c, n, prefs[j], 1)) >= 0) {
+        if (origem) *origem = ORIG[j];
+        return i;
+      }
     if (!p || !p[0] || !strcmp(p, "none")) continue;
-    for (j = 0; j < k; j++) if (prefs[j] && prefs[j][0] && ling_casa(p, prefs[j]) && ling_casa(prefs[j], p)) repetida = 1;
+    for (j = 0; j < k; j++) if (prefs[j] && prefs[j][0] && ling_casa(p, prefs[j]) && ling_casa(prefs[j], p) &&
+                                ling_variante_nota(p, prefs[j]) != 1) repetida = 1;
     if (repetida) continue;
-    if ((i = noIdioma(c, n, p)) >= 0) { if (origem) *origem = ORIG[k]; return i; }
+    if ((i = noIdioma(c, n, p, 0)) >= 0) { if (origem) *origem = ORIG[k]; return i; }
   }
   // Casa (2026-12-18): with the original KNOWN and not in the file (a Korean film with only a
   // Ukrainian and an English dub), English beats a language nobody asked for that only comes
@@ -200,7 +212,7 @@ int audioesc_escolher_binge(const AudioCand *c, int n, const AudioLembrada *m, c
   // again when the TMDB sheet lands (player.c, origTardiaVerificar).
   // Only for someone who asked for a language (not "none", "All" or "Original" alone).
   if (original && original[0] && strcmp(original, "none") && pref1 && pref1[0] && strcmp(pref1, "none") &&
-      pref1[0] != '~' && pref1[0] != '*' && (i = noIdioma(c, n, "en")) >= 0) {
+      pref1[0] != '~' && pref1[0] != '*' && (i = noIdioma(c, n, "en", 1)) >= 0) {
     if (origem) *origem = AUDIOESC_INGLES;
     return i;
   }

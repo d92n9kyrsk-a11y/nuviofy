@@ -27,6 +27,7 @@ int homeestado_salvar_se_geracao(const CatFileira *fils, int n, unsigned g) { (v
 int homeestado_identidade_geracao(unsigned g, char *dono, unsigned tamDono, int *perfil) {
   (void)g; if (dono && tamDono) dono[0] = 0; if (perfil) *perfil = 0; return 0; }
 int arte_reserva_episodios(const char *imdb, const char *corpo) { (void)imdb; (void)corpo; return 0; }
+int arte_reserva_foto_episodio(const char *url, const char *imdb, int t, int e, const char *alt) { (void)url; (void)imdb; (void)t; (void)e; (void)alt; return 0; }
 
 int ajustes_social(void) { return 1; }
 int ajustes_hist_conta(void) { return 1; }
@@ -38,7 +39,12 @@ Uint32 SDL_GetTicks(void) { return 0; }
 #include <assert.h>
 #include <stdio.h>
 #include <unistd.h>
+// Casa (2026-12-28): the doubles below are this test's own.
+#define NV_TEST_SESSAO_PROPRIA
+#define NV_TEST_ADDONS_PROPRIOS
+#define NV_TEST_SOCIAL_PROPRIO
 #include "jellyfin_stub.inc"
+void ondever_pais(char *out, unsigned capacity) { if (capacity > 2) { out[0] = 'I'; out[1] = 'T'; out[2] = 0; } }   // R84
 
 // --- DUBLES: so fazem descoberta.c linkar (o conjunto de tests/cateps.c) -----
 int         ajustes_idioma_ingles(void) { return 0; }
@@ -162,6 +168,29 @@ void  addons_manifesto_lido(int i, const char *corpo) { (void)i; (void)corpo; }
 char *rede_baixar(const char *u, int t)    { (void)u; (void)t; return NULL; }
 char *rede_baixar_com(const char *u, int t, const char *const *c) {
   (void)c; return rede_baixar(u, t); }
+// Casa (2026-12-28): what descoberta.c calls since this test was last linked. None takes part in the rule.
+char *rede_baixar_st(const char *u, int t, const char *const *c, int *status) {
+  if (status) *status = 0;
+  return rede_baixar_com(u, t, c); }
+int   addons_fornece(int i, int oque)      { (void)i; (void)oque; return 0; }
+int   addons_sondado(int i)                { (void)i; return 1; }
+int   addons_identidade_recebida(const char *base, unsigned versao, uint64_t sessao, const char *corpo) {
+  (void)base; (void)versao; (void)sessao; (void)corpo; return 0; }
+int   ajustes_fonte_biblioteca(void)       { return 0; }
+int   ajustes_itens_fileira(void)          { return 16; }
+int   ajustes_nota_episodio(int fonte)     { (void)fonte; return 1; }
+int   ajustes_ocultar_nao_lancados(void)   { return 0; }
+char *dados_caminho(char *dst, unsigned n, const char *nome) { (void)dst; (void)n; (void)nome; return NULL; }
+int   dados_gravar_leve(const char *n, const char *c) { (void)n; (void)c; return 1; }
+int   floppy_ativo(void)                   { return 0; }
+int   floppy_continuar(CatItem *s, int m)  { (void)s; (void)m; return 0; }
+int   floppy_continuar_falhou(void)        { return 0; }
+int   floppy_e_a_seguir(const char *id)    { (void)id; return 0; }
+int   floppy_lista(CatItem *s, int m)      { (void)s; (void)m; return -1; }
+int   floppy_lista_parcial(void)           { return 0; }
+int   metaep_sinopse(const char *c, int t, int e, char *d, size_t n) { (void)c; (void)t; (void)e; if (n) d[0] = 0; return 0; }
+int   metaep_tvdb_video(const char *v, const char *fim) { (void)v; (void)fim; return 0; }
+int   vistoep_estado(const char *id, int t, int e) { (void)id; (void)t; (void)e; return -1; }   // nothing known
 int   arte_reserva_registrar(const char *url, const char *imdb, int poster) {
   (void)url; (void)imdb; (void)poster; return 1; }
 
@@ -231,6 +260,13 @@ static void cicloCompleto(void) {
   filsMontadas[1].ini = nc; filsMontadas[1].n = 2;
   nFileirasMontadas = 2;
   cat_definir_tudo(lote, nc + 2, filsMontadas, 2);
+}
+
+// Casa (2026-12-28): an unmark at T1E1, whatever the title.
+static int primeiraFalsa(const char *serie, int t, int e, long long remotoMs, int *nt, int *ne) {
+  (void)serie; (void)t; (void)e; (void)remotoMs;
+  *nt = 1; *ne = 1;
+  return 1;
 }
 
 int main(void) {
@@ -346,6 +382,47 @@ int main(void) {
     assert(nContinuar() == 3 && !naContinuar("tt4"));
     conferirLista(); }
   puts("ok  refacao feita no meio da montagem nao e coberta pela publicacao do fim");
+
+  // 7. Casa (2026-12-28): TWO ANIMES OF THE SAME SITE ARE TWO TITLES (AN1). The cut at the first ':' made both "kitsu".
+  { CatItem lote[5]; CatFileira fs[1];
+    static const char *ids[5] = {"kitsu:41370:3", "kitsu:7442:1", "mal:41370", "tmdb:t1399:1:2", "tmdb:t1400:1:2"};
+    int k;
+    memset(lote, 0, sizeof lote); memset(fs, 0, sizeof fs);
+    for (k = 0; k < 5; k++) {
+      snprintf(lote[k].imdb, sizeof lote[k].imdb, "%s", ids[k]);
+      snprintf(lote[k].tipo, sizeof lote[k].tipo, "series");
+    }
+    snprintf(fs[0].chave, sizeof fs[0].chave, "continue_watching"); fs[0].n = 5;
+    cat_definir_tudo(lote, 5, fs, 1);
+    assert(nContinuar() == 5);
+    assert(cat_tirar_continuar("kitsu:41370:3") == 1);
+    assert(nContinuar() == 4 && !naContinuar("kitsu:41370:3") && naContinuar("kitsu:7442:1") && naContinuar("mal:41370"));
+    assert(cat_tirar_continuar("tmdb:t1399") == 1);
+    assert(nContinuar() == 3 && naContinuar("tmdb:t1400:1:2"));
+
+    cat_historico_definir_id("kitsu:41370", "series", 1);
+    assert(cat_historico_estado_id("kitsu:41370", "series") == 1);
+    assert(cat_historico_estado_id("kitsu:41370:5", "series") == 1);   // an episode id still finds its title
+    assert(cat_historico_estado_id("kitsu:7442", "series") == -1);
+    assert(cat_historico_estado_id("mal:41370", "series") == -1);
+    cat_historico_definir_id("tmdb:100", "movie", 1);
+    assert(cat_historico_estado_id("tmdb:200", "movie") == -1);
+    cat_historico_definir_id("tt77:1:2", "series", 1);                 // IMDb: the same cut as always
+    assert(cat_historico_estado_id("tt77", "series") == 1); }
+  puts("ok  due anime dello stesso sito restano due titoli: visto e rimozione toccano solo quello scelto");
+
+  // 8. Casa (2026-12-28): "up next" stepping back rewrites the id only for IMDb (AN2).
+  { CatItem it;
+    desc_lapides_primeira(primeiraFalsa);
+    memset(&it, 0, sizeof it);
+    snprintf(it.imdb, sizeof it.imdb, "kitsu:41370:5"); it.temporada = 1; it.episodio = 5;
+    ajustarASeguir(&it);
+    assert(!strcmp(it.imdb, "kitsu:41370:5") && it.temporada == 1 && it.episodio == 5);
+    snprintf(it.imdb, sizeof it.imdb, "tt77:2:5"); it.temporada = 2; it.episodio = 5;
+    ajustarASeguir(&it);
+    assert(!strcmp(it.imdb, "tt77:1:1") && it.temporada == 1 && it.episodio == 1);
+    desc_lapides_primeira(NULL); }
+  puts("ok  il passo indietro del prossimo episodio non tocca gli id degli anime");
 
   puts("cwremover: tudo ok");
   return 0;

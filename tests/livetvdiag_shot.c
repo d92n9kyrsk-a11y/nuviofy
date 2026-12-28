@@ -73,7 +73,7 @@ int main(int argc, char **argv) {
   IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
   dados_iniciar(dir);
   { char c[600]; FILE *f; snprintf(c, sizeof c, "%s/ajustes.txt", dir);
-    f = fopen(c, "w"); fprintf(f, "idioma %d\nanimacoes 0\n", pt ? 0 : 1);
+    f = fopen(c, "w"); fprintf(f, "idioma %d\nanimacoes 0\n", (getenv("NUVIO_SHOT_IDIOMA") ? atoi(getenv("NUVIO_SHOT_IDIOMA")) : pt ? 0 : 1));
     if (getenv("NUVIO_SHOT_TEMA")) fprintf(f, "selected_theme %s\n", getenv("NUVIO_SHOT_TEMA"));
     if (getenv("NUVIO_SHOT_VIDRO")) fprintf(f, "vidroLocal %d\n", *getenv("NUVIO_SHOT_VIDRO") == '0' ? 1 : 0);
     fclose(f); }
@@ -120,8 +120,15 @@ int main(int argc, char **argv) {
   puts("ok  rede: conta, .ts e .m3u8, codec, 10 bits, vazao e recomendacao contra o servidor falso");
 
   // --- capturas ---
+#ifdef NV_LINUX_DESKTOP
+  // Casa (2026-12-27): on Linux the shaders are GLES2 (gl_compat.h), and so is the context.
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
   w = SDL_CreateWindow("Nuvio: diagnostico da Live TV", 0, 0, 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
   assert(w && SDL_GL_CreateContext(w));
   glGenTextures(1, &fboTex);

@@ -9,7 +9,7 @@ import tempfile
 
 root = Path(__file__).resolve().parent.parent
 src = (root / "android/app/src/main/java/casa/nuviofy/tv/NuvioActivity.kt").read_text()
-block = src[src.index("    private external fun nativeRedeAlterou"):src.index("    // Chamado pelo C (android_pedir_superficie)")]
+block = src[src.index("    private external fun nativeRedeAlterou"):src.index("    // Called by the C (android_pedir_superficie)")]
 cache = Path.home() / ".gradle/caches/modules-2/files-2.1"
 compiler = list(cache.glob("org.jetbrains.kotlin/*/2.0.21/*/*.jar"))
 compiler += list(cache.glob("org.jetbrains.intellij.deps/trove4j/*/*/*.jar"))
@@ -41,6 +41,11 @@ class NuvioActivity {
     compile_kotlin(sdk_src, tmp / "sdk", os.pathsep.join((str(sdk), str(stdlib))))
     test_block = block.replace("private external fun nativeRedeAlterou(sequencia: Long, conhecida: Boolean)",
                                "private fun nativeRedeAlterou(sequencia: Long, conhecida: Boolean) { saida.add(sequencia to conhecida) }")
+    # Casa (2026-12-27): the network key needs real routes and addresses; here only who calls it, when and in what order.
+    test_block = test_block.replace("private external fun nativeRedeIdentidade(sequencia: Long, chave: Long, aConsumo: Boolean)",
+        "private fun nativeRedeIdentidade(sequencia: Long, chave: Long, aConsumo: Boolean) { check(saida.none { it.first == sequencia }) }")
+    a = test_block.index("    private fun redeChave(): Long {"); b = test_block.index("\n    }\n", a) + 7
+    test_block = test_block[:a] + "    private fun redeChave(): Long = 1L\n" + test_block[b:]
     replay = tmp / "Replay.kt"
     replay.write_text("""
 object Context { const val CONNECTIVITY_SERVICE = "connectivity" }

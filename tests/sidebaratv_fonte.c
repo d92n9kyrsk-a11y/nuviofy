@@ -34,6 +34,7 @@ float ajustes_vidro_opacidade(void) { return opacidadeVidro; }
 float gfx_vidro_opacidade(void) { return opacidadeVidro / 0.78f; }
 int gfx_efeitos_minimos(void) { return 0; }
 int ajustes_relogio_12h(void) { return 0; }
+int ajustes_relogio_data(void) { return 0; }   // Casa (2026-12-27): R85
 void ajustes_acento(float *r, float *g, float *b) { *r = 1; *g = 1; *b = 1; }
 float gfx_escala_ui(void) { return 1.0f; }
 float ilha_relogio_largura(void) { return 100.0f; }
@@ -55,6 +56,8 @@ TxtLinha txt_linha(TxtEstilo s, const char *t, int r, int g, int b, int a) {
   (void)r; (void)g; (void)b; (void)a;
   return (TxtLinha){ 1, (int)strlen(t) * 12, 24, 0, 0 };
 }
+// Casa (2026-12-28): titles and names are drawn by the _crua twins (text.h).
+TxtLinha txt_linha_crua(TxtEstilo s, const char *t, int r, int g, int b, int a) { return txt_linha(s, t, r, g, b, a); }
 TxtLinha txt_linha_corta(TxtEstilo s, const char *t, int r, int g, int b, int a, float max) {
   TxtLinha l = txt_linha(s, t, r, g, b, a);
   (void)max;
@@ -63,8 +66,10 @@ TxtLinha txt_linha_corta(TxtEstilo s, const char *t, int r, int g, int b, int a,
   if (s == TXT_TV_ROTULO) viuRotuloTv = 1;
   return l;
 }
+TxtLinha txt_linha_corta_crua(TxtEstilo s, const char *t, int r, int g, int b, int a, float max) { return txt_linha_corta(s, t, r, g, b, a, max); }
 void txt_desenhar_alpha(TxtLinha l, float x, float y, float a) { (void)x; (void)y; (void)a; (void)l; }
 int txt_largura(TxtEstilo s, const char *t) { (void)s; return (int)strlen(t) * 12; }
+int txt_largura_crua(TxtEstilo s, const char *t) { return txt_largura(s, t); }
 float txt_tracking(TxtEstilo s, const char *t, int r, int g, int b,
                    float x, float y, float a, float trk) {
   (void)r; (void)g; (void)b; (void)x; (void)y; (void)a; (void)trk;

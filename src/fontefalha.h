@@ -65,6 +65,13 @@ typedef struct {
   // during the call; tentar() keeps its own copy.
   const char *identidade;
   FonteFiltroDados filtro;
+  // Casa (2026-12-27): how sure the preferred audio is. 0 = the person asked for none, or the source gets no precedence
+  // from its language: still to be downloaded, or a cam, a sample, another title. The requirement comes before the order
+  // of services and add-ons: a lower level gets its turn only when no route is left for a higher one.
+  int lingua;
+  // Casa (2026-12-27): too heavy for the connection or over the size limit. Counts only with a level above: between two
+  // sources equally sure of the audio the light one goes first, whatever their services and add-ons.
+  int pesada;
 } FonteFalhaCandidata;
 typedef struct { int indice, servico, candidata; } FonteFalhaRota;
 enum { FONTEFALHA_FIM = 0, FONTEFALHA_PROXIMA = 1, FONTEFALHA_ESPERAR = 2 };

@@ -1,4 +1,5 @@
 #include "streams.h"
+#include "mediaurl.h"
 #include "nvtmp.h"
 #include "catalogo.h"
 #include "episodios.h"
@@ -40,6 +41,8 @@ static void tecla(SDL_Keycode k) {
 }
 static void teclaPlayer(SDL_Keycode k) {
   SDL_Event e={0};e.type=SDL_KEYDOWN;e.key.keysym.sym=k;player_evento(&e);
+  // Casa (2026-12-27): the release too: with the controls hidden OK acts on release since 18/12 (the hold is the 2x speed).
+  e.type=SDL_KEYUP;player_evento(&e);
 }
 static void teclaMenu(SDL_Keycode k) {
   SDL_Event e={0};e.type=SDL_KEYDOWN;e.key.keysym.sym=k;menu_evento(&e);
@@ -52,12 +55,28 @@ static int saidaVisto(double pos, double dur, double cred, double assistido, dou
 }
 // Simulated source ready: with the source still opening, DOWN expands the card (8bf0ae88) instead of hiding the controls, which is what these cases test.
 static void comFonte(void) {
-  static const VideoSimulacao sim={.aceita=1,.pronto=1};
+  static const VideoSimulacao sim={.aceita=1,.pronto=1,.duracao=3000};   // Casa (2026-12-27): with a length, or "From the start" is off and the focus skips it
   video_simular(&sim);player_definir_fonte("https://example.invalid/e.mp4");
 }
 // Serie com fonte pronta (cca9acf95): Play, Proximo, Recarregar, Legendas.
 static void paraLegendas(void) {
   teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RIGHT);
+}
+// Casa (2026-12-27): what these cases expect depends on rows whose factory value has changed since they were written, so the
+// file says them: the HDR row for the automatic pick, the Classic buttons for the focus cases (in Netflix style Play sits
+// in the middle and DOWN goes to the row) and the Essential Home (the only listed one without the top bar) for the menu order and the live channel keys.
+// It lives in a directory of its own: the test must not read, or write, the settings of the machine it runs on.
+static char dirAjustes[NVT_MAX];
+static void comAjustes(int hdr) {
+  char arq[NVT_MAX+16];
+  if (!dirAjustes[0]) { nvt_set(dirAjustes,sizeof dirAjustes,"/nuvio-player-ajustes-XXXXXX");assert(mkdtemp(dirAjustes)); }
+  snprintf(arq,sizeof arq,"%s/ajustes.txt",dirAjustes);
+  FILE *f=fopen(arq,"w");assert(f);
+  fprintf(f,"fonteAutoLocal 0\nfontePrioridadeLocal 0\nfonteHdrLocal %d\ndolbyVision 0\nplrEstiloLocal %d\nhomeLayoutLocal %d\n",
+          hdr,PLR_ESTILO_CLASSICO,HOME_LAYOUT_DINAMICA);fclose(f);
+  ajustes_dir(dirAjustes);
+  assert(ajustes_fonte_hdr()==hdr && !ajustes_fonte_primeira() && ajustes_fonte_prioridade()==0 && ajustes_dolby_vision());
+  assert(ajustes_plr_estilo()==PLR_ESTILO_CLASSICO && !ajustes_home_nuviofy() && ajustes_home_layout()==HOME_LAYOUT_DINAMICA);
 }
 static void testar(void) {
   // #205 MUST NOT REGRESS #100. Here at the top because they do not depend on state.
@@ -118,7 +137,13 @@ static void testar(void) {
   assert(n==40 && v[37].dolbyVision && v[37].mp4 && v[37].dolbyAtmos && v[37].altura==2160);
   assert(!v[0].dolbyVision);
   stream_definir_lista(v,n);free(v);
-  assert(stream_n()==40 && stream_automatico()==37 && stream_item(40)==NULL);
+  // Casa (2026-12-28): with "Avoid" (2) a 4K Dolby Vision ranks below every plain 1080p (streams.c, degrauEvitando): the
+  // first of the 39 equal ones is the pick. With "Prefer" (0) it is the 4K. Both are set here: the factory value depends on
+  // whether the TV already had the app (Prefer on a new install, Avoid kept on an update), checked in tests/hdr_fabbrica.sh.
+  comAjustes(2);assert(ajustes_fonte_hdr()==2);
+  assert(stream_n()==40 && stream_automatico()==0 && stream_item(40)==NULL);
+  comAjustes(0);assert(ajustes_fonte_hdr()==0 && stream_automatico()==37);
+  comAjustes(2);assert(stream_automatico()==0);
   stream_definir_lista(NULL,0);assert(stream_n()==0 && stream_automatico()==-1);
   n=stream_extrair("{\"streams\":[{\"infoHash\":\"abc\"},{\"externalUrl\":\"https://example.invalid\"},{\"url\":\"https://example.invalid/a.mp4\",\"title\":\"4K [DV] Atmos\"}]}","Fixture",&v);
   // infoHash is resolvable media; externalUrl alone opens outside and stays hidden. The flags still come out of the title without name/description.
@@ -126,10 +151,11 @@ static void testar(void) {
   assert(!v[0].url[0] && !strcmp(v[0].infoHash,"abc"));      // torrent puro
   assert(v[1].mp4 && v[1].dolbyVision && v[1].altura==2160); // flags do "title"
   free(v);
-  char longa[4500];memset(longa,'a',sizeof longa);memcpy(longa,"https://example.invalid/",24);longa[4090]=0;
+  // Casa (2026-12-27): the limit is NV_MEDIA_URL_MAX, raised to 8192 by the author: 4400 is a valid address now.
+  char longa[NV_MEDIA_URL_MAX+400];memset(longa,'a',sizeof longa);memcpy(longa,"https://example.invalid/",24);longa[4400]=0;
   snprintf(json,sizeof json,"{\"streams\":[{\"url\":\"%s\",\"name\":\"DV/HDR 4K MP4\"}]}",longa);
-  n=stream_extrair(json,"Fixture",&v);assert(n==1 && strlen(v[0].url)==4090 && v[0].dolbyVision);free(v);
-  longa[4090]='a';longa[4400]=0;
+  n=stream_extrair(json,"Fixture",&v);assert(n==1 && strlen(v[0].url)==4400 && v[0].dolbyVision);free(v);
+  longa[4400]='a';longa[NV_MEDIA_URL_MAX+200]=0;
   snprintf(json,sizeof json,"{\"streams\":[{\"url\":\"%s\"}]}",longa);
   n=stream_extrair(json,"Fixture",&v);assert(n==0);free(v);
   CatItem c={0};snprintf(c.tipo,sizeof c.tipo,"series");snprintf(c.titulo,sizeof c.titulo,"Silo");
@@ -159,8 +185,10 @@ static void testar(void) {
   teclaPlayer(SDLK_UP);assert(player_controles_visiveis());   // botoes -> barra
   teclaPlayer(SDLK_UP);assert(!player_controles_visiveis());  // barra -> esconde
   teclaPlayer(SDLK_UP);assert(player_controles_visiveis());
-  teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RETURN);
-  assert(player_pediu_fontes());   /* legendas -> audio -> proporcao -> fontes */
+  // Casa (2026-12-27): one step more, the speed button (22/12) sits between the picture format and the sources.
+  for(int i=0;i<4;i++)teclaPlayer(SDLK_RIGHT);
+  teclaPlayer(SDLK_RETURN);
+  assert(player_pediu_fontes());   /* legendas -> audio -> proporcao -> velocidade -> fontes */
   player_encerrar();
   // #109: the key that reveals the controls decides the focus. With the focus on Legendas and the controls hidden, OK pauses and the controls rise ON PLAY: the next OK toggles again instead of opening the subtitle sheet. A session without a URL does not have its own video either (record 1518).
   player_abrir(0,NULL);assert(!player_tem_video());player_definir_episodio(2,4);comFonte();
@@ -168,6 +196,28 @@ static void testar(void) {
   teclaPlayer(SDLK_DOWN);assert(!player_controles_visiveis());
   teclaPlayer(SDLK_RETURN);assert(player_controles_visiveis());
   teclaPlayer(SDLK_RETURN);assert(player_pediu_faixas()==0);
+  // Casa (2026-12-27): press and release read in the SAME millisecond (a slow frame, a remote that sends both together): it is
+  // still a tap. The arming time was `ticks | 1`, on an even tick 1 ms in the future, and the tap counted as a 49 day hold.
+  for(int i=0;i<6;i++) {
+    teclaPlayer(SDLK_DOWN);assert(!player_controles_visiveis());
+    while(SDL_GetTicks()&1){}
+    teclaPlayer(SDLK_RETURN);assert(player_controles_visiveis());   // paused
+    teclaPlayer(SDLK_RETURN);                                       // plays again
+  }
+  // And a frame in the same millisecond of the press must not take it for a released key: the 2x hold is still armed.
+  // (A source that says it plays: player_atualizar copies the state of the video. The first frame of a source shows the
+  // controls by itself, so that one runs before the loop.)
+  { static const VideoSimulacao toca={.aceita=1,.pronto=1,.tocando=1,.duracao=3000};video_simular(&toca);player_atualizar(0.016f,SDL_GetTicks()); }
+  for(int i=0;i<6;i++) {
+    SDL_Event e={0};e.type=SDL_KEYDOWN;e.key.keysym.sym=SDLK_RETURN;
+    teclaPlayer(SDLK_DOWN);assert(!player_controles_visiveis());
+    while(SDL_GetTicks()&1){}
+    player_evento(&e);player_atualizar(0.016f,SDL_GetTicks());
+    assert(!player_controles_visiveis());
+    e.type=SDL_KEYUP;player_evento(&e);assert(player_controles_visiveis());
+    teclaPlayer(SDLK_RETURN);
+  }
+  { static const VideoSimulacao pronta={.aceita=1,.pronto=1,.duracao=3000};video_simular(&pronta); }
   // The physical Play/Pause key (SDLK_PAUSE, translated by the Samsung shell) with the controls UP and the focus on Legendas: toggles, does not open the sheet.
   paraLegendas();
   teclaPlayer(SDLK_PAUSE);teclaPlayer(SDLK_RETURN);assert(player_pediu_faixas()==0);
@@ -255,9 +305,13 @@ static void testar(void) {
     player_definir_episodio(2,4);
     assert(stream_n()==1);
     // The person went down to E5: the E4 list no longer serves.
+    // Casa (2026-12-27): with the player open the list stays (since 67b588a0a: freeing it under the source sheet crashed the app),
+    // but it is not E5's: app.c searches again, or asks whose list it is (renovarListaDoPlayer), before playing. Closed, it goes.
     player_definir_episodio(2,5);
-    assert(stream_n()==0 && !stream_lista_do_alvo("tt0000101:2:4"));
-    player_encerrar(); }
+    assert(stream_n()==1 && !stream_lista_do_alvo("tt0000101:2:5"));
+    player_encerrar();
+    player_definir_episodio(2,5);
+    assert(stream_n()==0 && !stream_lista_do_alvo("tt0000101:2:4")); }
   c.imdb[0]=0;cat_definir(&c,1);cat_definir_episodios(0,eps,40);
 
   // --- ISSUE #102: THE SHEET OPENS ON THE CURRENT EPISODE, AND STAYS ON IT ---------------
@@ -299,15 +353,15 @@ static void testar(void) {
   assert(!player_regra_proximo(1200,1500,1100));   /* 400s left: still refused */
   assert(!player_regra_concluiu(0,0,0));      // without a duration there is nothing to conclude
 
-  // Rail order: Inicio, Explorar, Guia TV, Busca. One DOWN stops at Explorar, the Guia is two and Buscar is three. The order is the assertion for the new items.
+  // Casa (2026-12-27): order of the Essential bar (TV_ORDEM in menu.c): Inicio, Busca, Explorar, Guia TV; one DOWN each.
   menu_iniciar();menu_abrir();teclaMenu(SDLK_DOWN);teclaMenu(SDLK_RETURN);
-  assert(menu_destino()==MENU_EXPLORAR && menu_mudou_destino() && !menu_mudou_destino());
+  assert(menu_destino()==MENU_BUSCAR && menu_mudou_destino() && !menu_mudou_destino());
+  menu_abrir();teclaMenu(SDLK_DOWN);teclaMenu(SDLK_RETURN);
+  assert(menu_destino()==MENU_EXPLORAR && menu_mudou_destino());
   menu_abrir();teclaMenu(SDLK_DOWN);teclaMenu(SDLK_RETURN);
   assert(menu_destino()==MENU_GUIA && menu_mudou_destino());
-  menu_abrir();teclaMenu(SDLK_DOWN);teclaMenu(SDLK_RETURN);
-  assert(menu_destino()==MENU_BUSCAR && menu_mudou_destino());
   menu_abrir();teclaMenu(SDLK_DOWN);teclaMenu(SDLK_ESCAPE);
-  assert(!menu_aberto() && menu_destino()==MENU_BUSCAR);
+  assert(!menu_aberto() && menu_destino()==MENU_GUIA);
   char pasta[NVT_MAX],arquivo[256]; nvt_set(pasta, sizeof pasta, "/nuvio-progress-test-XXXXXX");assert(mkdtemp(pasta));
   snprintf(arquivo,sizeof arquivo,"%s/catalogo.txt",pasta);
   FILE *fp=fopen(arquivo,"w");assert(fp);fclose(fp);

@@ -14,6 +14,9 @@ typedef struct {
   char imdb[24];        // "tt0111161"; empty if the link carried a TMDB id
   long tmdb;            // > 0 if the link carried a TMDB id
   int serie;            // 1 = series, 0 = movie
+  // Casa (2026-12-26): G600. 1 when the link named the type (meta/play/detail); an imdb.com link does not, and
+  // then `serie` means nothing.
+  int tipoDado;
   int temporada, episodio;  // only in DL_TOCAR; 0 = not requested
   char consulta[96];    // only in DL_BUSCA (UTF-8, no control characters)
 } DeepLink;

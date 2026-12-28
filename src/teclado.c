@@ -1215,7 +1215,7 @@ static void tePhoneCampo(GfxRect r, GfxRect corpo, float a, Uint32 agora) {
     for (int i = 0; i < n; i++) memcpy(pontos + i * 3, "\xE2\x80\xA2", 3);
     pontos[n * 3] = 0;
   }
-  TxtLinha t = txt_linha(TXT_AJ_INSP, mascarar ? pontos : texto, 243, 242, 239, 255);
+  TxtLinha t = txt_linha_crua(TXT_AJ_INSP, mascarar ? pontos : texto, 243, 242, 239, 255);
   float largura = r.w - 40, desloc = fmaxf(0, t.w - largura + 6);
   float y0 = fmaxf(r.y + 12, corpo.y), y1 = fminf(r.y + 62, corpo.y + corpo.h);
   if (y1 > y0) {
@@ -1361,7 +1361,7 @@ static void teDesenhar(Uint32 agora) {
         teNeutro(b, 20, i < n ? 0.16f : 0.05f, i < n ? 0.20f : 0.12f, i < n ? 0.205f : 0.125f, i < n ? 0.23f : 0.145f, a);
         if (i < n) {
           char ch[2] = { texto[i], 0 };
-          TxtLinha t = txt_linha(TXT_TITULO2, ch, 243, 242, 239, 255);
+          TxtLinha t = txt_linha_crua(TXT_TITULO2, ch, 243, 242, 239, 255);
           txt_desenhar_alpha(t, b.x + (b.w - t.w) * 0.5f, b.y + (b.h - t.h) * 0.5f, a);
         }
         bx += bw + TE_CGAP;
@@ -1395,7 +1395,7 @@ static void teDesenhar(Uint32 agora) {
           for (i2 = 0; i2 < n && i2 < TECLADO_LONGO; i2++) memcpy(pontos + i2 * 3, "\xE2\x80\xA2", 3);
           pontos[i2 * 3] = 0;
         }
-        t = txt_linha(TXT_AJ_INSP, mascarar ? pontos : texto, 243, 242, 239, 255);
+        t = txt_linha_crua(TXT_AJ_INSP, mascarar ? pontos : texto, 243, 242, 239, 255);
         ox = t.w > larg ? t.w - larg : 0.0f;
         gfx_recorte(tx, campo.y, larg, campo.h);
         txt_desenhar_alpha(t, tx - ox, campo.y + (campo.h - t.h) * 0.5f, a);
@@ -1519,7 +1519,9 @@ static void teDesenhar(Uint32 agora) {
       } else { s = rotuloExtra(c); est = TXT_AJ_SEG; alfaTxt = 0.85f; }
       // The text colour in STEPS (the key of the line cache in text.c).
       tom = k >= 0.5f ? ajustes_tinta_foco() : 243;
-      { TxtLinha l = cam ? txt_linha_corta(est, s, tom, tom, tom, 255, t.w - 28.0f) : txt_linha(est, s, tom, tom, tom, 255);
+      // Casa (2026-12-27): a letter is drawn as it is ("J" went through the translations and showed another letter).
+      { TxtLinha l = cam ? txt_linha_corta(est, s, tom, tom, tom, 255, t.w - 28.0f)
+                   : s == ch ? txt_linha_crua(est, s, tom, tom, tom, 255) : txt_linha(est, s, tom, tom, tom, 255);
         const char *ic = extra ? (c == 0 ? "aj_delete" : concluir ? "aj_check" : NULL) : NULL;
         int ponto = kc == TE_K_CAIXA && caixa == 2;
         float iw = ic ? 22.0f + 10.0f : ponto ? 8.0f + 10.0f : 0.0f, lx = t.x + (t.w - l.w - iw) * 0.5f;

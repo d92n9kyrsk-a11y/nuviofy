@@ -29,8 +29,9 @@ enum { ART_REAL = 0, ART_LOGO, ART_AMOSTRA };
 static char (*ajFilCache[FIL_MAX])[2][NV_TEX_URL_MAX];
 static unsigned char ajFilPronto[FIL_MAX], ajFilModo[FIL_MAX];
 static void ajFilLer(int fil) {
-  static unsigned rev = 0xffffffffu;
-  if (cat_revisao() != rev) {
+  static unsigned rev = 0xffffffffu, idadeRev;   // Casa (2026-12-28): R81
+  if (cat_revisao() != rev || nv_idade_revisao() != idadeRev) {
+    idadeRev = nv_idade_revisao();
     for (int i = 0; i < FIL_MAX; i++) { free(ajFilCache[i]); ajFilCache[i] = NULL; }
     rev = cat_revisao(); memset(ajFilPronto, 0, sizeof ajFilPronto);
   }
@@ -47,7 +48,7 @@ static void ajFilLer(int fil) {
     // repetem o mesmo logo nos primeiros itens); so se faltar, repete.
     for (j = 0; j < n; j++) {
       const char *a = it[j].poster[0] ? it[j].poster : it[j].backdrop;
-      if (!a[0]) continue;
+      if (!a[0] || nv_idade_oculta(&it[j])) continue;
       comArte++;
       for (i = 0; i < dif; i++) {
         const char *b = ajFilCache[fil][i][0][0] ? ajFilCache[fil][i][0] : ajFilCache[fil][i][1];
@@ -85,7 +86,7 @@ static const char *ajArteFileira(int fil, int k, int fundo) {
     for (i = 0; i < nc; i++) {
       const CatItem *c = cat_item(i);
       const char *a;
-      if (!c || ajTipoCanal(c->tipo)) continue;
+      if (!c || ajTipoCanal(c->tipo) || nv_idade_oculta(c)) continue;
       a = fundo ? (c->backdrop[0] ? c->backdrop : c->poster) : (c->poster[0] ? c->poster : c->backdrop);
       if (a[0]) ok++;
     }
@@ -94,7 +95,7 @@ static const char *ajArteFileira(int fil, int k, int fundo) {
       for (i = 0; i < nc; i++) {
         const CatItem *c = cat_item(i);
         const char *a;
-        if (!c || ajTipoCanal(c->tipo)) continue;
+        if (!c || ajTipoCanal(c->tipo) || nv_idade_oculta(c)) continue;
         a = fundo ? (c->backdrop[0] ? c->backdrop : c->poster) : (c->poster[0] ? c->poster : c->backdrop);
         if (a[0] && quero-- == 0) return a;
       }

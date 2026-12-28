@@ -141,11 +141,11 @@ int main(int argc, char **argv) {
         SDL_Event ev = tecla(SDLK_ESCAPE); reacao_evento(&ev, 1);
         assert(reacao_detalhe_abrir(&ci));
         Uint32 clock = SDL_GetTicks();
-        reacao_player_atualizar(1, clock, NULL, 0, 0, 0, 0, 0, 0);
+        reacao_player_atualizar(1, clock);
         ev = tecla(SDLK_UP); reacao_evento(&ev, 1);
         ev = tecla(SDLK_RIGHT); reacao_evento(&ev, 1);
         const int elapsed[] = {100, 300, 450};
-        reacao_player_atualizar(1, clock + elapsed[state - 5], NULL, 0, 0, 0, 0, 0, 0);
+        reacao_player_atualizar(1, clock + elapsed[state - 5]);
         tex_novo_quadro(); txt_novo_quadro(); cena();
         reacao_desenhar(clock + elapsed[state - 5], 1032);
       }
@@ -157,11 +157,11 @@ int main(int argc, char **argv) {
   }
 
   // 1. Veio de recomendacao.
-  reacao_player_atualizar(0.0f, agora, NULL, 0, 0, 0, 0, 0, 0);
+  reacao_player_atualizar(0.0f, agora);
   reacao_teste_abrir("tt0111161", "Um Sonho de Liberdade", "movie", 42, "Ana", 1);
   for (i = 0; i < 60; i++) {
     agora += 16;
-    reacao_player_atualizar(1.0f / 60.0f, agora, NULL, 0, 0, 0, 0, 0, 0);
+    reacao_player_atualizar(1.0f / 60.0f, agora);
     tex_novo_quadro(); tex_bombear(6); txt_novo_quadro();
     cena();
     reacao_desenhar(agora, 1080.0f - 48.0f);
@@ -171,11 +171,11 @@ int main(int argc, char **argv) {
   // 2. No origin, focus in the middle, half of the count.
   reacao_fechar();
   reacao_teste_abrir("tt0068646", "O Poderoso Chefão", "movie", 0, "", 0);
-  reacao_player_atualizar(0.0f, agora, NULL, 0, 0, 0, 0, 0, 0);
+  reacao_player_atualizar(0.0f, agora);
   { SDL_Event e = tecla(SDLK_RIGHT); reacao_evento(&e, 0); }
   for (i = 0; i < 240; i++) {
     agora += 16;
-    reacao_player_atualizar(1.0f / 60.0f, agora, NULL, 0, 0, 0, 0, 0, 0);
+    reacao_player_atualizar(1.0f / 60.0f, agora);
     tex_novo_quadro(); tex_bombear(6); txt_novo_quadro();
     cena();
     reacao_desenhar(agora, 1080.0f - 48.0f);
@@ -186,12 +186,12 @@ int main(int argc, char **argv) {
   // 4. Fileira de estrelas em foco (UP), 2,5 estrelas.
   reacao_fechar();
   reacao_teste_abrir("tt0068646", "O Poderoso Chefão", "movie", 0, "", 0);
-  reacao_player_atualizar(0.0f, agora, NULL, 0, 0, 0, 0, 0, 0);
+  reacao_player_atualizar(0.0f, agora);
   { SDL_Event e = tecla(SDLK_UP); reacao_evento(&e, 0);
     for (i = 0; i < 3; i++) { e = tecla(SDLK_LEFT); reacao_evento(&e, 0); } }
   for (i = 0; i < 240; i++) {
     agora += 16;
-    reacao_player_atualizar(1.0f / 60.0f, agora, NULL, 0, 0, 0, 0, 0, 0);
+    reacao_player_atualizar(1.0f / 60.0f, agora);
     tex_novo_quadro(); tex_bombear(6); txt_novo_quadro();
     cena();
     reacao_desenhar(agora, 1080.0f - 48.0f);

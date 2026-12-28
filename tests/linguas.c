@@ -70,15 +70,51 @@ int main(void) {
   ok("nome de cz",  !strcmp(ling_nome("cz"), "Tcheco"));
   ok("nome de du",  !strcmp(ling_nome("du"), "Holandês"));
   ok("nome de ces", !strcmp(ling_nome("ces"), "Tcheco"));
-  ok("nome de es-419", !strcmp(ling_nome("es-419"), "Espanhol"));
+  // Casa (2026-12-27): the two Spanish have their own name, and the preference ranks them.
+  ok("nome de es-419", !strcmp(ling_nome("es-419"), "Espanhol (América Latina)"));
+  ok("nome de es-MX", !strcmp(ling_nome("es-MX"), "Espanhol (América Latina)"));
+  ok("nome de es-ES", !strcmp(ling_nome("es-ES"), "Espanhol (Espanha)"));
+  ok("nome de spa", !strcmp(ling_nome("spa"), "Espanhol"));
+  ok("es-419 aceita es, es-ES", ling_casa("es", "es-419") && ling_casa("es-ES", "es-419") && ling_casa("spa", "es-ES"));
+  ok("es-419 NAO casa pt", !ling_casa("pt", "es-419"));
+  ok("nota da variante", ling_variante_nota("es-MX", "es-419") == 3 && ling_variante_nota("spa", "es-419") == 2 &&
+                         ling_variante_nota("es-ES", "es-419") == 1 && ling_variante_nota("es-419", "es") == 0);
+  ok("afinidade 3/2/1", ling_afinidade("spl", "es-419") == 3 && ling_afinidade("spa", "es-419") == 2 &&
+                        ling_afinidade("sp", "es-419") == 1 && ling_afinidade("en", "es-419") == 0);
+  ok("nome da faixa: Latino", !strcmp(ling_do_nome("Español Latino"), "es-419") &&
+                              !strcmp(ling_do_nome("Spanish (Latin America)"), "es-419") &&
+                              !strcmp(ling_do_nome("Spanish (Latin)"), "es-419"));
+  ok("nome da faixa: Espanha", !strcmp(ling_do_nome("Castellano"), "es-es") &&
+                               !strcmp(ling_do_nome("Spanish (Spain)"), "es-es") &&
+                               !strcmp(ling_do_nome("Spanish (European)"), "es-es"));
+  ok("nome da faixa: so espanhol", !strcmp(ling_do_nome("Spanish"), "spa"));
+  ok("nome vence etiqueta spa", ling_nome_vence("es-419", "spa") && !ling_nome_vence("spa", "es-419") &&
+                                !ling_nome_vence("es-419", "es-MX"));
+  { const char *emb[] = { "eng", "es-ES", "spa", "es-419" };
+    ok("legenda auto: latino", ling_legenda_auto("es-419", emb, 4, 1, NULL, 0, 1) == 3);
+    ok("legenda auto: Espanha", ling_legenda_auto("es-ES", emb, 4, 1, NULL, 0, 1) == 1);
+    ok("legenda auto: generica antes da outra", ling_legenda_auto("es-419", emb, 3, 1, NULL, 0, 1) == 2);
+    ok("legenda auto: a outra se nao ha mais nada", ling_legenda_auto("es-419", emb, 2, 1, NULL, 0, 1) == 1);
+    ok("legenda auto: es toma a primeira", ling_legenda_auto("es", emb, 4, 1, NULL, 0, 1) == 1);
+    // The other variant inside the file waits for the addons; the generic one does not.
+    { const char *ad[] = { "eng", "es-419" };
+      const int tp[] = { LING_LEG_COMUM, LING_LEG_COMUM };
+      ok("legenda auto: latino do addon antes de Espanha do arquivo", ling_legenda_auto("es-419", emb, 2, 1, ad, 2, 1) == 3 &&
+         ling_legenda_auto_tipo("es-419", "eng", 1, emb, tp, 2, 1, ad, 2, 1) == 3);
+      ok("legenda auto: espera os addons", ling_legenda_auto("es-419", emb, 2, 1, NULL, 0, 0) == LING_AUTO_ESPERA &&
+         ling_legenda_auto_tipo("es-419", "eng", 1, emb, tp, 2, 1, NULL, 0, 0) == LING_AUTO_ESPERA);
+      ok("legenda auto: Espanha do arquivo no fim", ling_legenda_auto("es-419", emb, 2, 1, ad, 1, 1) == 1 &&
+         ling_legenda_auto_tipo("es-419", "eng", 1, emb, tp, 2, 1, ad, 1, 1) == 1); } }
+  ok("lugar nao e idioma", !strcmp(ling_do_nome("Portuguese (Latin America)"), "por") && !strcmp(ling_do_nome("Latin America"), "es-419") &&
+                           !strcmp(ling_do_nome("Mexico"), "es-419"));
   ok("nome de zh-Hans", !strcmp(ling_nome("zh-Hans"), "Chinês"));
   ok("nome de hrv", !strcmp(ling_nome("hrv"), "Croata"));
   ok("nome de bs", !strcmp(ling_nome("bs"), "Bósnio"));
   // #429: hr/sr/bs were added AT THE END (compatibility rule of ajustes.txt,
   // which records the index): 31, 32, 33, never in the middle of the list.
-  ok("opcao hr no fim", !strcmp(ling_opcao_codigo(ling_opcao_n() - 3), "hr"));
-  ok("opcao sr no fim", !strcmp(ling_opcao_codigo(ling_opcao_n() - 2), "sr"));
-  ok("opcao bs no fim", !strcmp(ling_opcao_codigo(ling_opcao_n() - 1), "bs"));
+  ok("opcao hr no fim", !strcmp(ling_opcao_codigo(ling_opcao_n() - 5), "hr"));
+  ok("opcao sr no fim", !strcmp(ling_opcao_codigo(ling_opcao_n() - 4), "sr"));
+  ok("opcao bs no fim", !strcmp(ling_opcao_codigo(ling_opcao_n() - 3), "bs"));
   // Indices ALREADY RECORDED in ajustes.txt cannot change: 16 is "id" (not "hr")
   // and the "~" stays at index LING_OPC_ORIGINAL, before the new languages.
   ok("indice 16 continua id", !strcmp(ling_opcao_codigo(16), "id"));
@@ -157,7 +193,7 @@ int main(void) {
     c = ling_do_nome("Portugu\xc3\xaas");      ok("nome: Português = por", c && !strcmp(c, "por"));
     c = ling_do_nome("Brazilian Portuguese");  ok("nome: Brazilian Portuguese = pob", c && !strcmp(c, "pob"));
     c = ling_do_nome("English SDH");           ok("nome: English SDH = eng", c && !strcmp(c, "eng"));
-    c = ling_do_nome("Espa\xc3\xb1ol (Latino)"); ok("nome: Español = spa", c && !strcmp(c, "spa"));
+    c = ling_do_nome("Espa\xc3\xb1ol (Latino)"); ok("nome: Español (Latino) = es-419", c && !strcmp(c, "es-419"));   // Casa (2026-12-27): R87, it was "spa"
     ok("nome: Signs & Songs nao diz idioma", !ling_do_nome("Signs & Songs"));
     ok("nome: dois idiomas = nenhum", !ling_do_nome("English / Portuguese"));
     ok("nome: Full nao diz idioma", !ling_do_nome("Full"));

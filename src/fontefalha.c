@@ -331,6 +331,7 @@ struct FonteFalhaSessao {
   FonteFalhaConfig cfg;
   unsigned disponiveis;
   int fase, preferido, aberta, diretas, total, usadas[4];
+  int faseIni, lingua;   // Casa (2026-12-27): the phase to go back to when the level in play (nivelDe) changes
   UsoAddon *uso; int nUso;
   Tentativa *tentada; int nTentada;
   char **urls; int nUrls;
@@ -373,7 +374,7 @@ FonteFalhaSessao *fontefalha_sessao_nova(const FonteFalhaConfig *cfg, unsigned d
   for (int i = 0; i < s->cfg.nAddons; i++) if (!limiteVale(s->cfg.addon[i].limite)) { free(s); return NULL; }
   s->disponiveis = disponiveis & 15;
   s->preferido = preferido;
-  if (!s->cfg.provedores) s->fase = 4;
+  if (!s->cfg.provedores) s->fase = s->faseIni = 4;
   return s;
 }
 void fontefalha_sessao_liberar(FonteFalhaSessao *s) {
@@ -412,16 +413,43 @@ FonteFalhaSessao *fontefalha_sessao_clonar(const FonteFalhaSessao *s) {
 erro:
   fontefalha_sessao_liberar(d); return NULL;
 }
+// Casa (2026-12-27): THE LAST ATTEMPT OF A SERVICE, OR OF AN ADD-ON, IS KEPT for a source less sure of the audio when there
+// is one: three Italian torrents the service does not have would use its three attempts, and the one ready to play in
+// another language would never get its turn. The surer ones go on through their other routes first. With a limit of 1
+// there is nothing to keep.
+static int guardada(const FonteFalhaSessao *s, const FonteFalhaCandidata *c, int n, int k, int servico) {
+  int u = usoIndice(s, c[k].addon), l = limiteAddon(s, c[k].addon);
+  int fimServico = servico >= 0 && s->cfg.limites[servico] > 1 && s->usadas[servico] == s->cfg.limites[servico] - 1;
+  int fimAddon = s->cfg.addons && l > 1 && u >= 0 && s->uso[u].usadas[grupo(servico)] == l - 1;
+  if (c[k].lingua < 2 || (!fimServico && !fimAddon)) return 0;
+  for (int i = 0; i < n; i++)
+    if (c[i].lingua > 0 && c[i].lingua < c[k].lingua && (fimServico || !strcmp(c[i].addon, c[k].addon)) &&
+        candidataVale(s, &c[i], servico)) return 1;
+  return 0;
+}
+static int nivelDe(const FonteFalhaCandidata *c) { return c->lingua > 0 ? c->lingua * 2 - !!c->pesada : 0; }
 static int escolher(FonteFalhaSessao *s, const FonteFalhaCandidata *c, int n, int servico) {
   int melhor = -1, rankMelhor = 0;
   for (int i = 0; i < n; i++) {
     if (!candidataVale(s, &c[i], servico)) continue;
     if (!s->nTentada && c[i].indice == s->preferido) return i;
+    if (nivelDe(&c[i]) < s->lingua || guardada(s, c, n, i, servico)) continue;   // Casa (2026-12-27): a surer one still has a route
     int rank = s->cfg.addons ? addonIndice(&s->cfg, c[i].addon) : -1;
     if (rank < 0) rank = FONTEFALHA_MAX_ADDONS + (c[i].ordemAddon >= 0 ? c[i].ordemAddon : 0);
     if (melhor < 0 || rank < rankMelhor) { melhor = i; rankMelhor = rank; }
   }
   return melhor;
+}
+// Casa (2026-12-27): the highest level (nivelDe) that still has a route, from the current start on.
+static int linguaViva(const FonteFalhaSessao *s, const FonteFalhaCandidata *c, int n) {
+  int nivel = 0;
+  for (int i = 0; i < n; i++) {
+    int vale = nivelDe(&c[i]) > nivel && candidataVale(s, &c[i], -1) && !guardada(s, c, n, i, -1);
+    for (int f = s->faseIni; !vale && f < 4 && nivelDe(&c[i]) > nivel; f++)
+      vale = candidataVale(s, &c[i], s->cfg.ordem[f]) && !guardada(s, c, n, i, s->cfg.ordem[f]);
+    if (vale) nivel = nivelDe(&c[i]);
+  }
+  return nivel;
 }
 int fontefalha_proxima(FonteFalhaSessao *s, const FonteFalhaCandidata *c, int n, int completa, FonteFalhaRota *r) {
   if (!s || !r || n < 0 || (n && !c)) return FONTEFALHA_FIM;
@@ -441,6 +469,8 @@ int fontefalha_proxima(FonteFalhaSessao *s, const FonteFalhaCandidata *c, int n,
       *r = (FonteFalhaRota){c[i].indice, -1, i}; return FONTEFALHA_PROXIMA;
     }
   }
+  { int nivel = linguaViva(s, c, n);
+    if (nivel != s->lingua) { s->lingua = nivel; s->fase = s->faseIni; } }
   while (s->fase < 4) {
     int p = s->cfg.ordem[s->fase];
     if (!(s->disponiveis & (1u << p)) || s->usadas[p] >= s->cfg.limites[p]) { s->fase++; continue; }
@@ -448,7 +478,11 @@ int fontefalha_proxima(FonteFalhaSessao *s, const FonteFalhaCandidata *c, int n,
     if (i >= 0) { *r = (FonteFalhaRota){c[i].indice, p, i}; return FONTEFALHA_PROXIMA; }
     // Casa (2026-12-23): past the wait, look at the later providers and the direct links WITHOUT moving the phase,
     // so a cached torrent that a slow add-on brings later still gets its turn; with nothing usable, keep waiting.
-    if (completa == FONTEFALHA_LISTA_PRAZO) {
+    // Casa (2026-12-27): the same when only the kept place is left here (guardada): the late links would not get it either.
+    int soGuardada = 0;
+    for (int k = 0; !completa && !soGuardada && k < n; k++)
+      soGuardada = nivelDe(&c[k]) >= s->lingua && candidataVale(s, &c[k], p) && guardada(s, c, n, k, p);
+    if (completa == FONTEFALHA_LISTA_PRAZO || soGuardada) {
       for (int f = s->fase + 1; f < 4; f++) {
         int q = s->cfg.ordem[f];
         if (!(s->disponiveis & (1u << q)) || s->usadas[q] >= s->cfg.limites[q]) continue;
@@ -512,7 +546,7 @@ void fontefalha_provedor_recusado(FonteFalhaSessao *s, int p) { if (s && p >= 0 
 int fontefalha_semear(FonteFalhaSessao *s, const FonteFalhaCandidata *c, int p, const char *url) {
   if (!s || !url || !*url || !fontefalha_tentar(s, c, p)) return 0;
   if (!fontefalha_url_registrar(s, url)) return 0;
-  if (p >= 0) for (int i = 0; i < 4; i++) if (s->cfg.ordem[i] == p) { s->fase = i; break; }
+  if (p >= 0) for (int i = 0; i < 4; i++) if (s->cfg.ordem[i] == p) { s->fase = s->faseIni = i; break; }
   fontefalha_marcar_aberta(s);
   return 1;
 }

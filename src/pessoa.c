@@ -7,6 +7,7 @@
 #include "js.h"
 #include "equipe.h"
 #include "idioma.h"
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
 #include <pthread.h>
 #include <string.h>
 #include <stdio.h>
@@ -32,6 +33,7 @@ static Credito cred[PES_MAX];
 static int nCred;
 
 static char nome[80], foto[200], bio[1400], area[24];
+static char fotoAlt[sizeof foto];   // Casa (2026-12-27): TMDB's portrait, only for a first photo that fails
 static long idPedido;
 static unsigned geracao;
 typedef struct {
@@ -316,8 +318,11 @@ static void buscarPedido(const Pedido *pedido) {
     if (pedido->geracao == geracao && n[0]) {
       idPedido = id;
       int i;
-      snprintf(nome, sizeof nome, "%s", n[0] ? n : pedido->nome);
-      snprintf(foto, sizeof foto, "%s", f[0] ? f : pedido->foto);
+      // Casa (2026-12-27): the page is fixed from its first frame, so the name and the photo it opened with stay. TMDB's only fill
+      // what was missing; its photo is kept aside for a first one that does not load.
+      if (!nome[0]) snprintf(nome, sizeof nome, "%s", n);
+      if (!foto[0]) snprintf(foto, sizeof foto, "%s", f);
+      else snprintf(fotoAlt, sizeof fotoAlt, "%s", f);
       snprintf(bio,  sizeof bio,  "%s", b);
       snprintf(area, sizeof area, "%s", a[0] ? traduzArea(a) : "");
       for (i = 0; i < k; i++) {
@@ -359,6 +364,16 @@ static void *buscar(void *arg) {
   }
 }
 
+// Casa (2026-12-27): "why does it load the picture and then change it?" The cast row knows the portrait in a small TMDB size and
+// the sheet answered with the same portrait in w342, so the photo was drawn twice, the second time after the network. The size
+// the sheet wants is asked for from the start. Addresses that are not TMDB's are left alone.
+static void fotoDaFicha(char *o, size_t n, const char *url) {
+  const char *t = url ? strstr(url, "image.tmdb.org/t/p/") : NULL;
+  const char *nomeArq = t ? strchr(t + 19, '/') : NULL;
+  if (nomeArq) snprintf(o, n, "https://image.tmdb.org/t/p/w342%s", nomeArq);
+  else snprintf(o, n, "%s", url ? url : "");
+}
+
 void pessoa_pedir(long tmdbId, const char *nomeConhecido, const char *fotoConhecida) {
   if (tmdbId <= 0 && !(nomeConhecido && nomeConhecido[0])) return;
   pthread_mutex_lock(&trava);
@@ -369,7 +384,8 @@ void pessoa_pedir(long tmdbId, const char *nomeConhecido, const char *fotoConhec
   // The name and the photo that the cast already had come in at once, so the screen opens
   // with content instead of empty while the network answers.
   snprintf(nomeSemente, sizeof nomeSemente, "%s", nomeConhecido ? nomeConhecido : "");
-  snprintf(fotoSemente, sizeof fotoSemente, "%s", fotoConhecida ? fotoConhecida : "");
+  fotoDaFicha(fotoSemente, sizeof fotoSemente, fotoConhecida);
+  fotoAlt[0] = 0;
   snprintf(nome, sizeof nome, "%s", nomeSemente);
   snprintf(foto, sizeof foto, "%s", fotoSemente);
   // One worker drains the latest selection; older results cannot publish.
@@ -394,29 +410,47 @@ const char *pessoa_nome(void){ return nome; }
 const char *pessoa_foto(void){ return foto; }
 // Casa (2026-12-21): read under the lock, the worker resolves a name-only request into an id.
 long pessoa_tmdb_atual(void) { long v; pthread_mutex_lock(&trava); v = idPedido; pthread_mutex_unlock(&trava); return v; }
+const char *pessoa_foto_reserva(void) { return fotoAlt; }
 const char *pessoa_bio(void) { return bio; }
 const char *pessoa_area(void){ return area; }
 
-int pessoa_n_creditos(void)  { return nCred; }
+// Casa (2026-12-27): R81: in a kids profile only the titles it may see. The map is made when the count is asked for, which every
+// screen does before it reads one.
+static int credMapa[PES_MAX], credMapaN;
+static int credDe(int i) {
+  if (nv_idade_ativa()) return i >= 0 && i < credMapaN && credMapa[i] < nCred ? credMapa[i] : -1;
+  return i >= 0 && i < nCred ? i : -1;
+}
+int pessoa_n_creditos(void) {
+  int i, k = 0;
+  char id[32];
+  if (!nv_idade_ativa()) return nCred;
+  for (i = 0; i < nCred && i < PES_MAX; i++) {
+    if (cred[i].im[0]) snprintf(id, sizeof id, "%s", cred[i].im);
+    else snprintf(id, sizeof id, "tmdb:%ld", cred[i].tmdb);
+    if (!nv_idade_oculta_id(id, strcmp(cred[i].tipo, "movie") != 0)) credMapa[k++] = i;
+  }
+  return credMapaN = k;
+}
 const char *pessoa_credito_titulo(int i) {
-  return (i >= 0 && i < nCred) ? cred[i].t : "";
+  return (i = credDe(i)) >= 0 ? cred[i].t : "";
 }
 const char *pessoa_credito_papel(int i) {
-  if (i < 0 || i >= nCred) return "";
+  if ((i = credDe(i)) < 0) return "";
   return cred[i].equipe ? i18n(cred[i].p) : cred[i].p;   // Casa (2026-12-23): a role is an interface key, a character is not
 }
 const char *pessoa_credito_ano(int i) {
-  return (i >= 0 && i < nCred) ? cred[i].y : "";
+  return (i = credDe(i)) >= 0 ? cred[i].y : "";
 }
 const char *pessoa_credito_poster(int i) {
-  return (i >= 0 && i < nCred) ? cred[i].po : "";
+  return (i = credDe(i)) >= 0 ? cred[i].po : "";
 }
 const char *pessoa_credito_imdb(int i) {
-  return (i >= 0 && i < nCred) ? cred[i].im : "";
+  return (i = credDe(i)) >= 0 ? cred[i].im : "";
 }
 long pessoa_credito_tmdb(int i) {
-  return (i >= 0 && i < nCred) ? cred[i].tmdb : 0;
+  return (i = credDe(i)) >= 0 ? cred[i].tmdb : 0;
 }
 const char *pessoa_credito_tipo(int i) {
-  return (i >= 0 && i < nCred) ? cred[i].tipo : "";
+  return (i = credDe(i)) >= 0 ? cred[i].tipo : "";
 }

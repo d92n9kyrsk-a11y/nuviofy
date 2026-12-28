@@ -9,6 +9,12 @@ static void back(void) {
   detail_evento(&e);
 }
 
+// Casa (2026-12-28): a frame counts at most 1/30 s while the page closes (detail_atualizar, since 22/12): one long step no
+// longer closes it, it takes the frames of the animation.
+static void chiudi(unsigned da) {
+  for (int i = 0; i < 90 && detail_aberto(); i++) detail_atualizar(1.0f / 60.0f, da + (unsigned)i * 16u);
+}
+
 int main(void) {
   CatItem titles[2] = {0};
   HomeItem selected = {0};
@@ -44,12 +50,12 @@ int main(void) {
   back(); requested = detail_pediu_abrir(); assert(requested == 0);
   detail_volta_notar(requested); selected.indice = requested; detail_abrir(&selected);
   back(); assert(detail_pediu_abrir() == -1);
-  detail_atualizar(1.0f, 2000); assert(!detail_aberto());
+  chiudi(2000); assert(!detail_aberto());
 
   // A fresh search selection never inherits that internal history.
   assert(busca_item_focado(&selected)); detail_abrir(&selected);
   back(); assert(detail_pediu_abrir() == -1);
-  detail_atualizar(1.0f, 3000); assert(!detail_aberto());
+  chiudi(4000); assert(!detail_aberto());
   puts("PASS: loaded Y, selected X before redraw opens X; Back depth 1 then 0");
   return 0;
 }

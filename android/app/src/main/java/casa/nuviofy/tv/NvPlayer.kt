@@ -158,6 +158,10 @@ object NvPlayer {
         principal.post { mpv?.atrasoAudio(ms) }   // Casa (2026-12-22): R15
     }
     private var urlAtual = ""
+    // Casa (2026-12-26): R80, the clock of a film whose HLS playlist is still being written (see ListaCrescente). Null for
+    // channels, trailers and files; filmeCrescente() is null until the playlist proves to be such a film.
+    private var crescente: ListaCrescente? = null
+    private fun filmeCrescente() = crescente?.takeIf { it.filme }
     private var cabAtual = ""
     private var abriuEm = 0L
     private var retentou = false
@@ -204,6 +208,7 @@ object NvPlayer {
     @JvmStatic external fun nativeLimitedStatus(): Int
     @JvmStatic external fun nativeTunneling(): Boolean
     @JvmStatic external fun nativeTaxaFilme(): Boolean   // Casa (2026-12-14)
+    @JvmStatic external fun nativeDuracaoPrevista(): Int   // Casa (2026-12-26): R80, ms from the catalogue, 0 = unknown
     @JvmStatic external fun nativeSemDolby(): Boolean   // Casa (2026-12-13): "Dolby Vision" off in Settings
     @JvmStatic external fun nativeAudioTratado(): Boolean   // Casa (2026-12-22): R42, night mode or dialogue volume on
     @JvmStatic external fun nativeDownmix(): Boolean    // Casa (2026-12-16): "Convert audio to stereo" in Settings
@@ -237,6 +242,7 @@ object NvPlayer {
     @JvmStatic external fun nativeFitPassiva(rede: Long, geracao: Int, origem: String, kbps: IntArray, fimMs: Long)
     @JvmStatic external fun nativeAudioPcm(pcm: ShortArray, n: Int, ptsUs: Long)
     @JvmStatic external fun nativeAudioEstado(fmt: Int)
+    @JvmStatic external fun nativeNoiteEstado(estado: Int)   // Casa (2026-12-27): G665, NOITE_* below
     // Live statistics (src/estatvivo.h), 1x/s from the tick: socket bytes
     // (-1 = this opening did not go through ParaleloDataSource, e.g. HLS), buffer
     // ahead and the DefaultLoadControl target in ms, open connections, 1st byte,
@@ -1034,6 +1040,12 @@ object NvPlayer {
         @Volatile var velocidadePcm = false
         val proc = GanhoAudioProcessor()
         var som = 0   // Casa (2026-12-22): somPedido() when the sink was built (R42)
+        // Casa (2026-12-27): G665, night mode turned on during the film (conferirNoite). somPcm refuses encoded sound like
+        // velocidadePcm; trocaSom = the audio track is off for a moment so its decoder is chosen again.
+        @Volatile var somPcm = false
+        var trocaSom = false
+        var mimeSemPcm = ""     // last encoded format looked up, and whether the app can decode it
+        var temPcm = true
         val mistura = DownmixAudioProcessor()   // Casa (2026-12-22): kept here so the dialogue volume can change live (R42)
         val tap = AudioSyncTap(
             { pcm, n, pts -> if (adotado) try { nativeAudioPcm(pcm, n, pts) } catch (_: UnsatisfiedLinkError) {} },
@@ -1595,7 +1607,9 @@ object NvPlayer {
             Log.i(TAG, "[player] rede: prepara de novo na mesma sessao=$sessao pos=${p.currentPosition}")
             try {
                 p.stop()        // a stalled download is still "loading": prepare alone would do nothing
-                if (p.isCurrentMediaItemLive) p.seekToDefaultPosition()   // the old position may have left the window
+                // Casa (2026-12-26): R80, a film goes on from where it was, never from the end of the playlist.
+                if (reabrirDeslizada(p)) return@post
+                if (filmeCrescente() == null && p.isCurrentMediaItemLive) p.seekToDefaultPosition()   // the old position may have left the window
                 p.prepare()     // playWhenReady is untouched: a film paused by the system stays paused
             } catch (e: Exception) {
                 Log.w(TAG, "[player] repreparar: $e")
@@ -1625,7 +1639,8 @@ object NvPlayer {
         principal.post {
             if (pedido == pedidos.get()) {
                 relatarAudio(sessao, "seek alvoMs=$ms")
-                player?.seekTo(ms.coerceAtLeast(0).toLong())
+                // Casa (2026-12-26): R80, ms is film time: inside a growing playlist it is another position.
+                player?.let { p -> filmeCrescente()?.let { irPara(p, it, ms.toLong()) } ?: p.seekTo(ms.coerceAtLeast(0).toLong()) }
                 mpv?.buscar(ms.coerceAtLeast(0).toLong())
             }
         }
@@ -1958,9 +1973,64 @@ object NvPlayer {
         principal.post {
             noitePedida = nivel
             falasPedida = Math.pow(10.0, falasDb.coerceIn(0, 12) / 20.0).toFloat()
-            recursosAtuais?.let { aplicarNoite(it) }
+            recursosAtuais?.let { aplicarNoite(it); conferirNoite(it) }
         }
     }
+    // Casa (2026-12-27): G665, night mode from the player's Audio panel (the owner). The compressor hears a new level at
+    // once, but only decoded sound passes through it, and a film opened with the setting off may be sending Dolby or DTS
+    // to the receiver untouched. Then only the sound is taken again, decoded here: the audio track goes off and comes
+    // back (onTracksChanged), a short gap in the sound while the picture goes on (with tunneling on, off by default, it stops too). Media3 folds two changes made together
+    // into one, so the second waits for the first. Turning it off never touches the sound: Dolby or DTS come back at the
+    // next decoder choice (next video, audio track), as after a change of speed. Called by the tick too: the format is
+    // only known when the sound starts, and another track may be encoded.
+    private const val NOITE_OK = 0
+    private const val NOITE_SEM_DECODER = 1
+    private const val NOITE_MPV = 2
+    private var noiteEstado = -1
+    private fun relatarNoite(estado: Int) {
+        if (estado == noiteEstado) return
+        noiteEstado = estado
+        try { nativeNoiteEstado(estado) } catch (_: UnsatisfiedLinkError) { }
+    }
+    private fun conferirNoite(r: RecursosPlayer) {
+        val p = player ?: return
+        if (r !== recursosAtuais || r.trocaSom) return
+        val ligada = noitePedida > 0 || falasPedida > 1f
+        when (r.tap.codificado) {
+            0 -> { r.somPcm = ligada; relatarNoite(NOITE_OK) }
+            1 -> {
+                val f = p.audioFormat ?: return
+                val mime = f.sampleMimeType ?: return
+                if (mime != r.mimeSemPcm) { r.mimeSemPcm = mime; r.temPcm = decodificaAqui(f, mime) }
+                if (r.somPcm) r.temPcm = false   // already asked once and it is still encoded: never a loop of gaps
+                relatarNoite(if (r.temPcm) NOITE_OK else NOITE_SEM_DECODER)
+                if (!ligada || !r.temPcm) return
+                r.somPcm = true
+                r.trocaSom = true
+                r.tap.codificado = -1
+                Log.i(TAG, "[audio] night mode: $mime decoded here from now on")
+                somLigado(r, false)
+                // Never leave the film silent if the first change is not announced.
+                principal.postDelayed({ voltarSom(r) }, 1500L)
+            }
+        }
+    }
+    private fun voltarSom(r: RecursosPlayer) {
+        if (!r.trocaSom) return
+        r.trocaSom = false
+        if (!r.liberado) somLigado(r, true)
+    }
+    private fun somLigado(r: RecursosPlayer, sim: Boolean) {
+        try {
+            r.p.trackSelectionParameters = r.p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !sim).build()
+        } catch (e: Exception) { Log.w(TAG, "somLigado $sim: $e") }
+    }
+    private fun decodificaAqui(f: Format, mime: String): Boolean = try {
+        androidx.media3.decoder.ffmpeg.FfmpegLibrary.supportsFormat(mime) ||
+            androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getDecoderInfosSoftMatch(
+                androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT, f, false, false).isNotEmpty()
+    } catch (e: Exception) { Log.w(TAG, "decodificaAqui $mime: $e"); false }
     private fun aplicarNoite(r: RecursosPlayer) {
         r.proc.noite = noitePedida
         r.proc.falas = falasPedida
@@ -1996,9 +2066,11 @@ object NvPlayer {
                 // Re-select the audio decoder against the new sink capabilities.
                 // stop/prepare keeps the media source, track overrides and pause.
                 p.stop()
-                p.seekTo(pos)
                 p.setPlaybackSpeed(v)
-                p.prepare()
+                if (!reabrirDeslizada(p)) {   // Casa (2026-12-26): R80
+                    p.seekTo(pos)
+                    p.prepare()
+                }
             } else p.setPlaybackSpeed(v)
             Log.i(TAG, "[speed] requested=$v parameters=${p.playbackParameters.speed} pcm=$pcm")
         }
@@ -2204,7 +2276,7 @@ object NvPlayer {
                         if (downmix) arrayOf(r.mistura, r.proc) else arrayOf(r.proc)
                     return AudioSyncSink(b.setEnableFloatOutput(false)
                         .setEnableAudioTrackPlaybackParams(false)
-                        .setAudioProcessors(procs).build(), r.tap, { r.velocidadePcm },
+                        .setAudioProcessors(procs).build(), r.tap, { r.velocidadePcm || r.somPcm },
                         { canalPedido && !trailerPedido },   // Casa (2026-12-17): live drift correction (B14)
                         context)   // Casa (2026-12-18): GitHub #14, passthrough back after an HDMI mode change
                 }
@@ -2229,7 +2301,8 @@ object NvPlayer {
         // Casa (2026-12-15): the reused player (zapAdotar) never resets abriuEm, so the zap measure has its own start.
         if (!preparando && canalPedido && !trailerPedido) { zapFormato = formatoZap(url); zapAbertoEm = SystemClock.elapsedRealtime() }
         val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
+            // Casa (2026-12-26): B55, an add-on that prepares the video holds the first request up to 29 s before answering.
+            .setConnectTimeoutMs(15000).setReadTimeoutMs(if (!canalPedido && !trailerPedido && TipoMidia.adaptativo(url)) 35000 else 20000)
         val props = HashMap<String, String>()
         var ua: String? = null
         for (linha in cabecalhos.split('\n')) {
@@ -2390,6 +2463,8 @@ object NvPlayer {
         val minha = sessao
         urlAtual = url
         cabAtual = cabecalhos
+        crescente = if (trailerPedido || canalPedido || !TipoMidia.adaptativo(url)) null   // Casa (2026-12-26): R80
+                    else ListaCrescente(url).also { it.abrir(inicioMs.toLong(), false) }
         // Casa (2026-12-14): by the session on screen, never by the next episode being prepared.
         CookiesVideo.ligado = cabecalhos.split('\n').none { it.substringBefore(':').trim().equals("Cookie", true) }
         java.net.CookieHandler.setDefault(CookiesVideo)
@@ -2461,6 +2536,7 @@ object NvPlayer {
             player = p
             processador = r.proc
             aplicarNoite(r)
+            relatarNoite(NOITE_OK)   // Casa (2026-12-27): G665, what the last film said is over
             r.tap.ligado = tap.ligado
             tap = r.tap
             cacheMidia = r.cache; cacheEstado = r.cacheEstado
@@ -2500,8 +2576,14 @@ object NvPlayer {
                 if (inicioMs > 0) {
                     try {
                         // Set position before prepare; no redundant initial Range.
+                        val l = crescente
                         if (zap) p.setMediaSource(r.fabricaMidia.createMediaSource(mediaItem), inicioMs.toLong())
-                        else p.setMediaItem(mediaItem, inicioMs.toLong())
+                        // Casa (2026-12-26): R80, this server starts from the point asked. Asking it at once saves a
+                        // second preparation on its side, up to 29 s each.
+                        else if (l != null && l.conhecido() && !limitedSession) {
+                            l.abrir(inicioMs.toLong(), true)
+                            p.setMediaItem(itemMidia(ListaCrescente.comInicio(url, inicioMs.toLong())))
+                        } else p.setMediaItem(mediaItem, inicioMs.toLong())
                         inicioAceito = true
                     } catch (e: Exception) {
                         Log.w(TAG, "posicao inicial recusada; usando retomada normal: $e")
@@ -2532,6 +2614,7 @@ object NvPlayer {
                 // Transfer timeline/resume state before publishing READY. No new
                 // media item, prepare or initial request on this adoption path.
                 fracaoPendente = preparada.fracaoPendente
+                verLista(p)   // Casa (2026-12-26): R80, its timeline arrived before this listener
                 if (fracaoPendente > 0) aplicarFracao(p)
                 else confirmarRetomada(geracao, preparada.inicioAceito)
                 ouv.onTracksChanged(p.currentTracks)
@@ -2673,6 +2756,7 @@ object NvPlayer {
                 nativeAudioEstado(AudioSyncTap.FMT_PCM)   // decoded here: the volume may go above 100 %
                 nativeHdr("none", 0, 0)
             } catch (_: UnsatisfiedLinkError) { }
+            relatarNoite(NOITE_MPV)   // Casa (2026-12-27): G665, the compressor belongs to Media3's sound
             pronto = true
             ev(EV_BUFFER, 100)
             duracaoEnviada = duracaoInt(durMs)
@@ -2752,6 +2836,7 @@ object NvPlayer {
         principal.removeCallbacks(voltarTaxa); principal.postDelayed(voltarTaxa, 1200L)
         recuperacaoLive?.cancel()
         recuperacaoLive = null
+        crescente = null
         sessao++
         medidor.encerrar()
         val recursos = recursosAtuais
@@ -2898,10 +2983,14 @@ object NvPlayer {
             val p = player ?: return
             // Keep the signed live-window clock for stall detection. Only the
             // native UI position is clamped; a moving negative position is valid.
-            try { nativePos(p.currentPosition, p.bufferedPosition, p.isCurrentMediaItemLive,
+            // Casa (2026-12-26): R80, a film in a growing playlist reports film time, and is not live.
+            val l = filmeCrescente()
+            try { nativePos(l?.posicao(p.currentPosition) ?: p.currentPosition, l?.posicao(p.bufferedPosition) ?: p.bufferedPosition,
+                l == null && p.isCurrentMediaItemLive,
                 recursosAtuais?.carga?.allocator?.totalBytesAllocated ?: -1, geracaoNative)
             } catch (e: UnsatisfiedLinkError) { }
             if (++statsTiques >= 4) { statsTiques = 0; relatarStats(p) }
+            recursosAtuais?.let { conferirNoite(it) }   // Casa (2026-12-27): G665
             if (cacheMidia != null && cacheEstado == CacheSessao.ATIVO && ++cacheTiques >= CACHE_RELATO_TIQUES) {
                 cacheTiques = 0
                 relatarCache(minha)
@@ -3337,7 +3426,8 @@ object NvPlayer {
             if (!atual(minha)) return
             val p = player ?: return
             val manifest = p.currentManifest as? HlsManifest
-            val segmentMs = if (p.isCurrentMediaItemLive && manifest != null)
+            verLista(p)   // Casa (2026-12-26): R80
+            val segmentMs = if (filmeCrescente() == null && p.isCurrentMediaItemLive && manifest != null)
                 (manifest.mediaPlaylist.targetDurationUs / 1000L).coerceIn(0L, 60_000L).toInt() else 0
             if (segmentMs != liveSegmentMs) {
                 liveSegmentMs = segmentMs
@@ -3412,6 +3502,10 @@ object NvPlayer {
                 for (g in tracks.groups) if (g.type == C.TRACK_TYPE_VIDEO)
                     for (i in 0 until g.length) if (g.isTrackSelected(i)) pedirTaxaDoFilme(g.getTrackFormat(i).frameRate, true)
             publicarFaixas(tracks)
+            // Casa (2026-12-27): G665, second half of conferirNoite: the audio track is off, it comes back decoded.
+            recursosAtuais?.let { r ->
+                if (r.trocaSom && tracks.groups.none { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }) voltarSom(r)
+            }
             for (g in tracks.groups) if (g.type == C.TRACK_TYPE_AUDIO) {
                 for (i in 0 until g.length) if (g.isTrackSelected(i)) {
                     val f = g.getTrackFormat(i)
@@ -3479,6 +3573,12 @@ object NvPlayer {
                 ev(EV_ERRO, status ?: 0, C.TRACK_TYPE_UNKNOWN)
                 try { nativeErroTexto("HTTP $status") } catch (_: Throwable) {}
                 return
+            }
+            // Casa (2026-12-26): R80, a film paused long enough for its segments to be dropped goes on from the same
+            // point: the recovery below would jump to the newest segment, as for a broadcast.
+            if (p != null && error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
+                SystemClock.elapsedRealtime() - reabriuEm > 10_000L) filmeCrescente()?.let {
+                if (it.reabre && !limitedSession) { reabrirEm(p, it, it.posicao(p.currentPosition)); return }
             }
             val recoveryTimeout = LiveWindowRecovery.timeoutForSegment(liveSegmentMs)
             if (p != null && live.recover(p, error, SystemClock.elapsedRealtime(), recoveryTimeout) {
@@ -3570,7 +3670,7 @@ object NvPlayer {
                 retentou = true
                 val u = urlAtual
                 val c = cabAtual
-                val inicio = player?.currentPosition?.takeIf { it > 0 }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
+                val inicio = player?.currentPosition?.let { filmeCrescente()?.posicao(it) ?: it }?.takeIf { it > 0 }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
                     ?: inicioAtualMs
                 val geracao = geracaoNative
                 val pedido = pedidoAtivo
@@ -3708,15 +3808,16 @@ object NvPlayer {
     private fun aplicarFracao(p: ExoPlayer) {
         val f = fracaoPendente
         if (f <= 0) return
-        if (p.isCurrentMediaItemLive) {
+        val l = filmeCrescente()   // Casa (2026-12-26): R80
+        if (l == null && p.isCurrentMediaItemLive) {
             fracaoPendente = 0; confirmarRetomada(geracaoNative, false); return
         }
-        val d = p.duration
+        val d = l?.duracao() ?: p.duration
         if (d == C.TIME_UNSET || d <= 1000L || !p.isCurrentMediaItemSeekable) return
         val alvo = d * f / 10000L
         fracaoPendente = 0
         try {
-            p.seekTo(alvo)
+            if (l != null) irPara(p, l, alvo) else p.seekTo(alvo)
             Log.i(TAG, "[player] retomada na preparacao: ${alvo} ms de ${d} ms (${f / 100}.${"%02d".format(f % 100)}%)")
             confirmarRetomada(geracaoNative, true)
         } catch (e: Exception) {
@@ -3741,7 +3842,62 @@ object NvPlayer {
         } catch (e: Exception) { Log.w(TAG, "quadro-chave recusado: $e") }
     }
 
+    // --- Casa (2026-12-26): R80, a film in a growing HLS playlist (ListaCrescente) ---
+
+    private var reabriuEm = 0L
+
+    // Every new version of the playlist. The first one of an opening also places the player, before any segment loads:
+    // without a point asked, Media3 would start near the last segment, as for a broadcast.
+    private fun verLista(p: ExoPlayer) {
+        val l = crescente ?: return
+        val t = p.currentTimeline
+        val m = p.currentManifest as? HlsManifest ?: return
+        if (t.isEmpty) return
+        val w = t.getWindow(p.currentMediaItemIndex, Timeline.Window())
+        if (w.isPlaceholder || w.durationMs == C.TIME_UNSET) return
+        val media = m.mediaPlaylist
+        val eraFilme = l.filme
+        val primeira = l.ver(ListaCrescente.Lista(media.baseUri, media.tags + m.multivariantPlaylist.tags, media.mediaSequence,
+            media.playlistType == androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist.PLAYLIST_TYPE_EVENT,
+            media.hasEndTag, p.isCurrentMediaItemLive,
+            if (media.startOffsetUs == C.TIME_UNSET) -1L else media.startOffsetUs / 1000L,
+            w.positionInFirstPeriodMs, w.durationMs,
+            try { nativeDuracaoPrevista().toLong() } catch (_: UnsatisfiedLinkError) { 0L }))
+        if (l.filme && !eraFilme) Log.i(TAG, "[hls] film in a growing playlist: duration=${l.duracao()} ms available=${w.durationMs} ms restart=${l.reabre}")
+        if (!primeira || fracaoPendente > 0 || l.chegou || !(l.filme || l.pediuInicio)) return
+        if (l.alvoMs > 0L) {
+            if (l.filme) irPara(p, l, l.alvoMs)
+            else if (!p.isCurrentMediaItemLive) p.seekTo(l.alvoMs)   // the server ignored the point and sent the whole film
+        } else if (!l.temInicio) p.seekTo(0L)
+    }
+
+    // Film time. Outside the published part, the server is asked to start there; one that cannot gets the closest point.
+    private fun irPara(p: ExoPlayer, l: ListaCrescente, alvo: Long) {
+        val a = alvo.coerceIn(0L, l.duracao().coerceAtLeast(0L))
+        val d = l.destino(a)
+        if (d >= 0L) p.seekTo(d)
+        else if (l.reabre && !limitedSession) reabrirEm(p, l, minOf(a, l.duracao() - 5000L).coerceAtLeast(0L))   // never at the very end
+        else p.seekTo(l.limite(a))
+    }
+
+    private fun reabrirEm(p: ExoPlayer, l: ListaCrescente, alvo: Long) {
+        Log.i(TAG, "[hls] the server starts again from $alvo ms")
+        reabriuEm = SystemClock.elapsedRealtime()
+        l.abrir(alvo, alvo >= 1000L)
+        p.setMediaItem(itemMidia(ListaCrescente.comInicio(urlAtual, alvo)), true)
+        p.prepare()
+    }
+
+    // After stop() Media3 forgets how far the window had slid: the same position would be another point of the film.
+    private fun reabrirDeslizada(p: ExoPlayer): Boolean {
+        val l = filmeCrescente() ?: return false
+        if (!l.deslizou || !l.reabre || limitedSession) return false
+        reabrirEm(p, l, l.posicao(p.currentPosition))
+        return true
+    }
+
     private fun duracaoMs(p: ExoPlayer): Int {
+        filmeCrescente()?.let { return it.duracao().coerceIn(0L, Int.MAX_VALUE.toLong()).toInt() }
         val d = p.duration
         return if (d == C.TIME_UNSET || p.isCurrentMediaItemLive) 0 else d.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
     }

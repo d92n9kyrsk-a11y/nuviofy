@@ -124,19 +124,107 @@ static GLuint lgCompila(GLenum tipo, const char *src) {
   }
   return s;
 }
-static GLuint lgPrograma(const char *vs, const char *fs) {
-  GLuint v = lgCompila(GL_VERTEX_SHADER, vs), f = v ? lgCompila(GL_FRAGMENT_SHADER, fs) : 0, p;
-  GLint ok = 0;
+// Casa (2026-12-26): THE BUILT PROGRAMS STAY ON DISK. On the Mi Box the third frame of Home held the drawing thread for
+// 4.0 and 4.4 s (log of 21/12: "des=3964", ending with "[lg] ... shader original montado"), at EVERY start: Android's own
+// shader cache does not spare it. The driver can hand over the finished program (glGetProgramBinary, OpenGL ES 3), so it
+// is kept as files/dados/gpu-<name>.bin and given back at the next start. The key covers the two sources and the driver's
+// name and version: an update of the app or of the TV builds it again and overwrites the file. A damaged file, or one the
+// driver refuses, is built from the source as before. While the driver reads it the file has another name (.uso): one
+// still there at the next start is a file the driver fell on, and that program is neither read nor kept until its key changes. On the PC only with NUVIO_LG_PROG=<folder> (tests/lg_disco.sh).
+typedef struct { char marca[4]; Uint32 formato, tam, soma; Uint64 chave; } LgProgCab;
+static Uint32 lgProgLidos, lgProgFeitos;   // from disk, built: for the test
+static Uint64 lgFnv(Uint64 h, const void *p, size_t n) {
+  const unsigned char *c = p;
+  while (n--) h = (h ^ *c++) * 1099511628211ull;
+  return h;
+}
+static int lgProgCaminho(char *dst, size_t n, const char *nome, const char *ext) {
+#ifdef NV_ANDROID
+  const char *d = dados_dir();
+#else
+  const char *d = getenv("NUVIO_LG_PROG");
+#endif
+  return d && *d && snprintf(dst, n, "%s/gpu-%s.%s", d, nome, ext) < (int)n;
+}
+static GLuint lgProgLe(const char *nome, Uint64 chave, Uint32 *tam, int *mau) {
+  static void (GL_APIENTRY *binario)(GLuint, GLenum, const void *, GLsizei);
+  char cam[600], uso[600]; FILE *f; LgProgCab c; void *b = NULL; GLuint p = 0; GLint ok = 0;
+  if (!lgProgCaminho(cam, sizeof cam, nome, "bin") || !lgProgCaminho(uso, sizeof uso, nome, "uso")) return 0;
+  if (!binario) *(void **)&binario = SDL_GL_GetProcAddress("glProgramBinary");
+  if (!binario) return 0;
+  if ((f = fopen(uso, "rb")) != NULL) {
+    *mau = fread(&c, sizeof c, 1, f) == 1 && c.chave == chave;
+    fclose(f);
+    if (*mau) { printf("[lg] programa %s: o driver caiu ao ler o do disco, nao se usa\n", nome); return 0; }
+  }
+  if (!(f = fopen(cam, "rb"))) return 0;
+  if (fread(&c, sizeof c, 1, f) == 1 && !memcmp(c.marca, "NVP1", 4) && c.chave == chave && c.tam > 0 && c.tam < 8000000u &&
+      (b = malloc(c.tam)) != NULL && fread(b, 1, c.tam, f) == c.tam && (Uint32)lgFnv(14695981039346656037ull, b, c.tam) == c.soma) ok = 1;
+  fclose(f);
+  if (ok && rename(cam, uso) == 0) {
+    p = glCreateProgram();
+    binario(p, c.formato, b, (GLsizei)c.tam);
+    ok = 0; glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (ok) { rename(uso, cam); *tam = c.tam; }
+    else { glDeleteProgram(p); p = 0; remove(uso); while (glGetError()) {} }
+  }
+  free(b);
+  return p;
+}
+static Uint32 lgProgGuarda(const char *nome, Uint64 chave, GLuint p) {
+  static void (GL_APIENTRY *tira)(GLuint, GLsizei, GLsizei *, GLenum *, void *);
+  char cam[600], tmp[600]; FILE *f; LgProgCab c; GLint n = 0; GLsizei veio = 0; GLenum fmt = 0; void *b; int ok = 0;
+  if (!lgProgCaminho(cam, sizeof cam, nome, "bin") || !lgProgCaminho(tmp, sizeof tmp, nome, "tmp")) return 0;
+  if (!tira) *(void **)&tira = SDL_GL_GetProcAddress("glGetProgramBinary");
+  if (!tira) return 0;
+  glGetProgramiv(p, 0x8741 /* GL_PROGRAM_BINARY_LENGTH */, &n);
+  if (n <= 0 || n >= 8000000 || !(b = malloc((size_t)n))) { while (glGetError()) {} return 0; }
+  while (glGetError()) {}   // one left by somebody else would throw this away at every start
+  tira(p, n, &veio, &fmt, b);
+  if (glGetError() == GL_NO_ERROR && veio > 0 && (f = fopen(tmp, "wb")) != NULL) {
+    memset(&c, 0, sizeof c);
+    memcpy(c.marca, "NVP1", 4); c.formato = fmt; c.tam = (Uint32)veio; c.chave = chave;
+    c.soma = (Uint32)lgFnv(14695981039346656037ull, b, (size_t)veio);
+    ok = fwrite(&c, sizeof c, 1, f) == 1 && fwrite(b, 1, (size_t)veio, f) == (size_t)veio;
+    if (fclose(f)) ok = 0;
+    if (!ok || rename(tmp, cam)) { remove(tmp); ok = 0; }
+  }
+  free(b);
+  return ok ? (Uint32)veio : 0;
+}
+// `a0`, `a1`: the names of the attributes 0 and 1 (a1 may be NULL).
+static GLuint lgProgramaDe(const char *nome, const char *vs, const char *fs, const char *a0, const char *a1) {
+  const char *r = (const char *)glGetString(GL_RENDERER), *ver = (const char *)glGetString(GL_VERSION);
+  static void (GL_APIENTRY *parametro)(GLuint, GLenum, GLint);
+  const Uint64 t0 = SDL_GetPerformanceCounter(); Uint64 k = 14695981039346656037ull;
+  GLuint v, f, p; GLint ok = 0; Uint32 tam = 0; int mau = 0;
+  k = lgFnv(k, vs, strlen(vs) + 1); k = lgFnv(k, fs, strlen(fs) + 1);
+  k = lgFnv(k, r ? r : "", r ? strlen(r) : 0); k = lgFnv(k, ver ? ver : "", ver ? strlen(ver) : 0);
+#define LG_PROG_MS ((double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency())
+  if ((p = lgProgLe(nome, k, &tam, &mau)) != 0) {
+    lgProgLidos++;
+    printf("[lg] programa %s: do disco em %.1f ms (%u KB)\n", nome, LG_PROG_MS, (unsigned)(tam / 1024u));
+    return p;
+  }
+  v = lgCompila(GL_VERTEX_SHADER, vs); f = v ? lgCompila(GL_FRAGMENT_SHADER, fs) : 0;
   if (!f) { if (v) glDeleteShader(v); return 0; }
   p = glCreateProgram();
   glAttachShader(p, v); glAttachShader(p, f);
-  glBindAttribLocation(p, 0, "a");
+  glBindAttribLocation(p, 0, a0);
+  if (a1) glBindAttribLocation(p, 1, a1);
+  if (!parametro && lgProgCaminho((char[600]){ 0 }, 600, nome, "bin")) *(void **)&parametro = SDL_GL_GetProcAddress("glProgramParameteri");
+  if (parametro) { parametro(p, 0x8257 /* GL_PROGRAM_BINARY_RETRIEVABLE_HINT */, 1); while (glGetError()) {} }
   glLinkProgram(p);
   glDeleteShader(v); glDeleteShader(f);
   glGetProgramiv(p, GL_LINK_STATUS, &ok);
   if (!ok) { glDeleteProgram(p); return 0; }
+  lgProgFeitos++;
+  { const double ms = LG_PROG_MS; tam = mau ? 0 : lgProgGuarda(nome, k, p);
+    printf("[lg] programa %s: montado em %.1f ms, %u KB guardados em %.1f ms\n", nome, ms, (unsigned)(tam / 1024u), LG_PROG_MS - ms); }
+#undef LG_PROG_MS
   return p;
 }
+static GLuint lgPrograma(const char *nome, const char *vs, const char *fs) { return lgProgramaDe(nome, vs, fs, "a", NULL); }
 static GLuint lgTextura(int w, int h, int mip, GLenum fmt) {
   GLuint t;
   glGenTextures(1, &t);
@@ -216,12 +304,12 @@ static int lgPronto(void) {
           memmove(m + sizeof grao - 1, m, strlen(m) + 1);
           memcpy(m, grao, sizeof grao - 1);
         } else printf("[lg] grao: linha final do shader nao encontrada, vidro sem grao\n");
-        lgProg = lgPrograma(LG_VERTEX, src);
+        lgProg = lgPrograma("vidro", LG_VERTEX, src);
       }
       free(src);
     }
   }
-  lgCompProg = lgProg ? lgPrograma(LG_COMP_VS, LG_COMP_FS) : 0;
+  lgCompProg = lgProg ? lgPrograma("comp", LG_COMP_VS, LG_COMP_FS) : 0;
   if (!lgProg || !lgCompProg) {
     printf("[lg] programa do Liquid Glass UI nao montou: vidro antigo\n");
     if (lgProg) glDeleteProgram(lgProg);
@@ -379,12 +467,12 @@ static void lgAnotaPx(float x0, float y0, float x1, float y1, Uint32 h) {
   d->x1 = (short)fminf(x1 + 1.0f, (float)telaW); d->y1 = (short)fminf(y1 + 1.0f, (float)telaH);
   d->h = h;
 }
-static void lgBolhaAmbAnota(GfxRect r, GfxModo modo, GLuint tex, float alfa);   // Casa (2026-12-24): below, with the Bubble
+static void lgBolhaAmbAnota(GfxRect r, GfxModo modo, GLuint tex, float alfa, const float *v);   // Casa (2026-12-24): below, with the Bubble
 static void lgAnota(GfxRect r, GfxModo modo, GLuint tex, const float *v) {
   const Programa *P = &progs[modo];
   const float ex = (float)telaW / NV_TELA_W, ey = (float)telaH / NV_TELA_H;
   Uint32 h;
-  lgBolhaAmbAnota(r, modo, tex, v[11] * v[12] / 65536.0f);   // Casa (2026-12-24): a big picture is the Bubble's surroundings
+  lgBolhaAmbAnota(r, modo, tex, v[11] * v[12] / 65536.0f, v);   // Casa (2026-12-24): a big picture is the Bubble's surroundings
   if (lgSemVidro || !lgProg || !ajustes_vidro() || efeitosMinimos) return;   // no Liquid Glass (lgLigado would build it, in the middle of a drawing)
   h = lgJuntaV(2166136261u, v, 24 * sizeof *v);
   h = lgJunta(lgJunta(lgJunta(h, (Uint32)modo), tex), tex ? lgTexVer[tex & 1023u] : 0u);
@@ -1270,7 +1358,7 @@ static int lgMixFalhou;
 static int lgMixPronto(void) {   // 0: no cross-fade, the canvas drawn again is laid at once
   if (lgMixProg) return 1;
   if (lgMixFalhou) return 0;
-  lgMixProg = lgPrograma(LG_COMP_VS, LG_MIX_FS);
+  lgMixProg = lgPrograma("mix", LG_COMP_VS, LG_MIX_FS);
   if (!lgMixProg) { printf("[lg] segura sem programa de mistura: sem transicao\n"); lgMixFalhou = 1; return 0; }
   lgMixLocT = glGetUniformLocation(lgMixProg, "uT"); lgMixLocT2 = glGetUniformLocation(lgMixProg, "uT2");
   lgMixLocA = glGetUniformLocation(lgMixProg, "uA"); lgMixLocM = glGetUniformLocation(lgMixProg, "uM");
@@ -1290,8 +1378,8 @@ static int lgCachePronto(void) {
     printf("[lg] cache do vidro sem consultas de oclusao: cada vidro desenhado a cada quadro\n");
     lgCacheFalhou = 1; return 0;
   }
-  lgSnapProg = lgPrograma(LG_COMP_VS, LG_SNAP_FS);
-  lgDifProg = lgPrograma(LG_DIF_VS, LG_DIF_FS);
+  lgSnapProg = lgPrograma("snap", LG_COMP_VS, LG_SNAP_FS);
+  lgDifProg = lgPrograma("dif", LG_DIF_VS, LG_DIF_FS);
   if (!lgSnapProg || !lgDifProg) {
     printf("[lg] cache do vidro sem programa: cada vidro desenhado a cada quadro\n");
     lgCacheFalhou = 1; return 0;
@@ -2029,6 +2117,7 @@ static const char LG_BOLHA_FS[] =
   "uniform vec4 uFill;\n"              // white veil, iridescent fill, dark veil
   "uniform vec4 uH1, uH2;\n"           // the two spots: centre from the body's centre, radii
   "uniform vec2 uHa;\n"                // their alpha
+  "uniform vec4 uGd;\n"                // Casa (2026-12-26): the rim's highlight from the shape: strength (0 = none), the line's spread, its blur
   "uniform vec4 uO;\n"                 // the canvas's top left on the screen (device px, y down), 1 / the screen's size
   "uniform highp sampler2D uEa, uEb;\n"      // the surroundings: the picture they come from and the one they go to, blurred
   "uniform vec4 uRa, uRb;\n"           // where each lies: uv = screen (0..1) * zw + xy
@@ -2134,6 +2223,16 @@ static const char LG_BOLHA_FS[] =
   "        float t = length((p - uH2.xy) / uH2.zw);\n"
   "        if (t < 1.0) over(c, uFt.y > 0.0 ? luz(vec3(1.0), scr) : vec3(1.0), 0.6 * (1.0 - t) * uHa.y);\n"
   "      }\n"
+  // Casa (2026-12-26): the rim's highlight from the way the rim faces (lg-bolha-reflexo 3). Kyant's
+  // DefaultHighlightShaderString (AndroidLiquidGlass, Apache-2.0): intensity = |dot(gradient of the shape, (cos 45,
+  // sin 45))| with falloff 1, white, added (BlendMode.Plus); both lobes, upper left and lower right. Theirs is a stroke
+  // of 0.5 dp blurred by half of that on a phone; here it lies on the bubble's own line. Its tint as the spots'.
+  "      if (uGd.x > 0.0) {\n"
+  "        vec2 ng;\n"
+  "        sdn(p, uC.zw, uG.x, ng);\n"
+  "        la = edge(d + uGd.y, uGd.z) * abs(dot(ng, vec2(0.7071))) * uGd.x;\n"
+  "        if (la > 0.001) c = min(c + vec4((uFt.y > 0.0 ? luz(vec3(1.0), scr) : vec3(1.0)) * la, la), vec4(1.0));\n"
+  "      }\n"
   // Casa (2026-12-25): the glint on the rim that faces the selection (liquid_glass_render.frag, touch specular)
   "      if (lf > 0.0 && dsF < uFr.w) {\n"
   "        float t = clamp(-d / max(uFt.x, 1.0), 0.0, 1.0), ef = 1.0 - smoothstep(0.0, 0.5, sqrt(t * (2.0 - t)));\n"
@@ -2153,14 +2252,15 @@ typedef struct {
   float O[4], Ra[4], Rb[4], Em[4], L[12], K[4];   // Casa (2026-12-24): the surroundings and the retouch
   float Fc[4], Fr[4], Ft[4];                      // Casa (2026-12-25): the focus as a light
   float Cl[4], Cf[4];                             // Casa (2026-12-26): the list's cut (lgBolhaCorte)
+  float Gd[4];                                    // Casa (2026-12-26): the rim's highlight from the shape
   Uint32 amb[4];                                  // the two pictures and their versions (for lgAnotaVidro's hash)
 } LgBolhaU;
 enum { LG_BU_S, LG_BU_C, LG_BU_G, LG_BU_T, LG_BU_B, LG_BU_P, LG_BU_Y, LG_BU_RIM, LG_BU_GL, LG_BU_SH, LG_BU_HALO, LG_BU_FILL,
        LG_BU_H1, LG_BU_H2, LG_BU_HA, LG_BU_O, LG_BU_RA, LG_BU_RB, LG_BU_EM, LG_BU_L, LG_BU_K, LG_BU_EA, LG_BU_EB,
-       LG_BU_FC, LG_BU_FR, LG_BU_FT, LG_BU_CL, LG_BU_CF, LG_BU_N };
+       LG_BU_FC, LG_BU_FR, LG_BU_FT, LG_BU_CL, LG_BU_CF, LG_BU_GD, LG_BU_N };
 static const char *const LG_BOLHA_NOMES[LG_BU_N] = { "uS", "uC", "uG", "uT", "uB", "uP", "uY", "uRim", "uGl", "uSh", "uHalo",
                                                      "uFill", "uH1", "uH2", "uHa", "uO", "uRa", "uRb", "uEm", "uL[0]", "uK",
-                                                     "uEa", "uEb", "uFc", "uFr", "uFt", "uCl", "uCf" };
+                                                     "uEa", "uEb", "uFc", "uFr", "uFt", "uCl", "uCf", "uGd" };
 static GLuint lgBolhaProg;
 static GLint lgBolhaLoc[LG_BU_N];
 static int lgBolhaFalhou;
@@ -2176,7 +2276,7 @@ static int lgBolhaPronto(void) {
   int i;
   if (lgBolhaProg) return 1;
   if (lgBolhaFalhou || !lgPronto()) return 0;
-  lgBolhaProg = lgPrograma(LG_COMP_VS, LG_BOLHA_FS);
+  lgBolhaProg = lgPrograma("bolha", LG_COMP_VS, LG_BOLHA_FS);
   if (!lgBolhaProg) { printf("[lg] bolha: programa nao montou, vidro de antes\n"); lgBolhaFalhou = 1; return 0; }
   for (i = 0; i < LG_BU_N; i++) lgBolhaLoc[i] = glGetUniformLocation(lgBolhaProg, LG_BOLHA_NOMES[i]);
   glUseProgram(lgBolhaProg);
@@ -2332,8 +2432,60 @@ static float lgBolhaPontosK(void) {
   if (v < 0) { v = lgArqInt("lg-bolha-pontos.txt", "NUVIO_LG_BOLHA_PONTOS", 0, 100, 80); if (v != 80) printf("[lg] bolha pontos %d\n", v); }
   return (float)v / 100.0f;
 }
+// Casa (2026-12-26): THE REFLECTIONS WHILE THE SELECTION MOVES. The owner, with the ninth build on the TV: "the
+// reflection is still too artificial when it moves" (the liquid movement itself he likes: it is not touched here).
+// Why it looks made up: the two spots and the iridescent fill are worked out from the selection's own centre, so they
+// ride on it as a sticker, at its speed, the same anywhere on the screen, and they keep their shape while the drop
+// stretches by a fifth; and the spots of the buttons beside it slide in step with it (lgBolhaPontoLado).
+// What the libraries do, read in their sources:
+//  - none of them paints spots inside the body: the highlight is on the rim, from the way the rim faces a light whose
+//    direction never changes (Kyant0/AndroidLiquidGlass, Apache-2.0, Shaders.kt DefaultHighlightShaderString:
+//    |dot(gradient, (cos 45, sin 45))|, white 0.5, added; sdegenaar/liquid_glass_widgets, MIT, liquid_glass_render.frag
+//    rimLitness; whynotmake-it/flutter_liquid_glass, Apache-2.0, applySpecularHighlights, light no longer settable).
+//    Such a highlight follows the shape as it stretches by itself;
+//  - on its way the indicator of a bar is NOT quieter: the tinted pill of rest fades out and the glass with its lit
+//    rim fades in, then back (Kyant's LiquidBottomTabs.kt: Highlight.Default.copy(alpha = pressProgress); sdegenaar's
+//    animated_glass_indicator.dart: resting pill 1 - thickness / 0.15, glass visibility = thickness, on the spring of
+//    tab_bar_bottom_internal.dart: GlassSpring.snappy(300 ms), bounce 0.15, up while the pill is still away from its
+//    target). No source was found that dims a highlight on the way and brings it back at rest.
+// Three ways were put on a film side by side (26/12), files/dados/lg-bolha-reflexo.txt (NUVIO_LG_BOLHA_REFLEXO), read
+// once. THE OWNER CHOSE 3, the fixed light ("B" on that film), which is now what the app does without the file; 0 and 1
+// are kept behind the file so that either can be brought back from the TV without a build, until he has judged it there.
+//  0 = as it was;
+//  1 = QUIET: on the way the selection's spots, the spots of the buttons it lights and its light on them go out, and
+//      come back as it stops, on sdegenaar's spring (LgViajaPosto.rv, lgGotaAnda); the fill thins to 0.6, as the
+//      Bubble's lens of before did on its way. This is what was asked for the film; it is their spring put to another
+//      use (their glass comes IN where this goes out), and is said so to the owner;
+//  2 = (gone) as 1, with the rim's highlight from the shape coming in on the way: frame by frame it could not be told
+//      from 1, the bubble's line being nearly white already. A file that still says 2 gets the default;
+//  3 = FIXED LIGHT, the default: the selection has no spots of its own, moving or still, and always the rim's highlight from the
+//      shape (whynotmake-it's and iOS 27's does not change with movement); the buttons' spots stay where the boards
+//      put them.
+// None of them reads the screen: the cost of a frame is what it was.
+// files/dados/lg-bolha-borda.txt (NUVIO_LG_BOLHA_BORDA), 0..200: the rim's highlight, percent of Kyant's white 0.5.
+// 50: the owner, 26/12, wants lights only hinted at, the TV shows them stronger than a computer's screen does.
+static int lgBolhaReflexo(void) {
+  static int v = -1;
+  if (v < 0) {
+    v = lgArqInt("lg-bolha-reflexo.txt", "NUVIO_LG_BOLHA_REFLEXO", 0, 3, 3);
+    if (v == 2) v = 3;
+    if (v != 3) printf("[lg] bolha reflexo %d\n", v);
+  }
+  return v;
+}
+static float lgBolhaBordaK(void) {
+  static int v = -1;
+  if (v < 0) { v = lgArqInt("lg-bolha-borda.txt", "NUVIO_LG_BOLHA_BORDA", 0, 200, 50); if (v != 50) printf("[lg] bolha borda %d\n", v); }
+  return (float)v / 100.0f;
+}
+// How far on its way the selection now being drawn is (its LgViajaPosto.rv, 0 at rest): set around its drawing by
+// lgGotaViaja and by the lists (gfx_foco_grupo), 0 for anything else.
+static float lgRvAgora;
+// The rim's highlight of the bubble now being drawn (lgBolhaBotao sets it around the selection's): 0 = none.
+static float lgBolhaBordaAgora;
 static struct {
   GfxRect s; float raioPx;   // the light on the screen (layout px): the selection, as its lens was last drawn
+  float rv;                  // Casa (2026-12-26): how far on its way it was then (lgRvAgora)
   GfxRect ps; float pRaio;   // Casa (2026-12-26): where the selection jumped to, and
   unsigned salto;            // the frame it was last told there (0 = no jump waiting)
   unsigned visto, quadro;    // the frame its lens was drawn on, the frame the spring was last stepped on
@@ -2365,6 +2517,23 @@ static void lgBolhaFocoNota(GfxRect s, float raioPx) {
   if (!lgFL.tem || lgFL.x <= 0.02f || lgBolhaFocoDist(s) <= 0.0f) { lgFL.s = s; lgFL.raioPx = raioPx; lgFL.salto = 0; }
   else { lgFL.ps = s; lgFL.pRaio = raioPx; lgFL.salto = gfx_quadro_n; }
   lgFL.visto = gfx_quadro_n; lgFL.tem = 1;
+  lgFL.rv = lgClamp(lgRvAgora, 0.0f, 1.0f);   // Casa (2026-12-26)
+}
+// Casa (2026-12-26): lg-bolha-reflexo 1: what is left, on the body c, of its own spots while the selection that
+// lights it is on its way (the bodies are drawn before their lens: this is the way of the frame before). All of the
+// dimming within the selection's reach; over the outer quarter of that reach it comes in gradually, so a button the
+// selection comes near in mid travel does not lose its spots in one frame.
+static float lgBolhaQuietoLuz(void) {
+  const int rf = lgBolhaReflexo();
+  return rf == 1 && lgFL.tem && gfx_quadro_n - lgFL.visto <= 2u ? 1.0f - lgFL.rv : 1.0f;
+}
+static float lgBolhaQuietoCorpo(GfxRect c) {
+  const float q = lgBolhaQuietoLuz();
+  float alc, perto;
+  if (q >= 1.0f) return 1.0f;
+  alc = fmaxf(70.0f * 1.5f * NV_TELA_H / 1080.0f, 1.5f * c.h);
+  perto = 1.0f - lgSmooth(0.0f, alc, lgBolhaFocoDist(c));
+  return 1.0f - (1.0f - q) * lgClamp(4.0f * perto, 0.0f, 1.0f);
 }
 // How lit the buttons are by it, 0..1: on while a lens is drawn (bodies are drawn before their lens, hence two frames
 // of grace), off when the focus leaves the glass. InteractiveHighlight's spring(0.5, 300): damping ratio 0.5,
@@ -2406,6 +2575,7 @@ static float lgBolhaPontoLado(GfxRect c, float run) {
   const float f = lgBolhaFocoForca();
   const float alc = fmaxf(70.0f * 1.5f * NV_TELA_H / 1080.0f, 1.5f * c.h), perto = 1.0f - lgSmooth(0.0f, alc, lgBolhaFocoDist(c));
   if (f <= 0.0f || run <= 0.5f || perto <= 0.0f) return 0.0f;
+  if (lgBolhaReflexo() == 3) return 0.0f;   // Casa (2026-12-26): fixed light: the spots stay where the boards put them
   return f * perto * lgClamp(0.5f + 0.4f * lgBolhaLuzK() * ((lgFL.s.x + 0.5f * lgFL.s.w) - (c.x + 0.5f * c.w)) / run, 0.0f, 1.0f);
 }
 // The light for the shader, for a body c on the screen: 1 and the three radii (layout px: the glow's, the glint's,
@@ -2425,38 +2595,65 @@ static int lgBolhaFocoAlcance(GfxRect c, float *brilho, float *reflexo, float *b
 // A new picture is taken only after it was there on two frames in a row (one that changes on every frame, such as a
 // transition's snapshot, would cost a copy a frame: it is never taken) and only when the fade to the one before has
 // ended, so the light never jumps: scrolling fast through the Home it follows a little behind.
-typedef struct { GLuint tex; unsigned ver; float x, y, w, h, asp; } LgBolhaFonte;   // the picture, where it lies (layout px), its aspect (0 = stretched to it)
+typedef struct {
+  GLuint tex; unsigned ver; float x, y, w, h, asp;   // the picture, where it lies (layout px), its aspect (0 = stretched to it)
+  // Casa (2026-12-27): how the page draws it, for the new glasses (gfx_lg_cristal.inc, lgCrVeu): the mode, its
+  // veil's numbers and how much of it shows.
+  int modo; float foco, pary, cor, a;
+} LgBolhaFonte;
 static struct {
   LgBolhaFonte cand; float candA; unsigned candQuadro;   // this frame's candidate so far
   LgBolhaFonte ult; int ultN;                            // the last one seen, on how many frames in a row
   LgBolhaFonte de, para; GLuint tDe, tPara;              // the fade: from, to, and their blurred copies (0 = none)
   Uint32 t0; float t; int andando;
   unsigned quadro; int gerando;
+  float cob;                                             // Casa (2026-12-27): how much of the page this frame's pictures cover together
+  float veu[4]; unsigned veuQuadro;                      // Casa (2026-12-27): a plain colour laid since over the whole page (its colour, its alpha)
 } lgBA;
+static int lgCr(void);   // Casa (2026-12-27): the Bubble's glass, 0 = the one of before (gfx_lg_cristal.inc)
 // A copy the bubbles read on these frames: gfx_desfocado gives its slot to no other picture meanwhile (it holds sixteen
 // and hands the one used longest ago to a new picture: with that many in use the light would jump for a frame).
 static int lgBolhaAmbUsa(GLuint copia) {
   return copia && gfx_quadro_n - lgBA.quadro <= 2u && (copia == lgBA.tPara || copia == lgBA.tDe);
 }
-static void lgBolhaAmbAnota(GfxRect r, GfxModo modo, GLuint tex, float alfa) {
-  float asp = gfx_tex_aspect_atual;
+static void lgBolhaAmbAnota(GfxRect r, GfxModo modo, GLuint tex, float alfa, const float *v) {
+  float asp = gfx_tex_aspect_atual, cob = alfa;
+  // Casa (2026-12-27): a plain colour over the whole screen darkens the picture under it (a page that dims behind a
+  // window): the new glasses read the page as it looks, so they are told.
+  if (modo == GFX_COR && alfa > 0.002f && !lgBA.gerando && r.x <= 0.01f * NV_TELA_W && r.y <= 0.01f * NV_TELA_H &&
+      r.x + r.w >= 0.99f * NV_TELA_W && r.y + r.h >= 0.99f * NV_TELA_H && !lgFora()) {
+    float *u = lgBA.veu, a;
+    int i;
+    if (lgBA.veuQuadro != gfx_quadro_n) { lgBA.veuQuadro = gfx_quadro_n; memset(u, 0, sizeof lgBA.veu); }
+    a = 1.0f - (1.0f - u[3]) * (1.0f - lgClamp(alfa, 0.0f, 1.0f));
+    for (i = 0; i < 3; i++) u[i] = (u[i] * u[3] * (1.0f - alfa) + v[8 + i] / 256.0f * alfa) / a;
+    u[3] = a;
+    return;
+  }
   if (r.w * r.h < 0.30f * NV_TELA_W * NV_TELA_H || !tex || lgBA.gerando) return;
   switch (modo) {
     case GFX_CARD: case GFX_HERO: case GFX_HERO_CHEIO: case GFX_DETALHE: case GFX_FUNDO: case GFX_VITRINE: case GFX_VITRINE_DIN:
       break;
     case GFX_HERO_CAM: case GFX_HERO_CHEIO_CAM:   // two layers in one pass: the one that shows more
+      if (camTexB) cob = 1.0f - (1.0f - lgClamp(alfa, 0.0f, 1.0f)) * (1.0f - lgClamp(camAlfaB, 0.0f, 1.0f));
       if (camTexB && camTexB != tex && camAlfaB > alfa) { tex = camTexB; asp = camAspB; alfa = camAlfaB; }
       break;
     default: return;
   }
-  if (alfa <= 0.02f || lgFora() || !lgGlisse() || !lgBolha() || lgBolhaAmb() <= 0.0f) return;
-  if (lgBA.candQuadro != gfx_quadro_n) { lgBA.candQuadro = gfx_quadro_n; lgBA.candA = 0.0f; memset(&lgBA.cand, 0, sizeof lgBA.cand); }
+  if (alfa <= 0.02f || lgFora() || !lgGlisse() || !lgBolha() || (lgBolhaAmb() <= 0.0f && !lgCr())) return;
+  if (lgBA.candQuadro != gfx_quadro_n) { lgBA.candQuadro = gfx_quadro_n; lgBA.candA = lgBA.cob = 0.0f; memset(&lgBA.cand, 0, sizeof lgBA.cand); }
+  lgBA.cob = 1.0f - (1.0f - lgBA.cob) * (1.0f - lgClamp(cob, 0.0f, 1.0f));
   // The last one drawn that covers what is under it; while none does, the one that shows most.
   if (alfa >= 0.5f || alfa > lgBA.candA) {
     lgBA.cand.tex = tex; lgBA.cand.ver = lgTexVer[tex & 1023u];
     lgBA.cand.x = r.x; lgBA.cand.y = r.y; lgBA.cand.w = r.w; lgBA.cand.h = r.h; lgBA.cand.asp = asp;
+    lgBA.cand.modo = modo; lgBA.cand.foco = v[4] / 256.0f; lgBA.cand.pary = v[6] / 256.0f; lgBA.cand.cor = v[8] / 256.0f;
     lgBA.candA = alfa;
   }
+  // Casa (2026-12-27): it covers what was laid before it, by as much as it shows: a picture fading in over a plain
+  // ground took that ground's colour away from the new glasses in one frame.
+  if (lgBA.veuQuadro == gfx_quadro_n) lgBA.veu[3] *= 1.0f - lgClamp(cob, 0.0f, 1.0f);
+  lgBA.cand.a = lgBA.cob;
 }
 static int lgBolhaFonteIgual(const LgBolhaFonte *a, const LgBolhaFonte *b) { return a->tex == b->tex && a->ver == b->ver; }
 // Its blurred copy, asked again on every frame: gfx_desfocado keeps the ones in use and may hand the slot of one that
@@ -2656,7 +2853,14 @@ static int lgBolhaDesenha(const LgBolhaEst *e, GfxRect c, float raioPx, float k,
     U.H2[0] = (0.5f * wb - l2 - 0.5f * w2 - lado * run2) * u; U.H2[1] = (0.5f * hb - 8.0f - 6.5f) * u;
     U.H2[2] = 0.5f * w2 * u; U.H2[3] = 6.5f * u;
     U.Ha[0] = U.Ha[1] = lgClamp(pontos, 0.0f, 1.0f) * lgBolhaPontosK();   // Casa (2026-12-26)
+    if (foco) { U.Ha[0] *= lgBolhaQuietoCorpo(c); U.Ha[1] = U.Ha[0]; }    // Casa (2026-12-26): lg-bolha-reflexo 1
     alc = fmaxf(alc, 38.0f);
+  }
+  // Casa (2026-12-26): the rim's highlight from the shape (lg-bolha-reflexo 3), on the bubble's own line: its
+  // strength, the line's spread and blur. With the outline turned off in the settings there is none, as with the line.
+  if (lgBolhaBordaAgora > 0.004f && lgFio()) {
+    U.Gd[0] = lgBolhaBordaAgora; U.Gd[1] = e->rim[1] * u; U.Gd[2] = e->rim[0] * u;
+    alc = fmaxf(alc, e->rim[0] + e->rim[1] + 1.0f);
   }
   // Casa (2026-12-25): the focus as a light. The spots' tint for every bubble; glow and glint for a button's body
   // within reach of the selection, which is given from the canvas's corner as the body's centre is.
@@ -2667,7 +2871,8 @@ static int lgBolhaDesenha(const LgBolhaEst *e, GfxRect c, float raioPx, float k,
       U.Fc[0] = (lgFL.s.x + lgFL.s.w * 0.5f) * dpx - x0; U.Fc[1] = (lgFL.s.y + lgFL.s.h * 0.5f) * dpy - y0;
       U.Fc[2] = lgFL.s.w * 0.5f * dpx; U.Fc[3] = lgFL.s.h * 0.5f * dpy;
       U.Fr[0] = fminf(fmaxf(lgFL.raioPx, 0.0f) * dpx, fminf(U.Fc[2], U.Fc[3]));
-      U.Fr[1] = lgBolhaFocoForca() * lgBolhaVizK(); U.Fr[2] = rb * dpx; U.Fr[3] = rr * dpx;   // Casa (2026-12-26): its own knob
+      // Casa (2026-12-26): its own knob; and (lg-bolha-reflexo 1) none of it while the selection is on its way
+      U.Fr[1] = lgBolhaFocoForca() * lgBolhaVizK() * lgBolhaQuietoLuz(); U.Fr[2] = rb * dpx; U.Fr[3] = rr * dpx;
       U.Ft[0] = bd * dpx;
       alc = fmaxf(alc, 0.14f * bd / k);   // the glint's share of the rim's depth (edgeFactor ends at 0.134 of it)
     }
@@ -2700,6 +2905,7 @@ static int lgBolhaDesenha(const LgBolhaEst *e, GfxRect c, float raioPx, float k,
     glUniform4fv(lgBolhaLoc[LG_BU_EM], 1, U.Em); glUniform3fv(lgBolhaLoc[LG_BU_L], 4, U.L);
     glUniform4fv(lgBolhaLoc[LG_BU_FC], 1, U.Fc); glUniform4fv(lgBolhaLoc[LG_BU_FR], 1, U.Fr); glUniform4fv(lgBolhaLoc[LG_BU_FT], 1, U.Ft);
     glUniform4fv(lgBolhaLoc[LG_BU_CL], 1, U.Cl); glUniform4fv(lgBolhaLoc[LG_BU_CF], 1, U.Cf);   // Casa (2026-12-26)
+    glUniform4fv(lgBolhaLoc[LG_BU_GD], 1, U.Gd);   // Casa (2026-12-26): the rim's highlight from the shape
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, U.Em[1] > 0.0f ? lgBA.tPara : lgBlank);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, U.Em[0] > 0.0f ? lgBA.tDe : lgBlank);
     glBindBuffer(GL_ARRAY_BUFFER, lgVbo);
@@ -2750,7 +2956,7 @@ static int lgBolhaDesenha(const LgBolhaEst *e, GfxRect c, float raioPx, float k,
 #define LG_FUSAO_N 4        // the most that are joined with it at once
 static struct {
   int aberto, n, viaja;     // a row is being written down; how many bodies; its lens is on its way
-  struct { GfxRect c; float raioPx, k, fumo, opac; int feito; } corpo[LG_FUSAO_CORPOS];
+  struct { GfxRect c; float raioPx, k, fumo, opac; int feito; float rRep, esc; int video, pill; } corpo[LG_FUSAO_CORPOS];   // (the last four: the new glasses', 27/12)
 } lgFusao;
 static const char LG_FUSAO_FS[] =
   "#version 300 es\nprecision highp float;\nprecision highp int;\nin highp vec2 vUv;\nout vec4 o;\n"
@@ -2764,6 +2970,7 @@ static const char LG_FUSAO_FS[] =
   "uniform vec4 uTs, uBs, uPs, uYs, uRims, uShs, uHalo;\n"    // the selection (LG_BOLHA_F)
   "uniform vec4 uQ, uQ2;\n"            // what the selection brings where a body already has its own: the four lights; the line, its spots
   "uniform vec4 uH1s, uH2s;\n"         // the selection's spots
+  "uniform vec4 uGd;\n"                // Casa (2026-12-26): the selection's rim highlight from the shape, as LG_BOLHA_FS's
   "uniform vec4 uFl;\n"                // Casa (2026-12-25): the focus as a light (lgBolhaLuz): how lit (0 = none), the glint's least radius, the rim's depth, 1 = tinted spots
   "uniform vec4 uO;\n"
   "uniform highp sampler2D uEa, uEb;\n"
@@ -2918,6 +3125,19 @@ static const char LG_FUSAO_FS[] =
   "        la = sp1(ps, uH1s) * uQ2.y; if (la > 0.001) over(cs, uFl.w > 0.0 ? luz(vec3(1.0), scr) : vec3(1.0), la);\n"
   "        la = sp2(ps, uH2s) * uQ2.y; if (la > 0.001) over(cs, uFl.w > 0.0 ? luz(vec3(1.0), scr) : vec3(1.0), la);\n"
   "      }\n"
+  // Casa (2026-12-26): the rim's highlight from the shape, as LG_BOLHA_FS's, on the joined outline: where the selection
+  // runs into a body the way the outline faces is the two shapes' own, blended as the smooth union blends them.
+  "      if (uGd.x > 0.0) {\n"
+  "        vec2 ng = ns;\n"
+  "        if (oR.z > 0.0) {\n"
+  "          vec2 nb;\n"
+  "          float b = sdn(f - oC.xy, oC.zw, oR.x, nb);\n"
+  "          ng = mix(nb, ns, clamp(0.5 + 0.5 * (b - dS) / max(uSr.y, 1.0), 0.0, 1.0));\n"
+  "          ng /= max(length(ng), 0.05);\n"
+  "        }\n"
+  "        la = edge(dM + uGd.y, uGd.z) * abs(dot(ng, vec2(0.7071))) * uGd.x;\n"
+  "        if (la > 0.001) cs = min(cs + vec4((uFl.w > 0.0 ? luz(vec3(1.0), scr) : vec3(1.0)) * la, la), vec4(1.0));\n"
+  "      }\n"
   "    }\n"
   "  }\n"
   "  vec4 sel = (es * (1.0 - m) + cs * (w * m)) * uG.z;\n"
@@ -2930,16 +3150,17 @@ typedef struct {
   float O[4], Ra[4], Rb[4], Em[4], L[12], K[4];
   float Fl[4];   // Casa (2026-12-25): the focus as a light
   float Cl[4], Cf[4];   // Casa (2026-12-26): the list's cut (lgBolhaCorte)
+  float Gd[4];          // Casa (2026-12-26): the selection's rim highlight from the shape
   Uint32 amb[4];
   int N;
 } LgFusaoU;
 enum { LG_FU_S, LG_FU_N, LG_FU_BC, LG_FU_BR, LG_FU_H1, LG_FU_H2, LG_FU_SC, LG_FU_SR, LG_FU_G, LG_FU_T, LG_FU_B, LG_FU_P, LG_FU_Y,
        LG_FU_RIM, LG_FU_SH, LG_FU_FILL, LG_FU_TS, LG_FU_BS, LG_FU_PS, LG_FU_YS, LG_FU_RIMS, LG_FU_SHS, LG_FU_HALO, LG_FU_Q, LG_FU_Q2,
-       LG_FU_H1S, LG_FU_H2S, LG_FU_O, LG_FU_RA, LG_FU_RB, LG_FU_EM, LG_FU_L, LG_FU_K, LG_FU_EA, LG_FU_EB, LG_FU_FL, LG_FU_CL, LG_FU_CF, LG_FU_NU };
+       LG_FU_H1S, LG_FU_H2S, LG_FU_O, LG_FU_RA, LG_FU_RB, LG_FU_EM, LG_FU_L, LG_FU_K, LG_FU_EA, LG_FU_EB, LG_FU_FL, LG_FU_CL, LG_FU_CF, LG_FU_GD, LG_FU_NU };
 static const char *const LG_FUSAO_NOMES[LG_FU_NU] = {
   "uS", "uN", "uBc[0]", "uBr[0]", "uH1[0]", "uH2[0]", "uSc", "uSr", "uG", "uT", "uB", "uP", "uY", "uRim", "uSh", "uFill",
   "uTs", "uBs", "uPs", "uYs", "uRims", "uShs", "uHalo", "uQ", "uQ2", "uH1s", "uH2s", "uO", "uRa", "uRb", "uEm", "uL[0]", "uK",
-  "uEa", "uEb", "uFl", "uCl", "uCf" };
+  "uEa", "uEb", "uFl", "uCl", "uCf", "uGd" };
 static GLuint lgFusaoProg;
 static GLint lgFusaoLoc[LG_FU_NU];
 static int lgFusaoFalhou;
@@ -2949,7 +3170,7 @@ static int lgFusaoPronto(void) {
   int i;
   if (lgFusaoProg) return 1;
   if (lgFusaoFalhou || !lgPronto()) return 0;
-  lgFusaoProg = lgPrograma(LG_COMP_VS, LG_FUSAO_FS);
+  lgFusaoProg = lgPrograma("fusao", LG_COMP_VS, LG_FUSAO_FS);
   if (!lgFusaoProg) { printf("[lg] fusion: the program was not built, the liquid selection moves without it\n"); lgFusaoFalhou = 1; return 0; }
   for (i = 0; i < LG_FU_NU; i++) lgFusaoLoc[i] = glGetUniformLocation(lgFusaoProg, LG_FUSAO_NOMES[i]);
   glUseProgram(lgFusaoProg);
@@ -2957,15 +3178,25 @@ static int lgFusaoPronto(void) {
   progAtual = -1;
   return 1;
 }
+// Casa (2026-12-27): the new glasses (gfx_lg_cristal.inc): the program of their joined rows, and one body on its own.
+static int lgCrPronto(int st, int fu);
+static int lgCrCorpo(GfxRect c, float raioPx, float rRep, int pill, float esc, int video, float opac, int alto);
 // The bodies written down and not drawn yet, each as lgBolhaBotao would have drawn it.
 static void lgFusaoSolta(void) {
+  // Casa (2026-12-26): the rim's highlight from the shape is the selection's alone: lgFusaoDesenha lets these bodies
+  // go while lgBolhaBordaAgora is set for the selection it is about to draw, and they must not take it.
+  const float borda = lgBolhaBordaAgora;
   int i;
+  lgBolhaBordaAgora = 0.0f;
   for (i = 0; i < lgFusao.n; i++)
     if (!lgFusao.corpo[i].feito) {
       lgFusao.corpo[i].feito = 1;
+      if (lgCr() && lgCrCorpo(lgFusao.corpo[i].c, lgFusao.corpo[i].raioPx, lgFusao.corpo[i].rRep, lgFusao.corpo[i].pill, lgFusao.corpo[i].esc,
+                              lgFusao.corpo[i].video, lgFusao.corpo[i].opac, 0) > 0) continue;   // Casa (2026-12-27)
       lgBolhaDesenha(&LG_BOLHA_R, lgFusao.corpo[i].c, lgFusao.corpo[i].raioPx, lgFusao.corpo[i].k, lgFusao.corpo[i].fumo, 1.0f, 0.0f,
                      NULL, lgFusao.corpo[i].opac, 1);
     }
+  lgBolhaBordaAgora = borda;
 }
 // A row with one lens begins (gfx_vidro_grupo 1) and ends (2, after its lens, and 0).
 static void lgFusaoAbre(void) {
@@ -2973,7 +3204,7 @@ static void lgFusaoAbre(void) {
   lgFusao.n = 0; lgFusao.viaja = 0;
   lgFusao.aberto = lgGlisse() && ajustes_vidro() && !efeitosMinimos && !lgPerla() && lgBolha() && lgBolhaMov() == 2 &&
                    lgFusaoRaio() > 0.0f && !anim_politica_reduzida && !lgFora();
-  if (lgFusao.aberto) lgFusaoPronto();
+  if (lgFusao.aberto) { if (lgCr()) lgCrPronto(lgCr(), 1); else lgFusaoPronto(); }
 }
 static void lgFusaoFecha(void) {
   lgFusaoSolta();
@@ -3016,6 +3247,11 @@ static int lgFusaoDesenha(GfxRect s, float raioPx, float k, float esc, float sob
   const float *rl[4] = { r->top, r->bot, r->rosa, r->azul }, *el[4] = { e->top, e->bot, e->rosa, e->azul };
   float kb = 0.0f, opb = 0.0f, ub, km, alc = 38.0f, bx0 = s.x, by0 = s.y, bx1 = s.x + s.w, by1 = s.y + s.h;
   int idx[LG_FUSAO_N], n = 0, i, j, x0, y0, x1, y1, devW, devH;
+  // Casa (2026-12-26): the reflections while it moves (lgBolhaReflexo). `q`: what is left of the spots and of its light
+  // on the bodies while it is on its way (1 only); `fi`: its sheen, thinned to the 0.6 the lens on its way has.
+  const int rf = lgBolhaReflexo();
+  const float rv = lgClamp(lgRvAgora, 0.0f, 1.0f), q = rf == 1 ? 1.0f - rv : 1.0f;
+  const float fi = rf == 1 ? lgMix(1.0f, 0.6f, rv) : 1.0f;
   LgFusaoU U;
   if (R < 1.0f || opac <= 0.001f || s.w <= 1.0f || s.h <= 1.0f || k <= 0.0f || !lgFusaoPronto()) return 0;
   memset(&U, 0, sizeof U);
@@ -3088,7 +3324,7 @@ static int lgFusaoDesenha(GfxRect s, float raioPx, float k, float esc, float sob
   lgFusaoLuzes(r, ub, U.T, U.B, U.P, U.Y, &alc);
   U.Rim[0] = r->rim[0] * ub; U.Rim[1] = r->rim[1] * ub; U.Rim[2] = lgFio() ? r->rim[2] : 0.0f;   // Casa (2026-12-26): no outline (and the next two)
   if (r->sh[3] > 0.004f) { U.Sh[0] = r->sh[0] * ub; U.Sh[1] = r->sh[1] * ub; U.Sh[2] = r->sh[2] * ub; U.Sh[3] = r->sh[3]; }
-  U.Fill[0] = r->veu; U.Fill[1] = e->iris;
+  U.Fill[0] = r->veu; U.Fill[1] = e->iris * fi;
   // The selection: .b.f whole, and what of it a body under it lacks (lgBolhaBotao's 1 - (1 - focused) / (1 - at rest)).
   lgFusaoLuzes(e, us, U.Ts, U.Bs, U.Ps, U.Ys, &alc);
   U.Rims[0] = e->rim[0] * us; U.Rims[1] = e->rim[1] * us; U.Rims[2] = lgFio() ? e->rim[2] : 0.0f;
@@ -3096,17 +3332,18 @@ static int lgFusaoDesenha(GfxRect s, float raioPx, float k, float esc, float sob
   U.Shs[3] = lgMix(e->sh[3], 1.0f - (1.0f - e->sh[3]) / (1.0f - r->sh[3]), lgClamp(sobre, 0.0f, 1.0f));
   U.Halo[0] = e->halo[0] * us; U.Halo[1] = e->halo[1] * us; U.Halo[2] = e->halo[2];
   for (i = 0; i < 4; i++) U.Q[i] = 1.0f - (1.0f - el[i][3]) / (1.0f - rl[i][3]);
-  U.Q2[0] = lgFio() ? 1.0f - (1.0f - e->rim[2]) / (1.0f - r->rim[2]) : 0.0f; U.Q2[1] = (1.0f - lgClamp(sobre, 0.0f, 1.0f)) * lgBolhaPontosK();   // Casa (2026-12-26)
+  U.Q2[0] = lgFio() ? 1.0f - (1.0f - e->rim[2]) / (1.0f - r->rim[2]) : 0.0f; U.Q2[1] = (1.0f - lgClamp(sobre, 0.0f, 1.0f)) * lgBolhaPontosK() * (rf == 3 ? 0.0f : q);   // Casa (2026-12-26)
   lgFusaoPontos(s, k, us, U.H1s, U.H2s, 0);
   // Casa (2026-12-25): the focus as a light (lgBolhaLuz), with lgBolhaFocoAlcance's sizes; the selection is `s` itself.
   if (lgBolhaLuz()) {
     const float el1080 = NV_TELA_H / 1080.0f;
     // Casa (2026-12-26): its own knob; and none of it while the light is still going out where the selection jumped
     // from (lgBolhaFocoNota, told just before this drawing): here the light is `s`, which is already at the new place.
-    U.Fl[0] = (lgFL.salto ? 0.0f : lgBolhaFocoForca()) * lgBolhaVizK(); U.Fl[1] = 70.0f * 1.5f * el1080 * dpx; U.Fl[2] = 20.0f * 1.5f * el1080 * dpx; U.Fl[3] = 1.0f;
+    U.Fl[0] = (lgFL.salto ? 0.0f : lgBolhaFocoForca()) * lgBolhaVizK() * q; U.Fl[1] = 70.0f * 1.5f * el1080 * dpx; U.Fl[2] = 20.0f * 1.5f * el1080 * dpx; U.Fl[3] = 1.0f;
     alc = fmaxf(alc, 0.14f * 20.0f * 1.5f * el1080 / kb);
   }
-  U.G[0] = alc * fmaxf(ub, us) + 1.0f; U.G[1] = opb; U.G[2] = opac; U.G[3] = lgBolhaPontosK();   // Casa (2026-12-26): the bodies' spots
+  U.G[0] = alc * fmaxf(ub, us) + 1.0f; U.G[1] = opb; U.G[2] = opac; U.G[3] = lgBolhaPontosK() * q;   // Casa (2026-12-26): the bodies' spots
+  if (lgBolhaBordaAgora > 0.004f && lgFio()) { U.Gd[0] = lgBolhaBordaAgora; U.Gd[1] = e->rim[1] * us; U.Gd[2] = e->rim[0] * us; }
   gfx_lg_vidros++;
   lgCausa[LG_C_DIRETO]++;
   gfx_lg_mpx += devW * (double)devH / 1e6;
@@ -3137,6 +3374,7 @@ static int lgFusaoDesenha(GfxRect s, float raioPx, float k, float esc, float sob
     glUniform4fv(lgFusaoLoc[LG_FU_EM], 1, U.Em); glUniform3fv(lgFusaoLoc[LG_FU_L], 4, U.L);
     glUniform4fv(lgFusaoLoc[LG_FU_FL], 1, U.Fl);
     glUniform4fv(lgFusaoLoc[LG_FU_CL], 1, U.Cl); glUniform4fv(lgFusaoLoc[LG_FU_CF], 1, U.Cf);   // Casa (2026-12-26)
+    glUniform4fv(lgFusaoLoc[LG_FU_GD], 1, U.Gd);   // Casa (2026-12-26): the rim's highlight from the shape
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, U.Em[1] > 0.0f ? lgBA.tPara : lgBlank);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, U.Em[0] > 0.0f ? lgBA.tDe : lgBlank);
     glBindBuffer(GL_ARRAY_BUFFER, lgVbo);
@@ -3158,6 +3396,7 @@ static int lgFusaoDesenha(GfxRect s, float raioPx, float k, float esc, float sob
   GFX_OUTRO_FIM();
   return 1;
 }
+#include "gfx_lg_cristal.inc"   // Casa (2026-12-27): Crystal, Smoked and Opal, the Bubble's new glasses
 // A button's body or its lens, from lgBotao: rep and cor are its box at rest and its body, already on the screen
 // (layout px), esc the scale they were drawn at.
 static int lgBolhaBotao(const LgBotao *b, GfxRect rep, GfxRect cor, float esc, int video) {
@@ -3166,6 +3405,8 @@ static int lgBolhaBotao(const LgBotao *b, GfxRect rep, GfxRect cor, float esc, i
   // From the height at rest, so the lights keep their width while a lens swells on its way.
   const float k = alto ? LG_GLISSE_H * esc / 84.0f : lgClamp(rep.h / 84.0f, 0.5f * esc, 1.3f * esc);
   const float opac = lgClamp(b->a * gfx_opacidade_grupo, 0.0f, 1.0f), raioPx = b->raio * cor.h;
+  const float rRep = lgCr1080(b->raio * rep.h, esc);   // Casa (2026-12-27): its corner at rest, for the new glasses
+  const int cr = lgCr(), pill = b->raio >= 0.49f;
   LgBolhaEst e;
   if (!b->lente) {
     e = alto ? LG_BOLHA_S : LG_BOLHA_R;
@@ -3174,13 +3415,15 @@ static int lgBolhaBotao(const LgBotao *b, GfxRect rep, GfxRect cor, float esc, i
     if (opac > 0.001f) lgBolhaCorpoNota(cor, opac);
     // Casa (2026-12-25): in a row with one lens the body waits for it (lgFusao, above): the liquid selection is drawn
     // in one pass with the bodies it runs into. Drawn as here, a moment later, whenever it is not joined.
-    if (lgFusao.aberto && !alto && opac > 0.001f && cor.w > 1.0f && cor.h > 1.0f && lgFusao.n < LG_FUSAO_CORPOS && lgBolhaPronto()) {
+    if (lgFusao.aberto && !alto && opac > 0.001f && cor.w > 1.0f && cor.h > 1.0f && lgFusao.n < LG_FUSAO_CORPOS && (cr || lgBolhaPronto())) {
       lgFusao.corpo[lgFusao.n].c = cor; lgFusao.corpo[lgFusao.n].raioPx = raioPx; lgFusao.corpo[lgFusao.n].k = k;
       lgFusao.corpo[lgFusao.n].fumo = video ? lgBolhaFumoVideo(0.50f) : 0.30f;
       lgFusao.corpo[lgFusao.n].opac = opac; lgFusao.corpo[lgFusao.n].feito = 0;
+      lgFusao.corpo[lgFusao.n].rRep = rRep; lgFusao.corpo[lgFusao.n].pill = pill; lgFusao.corpo[lgFusao.n].esc = esc; lgFusao.corpo[lgFusao.n].video = video;
       lgFusao.n++;
       return 1;
     }
+    if (cr && lgCrCorpo(cor, raioPx, rRep, pill, esc, video, opac, alto) > 0) return 1;   // Casa (2026-12-27)
     return lgBolhaDesenha(&e, cor, raioPx, k, video ? lgBolhaFumoVideo(0.50f) : 0.30f, alto ? 0.0f : 1.0f, 0.0f, NULL, opac, !alto);
   }
   {
@@ -3200,14 +3443,33 @@ static int lgBolhaBotao(const LgBotao *b, GfxRect rep, GfxRect cor, float esc, i
     const float brilho[3] = { 36.0f, 8.0f, 0.6f * tecla };
     float *luz[4], dx;
     const float *rl[4] = { r->top, r->bot, r->rosa, r->azul };
-    int i;
+    // Casa (2026-12-26): the reflections while it moves (lgBolhaReflexo, where the sources are). `rv`: how far on its
+    // way it is (lgGotaAnda's spring), `q`: what is left of its two spots then (1; with 3 it has none at all),
+    // `borda`: the highlight its rim takes from its shape (3 only, moving or still), half of white as the
+    // library's, by lg-bolha-borda.txt, and none of it as a mere mark or while OK is held (the ring is white then).
+    const int rf = lgBolhaReflexo();
+    const float rv = lgClamp(lgRvAgora, 0.0f, 1.0f), q = rf == 1 ? 1.0f - rv : 1.0f;
+    const float borda = alto || rf != 3 ? 0.0f : 0.5f * lgBolhaBordaK() * forca * (1.0f - tecla);
+    int i, feito;
     // Casa (2026-12-25): the bodies of its row have waited for it (lgFusao). On its way it is drawn with the ones it
     // is near, as one liquid shape; at rest, held by OK or as a mere mark, they are drawn first and it as before.
     // Casa (2026-12-25): the selection is the light of the buttons around it (lgBolhaLuz): this is where it is now,
     // told before the bodies that waited for it are drawn.
     if (!alto && fr < 0.5f && opac > 0.001f) lgBolhaFocoNota(cor, raioPx);
+    if (cr) {   // Casa (2026-12-27): the new glasses: with its row in one drawing, moving or still; or on its own
+      if (lgFusao.aberto) {
+        if (!alto && lgCrFusao(cor, raioPx, rRep, pill, esc, video, opac, fr, tecla)) return 1;
+        lgFusaoSolta();
+      }
+      if (lgCrLente(cor, raioPx, rRep, pill, esc, video, opac, fr, tecla, cobre, sobre, alto) > 0) return 1;
+    }
     if (lgFusao.aberto) {
-      if (lgFusao.viaja && !alto && fr < 0.004f && tecla < 0.004f && lgFusaoDesenha(cor, raioPx, k, esc, sobre, opac)) return 1;
+      if (lgFusao.viaja && !alto && fr < 0.004f && tecla < 0.004f) {
+        lgBolhaBordaAgora = borda;
+        feito = lgFusaoDesenha(cor, raioPx, k, esc, sobre, opac);
+        lgBolhaBordaAgora = 0.0f;
+        if (feito) return 1;
+      }
       lgFusaoSolta();
     }
     e = *lgBolhaF();   // Casa (2026-12-26): the selection toned down
@@ -3218,9 +3480,12 @@ static int lgBolhaBotao(const LgBotao *b, GfxRect rep, GfxRect cor, float esc, i
     e.sh[3] = lgMix(e.sh[3], 1.0f - (1.0f - e.sh[3]) / (1.0f - r->sh[3]), sobre) * lgMix(1.0f, 0.3f, fr) * (1.0f - tecla);
     // Casa (2026-12-26): held, the glow tightens from 44 + 4 to 30 + 2 on the boards: the same share of lgBolhaF's.
     e.halo[0] *= lgMix(1.0f, 30.0f / 44.0f, tecla); e.halo[1] *= lgMix(1.0f, 0.5f, tecla); e.halo[2] *= lgMix(1.0f, 0.2f, fr);
-    e.iris = forca * lgMix(1.0f, 0.6f, vg);
+    e.iris = forca * lgMix(1.0f, 0.6f, vg) * (rf == 1 ? lgMix(1.0f, 0.6f, rv) : 1.0f);
     dx = lgClamp(b->velX * 0.03f, -0.12f * b->corpo.w, 0.12f * b->corpo.w) * esc;
-    return lgBolhaDesenha(&e, cor, raioPx, k, veu, alto ? 0.0f : 1.0f - sobre, dx, brilho, opac, 0);
+    lgBolhaBordaAgora = borda;
+    feito = lgBolhaDesenha(&e, cor, raioPx, k, veu, alto ? 0.0f : (1.0f - sobre) * (rf == 3 ? 0.0f : q), dx, brilho, opac, 0);
+    lgBolhaBordaAgora = 0.0f;
+    return feito;
   }
 }
 // A menu, a window, a card, a bar, from lgSuperficie: t is it on the screen (layout px), escala the scale it is drawn
@@ -3240,6 +3505,31 @@ static int lgBolhaSuperficie(GfxRect t, float escala, float raio, int tipo, floa
   const int vJan = video && (foscoBloq || lgBolhaFumoJanela() < 0.725f);
   float fumo = fino ? (video ? lgBolhaFumoVideo(0.50f) : barra ? 0.36f : 0.30f) : vJan ? lgBolhaFumoVideo(0.62f) : lgBolhaFumoJanela();
   float pontos = 0.0f;
+  if (lgCr()) {
+    // Casa (2026-12-27): the new glasses. A bar and a card are the boards' own; what opens over the page has to hide
+    // it, so it is Crystal with next to nothing of the page through it and darker, the others at 0.96, and the side
+    // menu whole. Only over the player's film (vJan) the film shows through, by the owner's "glass opacity".
+    const int liso = gfx_vidro_liso, vv = video && !liso;
+    const float f = tipo == 2 ? lgClamp(lgFosco, 0.0f, 1.0f) : 1.0f, op = lgClamp(a * gfx_opacidade_grupo, 0.0f, 1.0f);
+    LgCrPed p;
+    float bomba = barra ? 30.0f : 20.0f;
+    int feito;
+    lgCrPed(&p, t, raio * t.h, lgCr1080(raio * t.h, escala), escala, op, vv);
+    p.luz = barra ? 0.75f : 0.55f; p.sombra = 0.0f;   // the caller's shadow stays
+    if (!fino) {   // from the control it grows out of (or the bar's glass) to the menu
+      p.fr = lgMix(0.45f, liso ? 0.0f : 0.04f, f); p.ganho = lgMix(1.0f, 0.61f, f);
+      p.cobre = lgMix(0.0f, liso ? 1.0f : vJan ? 0.62f : 0.96f, f);
+      if (vv && !vJan) p.opVideo = lgMix(p.opVideo, 1.0f, f);
+      p.sel = lgDeBarra ? 0.0f : 1.0f - f; p.luz = lgMix(lgDeBarra ? 0.75f : 1.0f, 0.55f, f);
+      bomba = lgMix(lgDeBarra ? 30.0f : 36.0f, 20.0f, f);
+    }
+    if (semCorpo) { p.corpo = 0; p.sel = 0.0f; }
+    if (fino) lgCrSobreSup(&p);   // a card or a row in focus on a menu or a window
+    if (tipo == 0) lgCrRastro(&p);   // Casa (2026-12-27): a row in focus drawn as a card: with the drop it leaves
+    feito = lgCrDesenha(&p, bomba);
+    if (!fino) lgCrSupNota(t, f);
+    if (feito > 0) return feito;
+  }
   if (gfx_vidro_liso && tipo == 1) fumo = LG_LISO_COBRE;   // Casa (2026-12-26): the side menu hides its page whole
   if (tipo == 2 && lgFosco < 1.0f) {
     // A menu that grows out of its control starts as that control looks with the focus on it (out of the clock: as the
@@ -3766,11 +4056,11 @@ int gfx_lg_perla(void) { return gfx_lg_glisse() && lgPerla(); }
 // where the label itself, white, has 3.6:1), and a secondary alpha at least 0.8. Elsewhere, and with the glass or
 // the look off, what the screen asked for comes back untouched. A colour only: no size and no place changes.
 int gfx_lg_tinta_sec(int foco, int base) {
-  if (!gfx_lg_glisse() || lgGrau() != 3) return base;
+  if (!gfx_lg_glisse() || (lgGrau() != 3 && !lgCr())) return base;   // Casa (2026-12-27): and on the Bubble's new glasses, whose selection is a grey of about 119
   return foco ? (base > 240 ? base : 240) : (base > 212 ? base : 212);
 }
 float gfx_lg_alfa_sec(float base) {
-  if (!gfx_lg_glisse() || lgGrau() != 3) return base;
+  if (!gfx_lg_glisse() || (lgGrau() != 3 && !lgCr())) return base;
   return base > 0.8f ? base : 0.8f;
 }
 // gfx_vidro_sombra: 1 = the shadow is left to their glass.
@@ -3949,9 +4239,35 @@ static void lgMenuEixo(float c0, float h0, float c1, float h1, float e, float s,
   *metade = fmaxf(h0 + dh * q, 0.5f);
   *meio = c0 + (c1 - c0) * e + w * (c1 > c0 ? 1.0f : c1 < c0 ? -1.0f : 0.0f) * dh * (e - q);
 }
+// Casa (2026-12-27): OUT OF A CARD (GfxMenuVidro.peca; owner: "why does it do this glitch?"). A card is as large as the panel it
+// becomes, and the menu's motion is thrown out of a small button: it leads with one edge, swells to a pill and lands past its place, and
+// from a card that was a shape swinging about the picture. Here every edge goes straight from the card's to the panel's on one spring,
+// opening and closing the same way; the width goes ahead, so what is written comes in with its lines already whole.
+static int lgMenuPeca(GfxMenuVidro *m, GfxRect p, float raioP, GfxRect c, float raioC, int aberta, float dt) {
+  const int ja = anim_politica_reduzida || efeitosMinimos;
+  float t, kx, x0, x1, y0, y1;
+  int i;
+  if (ja) { m->p[0] = aberta ? 1.0f : 0.0f; m->v[0] = 0.0f; }
+  else lgMola(&m->p[0], &m->v[0], aberta ? 1.0f : 0.0f, 2.0f * 3.14159265f / (aberta ? 0.50f : 0.42f), aberta ? 0.86f : 1.0f, dt);
+  if (aberta && fabsf(m->p[0] - 1.0f) < 0.001f && fabsf(m->v[0]) < 0.01f) { m->p[0] = 1.0f; m->v[0] = 0.0f; }
+  if (!aberta && m->p[0] <= 0.004f && fabsf(m->v[0]) <= 0.05f) { m->viva = 0; m->rotulo = 1.0f; m->conteudo = 0.0f; return 0; }
+  for (i = 1; i < 5; i++) { m->p[i] = m->p[0]; m->v[i] = m->v[0]; }
+  t = lgClamp(m->p[0], 0.0f, 1.0f);
+  kx = 1.0f - powf(1.0f - t, 2.5f);
+  x0 = lgMix(p.x, c.x, kx); x1 = lgMix(p.x + p.w, c.x + c.w, kx);
+  y0 = lgMix(p.y, c.y, t);  y1 = lgMix(p.y + p.h, c.y + c.h, t);
+  m->r = (GfxRect){ x0, y0, fmaxf(x1 - x0, 1.0f), fmaxf(y1 - y0, 1.0f) };
+  m->raio = fminf(lgMix(raioP, raioC, t), 0.5f * fminf(m->r.w, m->r.h));
+  m->menu = c;
+  m->sai = lgSmooth(0.0f, 48.0f, fmaxf(m->r.w - p.w, m->r.h - p.h));
+  m->zoom = 1.0f; m->ox = c.x; m->oy = c.y;
+  m->rotulo = 0.0f; m->fosco = lgSmooth(0.0f, 0.12f, t); m->conteudo = lgSmooth(0.3f, 0.7f, t);
+  m->gatilho = p.h;
+  return 1;
+}
 int gfx_menu_vidro(GfxMenuVidro *m, GfxRect cmd, float raioCmd, GfxRect menu, float raioMenu, int aberta) {
   Uint32 agora = vidroMs();
-  float dt = (float)(Uint32)(agora - m->t) / 1000.0f, alvo = aberta ? 1.0f : 0.0f, t, segue;
+  float dt = (float)(Uint32)(agora - m->t) / 1000.0f, alvo = aberta ? 1.0f : 0.0f, t, segue, passo;
   const int ios = gfx_lg_glisse();   // Casa (2026-12-22, second preview): the iOS look has its own bounces and corners
   const float (*abre)[2] = ios ? LG_MENU_ABRE_IOS : LG_MENU_ABRE;
   // Casa (2026-12-24): the Pearl's menu is the board's: ONE spring, cupertino(0.6, 0), opening and closing, and the
@@ -3966,6 +4282,7 @@ int gfx_menu_vidro(GfxMenuVidro *m, GfxRect cmd, float raioCmd, GfxRect menu, fl
     m->viva = 1; m->conteudo = 0.0f; dt = 0.0f;
   }
   m->aberta = aberta != 0;
+  if (m->peca) return lgMenuPeca(m, cmd, raioCmd, menu, raioMenu, aberta, dt);   // Casa (2026-12-27)
   if (anim_politica_reduzida || efeitosMinimos)   // in place at once, as theirs with reduced motion
     for (i = 0; i < 5; i++) { m->p[i] = alvo; m->v[i] = 0.0f; }
   else for (i = 0; i < 5; i++) {
@@ -3977,8 +4294,17 @@ int gfx_menu_vidro(GfxMenuVidro *m, GfxRect cmd, float raioCmd, GfxRect menu, fl
   }
   t = lgClamp(m->p[0], 0.0f, 1.0f);
   // The content shows between 0.3 and 0.7 of the way; closing, it goes ahead of the glass, in 0.12 s.
-  segue = lgSmooth(0.3f, 0.7f, t);
+  // Casa (2026-12-27): the owner's film of 27/12: the title page's menu opened as an empty dark box and its rows came
+  // after. The pace (0.94 s) is far behind the size (0.33 and 0.58 s): the box was at its full size with nothing in it.
+  // In the iOS look, opening, what is in it goes by how large the glass is, as its corners do (22/12): it comes in as
+  // soon as the glass can hold a few words and is whole a little before the glass is.
+  passo = ios && !perla ? lgClamp(fminf(m->p[2], m->p[4]), 0.0f, 1.0f) : t;
+  segue = ios && !perla ? lgSmooth(0.3f, 0.75f, passo) : lgSmooth(0.3f, 0.7f, t);
+  if (ios && !perla && aberta && !anim_politica_reduzida && !efeitosMinimos) segue = fminf(segue, m->conteudo + dt / 0.1f);   // (opened again half way: no jump)
   m->conteudo = !aberta && !anim_politica_reduzida && !efeitosMinimos ? fminf(segue, fmaxf(0.0f, m->conteudo - dt / 0.12f)) : segue;
+  // The selected row's own surface comes last: until the corners are nearly the menu's they are rounder than it can lie
+  // in, and the glass's cut (a scissor) left it with square ends.
+  m->foco = ios && !perla ? lgSmooth(0.7f, 0.95f, passo) : 1.0f;
   if (perla) m->conteudo = lgClamp((t - 0.45f) / 0.4f, 0.0f, 1.0f);   // the board: what the menu says shows by (m - 0.45) / 0.4, both ways
   // Back on the control, as good as still: the menu leaves.
   if (!aberta && m->p[0] <= 0.012f && fabsf(m->v[0]) <= 0.15f) {
@@ -4014,10 +4340,19 @@ int gfx_menu_vidro(GfxMenuVidro *m, GfxRect cmd, float raioCmd, GfxRect menu, fl
     m->menu = menu;
     m->sai = lgSmooth(0.0f, 48.0f, 2.0f * fmaxf(hx - cmd.w * 0.5f, hy - cmd.h * 0.5f));
     // The content is a fifth larger until the glass has landed, from the edge by the control.
-    { float longe = lgClamp((t - 0.45f) / 0.55f, 0.0f, 1.0f);
+    { float longe = lgClamp((passo - 0.45f) / 0.55f, 0.0f, 1.0f);
       m->zoom = anim_politica_reduzida || perla ? 1.0f : 1.0f + 0.22f * powf(1.0f - longe, 1.5f); }   // (the board's rows do not grow)
     m->ox = naY ? cx : cx > bx ? menu.x : menu.x + menu.w;
     m->oy = !naY ? cy : cy > by ? menu.y : menu.y + menu.h;
+    // Casa (2026-12-27): "the box and its rows grow together": in the iOS look what the menu holds is as large as the
+    // glass is and moves with it. A fifth LARGER than it will be (the web board's way) in a glass half its size, the
+    // rows were cut on every side until the glass got there. Over the last tenth it goes to where it stays: the bounce is the glass's.
+    if (ios && !perla && !anim_politica_reduzida) {
+      const float z = lgClamp(fminf(2.0f * hx / fmaxf(menu.w, 1.0f), 2.0f * hy / fmaxf(menu.h, 1.0f)), 0.2f, 1.0f);
+      const float solto = 1.0f - lgSmooth(0.9f, 1.0f, z);
+      m->zoom = z;
+      if (z < 0.9995f) { m->ox = (cx + (mx - cx) * solto - z * cx) / (1.0f - z); m->oy = (cy + (my - cy) * solto - z * cy) / (1.0f - z); }
+    }
   }
   m->rotulo = 1.0f - lgSmooth(0.01f, 0.12f, t);
   m->fosco = lgSmooth(0.0f, 0.3f, t);
@@ -4055,9 +4390,13 @@ void gfx_menu_vidro_face(const GfxMenuVidro *m, float a) {
     if (ajustes_vidro()) gfx_vidro_folha(r, raio, a * f);   // no OpenGL ES 3
     else gfx_cor(r, raio, 0.071f, 0.075f, 0.086f, 0.98f * a * f); }   // glass off: the solid island of ctxmenu.c
 }
+// Casa (2026-12-27): what the selection drawn now is worth (GfxMenuVidro.foco): 1 but inside a menu that is growing.
+static float lgMenuFoco = 1.0f;
 int gfx_menu_vidro_dentro(const GfxMenuVidro *m) {
   const GfxRect *r = &m->r, *q = &m->menu;
+  lgMenuFoco = 1.0f;
   if (!m->viva || m->conteudo <= 0.002f) return 0;
+  lgMenuFoco = m->foco;
   if (m->zoom >= 1.0005f || r->x > q->x + 0.5f || r->y > q->y + 0.5f || r->x + r->w < q->x + q->w - 0.5f || r->y + r->h < q->y + q->h - 0.5f) {
     float x = r->x, y = r->y, w = r->w, h = r->h;
     GFX_TR_RECT(x, y, w, h);
@@ -4087,6 +4426,7 @@ void gfx_menu_vidro_linha(const GfxMenuVidro *m, GfxRect l) {
 }
 void gfx_menu_vidro_fora(const GfxMenuVidro *m, int ini) {
   (void)m;
+  lgMenuFoco = 1.0f;
   gfxMoldura.on = 0;
   gfx_sem_recorte();
   if (ini == 2) gfx_janela_fim(2.0f);
@@ -4185,19 +4525,8 @@ static const char LG_TRILHO_FS[] =
   "    o = sobre(o, vec4(1.0, 1.0, 1.0, uCaixa.z), min(traco(p, a1, a2, n), traco(p, a2, a3, n - l1)) - b * 0.065);\n"
   "  }\n  o *= uOpac; }\n";
 
-static GLuint lgCtrlLink(const char *vs, const char *fs) {
-  GLuint v = lgCompila(GL_VERTEX_SHADER, vs), f = v ? lgCompila(GL_FRAGMENT_SHADER, fs) : 0, p;
-  GLint ok = 0;
-  if (!f) { if (v) glDeleteShader(v); return 0; }
-  p = glCreateProgram();
-  glAttachShader(p, v); glAttachShader(p, f);
-  glBindAttribLocation(p, 0, "aPos");   // as runtime.ts R:408-409
-  glBindAttribLocation(p, 1, "aUv");
-  glLinkProgram(p);
-  glDeleteShader(v); glDeleteShader(f);
-  glGetProgramiv(p, GL_LINK_STATUS, &ok);
-  if (!ok) { glDeleteProgram(p); return 0; }
-  return p;
+static GLuint lgCtrlLink(const char *nome, const char *vs, const char *fs) {
+  return lgProgramaDe(nome, vs, fs, "aPos", "aUv");   // as runtime.ts R:408-409
 }
 static int lgCtrlPronto(void) {
   if (lgCtrlProg) return 1;
@@ -4219,11 +4548,11 @@ static int lgCtrlPronto(void) {
       }
       fim += 3;
       memcpy(src + n, fim, strlen(fim) + 1);
-      lgCtrlProg = lgCtrlLink(LG_CTRL_VERTEX, src);
+      lgCtrlProg = lgCtrlLink("ctrl", LG_CTRL_VERTEX, src);
       free(src);
     }
   }
-  lgTrilhoProg = lgCtrlProg ? lgCtrlLink(LG_CTRL_VERTEX, LG_TRILHO_FS) : 0;
+  lgTrilhoProg = lgCtrlProg ? lgCtrlLink("trilho", LG_CTRL_VERTEX, LG_TRILHO_FS) : 0;
   if (!lgCtrlProg || !lgTrilhoProg) {
     printf("[lg] controles do Liquid Glass UI nao montaram: desenho antigo\n");
     if (lgCtrlProg) glDeleteProgram(lgCtrlProg);
@@ -4930,6 +5259,13 @@ typedef struct {
   // Casa (2026-12-25): the liquid selection's way (lgGotaViaja): the trailing edge's own spring; the stretch with its
   // target, its spring and what is left of its hold; the flattening likewise; the latched direction and the one waiting.
   float tx, txV, ty, tyV, es, esV, esA, esW, esZ, esT, ac, acV, acA, acW, acT, dir, pend;
+  float rv, rvV;   // Casa (2026-12-26): how far "on its way" it is for its reflections (lgBolhaReflexo), 0 at rest
+  // Casa (2026-12-27): the drops it has left behind going up or down (gfx_lg_rastro.inc): centre from the group's point,
+  // size, how much of each is left with its spring, and what is left of its hold (s).
+  struct { float x, y, w, h, k, kV, hold; } ra[LG_RASTRO_N]; int nRa;
+  int tinha;   // Casa (2026-12-27): it had a row on the last frame (lgFocoGota)
+  float aTem;  // Casa (2026-12-27): the opacity its control last asked for (lgLenteViaja)
+  int dono;    // Casa (2026-12-27): whose it is (gfx_vidro_lente_dono)
   Uint32 t; unsigned quadro;
 } LgViajaPosto;
 static LgViajaPosto lgViaja[LG_VIAJA_N];
@@ -5043,6 +5379,7 @@ static void lgGotaAnda(LgViajaPosto *g, int repousa, int mudou, float dt) {
     G.xV = G.yV = G.wV = G.hV = G.txV = G.tyV = 0.0f;
     G.es = G.esV = G.esA = G.esT = G.ac = G.acV = G.acA = G.acT = G.pend = 0.0f;
     G.esW = pi2 / 0.325f; G.esZ = 1.0f; G.acW = pi2 / 0.2f; G.dir = 1.0f; G.eixo = 1.0f;
+    G.rv = G.rvV = 0.0f;   // Casa (2026-12-26): at rest, not on its way
     // (what the lens of before reads, should the file be changed back while it is on the screen)
     G.press = G.pressV = G.luzV = G.hold = 0.0f; G.luz = 1.0f; G.viajava = 0; G.pousou = 1;
   } else {
@@ -5075,6 +5412,25 @@ static void lgGotaAnda(LgViajaPosto *g, int repousa, int mudou, float dt) {
     lgMolaRepousoEm(&G.ac, &G.acV, G.acA, G.acW, 1.0f, dt, 0.0005f);
     sep = G.eixo > 0.5f ? G.x - G.tx : G.y - G.ty;
     if (G.pend != 0.0f && sep * G.pend >= 0.0f) { G.dir = G.pend; G.pend = 0.0f; }
+    // Casa (2026-12-26): "on its way", for the reflections (lgBolhaReflexo). liquid_glass_widgets (MIT),
+    // lib/widgets/shared/tab_bar_bottom_internal.dart 848-863: the indicator is glass while
+    // (value - targetAlignment).abs() > 0.05, on GlassSpring.snappy(duration: 300 ms), which is
+    // withDurationAndBounce(0.3, 0.15) (lib/utils/glass_spring.dart). Their alignment runs from -1 to 1 over the bar:
+    // 0.05 of it is 0.1 of a cell on a bar of five, and the cell here is the selection's own side along the way.
+    // WHAT IS OURS: their test is the leading position alone; here the trailing edge counts as well, because our shape
+    // is still squeezed while that edge lands and "at rest" is meant for the whole drop.
+    {
+      const float lado = 0.1f * (G.eixo > 0.5f ? G.w : G.h);
+      const int longe = hypotf(G.x - G.ex, G.y - G.ey) > lado || hypotf(G.tx - G.ex, G.ty - G.ey) > lado;
+      // Casa (2026-12-26): seen on the film with that one spring both ways: the spots were still fading over the
+      // first third of a move of 0.3 s and were back a sixth of a second after it, which is neither "almost none on
+      // the way" nor "back slowly". For lg-bolha-reflexo 1 the two ways take two other presets of the same file
+      // (glass_spring.dart): out on GlassSpring.interactive(), 150 ms and bounce 0.14, the spring their bars follow
+      // while a finger is on them (springWhenActive); back on GlassSpring.smooth(), 500 ms and no bounce. Which
+      // preset goes with which way is ours. Only 1 reads it: with the fixed light (3) and with 0 nothing changes
+      // on the way, so the spring is not stepped and rv stays at the 0 it was given.
+      if (lgBolhaReflexo() == 1) lgMolaRepousoEm(&G.rv, &G.rvV, longe ? 1.0f : 0.0f, pi2 / (longe ? 0.15f : 0.5f), longe ? 0.86f : 1.0f, dt, 0.0005f);
+    }
   }
 #undef G
 }
@@ -5095,19 +5451,32 @@ static int lgGotaForma(const LgViajaPosto *g, float *cx, float *cy, float *w, fl
   sx = fmaxf(1.0f + right - left, 0.05f); sy = fmaxf(sy, 0.05f); off = (right + left) * 0.5f;
   *w = G.w; *h = G.h; *cx = G.x; *cy = G.y;
   if (horiz) { *w = W * sx; *cx += off * W; *h -= (1.0f - sy) * menor; }
-  else { *h = W * sx; *cy += off * W; *w -= (1.0f - sy) * menor; }
+  // Casa (2026-12-27): going up and down the side across is the long one: a share of a row's height out of a row 900 wide
+  // cannot be read. It thins by the same share of up to three of its heights, still a few px in from each end. (A button
+  // or a cell as tall as wide thins as before, and so does every swell: it never comes out of its row more than it did.)
+  else { *h = W * sx; *cy += off * W; *w -= (1.0f - sy) * (sy < 1.0f ? fminf(G.w, 3.0f * menor) : menor); }
   *w = fmaxf(*w, 8.0f * u); *h = fmaxf(*h, 8.0f * u);
   return G.x != G.ex || G.y != G.ey || G.w != G.ew || G.h != G.eh || G.tx != G.ex || G.ty != G.ey ||
          G.es != 0.0f || G.ac != 0.0f || G.esT > 0.0f || G.acT > 0.0f;
 #undef G
 }
+#include "gfx_lg_rastro.inc"   // Casa (2026-12-27): the drop it leaves going up and down
 static float lgGotaViaja(int i, int tem, float ax, float ay, int novo, int parado, int mudou, float dt, float a, float fraco, GfxRect *onde) {
 #define G lgViaja[i]
   float op, w, h, cx, cy, rpx;
   int viaja;
-  lgGotaAnda(&G, novo || !parado || anim_politica_reduzida || (tem && G.op <= 0.004f) || G.jw != -1.0f, mudou, dt);
+  // Casa (2026-12-27): with no bodies to run into (a menu's rows) it leaves its own drop going up and down. (At rest,
+  // and while the page under it scrolls, there are none.)
+  {
+    const int repousa = novo || !parado || anim_politica_reduzida || (tem && G.op <= 0.004f) || G.jw != -1.0f;
+    lgGotaAnda(&G, repousa, mudou, dt);
+    lgRastroAnda(&G, repousa, dt);
+  }
   if (anim_politica_reduzida) { G.op = tem ? 1.0f : 0.0f; G.opV = 0.0f; }
   else lgMolaRepouso(&G.op, &G.opV, tem ? 1.0f : 0.0f, 16.0f, 0.6f, dt);
+  // Casa (2026-12-27): gone is gone: the spring went under 0 and came back over it, and a quarter of a second after the
+  // menu had opened the button it grew out of was there again for some frames, faint (the film of 27/12).
+  if (!tem && G.op <= 0.0f) G.op = G.opV = 0.0f;
   op = lgClamp(G.op, 0.0f, 1.0f) * a;
   if (op <= 0.001f || G.w <= 1.0f || G.h <= 1.0f) return 0.0f;
   viaja = lgGotaForma(&G, &cx, &cy, &w, &h);
@@ -5124,13 +5493,17 @@ static float lgGotaViaja(int i, int tem, float ax, float ay, int novo, int parad
     if (onde) *onde = b.repouso;
     // Off its control it shows what is under it now (lgNaoLeva), and it is drawn with the bodies it is near (lgFusao).
     lgNaoLeva = viaja; lgFusao.viaja = viaja;
+    lgRvAgora = G.rv;   // Casa (2026-12-26): for its reflections (lgBolhaReflexo)
+    lgRastroAbre(&G, corpo, ax, ay);   // Casa (2026-12-27)
     feito = ajustes_vidro() && !efeitosMinimos && lgBotao(&b);
+    lgRvAgora = 0.0f;
     lgNaoLeva = 0; lgFusao.viaja = 0;
     if (!feito) {
       // Where the shader does not draw: the bodies that waited for it, then a light wash, as the lens of before.
       lgFusaoSolta();
       gfx_cor(corpo, b.raio, G.cor[0], G.cor[1], G.cor[2], 0.2f * op * lgMix(1.0f, 0.45f, lgClamp(fraco, 0.0f, 1.0f)));
     }
+    lgRastroFecha();
     return lgClamp(G.op, 0.0f, 1.0f);
   }
 #undef G
@@ -5149,6 +5522,7 @@ static float lgGotaViaja(int i, int tem, float ax, float ay, int novo, int parad
 // 0 puts every list back to the focus that fades out on one row and in on the other.
 #define LG_FOCO_N 12
 static LgViajaPosto lgFocoG[LG_FOCO_N];
+static float lgFocoRv;   // Casa (2026-12-26): the rv of the selection lgFocoGota was last asked for (gfx_foco_grupo)
 static int lgFocoListas(void) {
   static int v = -1;
   if (v < 0) { v = lgArqInt("lg-bolha-listas.txt", "NUVIO_LG_BOLHA_LISTAS", 0, 1, 1); if (v != 1) printf("[lg] bolha listas %d\n", v); }
@@ -5156,6 +5530,40 @@ static int lgFocoListas(void) {
 }
 static int lgFocoGotaOk(void) {
   return !anim_politica_reduzida && gfx_lg_glisse() && !gfx_lg_perla() && lgBolha() && lgBolhaMov() == 2 && lgFocoListas();
+}
+// Casa (2026-12-27): lists of one screen that lie one above the other and pass the focus between them as if they were
+// one (the sources' filters, their order, the best one, the list): the selection goes from the one to the other too.
+// Said here list by list, never guessed: a window that opens over a page must not be flown into from the page.
+static int lgFocoFila(int id) {
+  switch (id) {
+    case GFX_FOCO_FN_FILTROS: case GFX_FOCO_FN_ORDEM: case GFX_FOCO_FN_MELHOR: case GFX_FOCO_FN_LISTA: return 1;
+    default: return 0;
+  }
+}
+// The neighbour of such a list whose selection is still on the screen, or NULL.
+static const LgViajaPosto *lgFocoVizinho(const LgViajaPosto *g, int id) {
+  const LgViajaPosto *d = NULL;
+  const int fila = lgFocoFila(id);
+  int i;
+  if (!fila) return NULL;
+  for (i = 0; i < LG_FOCO_N; i++) {
+    const LgViajaPosto *o = &lgFocoG[i];
+    if (o == g || o->id == id || !o->usado || o->op < 0.5f || o->quadro + 1 < gfx_quadro_n || lgFocoFila(o->id) != fila) continue;
+    if (!d || o->op > d->op) d = o;
+  }
+  return d;
+}
+// One that had no row takes over the selection of its neighbour that has just lost its own, as it is on the screen now.
+static int lgFocoHerda(LgViajaPosto *g, int id, float ax, float ay) {
+  const LgViajaPosto *d = lgFocoVizinho(g, id);
+  float dx, dy;
+  int i;
+  if (!d) return 0;
+  dx = d->ax - ax; dy = d->ay - ay;
+  *g = *d; g->id = id;
+  g->x += dx; g->tx += dx; g->ex += dx; g->y += dy; g->ty += dy; g->ey += dy;
+  for (i = 0; i < g->nRa; i++) { g->ra[i].x += dx; g->ra[i].y += dy; }
+  return 1;
 }
 // One frame of the selection `id`. tem: there is a row for it to be on, `alvo` (layout px). Gives 1 and where its
 // body is now, or 0 while there is none.
@@ -5172,7 +5580,10 @@ static int lgFocoGota(int id, int tem, GfxRect alvo, float ax, float ay, GfxRect
   g = &lgFocoG[i];
   novo = !g->usado || g->quadro + 3 < gfx_quadro_n;   // new, or not asked for a while: it starts on its row
   dt = novo ? 0.0f : lgClamp((float)(Uint32)(agora - g->t) / 1000.0f, 0.0f, 1.0f / 30.0f);
-  g->t = agora; g->quadro = gfx_quadro_n;
+  if (tem && (novo || !g->tinha) && lgFocoHerda(g, id, ax, ay)) {   // Casa (2026-12-27): (there and back at once too)
+    novo = 0; dt = lgClamp((float)(Uint32)(agora - g->t) / 1000.0f, 0.0f, 1.0f / 30.0f);
+  }
+  g->t = agora; g->quadro = gfx_quadro_n; g->ax = ax; g->ay = ay; g->tinha = tem;
   if (novo) {
     if (!tem) { g->usado = 0; return 0; }
     g->usado = 1; g->op = g->opV = 0.0f;
@@ -5186,15 +5597,26 @@ static int lgFocoGota(int id, int tem, GfxRect alvo, float ax, float ay, GfxRect
     if (!novo && !mudou) {
       g->x += nx - g->ex; g->tx += nx - g->ex; g->y += ny - g->ey; g->ty += ny - g->ey;
       g->w += alvo.w - g->ew; g->h += alvo.h - g->eh;
+      for (i = 0; i < g->nRa; i++) { g->ra[i].x += nx - g->ex; g->ra[i].y += ny - g->ey; }   // Casa (2026-12-27)
     }
+    if (mudou && g->op > 0.004f) lgRastroDeixa(g, nx, ny, alvo.w);   // Casa (2026-12-27): what it leaves where it was
     g->ex = nx; g->ey = ny; g->ew = alvo.w; g->eh = alvo.h;
   }
   // `op` is only how long ago it had a row: one that comes back after a while starts on its row, it does not fly in.
-  lgGotaAnda(g, novo || (tem && g->op <= 0.004f) || g->jw != -1.0f, mudou, dt);
+  {
+    const int repousa = novo || (tem && g->op <= 0.004f) || g->jw != -1.0f;
+    lgGotaAnda(g, repousa, mudou, dt);
+    lgRastroAnda(g, repousa, dt);   // Casa (2026-12-27)
+  }
   lgMolaRepouso(&g->op, &g->opV, tem ? 1.0f : 0.0f, 16.0f, 0.6f, dt);
+  lgFocoRv = 0.0f;   // Casa (2026-12-26)
   if (!tem || g->w <= 1.0f || g->h <= 1.0f) return 0;
+  lgFocoRv = g->rv;   // Casa (2026-12-26)
   lgGotaForma(g, &cx, &cy, &w, &h);
-  if (corpo) *corpo = (GfxRect){ ax + cx - w * 0.5f, ay + cy - h * 0.5f, w, h };
+  if (corpo) {
+    *corpo = (GfxRect){ ax + cx - w * 0.5f, ay + cy - h * 0.5f, w, h };
+    lgRastroAbre(g, *corpo, ax, ay);   // Casa (2026-12-27): until the next selection is asked for, or gfx_foco_grupo has drawn it
+  }
   return 1;
 }
 // tem: the group has the focus, on alvo (layout px; raio = its corner as a share of its height). vertical: a column of
@@ -5202,6 +5624,7 @@ static int lgFocoGota(int id, int tem, GfxRect alvo, float ax, float ay, GfxRect
 // fraco: 0..1, how far it is only the mark of a chosen item (LgBotao.fraco). onde, if given: where the lens is now, at
 // its own size (not swollen), for what is written to follow it; untouched while there is no lens. Gives back how
 // much of the lens is there (0..1, without `a`).
+static struct { int on, id; GfxRect r; } lgDono;   // Casa (2026-12-27): said by gfx_vidro_lente_dono for the next lens
 static float lgLenteViaja(int id, int tem, GfxRect alvo, float raio, float ax, float ay, int vertical, float inchaW,
                           const float *cor, float a, float fraco, GfxRect *onde) {
   // Casa (2026-12-24): the Bubble's selection moves as the Pearl's (lgBolhaMov), by the real clock as that does.
@@ -5209,6 +5632,9 @@ static float lgLenteViaja(int id, int tem, GfxRect alvo, float raio, float ax, f
   const Uint32 agora = gota ? SDL_GetTicks() : vidroMs();
   int i, livre = 0, novo, parado, mudou = 0;
   float dt, p, pc, hx, hy, op;
+  const int temDono = lgDono.on;   // Casa (2026-12-27): for this lens alone
+  lgDono.on = 0;
+  a *= lgMenuFoco;   // Casa (2026-12-27)
   for (i = 0; i < LG_VIAJA_N; i++) {
     if (lgViaja[i].usado && lgViaja[i].id == id) break;
     if (lgViaja[livre].usado && (!lgViaja[i].usado || lgViaja[i].quadro < lgViaja[livre].quadro)) livre = i;   // a free one, or the oldest
@@ -5223,16 +5649,33 @@ static float lgLenteViaja(int id, int tem, GfxRect alvo, float raio, float ax, f
   }
   parado = !novo && fabsf(ax - lgViaja[i].ax) < 0.5f && fabsf(ay - lgViaja[i].ay) < 0.5f;
   lgViaja[i].ax = ax; lgViaja[i].ay = ay;
+  // Casa (2026-12-27): the same button, wider or narrower than a frame ago or pushed aside by one that is (gfx_vidro_lente_dono):
+  // the lens is carried with it as it is, at rest, on its way or going out, as lgFocoGota carries a list's: no new place.
+  if (temDono) {
+    LgViajaPosto *g = &lgViaja[i];
+    if (!novo && g->dono == lgDono.id) {
+      const GfxRect r = lgDono.r;
+      const float dx = r.x + r.w * 0.5f - ax - g->ex, dy = r.y + r.h * 0.5f - ay - g->ey;
+      g->x += dx; g->tx += dx; g->ex += dx; g->y += dy; g->ty += dy; g->ey += dy;
+      g->w += r.w - g->ew; g->h += r.h - g->eh; g->ew = r.w; g->eh = r.h;
+    }
+    if (tem) g->dono = lgDono.id;
+  } else if (tem) lgViaja[i].dono = 0;
   if (tem) {
     const float nx = alvo.x + alvo.w * 0.5f - ax, ny = alvo.y + alvo.h * 0.5f - ay;
     if (fabsf(nx - lgViaja[i].ex) >= 0.5f || fabsf(ny - lgViaja[i].ey) >= 0.5f) {   // a new place to go to
       lgViaja[i].pousou = 0; mudou = 1;
       if (!novo) lgViaja[i].hop = hypotf(nx - lgViaja[i].ex, ny - lgViaja[i].ey);   // Casa (2026-12-24): the board's F.hop (lgPerlaViaja)
     }
+    if (gota == 2 && mudou && !novo && !lgFusao.aberto && lgViaja[i].op > 0.004f) lgRastroDeixa(&lgViaja[i], nx, ny, alvo.w);   // Casa (2026-12-27)
     lgViaja[i].ex = nx; lgViaja[i].ey = ny;
     lgViaja[i].ew = alvo.w; lgViaja[i].eh = alvo.h;
     lgViaja[i].raio = raio; memcpy(lgViaja[i].cor, cor, sizeof lgViaja[i].cor);
+    lgViaja[i].aTem = a;
   }
+  // Casa (2026-12-27): it goes out from what it was. A control that fades away under its menu stops asking for the focus at
+  // the end of its fade, and the lens, then drawn with the opacity of the row, lit up again to fade a second time.
+  else a = fminf(a, lgViaja[i].aTem);
   if (gota == 2) return lgGotaViaja(i, tem, ax, ay, novo, parado, mudou, dt, a, fraco, onde);   // Casa (2026-12-25)
   if (gota || gfx_lg_perla()) return lgPerlaViaja(i, tem, ax, ay, novo, parado, dt, a, fraco, onde);   // Casa (2026-12-24)
   // Casa (2026-12-24): jw > 0: the slot was last moved the Pearl's way (the style was changed while it was on the

@@ -65,7 +65,8 @@ int main(void) {
   cfg(0, 0, 1);
 
   // The case list: DV in MKV 2160p (wins today) and an MP4 HDR 2160p.
-  fonte(&l[0], "MKV DV 2160p", 2160, 0, 1, "2160p DV HDR10 BluRay REMUX");
+  // Casa (2026-12-27): an encode, no longer a remux: Balanced now drops 2160p remuxes (pesadaEquilibrio, checked in fonte_qualidade).
+  fonte(&l[0], "MKV DV 2160p", 2160, 0, 1, "2160p DV HDR10 BluRay");
   fonte(&l[1], "MP4 HDR 2160p", 2160, 1, 0, "2160p HDR10 WEB-DL");
 #if NV_STREAMS_LG
   espera("MP4 HDR 2160p", vence(l, 2), "LG, auto-play+HDR+DV: MKV DV 2160p x MP4 HDR 2160p");
@@ -79,7 +80,7 @@ int main(void) {
   fonte(&l[1], "MP4 1080p", 1080, 1, 0, "1080p HDR10 WEB-DL");
   espera("MKV 2160p", vence(l, 2), "LG: MKV 2160p x MP4 1080p");
   // The penalty comes first: an MP4 outside the cache does not go ahead of the MKV in cache.
-  fonte(&l[0], "MKV DV 2160p", 2160, 0, 1, "2160p DV HDR10 BluRay REMUX");
+  fonte(&l[0], "MKV DV 2160p", 2160, 0, 1, "2160p DV HDR10 BluRay");
   fonte(&l[1], "MP4 HDR 2160p", 2160, 1, 0, "2160p HDR10 WEB-DL");
   l[1].foraCache = 1;
   espera("MKV DV 2160p", vence(l, 2), "LG: MP4 fora do cache x MKV em cache");

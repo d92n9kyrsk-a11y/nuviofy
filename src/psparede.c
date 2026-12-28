@@ -7,6 +7,7 @@
 #ifndef PSPAREDE_SO_PURO
 #include "progresso.h"
 #include "catalogo.h"
+#include "idadefiltro.h"   // Casa (2026-12-28): R81
 #include "dados.h"
 #endif
 
@@ -103,7 +104,7 @@ void psparede_registrar(void) {
   for (i = 0; i < nr && np < PSPAREDE_MAX * 2; i++) {
     memset(&rascunho, 0, sizeof rascunho);
     if (cat_copiar_por_id(regs[i].contentId, regs[i].tipo, &rascunho) && rascunho.poster[0] &&
-        strlen(rascunho.poster) < PSPAREDE_URL) {
+        strlen(rascunho.poster) < PSPAREDE_URL && !nv_idade_oculta(&rascunho)) {   // Casa (2026-12-28): R81
       snprintf(posters[np], PSPAREDE_URL, "%s", rascunho.poster);
       cand[nc++] = posters[np++];
     }
@@ -111,14 +112,18 @@ void psparede_registrar(void) {
   // 2) A lista dele, 3) o comeco da Home dele.
   for (i = 0; i < cat_n() && nc < PSPAREDE_MAX * 4; i++) {
     const CatItem *c = cat_item(i);
-    if (c && c->naLista && c->poster[0]) cand[nc++] = c->poster;
+    if (c && c->naLista && c->poster[0] && !nv_idade_oculta(c)) cand[nc++] = c->poster;
   }
   for (i = 0; i < cat_n() && nc < PSPAREDE_MAX * 4; i++) {
     const CatItem *c = cat_item(i);
-    if (c && c->poster[0]) cand[nc++] = c->poster;
+    if (c && c->poster[0] && !nv_idade_oculta(c)) cand[nc++] = c->poster;
   }
   k = psparede_juntar(cand, nc, nova, PSPAREDE_MAX);
-  if (k <= 0) return;
+  if (k <= 0) {
+    // Casa (2026-12-28): R81: the wall of a kids profile from before the filter may hold posters for adults: better none.
+    if (p && nv_idade_ativa()) { *p = paredes[--nParedes]; gravar(); }
+    return;
+  }
   if (p && p->n == k) {
     int igual = 1;
     for (i = 0; i < k && igual; i++) igual = !strcmp(p->url[i], nova[i]);

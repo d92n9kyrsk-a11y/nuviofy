@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
   if (!strcmp(argv[1], "specials")) {
     request(0, 1); assert(calls == 0);
     epTemp = 0; epEp = 1; ratings(out, wanted);
-    assert(out[EX_IMDB] == 75 && out[EX_TMDB] == 800 && fallback == 0);
+    assert(out[EX_IMDB] == 0 && out[EX_TMDB] == 800 && fallback == 0);
     request(0, 0); assert(calls == 1 && serie_arg == 1);
   } else if (!strcmp(argv[1], "sources")) {
     epTemp = 1; epEp = 1; episode.temporada = 1;

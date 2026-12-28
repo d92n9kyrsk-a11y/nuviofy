@@ -25,6 +25,13 @@ int arte_reserva_url(const char *url, char *saida, size_t tam);
 // the season split is not the same: see reservaStill in artereserva.c. Returns how many it stored. A copy; `corpo` may be freed afterwards.
 int arte_reserva_episodios(const char *imdb, const char *corpo);
 
+// Casa (2026-12-27): THE PHOTO OF ONE EPISODE, FROM EVERY SOURCE THAT HAS IT. MasterChef Italia opened with Cinemeta's photos and,
+// a second later, lost them all: the metadata addon's list took its place and its photo host did not even resolve, so each card fell
+// back to the background of the series. `url` is the photo the episode was published with, `alt` the one of the other source ("" =
+// none). When `url` does not download, arte_reserva_url tries TMDB's still of that episode and then `alt` (without one, metahub's,
+// which is built from the id). Copies; bounded table, an old entry gives its place. Returns 1 when it stored the entry.
+int arte_reserva_foto_episodio(const char *url, const char *imdb, int temporada, int episodio, const char *alt);
+
 // ART FROM ANOTHER HOST (#67, 20/09/2026): Owlphibia's library came with posters from bingecat.com, which answers 404, and that URL does
 // not carry the IMDb id, so the reserve above had no way to search. The catalog records here, when publishing, (poster/background URL ->
 // imdb) for every host that is neither metahub nor TMDB; the reserve consults this table when the URL is not from metahub. `poster` 1 =

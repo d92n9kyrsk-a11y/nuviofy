@@ -4,6 +4,7 @@
 #include "idioma.h"
 #include "catalogo.h"
 #include "descoberta.h"
+#include "epfermo.h"
 #include "extras.h"
 #include "gfx.h"
 #include "tex_cache.h"
@@ -26,6 +27,7 @@
 #include "progresso.h"
 #include "plrilha.h"
 #include "ctxmenu.h"
+#include "segurar.h"   // held OK: the menu opens at the threshold
 #include "epcoment.h"
 #include "detail.h"   // NV_DETP_EP_RAIO: the card the menu grows from
 #include "reacao.h"
@@ -338,6 +340,8 @@ static void vmNavegar(int dir) {
   vmTransicao=(ajustes_animacoes_reduzidas() || anim_politica_reduzida)?1:0;
 }
 
+// Casa (2026-12-27): each row goes once from its skeleton to its final text and photo, as on the title page (epfermo.h).
+static EpFermi epFermi;
 static int nTemporadas(void) {
   const CatItem *c = cat_item(titulo);
   return c && c->nTemporadas > 0 ? c->nTemporadas : 1;
@@ -480,6 +484,7 @@ void episodios_abrir(int idx, int t, int e) {
   localizarAtual = 1; alvoE = e; semMolaScroll = 1;
   for (int i = 0; i < nTemporadas(); i++) if (numTemporada(i) == t) temporada = i;
   for (int i = 0; i < nLinhas(); i++) if (epLinha(i)->episodio == e) foco = i;
+  epfermo_zerar(&epFermi);
   desc_episodios(titulo, t);
 }
 int episodios_aberto(void) { return aberto; }
@@ -809,6 +814,15 @@ static void menuEvento(const SDL_Event *ev) {
   if (vmSo && !vmModoTemp) extras_comentarios_ep_cancelar(); // Back cancels pending pages.
 }
 
+// The menu of a held OK: the season's on the tabs, the episode's on a row.
+static void menuDoFoco(void) {
+  if (grupo == 0) menuAbrirTemporada(titulo, numTemporada(temporada), 0);
+  else if (grupo == 1) {
+    const CatEp *e = epLinha(foco);
+    if (e) menuAbrir(titulo, e->temporada, e->episodio, e->nome, 0);
+  }
+}
+
 void episodios_evento(const SDL_Event *ev) {
 #ifdef NV_TOUCH_UI
   if (toquerol_navegacao(ev)) { toquerol_limpar(&toqueEp); toquerol_limpar(&toqueEpTemporadas); }
@@ -836,7 +850,7 @@ void episodios_evento(const SDL_Event *ev) {
         Uint32 dur = ponteiro_ok_longo() ? NV_HOLD_MS : (foiAqui ? SDL_GetTicks() - vmDesde : 0);
         vmSegurando = 0;
         if (!foiAqui) return;
-        if (dur >= NV_HOLD_MS) { menuAbrirTemporada(titulo, numTemporada(temporada), 0); return; }
+        if (dur >= NV_HOLD_MS) { menuDoFoco(); return; }
         grupo = 1;
         if (!nLinhas()) desc_episodios(titulo, numTemporada(temporada));
         return;
@@ -861,11 +875,7 @@ void episodios_evento(const SDL_Event *ev) {
         Uint32 dur = ponteiro_ok_longo() ? NV_HOLD_MS : (foiAqui ? SDL_GetTicks() - vmDesde : 0);
         vmSegurando = 0;
         if (!foiAqui) return;
-        if (dur >= NV_HOLD_MS) {
-          const CatEp *e2 = epLinha(foco);
-          if (e2) menuAbrir(titulo, e2->temporada, e2->episodio, e2->nome, 0);
-          return;
-        }
+        if (dur >= NV_HOLD_MS) { menuDoFoco(); return; }
         // TOQUE CURTO ABRE O EPISODIO, e a acao acontece AQUI e nao no ramo
         // antigo la embaixo: o KEYUP e o unico momento que conhece a DURACAO, e
         // e ela que separa abrir de segurar. Deixar isso para o KEYDOWN faria a
@@ -881,6 +891,7 @@ void episodios_evento(const SDL_Event *ev) {
       }
     }
     if (ev->type == SDL_KEYUP) { vmSegurando = 0; return; }
+    if (ev->type == SDL_KEYDOWN && !ehOk) vmSegurando = 0;   // Casa (2026-12-27): any other key gives up the held OK
   }
   if (ev->type != SDL_KEYDOWN) return;
   SDL_Keycode k = ev->key.keysym.sym;
@@ -935,6 +946,13 @@ void episodios_atualizar(float dt) {
   anim = anim_mola(anim, aberto ? 1 : 0, dt, NV_MOLA_TELA);
   if (!vmSo) menuAtualizar(dt);   // o menu sobre a pagina anda em episodios_menu_atualizar
   if(!aberto && anim<.005f) return;
+  // Casa (2026-12-27): the held OK opens its menu at the threshold, with the finger still on the button, as on every poster.
+  if (vmSegurando && aberto && !vmAberto && !sinopse_aberta() &&
+      segurar_venceu(SDL_GetTicks(), vmDesde ? vmDesde : 1, "episodios")) {
+    vmSegurando = 0;
+    menuDoFoco();
+    segurar_engolir();
+  }
   revalidar();
   desc_episodios_pendente();
   int n = nLinhas();
@@ -957,6 +975,7 @@ void episodios_atualizar(float dt) {
 #endif
     scroll = foco > 0 ? (float)(foco - 1) * EP_ROW : 0.0f;
   }
+  epfermo_passo(&epFermi, titulo, n ? numTemporada(temporada) : -1, 0, SDL_GetTicks());
   if (foco >= n) foco = n > 0 ? n - 1 : 0;
   // O ALVO SEGUE O FOCO enquanto a lista existe — e assim que andar com o
   // direcional (ou trocar de aba) atualiza o que sera reencontrado depois.
@@ -1010,6 +1029,7 @@ static void equalizador(float x, float yb, float a) {
 
 static float alturaLista(void) {
   int n = nLinhas(), v = n < EP_VIS ? n : EP_VIS;
+  if (!n && desc_episodios_carregando(titulo)) v = EP_VIS;   // Casa (2026-12-27): the panel opens at its size, over skeleton rows
   return v > 0 ? v * EP_ROW : EP_VAZIO;
 }
 static float alturaCorpo(void) {
@@ -1033,9 +1053,19 @@ static void epFocoCru(GfxRect row, float raioPx, float f, float a) {
   gfx_cor(row, raioPx / row.h, 1, 1, 1, 0.07f * a * f);
   gfx_anel(row, raioPx / row.h, 3.5f, 1, 1, 1, 0.95f * a * f);
 }
+// Casa (2026-12-27): the place of a row that is still waiting: still, name, details, on the lines the row will use.
+static void linhaSagoma(float lx, float lw, float y, float base, float a) {
+  const float trH = telefoneui_ativo() ? 135.0f : EP_ROW - 24.0f, trW = telefoneui_ativo() ? 240.0f : floorf(trH * 16.0f / 9.0f);
+  const float tx = lx + 12.0f + trW + 20.0f, w = lx + lw - 16.0f - tx;
+  a *= anim_clamp((base - (y + 30.0f)) / 70.0f, 0.0f, 1.0f);
+  gfx_esqueleto((GfxRect){ lx + 12.0f, y + 10.0f, trW, trH }, 16.0f / 135.0f, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
+  gfx_esqueleto((GfxRect){ tx, y + 18.0f, w * .62f, 24.0f }, .5f, .25f, .26f, .28f, a * .62f);
+  gfx_esqueleto((GfxRect){ tx, y + 62.0f, w * .42f, 18.0f }, .5f, .20f, .21f, .23f, a * .52f);
+}
 static void linhaEp(int i, const CatItem *ci, float lx, float lw, float y, float topo, float base,
                     int ptr, float a) {
-  const CatEp *ep = epLinha(i);
+  CatEp fermo;
+  const CatEp *ep = epfermo_mostrato(&epFermi, epLinha(i), &fermo);
   // REALCE EM MOLA: a linha em foco acende, a anterior apaga (pos-brilho);
   // cores de texto trocam no ponto medio (rasterizado nao recolore por quadro).
   float selF = (i == focoLinIdx) ? focoLin : (i == focoLinAntIdx ? focoLinAnt : 0.0f);
@@ -1053,6 +1083,10 @@ static void linhaEp(int i, const CatItem *ci, float lx, float lw, float y, float
   }
   if (selF > 0.005f && !gfx_foco_viaja(row, NV_R_RAIO_CARD, selF, ra, epFocoCru))   // Casa (2026-12-26)
     epFocoCru(row, NV_R_RAIO_CARD, selF, ra);
+  { const float entra = epfermo_entra(&epFermi, ep->temporada, SDL_GetTicks(), ajustes_animacoes_reduzidas() || anim_politica_reduzida);
+    if (entra < .999f) linhaSagoma(lx, lw, y, base, a * (1.0f - entra));
+    if (entra < .005f) return;
+    ra *= entra; }
   const char *arte = ep->thumb[0] ? ep->thumb : (ci ? ci->backdrop : "");
   // Casa (2026-12-22): on the TV the still takes the height of the row, 10 of slack above and below.
   float trH = telefoneui_ativo() ? 135.0f : EP_ROW - 24.0f, trW = telefoneui_ativo() ? 240.0f : floorf(trH * 16.0f / 9.0f);
@@ -1099,7 +1133,7 @@ static void linhaEp(int i, const CatItem *ci, float lx, float lw, float y, float
     if (!telefoneui_ativo()) {
       float le = nv_r_medida(31.0f, gfx_escala()), xm = tx;
       int temNome = ep->nome[0] != 0;
-      TxtLinha l = txt_linha_corta(TXT_R_PAINEL_B, temNome ? ep->nome : num, 243, 242, 239, sel ? 255 : 224, w);
+      TxtLinha l = txt_linha_corta_crua(TXT_R_PAINEL_B, temNome ? ep->nome : num, 243, 242, 239, sel ? 255 : 224, w);
       ty = y + 8.0f;
       txt_desenhar_alpha(l, tx, ty, ra); ty += (float)l.h + 2.0f;
       desc_duracao_txt(ep->duracao, dur, sizeof dur);
@@ -1127,7 +1161,7 @@ static void linhaEp(int i, const CatItem *ci, float lx, float lw, float y, float
     // Casa (2026-12-15): kicker alpha 0.42 -> 0.72 for legibility at TV distance.
     plrui_kicker(num, tx, ty, 243, 242, 239, ra * 0.72f);
     ty += 22.0f;
-    { TxtLinha l = txt_linha_corta(TXT_ILHA_NOME, ep->nome[0] ? ep->nome : num, 243, 242, 239, sel ? 255 : 224, w);
+    { TxtLinha l = txt_linha_corta_crua(TXT_ILHA_NOME, ep->nome[0] ? ep->nome : num, 243, 242, 239, sel ? 255 : 224, w);
       txt_desenhar_alpha(l, tx, ty, ra); ty += (float)l.h + 6.0f; }
     desc_duracao_txt(ep->duracao, dur, sizeof dur);   // "45 min" -> forma do idioma da UI
     if (atual) {
@@ -1276,8 +1310,9 @@ static void corpoIlha(GfxRect c, float a, void *u) {
     linhaEp(i, ci, x0, w, yl, topo, base, ptr, a);
   }
   gfx_foco_grupo_fim();
-  if (!n) txt_bloco(telefoneui_ativo() ? TXT_ILHA_TEXTO : TXT_R_APOIO, desc_episodios_carregando(titulo) ?
-    "Carregando episódios…" : "Episódios indisponíveis. Selecione a temporada e pressione OK para tentar novamente.",
+  if (!n && desc_episodios_carregando(titulo))
+    for (i = 0; i < EP_VIS; i++) linhaSagoma(x0, w, topo + i * EP_ROW, base, a);
+  else if (!n) txt_bloco(telefoneui_ativo() ? TXT_ILHA_TEXTO : TXT_R_APOIO, "Episódios indisponíveis. Selecione a temporada e pressione OK para tentar novamente.",
     196, 198, 204, x0 + 10.0f, topo + 6.0f, w - 20.0f, telefoneui_ativo() ? 30 : nv_r_medida(31.0f, gfx_escala()), a, 3);
   gfx_recorte(ilha.x, ilha.y, ilha.w, ilha.h);   // de volta ao recorte da ilha
   y = base + 14.0f;

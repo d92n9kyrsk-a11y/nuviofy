@@ -5,6 +5,7 @@
 #include "botoes.h"
 #include "layout.h"
 #include "tex_cache.h"
+#include "sagoma.h"
 #include "idioma.h"
 #include "recomenda.h"
 #include <math.h>
@@ -76,10 +77,15 @@ static void foto(GfxRect r, const char *url, const char *nome, const char *id, f
   GLuint t = (url && url[0]) ? tex_obter_larg(url, r.w) : 0;
   // A black or failed picture (the disc stayed empty on the TV) is no picture:
   // the initial-letter disc takes its place.
+  // Casa (2026-12-27): the letter is for who has no photo. While the photo is coming the disc is a skeleton, not a letter that
+  // is then swapped for a face.
+  float rv = sagoma_revela(url, t != 0, SDL_GetTicks());
+  if (!t && sagoma_vem(url)) { sagoma_caixa(r, 0.5f, a); return; }
   if (t && !tex_falhou(url) && tex_luminancia(url) > 2) {
-    gfx_rect(r, 0, GFX_DISCO, 0, 0, 0, 0, 0.09f, 0.09f, 0.10f, a);
+    if (rv < 0.995f) sagoma_caixa(r, 0.5f, a);
+    else gfx_rect(r, 0, GFX_DISCO, 0, 0, 0, 0, 0.09f, 0.09f, 0.10f, a);
     gfx_tex_aspect_atual = tex_aspecto(url);
-    gfx_rect(r, t, GFX_AVATAR, 0, 0, 0, 0, 1, 1, 1, a);
+    gfx_rect(r, t, GFX_AVATAR, 0, 0, 0, 0, 1, 1, 1, a * rv);
     gfx_tex_aspect_atual = 0.0f;
     return;
   }
@@ -213,19 +219,19 @@ void svd_barra(GfxRect r, int pct, float a) {
 
 void svd_poster(GfxRect r, const char *url, float raio, float a) {
   GLuint t = (url && url[0]) ? tex_obter_larg(url, r.w) : 0;
+  float rv = sagoma_revela(url, t != 0, SDL_GetTicks());
+  if (!t || rv < 0.995f) sagoma_arte(url, r, raio, a);   // Casa (2026-12-27): moving while it is coming, then it fades in
   if (t) {
     gfx_tex_aspect_atual = tex_aspecto(url);
-    gfx_rect(r, t, GFX_CARD, 0.0f, 0.0f, 0.0f, raio, 0, 0, 0, a);
+    gfx_rect(r, t, GFX_CARD, 0.0f, 0.0f, 0.0f, raio, 0, 0, 0, a * rv);
     gfx_tex_aspect_atual = 0.0f;
-  } else {
-    gfx_cor(r, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
   }
 }
 
 // THE CARD ARTWORK, or the home skeleton when there is no artwork; 1 if the artwork is on screen.
 int svd_arte_card(GfxRect r, const char *url, float raio, float a) {
   if (!(url && url[0] && tex_obter_larg(url, r.w))) {
-    gfx_esqueleto(r, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
+    sagoma_arte(url, r, raio, a);
     return 0;
   }
   svd_poster(r, url, raio, a);
@@ -275,7 +281,7 @@ void svd_cartao(GfxRect r, const SvEvento *ev, float foco, float a, Uint32 t) {
       y -= (float)st.h;
       txt_desenhar_alpha(st, x, y, a);
     }
-    ti = txt_linha_corta(TXT_CALLOUT, ev->titulo, 248, 248, 250, 255, w);
+    ti = txt_linha_corta_crua(TXT_CALLOUT, ev->titulo, 248, 248, 250, 255, w);
     txt_desenhar_alpha(ti, x, y - 4.0f - (float)ti.h, a);
     if (barra) svd_barra((GfxRect){ x, r.y + r.h - pad - 5.0f, w, 5.0f }, ev->pct, a);
   }

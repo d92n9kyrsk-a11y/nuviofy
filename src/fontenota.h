@@ -40,6 +40,12 @@ enum { FN_CODEC_DESCONHECIDO = 0, FN_CODEC_AVC = 1, FN_CODEC_HEVC = 2, FN_CODEC_
 // without saying which, 2 the requested language is written.
 enum { FN_IDIOMA_NADA = 0, FN_IDIOMA_DUAL = 1, FN_IDIOMA_EXPLICITO = 2 };
 
+// Casa (2026-12-27): HOW SURE WE ARE THAT THE PREFERRED LANGUAGE IS THERE. The owner made it a requirement for the
+// recommended source, so "it says nothing" and "it says another language" can no longer be the same answer:
+// certain (listed or written) > unknown (nothing said, or only "dual"/"multi") > another language only.
+// FN_PEDIDO_SEM = there is no preferred language to ask for.
+enum { FN_PEDIDO_SEM = 0, FN_PEDIDO_OUTRO = 1, FN_PEDIDO_INCERTO = 2, FN_PEDIDO_CERTO = 3 };
+
 // Alerts: the data existed but was not accepted (they go to the log).
 #define FN_A_REMUX_IMPLAUSIVEL    0x01  // "REMUX" com bitrate de encode
 #define FN_A_BITRATE_IMPLAUSIVEL  0x02  // acima do possivel (pacote de temporada?)
@@ -47,6 +53,7 @@ enum { FN_IDIOMA_NADA = 0, FN_IDIOMA_DUAL = 1, FN_IDIOMA_EXPLICITO = 2 };
 #define FN_A_UPSCALE              0x08  // 4K that is an upscale (by name or bitrate)
 #define FN_A_HI10P                0x10  // AVC 10-bit: sem decodificador de hardware
 #define FN_A_OUTRO_IDIOMA         0x20  // Casa (2026-12-16): audio named in another language only
+#define FN_A_OUTRA_VARIANTE       0x40  // Casa (2026-12-27): one of the two Spanish asked for (ling_variante), only the other named
 
 // Weights (points in streams.c; one resolution tier = 10000). The sum of the positive
 // shares stays within FN_MAX_EVIDENCIA, far from a tier.
@@ -93,6 +100,10 @@ typedef struct {
   // Japanese audio of an anime stays where it was.
   const char *idiomaOriginal;
   int declaradoOriginal;
+  int declaradoMisto;        // Casa (2026-12-27): the declared list has a "dual"/"multi" entry
+  // Casa (2026-12-27): with "es-419" or "es-ES" as the preference, a list that only says "Spanish" is FN_IDIOMA_DUAL in
+  // idiomaDeclarado (the release name may still tell which), and this is 1 when the list has the other one.
+  int declaradoOutraVariante;
 } FonteNotaEntrada;
 
 typedef struct {
@@ -101,6 +112,7 @@ typedef struct {
   int codec, bits10;
   int audio;
   int idioma;
+  int pedido;                // Casa (2026-12-27): FN_PEDIDO_*, see above
   int alertas;
   long ptsTier, ptsBitrate, ptsAudio, ptsCodec, ptsIdioma, ptsCompat;
 } FonteNota;

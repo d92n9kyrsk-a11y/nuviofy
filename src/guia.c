@@ -52,6 +52,8 @@
 #include "aovivo.h"
 #include "fontecache.h"
 #include "ajustes.h"   /* ajustes_acento: cor do anel de foco */
+#include "confirma.h"  // Casa (2026-12-27)
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
 #include "ponteiro.h"
 #include "rolagemtoque.h"
 #include "telefoneui.h"
@@ -107,6 +109,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <time.h>
+#include "sagoma.h"   // Casa (2026-12-27): one skeleton for every page
 
 
 // --- layout ---------------------------------------------------------------
@@ -2536,7 +2539,8 @@ static void empacotar(void) {
   for (i = 0, w = 0; i < nCanais; i++)
     if (fonteAtiva(canais[i].fonte) && (!canais[i].base[0] || (baseLigada(canais[i].base) && !baseOculta(canais[i].base))) &&
         !guiafiltro_canal_oculto_fonte(&fltLive, ltvF[canais[i].fonte].chave, canais[i].id) &&
-        !(canais[i].cat >= 0 && guiafiltro_cat_oculta(&fltLive, cats[canais[i].cat].nome)))
+        !(canais[i].cat >= 0 && guiafiltro_cat_oculta(&fltLive, cats[canais[i].cat].nome)) &&
+        !nv_idade_canal(canais[i].nome, canais[i].cat >= 0 ? cats[canais[i].cat].nome : ""))   // Casa (2026-12-27): R81
       canais[w++] = canais[i];
   nCanais = w;
   for (i = 0; i < nLtvF; i++) {
@@ -2999,13 +3003,18 @@ void guia_carregar(void) {
 static int   aberta, overlay, querSair;
 // Casa (2026-12-19): see G_FX_Y. Columns only on the full guide in list mode on a TV; never on the mini strip over the
 // video, in cards mode or on the phone interface.
+static int guiaVaiChegar(void);
 static int gColunas(void) {
 #ifdef NV_TOUCH_UI
   if (telefoneui_ativo()) return 0;
 #endif
-  // Only with channels on screen: while loading, or when nothing came, the old header says what is happening.
-  return !overlay && modoLista && (estado == G_PRONTO || estado == G_BAIXANDO) && nCanais > 0;
+  // Only with channels on screen: when nothing came, the old header says what is happening.
+  // Casa (2026-12-27): and while the first list is on its way: the page is born with its final layout and skeletons in it
+  // (desenharEsqueletoGuia). It used to be born with the old header, and buttons and list changed place when the list landed.
+  return !overlay && modoLista && ((estado == G_PRONTO || estado == G_BAIXANDO) && nCanais > 0 ? 1 : guiaVaiChegar());
 }
+// The first list is on its way and there is somewhere for it to come from.
+static int guiaVaiChegar(void) { return !overlay && estado == G_BAIXANDO && !nCanais && !(fontesOk && !nFontes); }
 // Bottom of the app's top bar in screen px (the guide draws at 1080p, as the bar reports), 0 when there is none.
 static float gBarraFim(void) {
   float px, py, pw, ph;
@@ -3766,10 +3775,15 @@ void guia_arquivo_pedir(const char *id, time_t ini, int minutos) {
 // THE CHANNEL OF A REMINDER, for the "Watch" of the card: the CatItem of the guide when the
 // list is already loaded; otherwise just the stored identity.
 int guia_item_do_canal(const char *id, const char *nome, const char *base, CatItem *it) {
-  GCanal *c = canalPorIdBase(id, base);
+  GCanal *c;
+  if (nv_idade_ativa()) guia_preparar_busca();   // Casa (2026-12-27): R81: the stored list tells the group, see below
+  c = canalPorIdBase(id, base);
   arqId[0] = 0;
   if (c) { canalParaItem(c, it); snprintf(pedidoBase, sizeof pedidoBase, "%s", c->base); snprintf(pedidoTipo, sizeof pedidoTipo, "%s", c->tipo); return 1; }
   if (!id || !id[0]) return 0;
+  // Casa (2026-12-27): R81: the list is here and the channel is not in it: in a kids profile it was left out for its group,
+  // which the bare identity below no longer carries.
+  if (nv_idade_ativa() && nCanais > 0) return 0;
   memset(it, 0, sizeof *it);
   snprintf(it->imdb, sizeof it->imdb, "%s", id);
   snprintf(it->tipo, sizeof it->tipo, "%s", "channel");
@@ -4657,7 +4671,10 @@ static void gpEvento(SDL_Keycode k, int repete, Uint32 agora) {
   }
 }
 // Teclas da barra. 1 = consumiu.
-static int fontesEvento(SDL_Keycode k, Uint32 agora) {
+// Casa (2026-12-27): the autorepeat of a held OK is not a new press. Holding it on "Escolher grade" opened the list and, half a
+// second later, picked its first row, which erases the guide chosen by hand; on a switch it kept flipping it.
+static int fontesEvento(SDL_Keycode k, int repete, Uint32 agora) {
+  if (repete && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) return 1;
   if (fopAberto) {
     if (k == SDLK_UP)   { if (fopFoco > 0) fopFoco--; return 1; }
     if (k == SDLK_DOWN) { if (fopFoco + 1 < fopItens()) fopFoco++; return 1; }
@@ -4731,6 +4748,9 @@ void guia_evento(const SDL_Event *e) {
   Uint32 agora = SDL_GetTicks();
   // A dica sai na primeira tecla; a tecla segue valendo.
   dicaDesde = 0;
+  // Casa (2026-12-27): any other key gives up the hold, as on every other screen: an arrow pressed with OK down moved the focus
+  // and the hold then fired on the channel it landed on.
+  if (k != SDLK_RETURN && k != SDLK_KP_ENTER) { okDesde = 0; okLongo = 0; fontesOkDesde = 0; fontesOkLongo = 0; }
 
   if (opcoesAberto) {
     if (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == SDLK_BACKSPACE ||
@@ -4795,7 +4815,7 @@ void guia_evento(const SDL_Event *e) {
     if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
       // Require a fresh press: the opening OK may repeat past the time guard.
       if (e->key.repeat || agora - overlayDesde < G_OVERLAY_REP_MS) return;
-      if (!okDesde) { okDesde = agora; okLongo = 0; }
+      if (!okDesde && !e->key.repeat) { okDesde = agora; okLongo = 0; }
       return;
     }
     if (e->key.keysym.scancode == NV_SCANCODE_CH_UP ||
@@ -4857,7 +4877,7 @@ void guia_evento(const SDL_Event *e) {
   if (focoMenu) {
     int n = menuN();
     dirSeg = 0;
-    if (fopAberto) { fontesEvento(k, agora); return; }
+    if (fopAberto) { fontesEvento(k, e->key.repeat, agora); return; }
     if (n < 1) { focoMenu = 0; return; }
     if (menuFoco >= n) menuFoco = n - 1;
     if (menuFoco < 0) menuFoco = 0;
@@ -4881,12 +4901,12 @@ void guia_evento(const SDL_Event *e) {
     return;
   }
 
-  if (fopAberto) { dirSeg = 0; fontesEvento(k, agora); return; }
+  if (fopAberto) { dirSeg = 0; fontesEvento(k, e->key.repeat, agora); return; }
   // Casa (2026-12-20): LEFT on the first source opens the side panel when the top bar is hidden (see menuLateralPode).
   if (focoFontes && barraVisivel() && k == SDLK_LEFT && fontesCol == 0 && !e->key.repeat && menuLateralPode()) {
     dirSeg = 0; querSair = 1; return;
   }
-  if (focoFontes && barraVisivel()) { dirSeg = 0; if (fontesEvento(k, agora)) return; }
+  if (focoFontes && barraVisivel()) { dirSeg = 0; if (fontesEvento(k, e->key.repeat, agora)) return; }
   else focoFontes = 0;
 
   // Focus on the header: LEFT/RIGHT between the three controls, DOWN returns to the source bar (or the rows),
@@ -4957,7 +4977,7 @@ void guia_evento(const SDL_Event *e) {
     if (k == SDLK_RIGHT) { if (focoCol + 1 < linhaN(focoLin)) focoCol++; return; }
   }
   if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
-    if (!okDesde) { okDesde = agora; okLongo = 0; }
+    if (!okDesde && !e->key.repeat) { okDesde = agora; okLongo = 0; }
     return;
   }
 }
@@ -5198,11 +5218,17 @@ static int gEstadoGrade(GCanal *c) {
   if (xtCurta(c)) {
     if (xtepg_tem(c->id)) return 0;
     int estadoCurto = xtepg_estado(c->id);
-    if (estadoCurto == XTEPG_CARREGANDO) return -1;
+    // Casa (2026-12-27): XTEPG_PARADO here = the queue is full, asked again on the next frame: still pending, not "no schedule"
+    // (it said so for an instant and then showed the program).
+    if (estadoCurto == XTEPG_CARREGANDO || estadoCurto == XTEPG_PARADO) return -1;
     if (estadoCurto == XTEPG_FALHOU) return -3;
     if (estadoCurto == XTEPG_VAZIO) return -2;
   }
   return epg_fonte_estado(chaveDo(c)) == EPG_FALHOU ? -3 : epg;
+}
+int guia_grade_carregando(const char *id) {
+  GCanal *c = canalPorId(id);
+  return c && gEstadoGrade(c) == -1;
 }
 static int gFaixaDesde(GCanal *c, time_t de, time_t ate, int pular, EpgProg *out, int cap) {
   int epg = epgDo(c), off = fusoDe(c), n;
@@ -5727,6 +5753,11 @@ static void iniciaisDe(const char *nome, char *dst, size_t tam) {
 // and "sem corpo" from watchplay) the spot is a discreet DARK tile with the channel's initials. Never a light block.
 // PUBLIC (guia.h) since 29/09/2026: the live player OSD, the zapping banner and the error card draw the channel mark
 // from HERE, so the channel looks the same in the guide and in the player (no tile, white when cut out).
+static void guia_logo_sagoma(GfxRect cx, float maxW, float maxH, float tom, float a) {
+  GfxRect r = { cx.x + (cx.w - maxW) * 0.5f, cx.y + (cx.h - maxH) * 0.5f, maxW, maxH };
+  if (tom < 0.5f) gfx_cor(r, 0.22f, 0.0f, 0.0f, 0.0f, 0.10f * a);   // on a light surface (card in focus)
+  else sagoma_caixa(r, 0.22f, a);
+}
 void guia_logo_desenhar(const char *logo, const char *nome, GfxRect cx,
                         float maxW, float maxH, float tom, float a) {
   GLuint t = 0;
@@ -5735,6 +5766,13 @@ void guia_logo_desenhar(const char *logo, const char *nome, GfxRect cx,
     t = tex_obter_larg(logo, cx.w);
     ap = tex_aspecto(logo);
   }
+  // Casa (2026-12-27): initials only for a channel that HAS no logo. While the picture is on its way the spot is a skeleton of
+  // the box the logo will fill, and the logo fades in over it: before, letters stood there and were swapped for the picture.
+  { int tem = t && ap > 0.0f;
+    float rev = sagoma_revela(logo, tem, SDL_GetTicks());
+    if (rev < 1.0f && (tem || sagoma_vem(logo))) guia_logo_sagoma(cx, maxW, maxH, tom, a * (1.0f - rev));
+    if (!tem && sagoma_vem(logo)) return;
+    if (tem) a *= rev; }
   if (!t || ap <= 0.0f) {
     char ini[16];
     float lado = maxH < maxW ? maxH : maxW;
@@ -5774,9 +5812,13 @@ void guia_logo_desenhar(const char *logo, const char *nome, GfxRect cx,
   }
 }
 // Pending images keep their priority; only a confirmed failure falls through.
+// Casa (2026-12-27): `logoEspera` = the channel has no logo of its own and the guide that may bring its icon is still
+// downloading: borrowing the variant's logo now would mean swapping it for the icon a few seconds later.
+static int logoEspera;
 static const char *logoDe(const GCanal *c) {
   const char *s;
   int i, k;
+  logoEspera = 0;
   if (!c) return NULL;
   if (c->logo && c->logo[0] && !logoFalhou(c->logo)) return c->logo;
   i = (int)(c - canais);
@@ -5786,12 +5828,15 @@ static const char *logoDe(const GCanal *c) {
   s = c->epg >= 0 ? epg_canal_icone(c->epg) : "";
   if (!s[0]) s = epg_icone_id(chaveDo(c), c->epgId);
   if (s[0] && !logoFalhou(s)) return s;
+  if (c->epg == -1 && epg_estado() == EPG_BAIXANDO) { logoEspera = 1; return NULL; }
   k = c->logoNome ? logoAchar(logoVar, nLogoVar, c->logoNome, i) : -1;
   return k >= 0 ? canais[k].logo : NULL;
 }
 static void logoNaCaixa(const GCanal *c, GfxRect cx, float maxW, float maxH,
                         float tom, float a) {
-  guia_logo_desenhar(logoDe(c), c ? c->nome : "", cx, maxW, maxH, tom, a);
+  const char *logo = logoDe(c);
+  if (logoEspera) guia_logo_sagoma(cx, maxW, maxH, tom, a);
+  else guia_logo_desenhar(logo, c ? c->nome : "", cx, maxW, maxH, tom, a);
 }
 
 static void desenharLogo(const GCanal *c, GfxRect cx, float lado, float tom,
@@ -5831,8 +5876,8 @@ static void desenharCard(GCanal *c, float x, float y, float foco, float a,
 
   // Name next to the logo, favorite marked with the star the source already has.
   { float tx = x + 120.0f, tw = r.w - 120.0f - 14.0f;
-    if (escuro) txt_bloco(TXT_PAINEL_ITEM, c->nome, 20, 21, 25, tx, y + 16.0f, tw, 30.0f, a, 2);
-    else        txt_bloco(TXT_PAINEL_ITEM, c->nome, 240, 241, 245, tx, y + 16.0f, tw, 30.0f, a, 2);
+    if (escuro) txt_bloco_crua(TXT_PAINEL_ITEM, c->nome, 20, 21, 25, tx, y + 16.0f, tw, 30.0f, a, 2);
+    else        txt_bloco_crua(TXT_PAINEL_ITEM, c->nome, 240, 241, 245, tx, y + 16.0f, tw, 30.0f, a, 2);
     if (c->fav) {
       TxtLinha s = txt_linha(GE_APOIO, "\xe2\x98\x85", 255, 214, 90, 255);
       txt_desenhar_alpha(s, x + r.w - s.w - 14.0f, y + 14.0f, a);
@@ -5851,7 +5896,7 @@ static void desenharCard(GCanal *c, float x, float y, float foco, float a,
                             : txt_linha_corta(eh, faixa, 148, 200, 255, 255, r.w - 28.0f);
         txt_desenhar_alpha(l, x + 14.0f, ly, a); ly += l.h + (tel ? 2.0f : 0.0f); }
       { int ct = escuro ? 20 : 236;
-        TxtLinha l = txt_linha_corta(GE_APOIO, ag.titulo, ct, ct + 1, ct + 6, 255,
+        TxtLinha l = txt_linha_corta_crua(GE_APOIO, ag.titulo, ct, ct + 1, ct + 6, 255,
                                    r.w - 28.0f);
         txt_desenhar_alpha(l, x + 14.0f, ly, a); }
       // Program bar: how much has already passed within its window.
@@ -5864,6 +5909,12 @@ static void desenharCard(GCanal *c, float x, float y, float foco, float a,
                       gfx_cor(an, 0.5f, 0.06f, 0.08f, 0.14f, a); }
         else        { gfx_cor(tr, 0.5f, 1, 1, 1, 0.18f * a);
                       gfx_cor(an, 0.5f, 0.36f, 0.64f, 1.0f, a); } }
+    } else if (epg == -1) {
+      // Casa (2026-12-27): the schedule is on its way: hours, title and bar keep their places as skeletons. The card said LIVE,
+      // the channel name and a sentence, and all three were swapped when the schedule landed.
+      sagoma_linha(x + 14.0f, ly, 160.0f, 28.0f, a);
+      sagoma_linha(x + 14.0f, ly + 30.0f, r.w - 28.0f, 30.0f, a);
+      sagoma_texto(x + 14.0f, y + G_CARD_H - 52.0f, r.w - 28.0f, 4.0f, a);
     } else {
       // Casa (2026-12-22): the one LIVE badge of the app (guia_selo_ao_vivo) instead of a loose red word.
       if (tel) {
@@ -5873,7 +5924,7 @@ static void desenharCard(GCanal *c, float x, float y, float foco, float a,
         ly += l.h + 2.0f;
       } else { guia_selo_ao_vivo(x + 14.0f, ly - 2.0f, a); ly += 34.0f; }
       { int ct = escuro ? 20 : 236;
-        TxtLinha t = txt_linha_corta(GE_APOIO, c->nome, ct, ct + 1, ct + 6, 255,
+        TxtLinha t = txt_linha_corta_crua(GE_APOIO, c->nome, ct, ct + 1, ct + 6, 255,
                                    r.w - 28.0f);
         txt_desenhar_alpha(t, x + 14.0f, ly, a); }
       { GfxRect tr = { x + 14.0f, y + G_CARD_H - 52.0f, r.w - 28.0f, 4.0f };
@@ -5882,7 +5933,8 @@ static void desenharCard(GCanal *c, float x, float y, float foco, float a,
     } }
 
   // A SEGUIR, numa linha so.
-  { char linha[300];
+  if (!temProx && epg == -1) sagoma_linha(x + 14.0f, y + G_CARD_H - (tel ? 36.0f : 43.0f), 220.0f, 28.0f, a);
+  else { char linha[300];
     if (temProx) {
       char h1[12]; fmtHora(px.ini, h1, sizeof h1);
       snprintf(linha, sizeof linha, "%s %s  \xc2\xb7  %s",
@@ -5892,8 +5944,7 @@ static void desenharCard(GCanal *c, float x, float y, float foco, float a,
       snprintf(linha, sizeof linha, "%s",
                epg == -3 ? i18n("Não foi possível carregar a programação")
                : epg == -2 ? i18n("Sem grade de programação")
-               : epg >= 0 ? i18n("Sem próximos programas")
-                          : i18n("Carregando programação…"));
+                          : i18n("Sem próximos programas"));
     }
     { int ct = escuro ? 60 : tel ? 160 : 184;
       TxtLinha l = txt_linha_corta(gE(TXT_R_APOIO, TXT_MINI), linha, ct, ct + 2, ct + 10, 255,
@@ -6065,15 +6116,12 @@ static void desenharPreviewCanal(GCanal *c, GfxRect pv, float raio, float a, flo
     { float lw = gRetrato() ? fminf(320.0f, pv.w - 40.0f) : gColunas() ? 180.0f : 320.0f;
       float lh = gRetrato() ? fminf(170.0f, fmaxf(20.0f, pv.h - 120.0f)) : gColunas() ? 90.0f : 170.0f;
       GfxRect cx = { pv.x + (pv.w - lw) * 0.5f, pv.y + (pv.h - lh) * 0.5f - (pv.h < 200.0f ? 24.0f : 12.0f), lw, lh };
+      // "Loading" only while something is on the way: with no session and no request it would be lying forever.
+      // Casa (2026-12-27): said by the light passing over the box, under the logo, like every other thing that is loading; the
+      // sentence came and went at the bottom.
+      if ((sessao && player_carregando()) || (aberta && !overlay && pedPreview))
+        sagoma_caixa(pv, gColunas() || gRetrato() ? raio : 0.0f, 0.55f * a);
       logoNaCaixa(pc, cx, fminf(300.0f, lw), fminf(150.0f, lh), G_LOGO_CLARO, pc == c ? ha : a); }
-    // "Loading" only while something is on the way: with no session and no request, saying
-    // "loading" would be lying forever.
-    if ((sessao && player_carregando()) || (aberta && !overlay && pedPreview)) {
-      TxtLinha t = gRetrato()
-        ? txt_linha_corta(GE_META, i18n("carregando canal…"), 160, 163, 172, 255, pv.w - 40.0f)
-        : txt_linha(GE_META, i18n("carregando canal…"), 160, 163, 172, 255);
-      txt_desenhar_alpha(t, pv.x + (pv.w - (float)t.w) * 0.5f, pv.y + pv.h - (gColunas() ? 48.0f : 60.0f), a);
-    }
   } }
 }
 
@@ -6099,11 +6147,11 @@ static void gMetaTexto(const EpgProg *pp, int tem, int noAr, int epg, time_t ago
       snprintf(quando, sizeof quando, i18n("Começa em %d min"), em > 0 ? em : 0);
       snprintf(meta, mn, "%s \xe2\x80\x93 %s  \xc2\xb7  %s", h1, h2, quando);
     }
-  } else if (epg == -1) {
-    snprintf(meta, mn, "%s", i18n("Carregando programação…"));
   } else if (epg == -2) {
     snprintf(meta, mn, "%s", i18n("Sem grade de programação"));
-  }
+  } else if (epg == -3) {   // Casa (2026-12-27): it left the line empty; the rows below already said it
+    snprintf(meta, mn, "%s", i18n("Não foi possível carregar a programação"));
+  }   // -1, on its way: the caller draws the skeleton
 }
 
 static void desenharHero(float a, time_t agoraT, time_t tFoco) {
@@ -6119,11 +6167,13 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
   float ar, ag, ab;
   int epg, tem = 0, noAr = 0;
   EpgProg p;
+  int vem;
   if (!c) return;
   ajustes_acento(&ar, &ag, &ab);
   tem = gAgora(c, tFoco, &p);
   epg = gEstadoGrade(c);
   noAr = tem && p.ini <= agoraT && agoraT < p.fim;
+  vem = !tem && epg == -1;   // Casa (2026-12-27): the schedule is on its way: same lines, as skeletons
 
   // The native video plane sits behind GL. TV art reaches the screen edges;
   // portrait retains its existing geometry. In full screen: on the overlay the player
@@ -6167,8 +6217,8 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
                   fmaxf(0, x + w - tx), ha);
   }
   y += 56.0f;
-  if (tem) {
-    TxtLinha n = txt_linha_corta(TXT_CW_TITULO, c->nome, 196, 198, 206, 255, w);
+  if (tem || vem) {
+    TxtLinha n = txt_linha_corta_crua(TXT_CW_TITULO, c->nome, 196, 198, 206, 255, w);
     txt_desenhar_alpha(n, x, y, ha);
     y += n.h + 12.0f;
   }
@@ -6179,17 +6229,19 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
   // Casa (2026-12-12): a title too long for one line was cut. The line keeps its height and the text
   // steps down: 34 px on one line, then 28 px on two.
   { const char *tt = tem ? p.titulo : c->nome;
-    if ((float)txt_largura(TXT_TITULO2, tt) <= w)
-      txt_bloco(TXT_TITULO2, tt, 246, 247, 250, x, y - 4.0f, w, 66.0f, ha, 1);
-    else if ((float)txt_largura(TXT_LOG_T34, tt) <= w)
-      txt_bloco(TXT_LOG_T34, tt, 246, 247, 250, x, y + 10.0f, w, 44.0f, ha, 1);
-    else txt_bloco_corta(TXT_V2_28, tt, 246, 247, 250, x, y - 2.0f, w, 33.0f, ha, 2);
+    if (vem) sagoma_linha(x, y - 4.0f, w * 0.6f, 66.0f, ha);
+    else if ((float)txt_largura_crua(TXT_TITULO2, tt) <= w)
+      txt_bloco_crua(TXT_TITULO2, tt, 246, 247, 250, x, y - 4.0f, w, 66.0f, ha, 1);
+    else if ((float)txt_largura_crua(TXT_LOG_T34, tt) <= w)
+      txt_bloco_crua(TXT_LOG_T34, tt, 246, 247, 250, x, y + 10.0f, w, 44.0f, ha, 1);
+    else txt_bloco_corta_crua(TXT_V2_28, tt, 246, 247, 250, x, y - 2.0f, w, 33.0f, ha, 2);
     y += 66.0f + 10.0f; }
 
   // META: selo + faixa de horario + quanto falta, e a barra de progresso.
   { char meta[160];
     float mx = x;
     gMetaTexto(&p, tem, noAr, epg, agoraT, meta, sizeof meta);
+    if (vem) sagoma_linha(mx, y, fminf(360.0f, w), 32.0f, ha);
     if (meta[0]) {
       TxtLinha t = txt_linha_corta(TXT_DET_META, meta, 196, 198, 206, 255, x + w - mx);
       txt_desenhar_alpha(t, mx, y + (32.0f - (float)t.h) * 0.5f, ha);
@@ -6207,6 +6259,7 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
       txt_desenhar_alpha(t, x + 38.0f, y + (30.0f - (float)t.h) * 0.5f, ha);
       y += 30.0f + 18.0f;
     }
+    if (vem) { sagoma_texto(x, y, 440.0f, 4.0f, ha); y += 4.0f + 22.0f; }
     if (noAr) {
       float f = (p.fim > p.ini)
                 ? anim_clamp((float)(agoraT - p.ini) / (float)(p.fim - p.ini), 0.0f, 1.0f)
@@ -6277,8 +6330,11 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
       hr = txt_linha(TXT_BODY, hh, 180, 183, 192, 255);
       txt_desenhar_alpha(hr, lx, proxY + (30.0f - (float)hr.h) * 0.5f, ha);
       lx += (float)hr.w + 14.0f;
-      tt = txt_linha_corta(TXT_BODY, q.titulo, 230, 231, 236, 255, x + w - lx);
+      tt = txt_linha_corta_crua(TXT_BODY, q.titulo, 230, 231, 236, 255, x + w - lx);
       txt_desenhar_alpha(tt, lx, proxY + (30.0f - (float)tt.h) * 0.5f, ha);
+    } else if (epg == -1) {
+      gfx_cor((GfxRect){ x, proxY - proxLin, w, 1.0f }, 0.0f, 1, 1, 1, 0.08f * a);
+      sagoma_linha(x, proxY, fminf(480.0f, w), 30.0f, ha);
     } else {
       // WITHOUT "A SEGUIR", the bottom of the hero says what OK does: the main action written where the eye
       // already is, instead of only in the help bar.
@@ -6615,7 +6671,7 @@ static void desenharFontes(float a) {
     }
     materialPainelGuia(c, 22.0f, a);
     gfx_cor(c, 22.0f / c.h, 0.071f, 0.075f, 0.086f, 0.92f * a);   // the hero does not leak through the glass
-    { TxtLinha t = txt_linha_corta(GE_ROTULO, tit, 150, 153, 162, 255, c.w - 40.0f);
+    { TxtLinha t = txt_linha_corta_crua(GE_ROTULO, tit, 150, 153, 162, 255, c.w - 40.0f);
       txt_desenhar_alpha(t, c.x + 24.0f, c.y + 18.0f, a); }
     gfx_foco_grupo(GFX_FOCO_GUIA_FONTE, c.x + 12.0f, c.y + 52.0f);   // Casa (2026-12-26): one liquid selection for the rows
     for (k = 0; k < nIt; k++) {
@@ -6652,7 +6708,7 @@ static void desenharFontes(float a) {
     (void)wf;
     materialPainelGuia(c, 22.0f, a);
     gfx_cor(c, 22.0f / c.h, 0.071f, 0.075f, 0.086f, 0.92f * a);   // the hero does not leak through the glass
-    { TxtLinha t = txt_linha_corta(GE_ROTULO, F->nome, 150, 153, 162, 255, c.w - 40.0f);
+    { TxtLinha t = txt_linha_corta_crua(GE_ROTULO, F->nome, 150, 153, 162, 255, c.w - 40.0f);
       txt_desenhar_alpha(t, c.x + 24.0f, c.y + 16.0f, a); }
     gfx_foco_grupo(GFX_FOCO_GUIA_FONTE_B, c.x + 12.0f, c.y + 48.0f);   // Casa (2026-12-26): one liquid selection for the rows
     for (k = 0; k < FOP_N; k++) {
@@ -6725,7 +6781,7 @@ static void desenharGrupos(float a) {
     txt_desenhar_alpha(t, c.x + 36.0f, c.y + 26.0f, a); }
   // Casa (2026-12-22): the source name leaves room for the "automatic" sentence on the same line, longer at 24 px.
   { float autoW = au ? (float)txt_largura(GE_APOIO, i18n("Automático: a ordem do provedor, até onde cabe")) + 24.0f : 0.0f;
-    TxtLinha t = txt_linha_corta(GE_APOIO, F->nome, 150, 153, 162, 255, fmaxf(80.0f, fminf(W * 0.4f, W - 72.0f - autoW)));
+    TxtLinha t = txt_linha_corta_crua(GE_APOIO, F->nome, 150, 153, 162, 255, fmaxf(80.0f, fminf(W * 0.4f, W - 72.0f - autoW)));
     txt_desenhar_alpha(t, c.x + 36.0f, c.y + 70.0f, a); }
   { int estoura = conta > cota;
     snprintf(tmp, sizeof tmp, i18n("%d de %d"), conta, cota);
@@ -7168,6 +7224,13 @@ static float desenharTopo(float a) {
 // a plate, then channel line, program title, times, progress and one bottom line (the reminder of a future program, or
 // what comes next), the guide buttons at the bottom right and the small preview on the right. Everything in fixed
 // places: changing channel changes the text, never the size of anything.
+// Casa (2026-12-27): the four lines of the program while the schedule is on its way, at the places of the real ones below.
+static void bandaSagoma(float x, float y0, float w, float a) {
+  sagoma_linha(x, y0 + 54.0f, w * 0.6f, 66.0f, a);
+  sagoma_linha(x, y0 + 126.0f, fminf(360.0f, w), 32.0f, a);
+  sagoma_texto(x, y0 + 166.0f, fminf(440.0f, w), 4.0f, a);
+  sagoma_linha(x, y0 + 180.0f, fminf(480.0f, w), 30.0f, a);
+}
 static void desenharHeroFaixa(float a, time_t agoraT, time_t tFoco) {
   GCanal *c = linhaItem(focoLin, focoCol);
   GfxRect band = { G_AREA_X, G_FX_Y, G_AREA_W, G_FX_H };
@@ -7175,14 +7238,23 @@ static void desenharHeroFaixa(float a, time_t agoraT, time_t tFoco) {
   float ha = a * heroA, ar, ag, ab;
   float x = band.x + G_FX_TXT, xm = pv.x - 32.0f, w = xm - x, y0 = band.y;
   float baixoFim = xm;   // Casa (2026-12-20): the buttons left the band, the bottom line runs up to the preview
-  int epg, tem, noAr;
+  int epg, tem, noAr, vem;
   EpgProg p;
   materialPainelGuia(band, 28.0f, a);
-  if (!c) return;
+  if (!c) {
+    // Casa (2026-12-27): the channel list itself is on its way: the band with everything of it as skeletons.
+    if (!guiaVaiChegar()) return;
+    sagoma_caixa((GfxRect){ band.x + 24.0f, y0 + (G_FX_H - 124.0f) * 0.5f, 180.0f, 124.0f }, 18.0f / 124.0f, a);
+    sagoma_linha(x, y0 + 22.0f, 300.0f, 32.0f, a);
+    bandaSagoma(x, y0, w, a);
+    sagoma_caixa(pv, G_PREVIEW_RAIO / G_PREVIEW_H, a);
+    return;
+  }
   ajustes_acento(&ar, &ag, &ab);
   tem = gAgora(c, tFoco, &p);
   epg = gEstadoGrade(c);
   noAr = tem && p.ini <= agoraT && agoraT < p.fim;
+  vem = !tem && epg == -1;
   desenharPreviewCanal(c, pv, G_PREVIEW_RAIO / G_PREVIEW_H, a, ha);
 
   // Logo plate, centred in the band's height.
@@ -7204,19 +7276,20 @@ static void desenharHeroFaixa(float a, time_t agoraT, time_t tFoco) {
       txt_desenhar_alpha(n, tx, ly + (32.0f - (float)n.h) * 0.5f, ha);
       tx += (float)n.w + 14.0f;
     }
-    { TxtLinha nm = txt_linha_corta(TXT_DET_META, nomeL, 222, 224, 230, 255, fmaxf(60.0f, xm - tx - 160.0f));
+    { TxtLinha nm = txt_linha_corta_crua(TXT_DET_META, nomeL, 222, 224, 230, 255, fmaxf(60.0f, xm - tx - 160.0f));
       txt_desenhar_alpha(nm, tx, ly + (32.0f - (float)nm.h) * 0.5f, ha);
       tx += (float)nm.w + 16.0f; }
     if (!tem || p.fim > agoraT) tx += guia_selo_ao_vivo(tx, ly, ha) + 16.0f; }
 
   // Title: the program, or the channel without one; same steps as the hero (one line 56 px, then 34, then two of 28).
+  if (vem) { bandaSagoma(x, y0, w, ha); return; }
   { const char *tt = tem ? p.titulo : gNomeLimpo(c->nome, NULL);   // Casa (2026-12-20): clean name, as above
     float ty = y0 + 58.0f;
-    if ((float)txt_largura(TXT_TITULO2, tt) <= w)
-      txt_bloco(TXT_TITULO2, tt, 246, 247, 250, x, ty - 4.0f, w, 66.0f, ha, 1);
-    else if ((float)txt_largura(TXT_LOG_T34, tt) <= w)
-      txt_bloco(TXT_LOG_T34, tt, 246, 247, 250, x, ty + 10.0f, w, 44.0f, ha, 1);
-    else txt_bloco_corta(TXT_V2_28, tt, 246, 247, 250, x, ty - 2.0f, w, 33.0f, ha, 2); }
+    if ((float)txt_largura_crua(TXT_TITULO2, tt) <= w)
+      txt_bloco_crua(TXT_TITULO2, tt, 246, 247, 250, x, ty - 4.0f, w, 66.0f, ha, 1);
+    else if ((float)txt_largura_crua(TXT_LOG_T34, tt) <= w)
+      txt_bloco_crua(TXT_LOG_T34, tt, 246, 247, 250, x, ty + 10.0f, w, 44.0f, ha, 1);
+    else txt_bloco_corta_crua(TXT_V2_28, tt, 246, 247, 250, x, ty - 2.0f, w, 33.0f, ha, 2); }
 
   // Times and what is left.
   { char meta[160];
@@ -7259,7 +7332,7 @@ static void desenharHeroFaixa(float a, time_t agoraT, time_t tFoco) {
           txt_desenhar_alpha(hr, lx, by + (30.0f - (float)hr.h) * 0.5f, ha);
           lx += (float)hr.w + 14.0f;
           if (baixoFim - lx > 40.0f) {
-            tt = txt_linha_corta(TXT_BODY, q.titulo, 230, 231, 236, 255, baixoFim - lx);
+            tt = txt_linha_corta_crua(TXT_BODY, q.titulo, 230, 231, 236, 255, baixoFim - lx);
             txt_desenhar_alpha(tt, lx, by + (30.0f - (float)tt.h) * 0.5f, ha);
           }
         }
@@ -7344,7 +7417,7 @@ static void desenharColuna(float a) {
     { int cc = foc ? tf : 150;
       tc = txt_linha(GE_META, cnt, cc, cc < 255 ? cc + 1 : 255, cc + 5 > 255 ? 255 : cc + 5, 255); }
     if (cnt[0]) txt_desenhar_alpha(tc, r.x + r.w - 16.0f - (float)tc.w, r.y + (r.h - (float)tc.h) * 0.5f, a);
-    tn = txt_linha_corta(GE_ROTULO, nome, ct, ct < 255 ? ct + 1 : 255, ct + 5 > 255 ? 255 : ct + 5, 255,
+    tn = txt_linha_corta_crua(GE_ROTULO, nome, ct, ct < 255 ? ct + 1 : 255, ct + 5 > 255 ? 255 : ct + 5, 255,
                          fmaxf(40.0f, r.x + r.w - 16.0f - (cnt[0] ? (float)tc.w + 12.0f : 0.0f) - tx));
     txt_desenhar_alpha(tn, tx, r.y + (r.h - (float)tn.h) * 0.5f, a);
   }
@@ -7490,7 +7563,7 @@ static void desenharLinhaLista(GCanal *c, float y, int focada, float a,
     { float nx = G_COL_X + G_L_NUM_W + 120.0f;
       float tw = G_L_COL - G_L_NUM_W - 120.0f - 16.0f - (c->fav ? 30.0f : 0.0f);
       int ct = focada ? 255 : 222;
-      TxtLinha t = txt_linha_corta(textoRetrato ? TXT_V2_ROT : TXT_ILHA_NOME, nomeL, ct, ct, ct - 4, 255, tw);
+      TxtLinha t = txt_linha_corta_crua(textoRetrato ? TXT_V2_ROT : TXT_ILHA_NOME, nomeL, ct, ct, ct - 4, 255, tw);
       txt_desenhar_alpha(t, nx, y + (h - (float)t.h) * 0.5f, a);
       if (c->fav) {
         TxtLinha st = txt_linha(GE_META, "\xe2\x98\x85", 255, 214, 90, 255);
@@ -7544,7 +7617,7 @@ static void desenharLinhaLista(GCanal *c, float y, int focada, float a,
         // REMINDER BELL in the right corner of the cell. A grid that moved the program's time takes the reminder with it (see lembrete.h).
         int li = ps[k].ini > agoraT ? lembrete_achar(c->id, ps[k].ini, ps[k].titulo) : -1;
         float sinoW = li >= 0 && b.w > 64.0f ? 30.0f : 0.0f;
-        TxtLinha t = txt_linha_corta(textoRetrato ? TXT_V2_ROT : TXT_CW_TITULO, ps[k].titulo, ct, ct, ct, 255,
+        TxtLinha t = txt_linha_corta_crua(textoRetrato ? TXT_V2_ROT : TXT_CW_TITULO, ps[k].titulo, ct, ct, ct, 255,
                                      b.x + b.w - 14.0f - tx - sinoW);
         if (li >= 0) {
           float ar2, ag2, ab2;
@@ -7586,10 +7659,9 @@ static void desenharLinhaLista(GCanal *c, float y, int focada, float a,
         float l = focada ? 0.105f : 0.068f;
         gfx_cor(b, raioB, l, l, l, a);
       }
-    } else {
+    } else if (epg != -1) {   // Casa (2026-12-27): the skeleton says it by itself; a sentence over it was swapped for the programs
       int ct = focada ? 176 : 118;
-      const char *m = epg == -1 ? i18n("Carregando programação…")
-                    : epg == -3 ? i18n("Não foi possível carregar a programação")
+      const char *m = epg == -3 ? i18n("Não foi possível carregar a programação")
                : epg == -2 ? i18n("Sem grade de programação")
                                 : i18n("Sem próximos programas");
       float tx = agoraX > b.x + 20.0f ? agoraX + 18.0f : b.x + 20.0f;
@@ -7738,8 +7810,8 @@ static void desenharPainelAddons(float a) {
       TxtLinha selo = txt_linha(gE(TXT_R_APOIO_B, TXT_CAPTION2), i18n("Destaque"), 20, 21, 25, 255);
       float seloW = destaque ? selo.w + 20.0f : 0.0f;
       { float nomeW = txtW - (destaque ? seloW + 12.0f : 0.0f);
-        TxtLinha t = f ? txt_linha_corta(TXT_BODY, rc->nome, tf, tf, tf, 255, nomeW)
-                       : txt_linha_corta(TXT_BODY, rc->nome, 240, 241, 245, 255, nomeW);
+        TxtLinha t = f ? txt_linha_corta_crua(TXT_BODY, rc->nome, tf, tf, tf, 255, nomeW)
+                       : txt_linha_corta_crua(TXT_BODY, rc->nome, 240, 241, 245, 255, nomeW);
         txt_desenhar_alpha(t, x + 24.0f, yi + 12.0f, a);
         if (destaque) {
           const float dh = telefoneui_ativo() ? 26.0f : 32.0f;
@@ -7874,12 +7946,12 @@ static void desenharPainelFiltros(float a) {
       pillTxt = ligado ? i18n("Ligado") : "";
     } else {
       const GFItem *it = &fIt[fNivel ? i : i - 3];
-      nome = it->nome; ligado = !it->oculto;
+      nome = fNivel ? it->nome : i18n(it->nome); ligado = !it->oculto;   // Casa (2026-12-28): a channel keeps its name
       if (!fNivel && it->n > 0) { snprintf(cnt, sizeof cnt, i18n("Canais · %d"), it->n); sub = cnt; }
       pillTxt = ligado ? i18n("Ligado") : i18n("Desligado");
     }
-    { TxtLinha t = f ? txt_linha_corta(TXT_BODY, nome, 243, 243, 243, 255, txtW)
-                     : txt_linha_corta(TXT_BODY, nome, 240, 241, 245, 255, txtW);
+    { TxtLinha t = f ? txt_linha_corta_crua(TXT_BODY, nome, 243, 243, 243, 255, txtW)
+                     : txt_linha_corta_crua(TXT_BODY, nome, 240, 241, 245, 255, txtW);
       txt_desenhar_alpha(t, x + 24.0f, sub ? yi + (telefoneui_ativo() ? 12.0f : 10.0f) : yi + (row.h - t.h) * 0.5f, a); }
     if (sub) txt_bloco(GE_APOIO, sub, f ? 190 : 150, f ? 192 : 153, f ? 200 : 162,
                         x + 24.0f, yi + 40.0f, txtW, telefoneui_ativo() ? 24.0f : 28.0f, a, 2);
@@ -8327,12 +8399,11 @@ static void buscaDesenhar(Uint32 agora) {
     if (i < buscaNC) {
       const GCanal *c = &canais[buscaCanal[i]];
       char n[16];
-      guia_logo_desenhar(logoDe(c), c->nome, (GfxRect){ r.x + 14.0f, r.y + 6.0f, 92.0f, r.h - 12.0f },
-                         92.0f, r.h - 16.0f, 0.965f, ea);
+      logoNaCaixa(c, (GfxRect){ r.x + 14.0f, r.y + 6.0f, 92.0f, r.h - 12.0f }, 92.0f, r.h - 16.0f, 0.965f, ea);
       snprintf(n, sizeof n, "%d", buscaCanal[i] + 1);
       txt_desenhar_alpha(txt_linha(GE_APOIO, n, foc ? fs : 150, foc ? fs : 153, foc ? fs : 162, 255),
                          r.x + 124.0f, r.y + 22.0f, ea);
-      txt_desenhar_alpha(txt_linha_corta(gRetrato() ? TXT_V2_ROT : TXT_BODY, c->nome, foc ? fp : 236, foc ? fp : 238, foc ? fp : 244, 255,
+      txt_desenhar_alpha(txt_linha_corta_crua(gRetrato() ? TXT_V2_ROT : TXT_BODY, c->nome, foc ? fp : 236, foc ? fp : 238, foc ? fp : 244, 255,
                                          G_BUSCA_W - 260.0f), r.x + 190.0f, r.y + 16.0f, ea);
     } else {
       int k = i - buscaNC, vivo = buscaProg[k].ini <= agoraT;
@@ -8347,7 +8418,7 @@ static void buscaDesenhar(Uint32 agora) {
         if (m < 60) snprintf(quando, sizeof quando, i18n("daqui a %ld min"), m);
         else snprintf(quando, sizeof quando, i18n("daqui a %ld h %02ld"), m / 60, m % 60);
       }
-      txt_desenhar_alpha(txt_linha_corta(gRetrato() ? TXT_V2_ROT : TXT_BODY, buscaProg[k].titulo, foc ? fp : 236, foc ? fp : 238,
+      txt_desenhar_alpha(txt_linha_corta_crua(gRetrato() ? TXT_V2_ROT : TXT_BODY, buscaProg[k].titulo, foc ? fp : 236, foc ? fp : 238,
                                          foc ? fp : 244, 255, G_BUSCA_W - 360.0f), r.x + 24.0f, r.y + 8.0f, ea);
       snprintf(b, sizeof b, "%s · %s–%s", c->nome, h1, h2);
       txt_desenhar_alpha(txt_linha_corta(gRetrato() ? TXT_V2_28 : GE_APOIO, b, foc ? fs : 150, foc ? fs : 154, foc ? fs : 164, 255,
@@ -8360,13 +8431,21 @@ static void buscaDesenhar(Uint32 agora) {
     }
     y += G_BUSCA_ROW;
   }
+  // Casa (2026-12-27): the search is still reading the schedules: rows of the real size under what is already found.
+  if (buscaPendente.ativa)
+    for (i = 0; y < NV_TELA_H - 100.0f && i < 8; i++, y += G_BUSCA_ROW) {
+      GfxRect r = { x0, y, G_BUSCA_W, G_BUSCA_ROW - 10.0f };
+      sagoma_caixa(r, 14.0f / r.h, 0.55f * ea);
+      sagoma_texto(r.x + 24.0f, r.y + 14.0f, 420.0f - (float)(i % 3) * 70.0f, 14.0f, ea);
+      sagoma_texto(r.x + 24.0f, r.y + 42.0f, 260.0f, 12.0f, ea);
+    }
   if (!buscaPendente.ativa && !buscaN())
     txt_desenhar_alpha(txt_linha_corta(TXT_BODY,
         i18n("Nada encontrado nos canais nem na grade das próximas horas."),
         180, 184, 194, 255, G_BUSCA_W), x0, y + 20.0f, ea);
   gfx_foco_grupo_fim();
   gfx_sem_recorte();
-  txt_desenhar_alpha(txt_linha(GE_APOIO, buscaPendente.ativa ? i18n("Carregando programação…") : i18n("OK abre  ·  ↑↓ escolhe  ·  Voltar fecha"), 190, 192, 200, 255),
+  txt_desenhar_alpha(txt_linha(GE_APOIO, i18n("OK abre  ·  ↑↓ escolhe  ·  Voltar fecha"), 190, 192, 200, 255),
                      x0, NV_TELA_H - 84.0f, ea);
   gfx_janela_fim(ji);
 }
@@ -8478,6 +8557,47 @@ static void toqueGuiaRetomar(void) {
 }
 #endif
 
+// Casa (2026-12-27): THE GUIDE BEFORE ITS FIRST LIST: the same rows (or cards), at the same places, as skeletons. The list then
+// takes their place without anything moving. Only on the very first opening of a source: afterwards the saved list is there.
+static void desenharEsqueletoGuia(float a, time_t agoraT) {
+  float y;
+  int i;
+  if (!gColunas() && !gRetrato()) {
+    // The old header (cards mode): channel line, title, times, bar and the preview.
+    float hy = G_HERO_Y;
+    sagoma_caixa((GfxRect){ G_PREVIEW_X, G_PREVIEW_Y, G_PREVIEW_W, G_PREVIEW_H }, G_PREVIEW_RAIO / G_PREVIEW_H, 0.55f * a);
+    sagoma_linha(G_INFO_X, hy, 300.0f, 32.0f, a);
+    sagoma_linha(G_INFO_X, hy + 56.0f, 360.0f, 34.0f, a);
+    sagoma_linha(G_INFO_X, hy + 98.0f, G_INFO_W * 0.6f, 66.0f, a);
+    sagoma_linha(G_INFO_X, hy + 178.0f, 360.0f, 32.0f, a);
+    sagoma_texto(G_INFO_X, hy + 228.0f, 440.0f, 4.0f, a);
+  }
+  if (modoLista) {
+    gCel = G_L_CEL;
+    desenharRegua(a, janelaIniVis(agoraT), -1.0f);
+    gfx_recorte(0.0f, G_L_TOPO - 8.0f, NV_TELA_W, G_L_BASE - G_L_TOPO + 8.0f);
+    sagoma_linha(G_COL_X + 4.0f, G_L_TOPO + 8.0f, 240.0f, 28.0f, a);
+    y = G_L_TOPO + G_L_HEAD;
+    for (i = 0; y < G_L_BASE; i++, y += G_L_ROW) {
+      float h = G_L_CEL;
+      gfx_cor((GfxRect){ gColunas() ? G_COL_X - 12.0f : 0.0f, y - 4.0f, NV_TELA_W, h + 8.0f }, 0, 1, 1, 1, 0.025f * a);
+      sagoma_caixa((GfxRect){ G_COL_X + G_L_NUM_W + 18.0f, y + (h - 36.0f) * 0.5f, 76.0f, 36.0f }, 0.22f, a);
+      sagoma_linha(G_COL_X + G_L_NUM_W + 120.0f, y, 180.0f - (float)(i % 3) * 24.0f, h > 60.0f ? 40.0f : h, a);
+      sagoma_caixa((GfxRect){ G_L_FAIXA_X + 3.0f, y, G_L_FAIXA_W - 6.0f, h }, 10.0f / h, 0.60f * a);
+    }
+    gfx_sem_recorte();
+    return;
+  }
+  gfx_recorte(0.0f, G_TOPO - 8.0f, NV_TELA_W, G_L_BASE - G_TOPO + 8.0f);
+  for (y = G_TOPO; y < G_L_BASE; y += G_PASSO_Y) {
+    float x = G_AREA_X;
+    sagoma_linha(x, y, 280.0f, 34.0f, a);
+    for (; x < NV_TELA_W; x += G_CARD_W + G_GAP_X)
+      sagoma_caixa((GfxRect){ x, y + G_HEAD_H, G_CARD_W, G_CARD_H }, 0.08f, a);
+  }
+  gfx_sem_recorte();
+}
+
 void guia_desenhar(Uint32 agora) {
 #ifdef NV_TOUCH_UI
   if (!telefoneui_ativo()) toqueLimpar();
@@ -8532,10 +8652,13 @@ void guia_desenhar(Uint32 agora) {
     // Casa (2026-12-19): nor in columns, where the band starts at the top.
     if (!gColunas() && (overlay || !menu_pilula_titulo()))
       txt_desenhar_alpha(t, G_AREA_X, G_TOPO_Y + (G_TOPO_H - (float)t.h) * 0.5f, a);
-    if (estado == G_BAIXANDO && nCanais > 0)   // cache list on screen, network behind
+    if (estado == G_BAIXANDO && nCanais > 0) {  // cache list on screen, network behind
       snprintf(sub, sizeof sub, i18n("%d canais · %d categorias · atualizando…"), nCanais, nCats);
-    else if (estado == G_BAIXANDO)
-      snprintf(sub, sizeof sub, "%s", i18n("Carregando canais…"));
+      subAviso = 0;   // Casa (2026-12-27): not a warning: it took the category's place at every opening and gave it back
+    } else if (estado == G_BAIXANDO) {
+      sub[0] = 0; subAviso = 0;   // Casa (2026-12-27): the skeletons say it (desenharEsqueletoGuia)
+      if (!guiaVaiChegar()) snprintf(sub, sizeof sub, "%s", i18n("Carregando canais…"));
+    }
     else if (falhas && !nCanais)
       snprintf(sub, sizeof sub, "%s",
                i18n("Os addons de canais não responderam."));
@@ -8592,7 +8715,8 @@ void guia_desenhar(Uint32 agora) {
         snprintf(gSubCol, sizeof gSubCol, "%s", sub);
         // Casa (2026-12-20): a warning takes the category's place; in the drawer the label follows the category in focus.
         int lc = focoMenu && menuFoco >= menuNF() ? menuFoco - menuNF() : focoLin;
-        if (subAviso && sub[0]) {
+        if (!nCanais && guiaVaiChegar()) sagoma_linha(G_AREA_X + 4.0f, G_CHIPS_Y, 300.0f, G_TOPO_H, a);
+        else if (subAviso && sub[0]) {
           float lim = gTopoInicio() - 24.0f - G_AREA_X;
           if (lim > 80.0f) {
             TxtLinha ct = txt_linha_corta(GE_ROTULO, sub, 196, 198, 206, 255, lim);
@@ -8608,7 +8732,8 @@ void guia_desenhar(Uint32 agora) {
           }
         }
       }
-      else txt_desenhar_alpha(st, subX, subY, a); } }
+      else if (sub[0]) txt_desenhar_alpha(st, subX, subY, a);
+      else if (guiaVaiChegar()) sagoma_linha(subX, subY, 420.0f, 30.0f, a); } }
 
   // Channel rows. G_BAIXANDO with published rows and the RELOAD requested by the addons panel: the old list stays on screen until the new one
   // arrives, instead of vanishing for seconds (the subtitle already says "Carregando canais…").
@@ -8755,6 +8880,8 @@ void guia_desenhar(Uint32 agora) {
     }
     gfx_sem_recorte();
 
+  } else if (guiaVaiChegar()) {
+    desenharEsqueletoGuia(a, agoraT);
   } else if (estado == G_FALHOU || (fontesOk && !nFontes && !nCanais && estado != G_BAIXANDO)) {
     // TWO SENTENCES, and the difference between them is the difference between blaming the person and stating what happened. `falhas` says that
     // someone was tried and did not respond; without it, the empty list really is a lack of addons.

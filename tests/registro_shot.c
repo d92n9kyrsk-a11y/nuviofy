@@ -186,7 +186,8 @@ int main(int argc, char **argv) {
     snprintf(caminho, sizeof caminho, "%s/ajustes.txt", dir);
     f = fopen(caminho, "w");
     assert(f);
-    fprintf(f, "idioma 0\nanimacoes 0\n");
+    // Casa (2026-12-27): NUVIO_SHOT_IDIOMA=N (IDIOMA_*), as in ajustes_shot.
+    fprintf(f, "idioma %d\nanimacoes 0\n", (getenv("NUVIO_SHOT_IDIOMA") ? atoi(getenv("NUVIO_SHOT_IDIOMA")) : 0));
     // NUVIO_SHOT_FONTE=3: Montserrat, the interface font of the owner's TV.
     if (getenv("NUVIO_SHOT_FONTE")) fprintf(f, "fonteInterface %d\n", atoi(getenv("NUVIO_SHOT_FONTE")));
     // Oceano (#42a5f5), o acento do mockup; NUVIO_SHOT_TEMA=<indice> troca.
@@ -194,8 +195,15 @@ int main(int argc, char **argv) {
     shot_arte_material(f);
     fclose(f); }
   ajustes_dir(dir);
+#ifdef NV_LINUX_DESKTOP
+  // Casa (2026-12-27): on Linux the shaders are GLES2 (gl_compat.h), and so is the context.
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
   w = SDL_CreateWindow("Nuvio: captura do registro", 0, 0, 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
   assert(w);
   gl = SDL_GL_CreateContext(w);

@@ -201,7 +201,9 @@ static void *fioPedir(void *u) {
       char e[100] = "";
       if (r) js_texto_raiz(r, "error", e, sizeof e);
       printf("[discord] authorization: HTTP %d\n", st);
-      snprintf(erro, sizeof erro, st ? "o Discord recusou o pedido (%d)" : "sem conexão com o Discord", st);
+      // Casa (2026-12-27): the number makes the finished line unknown to the table, so the format is translated.
+      if (st) snprintf(erro, sizeof erro, i18n("o Discord recusou o pedido (%d)"), st);
+      else snprintf(erro, sizeof erro, "%s", "sem conexão com o Discord");
       estado = DIS_ERRO;
     }
   }
@@ -565,7 +567,8 @@ static int montar(Presenca *p) {
   if (jfid_e(ci->imdb)) return 0;
   snprintf(p->detalhes, sizeof p->detalhes, "%s", ci->titulo);
   ep = player_linha_episodio();
-  if (player_eh_canal()) snprintf(p->estadoTxt, sizeof p->estadoTxt, "TV ao vivo");
+  // Casa (2026-12-27): it leaves for Discord as it is, no drawing translates it later.
+  if (player_eh_canal()) snprintf(p->estadoTxt, sizeof p->estadoTxt, "%s", i18n("TV ao vivo"));
   else if (ep && *ep) snprintf(p->estadoTxt, sizeof p->estadoTxt, "%s", ep);
   else if (ci->meta[0]) snprintf(p->estadoTxt, sizeof p->estadoTxt, "%.4s", ci->meta);
   if (player_pausado()) {

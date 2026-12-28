@@ -30,6 +30,10 @@ int android_abrir_titulo(const char *id,const char *url) { titleCalls++;snprintf
 static int waitTitle(const char *imdb,const char *name) { for(int i=0;i<2000;i++) { if(ondever_titulo(imdb,name))return 1;usleep(1000); } return 0; }
 const char *desc_chave_tmdb_reserva(void) { return "test-only"; }
 const char *ajustes_tmdb_idioma(void) { return "pt-BR"; }
+static const char *chosenCountry = "";
+const char *ajustes_onde_pais(void) { return chosenCountry; }
+void retorno_marcar(const char *s, const char *i) { (void)s; (void)i; }   // Casa (2026-12-27): retornoapp.c came after this test
+void retorno_voltou(void) { }
 char *dados_ler(const char *name) { (void)name;return NULL; }
 int dados_gravar_leve(const char *name,const char *body) { (void)name;(void)body;return 1; }
 char *rede_baixar(const char *url,int timeout) {

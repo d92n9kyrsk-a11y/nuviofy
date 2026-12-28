@@ -17,6 +17,7 @@
 #include "anim.h"
 #include "layout.h"
 #include "ajustes.h"
+#include "confirma.h"   // Casa (2026-12-27)
 #include "idioma.h"
 #include "tex_cache.h"
 #include "logotitulo.h"
@@ -85,7 +86,7 @@ static int   envEstado;            // RE_ENV_* na pagina de envio
 static int   esperandoEnvio;       // the result has not arrived yet (see atualizar)
 static char  aviso[192];
 static Uint32 fecharEm;
-static int   confirmandoRemover = -1;   // index of the contact to remove, or -1
+static char  removerId[96];        // the contact the confirmation window asks about
 // SPRING OF THE FOCUS PER ROW, like focoAnim in ctxmenu.c: the highlight comes in over ~120 ms instead of jumping. One position per row is possible.
 #define RE_MAXL (REC_CONTATOS_MAX + 4)
 static float focoAnim[RE_MAXL];
@@ -190,7 +191,6 @@ static void abrirComum(void) {
   alvoId[0] = 0; alvoNome[0] = 0; alvoAvatar[0] = 0; alvoIdCor[0] = 0;
   aviso[0] = 0; fecharEm = 0;
   envEstado = 0; focoContato = 0; modeloEsc = 0;
-  confirmandoRemover = -1;
   memset(focoAnim, 0, sizeof focoAnim);
   troca = 1.0f; rolar = 0.0f; assentar_ = 1;
 #ifdef NV_TOUCH_UI
@@ -281,7 +281,6 @@ static void irPara(int pag, int novoFoco) {
   toquerol_limpar(&toque);
 #endif
   foco = novoFoco; topo = 0;
-  confirmandoRemover = -1;
   aviso[0] = 0;
   memset(focoAnim, 0, sizeof focoAnim);
   ajustarJanela();
@@ -299,6 +298,12 @@ static void enviar(void) {
   } else envEstado = RE_ENV_FALHA;
 }
 
+static void removerSim(int arg) {
+  (void)arg;
+  recomenda_remover_contato(removerId);
+  recarregarContatos();
+  ajustarJanela();
+}
 static void aplicar(void) {
   int t = linhaTipo(foco);
   switch (t) {
@@ -338,12 +343,12 @@ static void aplicar(void) {
     case RL_AMIGO: {
       int c = foco - 2;
       if (c < 0 || c >= nCtts) return;
-      // TWO CONFIRMATIONS TO DELETE, and the second one is the row itself: a distracted OK in a list of names must not undo a link that cost a code dictated over the phone. The server deletes BOTH sides.
-      if (confirmandoRemover != c) { confirmandoRemover = c; return; }
-      recomenda_remover_contato(ctts[c].id);
-      confirmandoRemover = -1;
-      recarregarContatos();
-      ajustarJanela();
+      // Casa (2026-12-27): it asks first (confirma.h): a distracted OK in a list of names must not undo a link that cost a code dictated over the phone. The server deletes BOTH sides.
+      char quem[160], sub[160], p[300];
+      nomesDe(&ctts[c], quem, sizeof quem, sub, sizeof sub);
+      snprintf(removerId, sizeof removerId, "%s", ctts[c].id);
+      snprintf(p, sizeof p, i18n("Remover %s?"), quem);
+      confirma_abrir("Amigos", p, "A amizade é desfeita dos dois lados.", "Remover", removerSim, 0);
       return; }
     default: return;
   }
@@ -364,7 +369,6 @@ void recenviar_evento(const SDL_Event *e) {
       k == SDLK_DELETE || k == SDLK_LEFT ||
       e->key.keysym.scancode == NV_SCANCODE_BACK) {
     // GOES BACK ONE STEP, and does not close the modal: whoever picked the wrong friend wants to change the friend, not restart from the poster. And the focus returns to where it was.
-    if (confirmandoRemover >= 0) { confirmandoRemover = -1; return; }
     if (pagina == RE_PAG_ENVIO && envEstado == RE_ENV_FALHA) {
       irPara(RE_PAG_MODELOS, modeloEsc);
       return;
@@ -384,8 +388,8 @@ void recenviar_evento(const SDL_Event *e) {
     if (teclaOk(k)) aberto = 0;
     return;
   }
-  if (k == SDLK_UP)   { foco--; confirmandoRemover = -1; ajustarJanela(); return; }
-  if (k == SDLK_DOWN) { foco++; confirmandoRemover = -1; ajustarJanela(); return; }
+  if (k == SDLK_UP)   { foco--; ajustarJanela(); return; }
+  if (k == SDLK_DOWN) { foco++; ajustarJanela(); return; }
   if (teclaOk(k)) { aplicar(); return; }
 }
 
@@ -626,7 +630,6 @@ static void desenhaLinha(int i, float x, float y, float w, float a) {
   GfxRect r = { x - cresce, y, w + 2.0f * cresce, h };
   float tx, fim = x + w - 20.0f;
   const RecContato *c = contatoDaLinha(i);
-  int remover = t == RL_AMIGO && confirmandoRemover == i - 2;
   char nome[160], sub[160];
   const char *icone = NULL;
   nome[0] = sub[0] = 0;
@@ -635,12 +638,6 @@ static void desenhaLinha(int i, float x, float y, float w, float a) {
     GfxRect av = { x + 12.0f, y + (h - RE_AV) * .5f, RE_AV, RE_AV };
     rosto(av, c, (.85f + .15f * k) * a);
     nomesDe(c, nome, sizeof nome, sub, sizeof sub);
-    if (remover) {
-      char quem[64];
-      snprintf(quem, sizeof quem, "%s", nome);
-      snprintf(nome, sizeof nome, i18n("Remover %s? OK confirma"), quem);
-      sub[0] = 0;
-    }
     tx = av.x + RE_AV + 18.0f;
   } else if (t == RL_FRASE) {
     const char *m = recomenda_modelo(i);
@@ -664,12 +661,12 @@ static void desenhaLinha(int i, float x, float y, float w, float a) {
       tx = d.x + RE_AV + 18.0f; }
   }
   // THE FOCUS ARROW: only on the focused row, and never on the remove row (there OK deletes, it does not advance).
-  if (k > .01f && !remover && t != RL_AMIGO) {
+  if (k > .01f && t != RL_AMIGO) {
     gfx_icone((GfxRect){ fim - 24.0f, y + (h - 24.0f) * .5f, 24.0f, 24.0f },
               t == RL_FRASE ? "aj_send" : "aj_chevron-right", .953f, .949f, .937f, k * .9f * a);
     fim -= 24.0f + 14.0f;
   }
-  { int vr = remover ? 240 : 243, vg = remover ? 190 : 242, vb = remover ? 130 : 239;
+  { int vr = 243, vg = 242, vb = 239;
     TxtLinha t1 = txt_linha_corta(TXT_ILHA_NOME, nome, vr, vg, vb, 255, fim - tx);
     if (sub[0]) {
       TxtLinha t2 = txt_linha_corta(TXT_ILHA_SUB, sub, 243, 242, 239, 255, fim - tx);
@@ -690,7 +687,7 @@ static void ponteiroLinha(int i, int b) {
 #ifdef NV_TOUCH_UI
   toquerol_limpar(&toque);
 #endif
-  foco = i; confirmandoRemover = -1; ajustarJanela();
+  foco = i; ajustarJanela();
 }
 int recenviar_teste_foco(int *pag) { if (pag) *pag = pagina; return foco; }
 #ifdef NV_TOUCH_UI

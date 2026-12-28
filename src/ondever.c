@@ -42,6 +42,9 @@ static int paisValido(const char *p) {
 void ondever_pais(char *out, unsigned capacity) {
   const char *idi, *region;
   if(!out || capacity<3) return;
+  // Casa (2026-12-27): R84, the country chosen in Settings wins over the network and the language.
+  idi=ajustes_onde_pais();
+  if(idi[0] && idi[1]) { out[0]=idi[0];out[1]=idi[1];out[2]=0;return; }
   if(atomic_load(&paisOk)) { memcpy(out,paisRede,3); return; }
   // Caller-owned snapshot: no TLS (TPK 4.0 cannot load ELF TLS), no shared
   // mutable fallback buffer. This runs on the SDL thread when requesting.
@@ -50,8 +53,8 @@ void ondever_pais(char *out, unsigned capacity) {
   else memcpy(out,"US",3);
 }
 
-// Casa (2026-12-22): 1 = from the network (or its one-week copy), 0 = still the guess of ondever_pais.
-int ondever_pais_certo(void) { return atomic_load(&paisOk); }
+// Casa (2026-12-22): 1 = from the network (or its one-week copy) or chosen in Settings (2026-12-27), 0 = still the guess of ondever_pais.
+int ondever_pais_certo(void) { return ajustes_onde_pais()[0] || atomic_load(&paisOk); }
 
 static int paisDoTexto(const char *corpo, const char *marca, char *dst) {
   const char *p = corpo ? strstr(corpo, marca) : NULL;
@@ -145,6 +148,7 @@ int ondever_casa(const char *servico, const char *app) {
 
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 static char pedido[32];          // base of the requested title ("tt123", "tmdb:9")
+static char pedidoPais[3];       // Casa (2026-12-27): and the country it was asked for
 static char publicado[32];       // base da lista em `itens`
 static long publicadoTmdb;       // Casa (2026-12-22): its TMDB id and type, for apptitolo.h
 static int publicadoSerie;
@@ -295,20 +299,23 @@ fim:
 }
 
 void ondever_pedir(const char *imdb, int serie, long tmdbId) {
-  char base[32];
+  char base[32], country[3] = "";
   Pedido *q;
   unsigned version;
   pthread_t t;
   baseDe(imdb, base, sizeof base);
   if (!base[0]) return;
+  ondever_pais(country, sizeof country);
   pthread_mutex_lock(&trava);
-  if (!strcmp(base, pedido) && time(NULL)-pedidoEm < 300) { pthread_mutex_unlock(&trava); return; }
+  // Casa (2026-12-27): another country (chosen in Settings, or the network answered) is another question, not the same one.
+  if (!strcmp(base, pedido) && !strcmp(country, pedidoPais) && time(NULL)-pedidoEm < 300) { pthread_mutex_unlock(&trava); return; }
   snprintf(pedido, sizeof pedido, "%s", base);
+  memcpy(pedidoPais, country, sizeof pedidoPais);
   pedidoEm=time(NULL); consultando=1; falhou=0; version=++geracao;
   q = calloc(1, sizeof *q);
   if (q) {
     snprintf(q->base, sizeof q->base, "%s", base);
-    ondever_pais(q->country,sizeof q->country);
+    memcpy(q->country, country, sizeof country);
     q->serie = serie; q->tmdb = tmdbId; q->ger = version;
   }
   pthread_mutex_unlock(&trava);

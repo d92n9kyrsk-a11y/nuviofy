@@ -13,7 +13,7 @@ static int ajusteAparelho(int op) {
     case AJ_DV7: return 0;
     case AJ_VIDRO: case AJ_VIDRO_CONTORNO: case AJ_FUNDO:
     case AJ_VIDRO_OPAC: case AJ_VIDRO_FOSCO: case AJ_RAIL_BLUR:
-    case AJ_VIDRO_ESTILO:   // Casa (2026-12-24)
+    case AJ_VIDRO_ESTILO: case AJ_VIDRO_BOLHA:   // Casa (2026-12-24)
     case AJ_PROVEDORES_ESCOPO: case AJ_AUDIO_OFFSET:
       return 1;
     default: return !ajustePortavel(op) && CHAVE[op] && CHAVE[op][0] != '-' &&
@@ -283,6 +283,7 @@ static char *ajustesDeviceSnapshot(void) {
   jsw_ci(&w, "c_memory_chosen", memoriaEscolhida);
   jsw_ci(&w, "c_library_chosen", bibliotecaFonteEscolhida);
   jsw_ci(&w, "c_language_source", idiomaFonteGravada);
+  jsw_ci(&w, "c_fonteIdiomaAudioLocal", !idiomaReserva);   // Casa (2026-12-27): the key and the numbers of ajustes.txt
   jsw_obj_fim(&w);
   char order[EX_NFONTES * 8] = ""; size_t n = 0;
   for (int i = 0; i < EX_NFONTES; i++) n += (size_t)snprintf(order + n, sizeof order - n, "%d ", ajustes_nota_fonte(i));
@@ -320,6 +321,41 @@ static void ajustesSnapshotAtual(void) {
   }
 }
 
+// Casa (2026-12-27): the value a backup holds under an old key, when it does not have the new one. 1 when it was found.
+static int ajDeviceVelho(const char *values, const char *ve, const char *nova, const char *velha, int *out) {
+  char key[96], *tail; const char *v, *f;
+  snprintf(key, sizeof key, "c_%s", nova);
+  if (ajJsonGet(values, ve, key, &v, &f)) return 0;
+  snprintf(key, sizeof key, "c_%s", velha);
+  if (!ajJsonGet(values, ve, key, &v, &f)) return 0;
+  long num = strtol(v, &tail, 10);
+  if (tail != f || num < 0 || num > INT_MAX) return 0;
+  *out = (int)num; return 1;
+}
+// AJ_HERO_SCORRI from a backup that only has AJ_OPERA_FAIXA, and AJ_CARTAZ_FOCO from one that does not have it. On their own because
+// the answer depends on the Home and on AJ_EXPANDIR, which belong to the account and not to the TV: with this TV's own backup it
+// goes after the account's values (ajustesExtrasAplicar).
+static int ajDeviceCartazFoco(const char *values, const char *ve, int alheio) {
+  char key[96]; const char *v, *f; int next;
+  snprintf(key, sizeof key, "c_%s", CHAVE[AJ_CARTAZ_FOCO]);
+  if ((!alheio && ajTocado[AJ_CARTAZ_FOCO]) || ajJsonGet(values, ve, key, &v, &f)) return 0;
+  next = cartazFocoMigrar(valor[AJ_HOME_LAYOUT], valor[AJ_EXPANDIR]);
+  if (next == valor[AJ_CARTAZ_FOCO]) return 0;
+  valor[AJ_CARTAZ_FOCO] = next; return 1;
+}
+static int ajDeviceHeroScorri(const char *json, const char *id, int alheio) {
+  const char *devices, *de, *dev, *end, *values, *ve;
+  int faixa, next, mudou;
+  if (!id || !*id ||
+      !ajJsonGet(json, json + strlen(json), "c_devices_v1", &devices, &de) || !ajJsonGet(devices, de, id, &dev, &end) ||
+      *dev != '{' || !ajJsonGet(dev, end, "values", &values, &ve)) return 0;
+  mudou = ajDeviceCartazFoco(values, ve, alheio);
+  if ((!alheio && ajTocado[AJ_HERO_SCORRI]) || !ajDeviceVelho(values, ve, CHAVE[AJ_HERO_SCORRI], CHAVE[AJ_OPERA_FAIXA], &faixa)) return mudou;
+  next = heroScorriMigrar(valor[AJ_HOME_LAYOUT], faixa);
+  if (next == valor[AJ_HERO_SCORRI]) return mudou;
+  valor[AJ_HERO_SCORRI] = next; return mudou + 1;
+}
+
 // Casa (21/12/2026): R44. `id` is whose backup to apply: this TV's own (the restore after a reinstall, alheio = 0) or
 // another TV of the same account ("Copy settings from another TV", alheio = 1). A copy from another TV skips the hardware
 // values (ajusteDoHardware), never writes secret files even if an old blob still holds them, and never deletes a file
@@ -338,9 +374,20 @@ static int ajustesDeviceAplicarDe(const char *json, const char *id, int alheio) 
       if (!ajJsonGet(values, ve, key, &v, &f)) continue;
       char *tail; long num = strtol(v, &tail, 10);
       if (tail != f || num < INT_MIN || num > INT_MAX) continue;
+      if (i == AJ_REACAO_CREDITOS) num = reacaoMigrar((int)num);   // Casa (2026-12-27)
       int next = limita(i, (int)num);
       if (next != valor[i]) { valor[i] = next; changed++; }
     }
+    // Casa (2026-12-27): a backup written before the 2.1.8 names those choices by the old keys (see AJ_VELHAS); the new
+    // key, when it is there, was applied above and wins.
+    for (int k = 0; k < AJ_N_VELHAS; k++) {
+      const int op = AJ_VELHAS[k].op;
+      int velho;
+      if ((!alheio && ajTocado[op]) || !ajDeviceVelho(values, ve, CHAVE[op], AJ_VELHAS[k].velha, &velho)) continue;
+      int next = AJ_VELHAS[k].migrar(velho);
+      if (next != valor[op]) { valor[op] = next; changed++; }
+    }
+    if (alheio) changed += ajDeviceHeroScorri(json, id, 1);
     struct { const char *key; int *value; int min, max; } extra[] = {
       {"c_provider_scope", &valor[AJ_PROVEDORES_ESCOPO], 0, 1},
       {"c_memory_chosen", &memoriaEscolhida, 0, 1},
@@ -431,6 +478,18 @@ static int ajustesDeviceAplicarDe(const char *json, const char *id, int alheio) 
   interfaceAplicar();
   if (changed) gravar();
   return changed;
+}
+// Casa (2026-12-27): idiomaReserva from the backup (0 = it was On), or a reinstall lost it. It only turns it on, and only for who has
+// no audio language: the backup is one per profile and this is one per TV, so the others have nothing to say about it.
+// Called after the account's languages are in force. 1 = it changed, and it is saved.
+static int ajDeviceIdiomaReserva(const char *json, const char *id, int alheio) {
+  const char *devices, *de, *dev, *end, *values, *ve, *v, *f;
+  if (idiomaReserva || ling_audio()[0] || !id || !*id || (!alheio && ajTocado[AJ_FONTE_IDIOMA_AUDIO]) ||
+      !ajJsonGet(json, json + strlen(json), "c_devices_v1", &devices, &de) || !ajJsonGet(devices, de, id, &dev, &end) ||
+      *dev != '{' || !ajJsonGet(dev, end, "values", &values, &ve) ||
+      !ajJsonGet(values, ve, "c_fonteIdiomaAudioLocal", &v, &f) || f - v != 1 || *v != '0') return 0;
+  idiomaReserva = 1; gravar();
+  return 1;
 }
 static int ajustesDeviceAplicar(const char *json) { return ajustesDeviceAplicarDe(json, dados_aparelho_id(), 0); }
 

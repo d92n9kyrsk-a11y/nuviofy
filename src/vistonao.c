@@ -1,4 +1,5 @@
 #include "vistonao.h"
+#include "idbase.h"
 #include "sessao.h"
 #include "perfis.h"
 #include "dados.h"
@@ -21,9 +22,10 @@
 #define VN_SEM_RELOGIO 9000000000000000LL
 #define VN_DIA_MS      86400000LL
 
+#define VN_ID 24
 typedef struct {
   int   perfil;
-  char  id[16];        // a mesma chave de vistoep.c: o id ate o ':'
+  char  id[VN_ID];     // the same key as vistoep.c: the base id (idbase.h)
   short temp, ep;
   long long ms;        // quando a pessoa desmarcou
 } Ent;
@@ -42,13 +44,7 @@ static long long agoraMs(void) {
 }
 void vistonao_relogio(long long (*f)(void)) { relogio = f; }
 
-static void idBase(const char *s, char *d, size_t tam) {
-  size_t k = 0;
-  d[0] = 0;
-  if (!s) return;
-  while (s[k] && s[k] != ':' && k + 1 < tam) { d[k] = s[k]; k++; }
-  d[k] = 0;
-}
+static void idBase(const char *s, char *d, size_t tam) { idbase_copiar(s, d, tam); }
 
 static void nomeArquivo(char *d, size_t tam) {
   char u[64];
@@ -103,13 +99,13 @@ static void lerArquivo(void) {
   b = dados_ler(arq);
   if (!b) return;
   for (linha = b; linha && *linha;) {
-    char *fim = strchr(linha, '\n'), id[16];
+    char *fim = strchr(linha, '\n'), id[VN_ID];
     int perfil = 0, t = -1, e = 0;
     long long ms = 0;
     if (fim) *fim = 0;
     // A line that does not close all five fields is ignored: a file cut in the middle
     // of a write loses the last entry, not the file.
-    if (sscanf(linha, "%d\t%15[^\t]\t%d\t%d\t%lld", &perfil, id, &t, &e, &ms) == 5 &&
+    if (sscanf(linha, "%d\t%23[^\t]\t%d\t%d\t%lld", &perfil, id, &t, &e, &ms) == 5 &&
         perfil > 0 && id[0] && t >= 0 && t <= 32767 && e >= 1 && e <= 32767 &&
         caber(nEnt + 1)) {
       Ent *x = &ents[nEnt++];
@@ -147,6 +143,19 @@ static int achar(int perfil, const char *id, int t, int e) {
     if (ents[i].perfil == perfil && ents[i].temp == t && ents[i].ep == e &&
         !strcmp(ents[i].id, id)) return i;
   return -1;
+}
+
+// Casa (2026-12-28): until today the key of "kitsu:41370" was "kitsu" (cut at the first ':'), and that is what the
+// file may still hold. Such an entry keeps blocking, as it did: it does not say WHICH title was unmarked, and an episode
+// shown as not watched is the safe side. Marking the episode again releases it.
+static int acharOuAntiga(int perfil, const char *id, int t, int e) {
+  char velho[VN_ID];
+  int i = achar(perfil, id, t, e);
+  size_t k = strcspn(id, ":");
+  if (i >= 0 || !id[k]) return i;
+  memcpy(velho, id, k);
+  velho[k] = 0;
+  return achar(perfil, velho, t, e);
 }
 
 static void tirar(int i) {
@@ -189,7 +198,7 @@ static int registrar(int perfil, const char *id, int t, int e, long long ms) {
 }
 
 void vistonao_gesto(const char *imdb, const VistoPar *pares, int n, int visto) {
-  char id[16];
+  char id[VN_ID];
   int i, mudou = 0, perfil = perfis_ativo();
   long long ms = agoraMs();
   idBase(imdb, id, sizeof id);
@@ -206,8 +215,8 @@ void vistonao_gesto(const char *imdb, const VistoPar *pares, int n, int visto) {
   for (i = 0; i < n; i++) {
     if (pares[i].episodio < 1 || pares[i].temporada < 0) continue;
     if (visto) {
-      int k = achar(perfil, id, pares[i].temporada, pares[i].episodio);
-      if (k >= 0) { tirar(k); mudou++; }
+      int k;
+      while ((k = acharOuAntiga(perfil, id, pares[i].temporada, pares[i].episodio)) >= 0) { tirar(k); mudou++; }
     } else {
       mudou += registrar(perfil, id, pares[i].temporada, pares[i].episodio, ms);
     }
@@ -227,13 +236,13 @@ void vistonao_gesto(const char *imdb, const VistoPar *pares, int n, int visto) {
 }
 
 int vistonao_barra(const char *imdb, int temporada, int episodio, long long remotoMs) {
-  char id[16];
+  char id[VN_ID];
   int k, res = 0, perfil = perfis_ativo();
   idBase(imdb, id, sizeof id);
   if (!id[0] || episodio < 1) return 0;
   pthread_mutex_lock(&trava);
   garantir();
-  k = nEnt ? achar(perfil, id, temporada, episodio) : -1;
+  k = nEnt ? acharOuAntiga(perfil, id, temporada, episodio) : -1;
   if (k >= 0) {
     long long agora = agoraMs();
     // Entry in the future of a trusted clock: see VN_RELOGIO_SAO.
@@ -255,7 +264,7 @@ int vistonao_barra(const char *imdb, int temporada, int episodio, long long remo
 
 int vistonao_primeira(const char *imdb, int temporada, int episodio, long long remotoMs,
                       int *pt, int *pe) {
-  char id[16];
+  char id[VN_ID];
   int i, achou = 0, bt = 0, be = 0, perfil = perfis_ativo();
   idBase(imdb, id, sizeof id);
   if (!id[0] || episodio < 1 || !pt || !pe) return 0;

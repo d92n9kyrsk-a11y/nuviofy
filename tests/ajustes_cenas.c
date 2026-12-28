@@ -5,6 +5,7 @@
 //   SO=K1,K2 ajustes_cenas <folder> filme   the details panel over time: filme.mp4, 640 x 930, 30 fps, straight into ffmpeg
 //   ajustes_cenas <folder> misura   every text of the screen against its room, in all the languages: misura.tsv
 //   PAGINAS=K1,K2 LINGUAS=it,de ajustes_cenas <folder> telas   the whole screen at every text size
+//   ajustes_cenas <folder> stati    the rows while they are being changed: no red, nothing that moves (tests/ajustes_stati.sh)
 // Built by tests/ajustes_cenas.sh, with the Android branches on (see ajustes_elenco.c).
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_image.h>
@@ -66,8 +67,9 @@ static int valoresDe(int op, int *v) {
 }
 static void grade(const char *dir) {
   static unsigned char pix[MAXV][NT][CW * CH * 4];
-  static const float T[NT] = { 1.3f, 2.9f, 4.6f };
+  float T[NT] = { 1.3f, 2.9f, 4.6f };
   char nome[600]; FILE *ix; int i, k = 0;
+  if (getenv("TEMPO")) T[1] = (float)atof(getenv("TEMPO"));   // the moment of the saved still: 0.3 is the scene before it moves
   snprintf(nome, sizeof nome, "%s/indice.tsv", dir); ix = fopen(nome, "w"); assert(ix);
   for (i = 0; i < AJ_N_TELA; i++) {
     int op = TELA[i].op, v[MAXV], n, a, b, t, q, salvo; float menor = 100, anda = 0;
@@ -109,7 +111,7 @@ static void filme(const char *dir) {
     int op = -1, v[DM_MAX], n, dur;
     for (i = 0; i < AJ_N; i++) { size_t l = strlen(NOMES[i] + 3); if (!strncmp(s, NOMES[i] + 3, l) && (s[l] == ',' || !s[l])) op = i; }
     if (op < 0) { printf("[filme] unknown: %s\n", s); continue; }
-    focoOp = op; n = ajDemoValores(op, uxValorAtual(op), v); dur = (int)((n > 1 ? n : 1) * DM_PASSO * 30) + 6;
+    focoOp = op; n = ajDemoValores(op, uxValorAtual(op), v); dur = (int)((n > 1 ? n + !ehInterruptor(op) : 1) * DM_PASSO * 30) + 6;
     for (f = -40; f < dur; f++) {   // the first ones only load the pictures
       quadro(); ajCenaTrocaAtualizar(f < 0 ? 0.0f : 1.0f / 30);
       gfx_cor((GfxRect){ 0, 0, 1920, 1080 }, 0, 0.055f, 0.058f, 0.068f, 1);
@@ -123,6 +125,7 @@ static void filme(const char *dir) {
 }
 
 #include "ajustes_misura.inc"
+#include "ajustes_stati.inc"
 
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : ".";
@@ -140,9 +143,14 @@ int main(int argc, char **argv) {
   ajustes_iniciar();
   valor[AJ_IDIOMA] = IDIOMA_IT + 1; valor[AJ_ANIM] = 0;
   if (getenv("LAYOUT")) valor[AJ_HOME_LAYOUT] = atoi(getenv("LAYOUT"));
+  // Casa (2026-12-27): the rows that exist only while a style is in use (ajPalcoEmUso, ajMuralEmUso) are part of the tour.
+  fil_registrar("org.test_movie_palco", "Row", "Test", "movie", 10); assert(fil_definir_tipo("org.test_movie_palco", FIL_TIPO_PALCO));
+  valor[AJ_COLECAO_EXIBICAO] = VT_LAY_MURAL;
+  assert(ajOpcaoDisponivel(AJ_PALCO_FUNDO) && ajOpcaoDisponivel(AJ_MURAL_TITULOS));
   montarTela();
   if (argc > 2 && !strcmp(argv[2], "filme")) { filme(dir); return 0; }
   if (argc > 2 && !strcmp(argv[2], "misura")) { misuraJanela(dir); misura(dir); return 0; }
+  if (argc > 2 && !strcmp(argv[2], "stati")) return statiRighe(dir);
   if (argc > 2 && !strcmp(argv[2], "telas")) { misuraTelas(dir); return 0; }
   grade(dir);
   return 0;

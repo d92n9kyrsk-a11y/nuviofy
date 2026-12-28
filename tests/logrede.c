@@ -40,6 +40,7 @@ int main(void) {
   assert(logrede_segnala_linha("[trakt] sincronizado 12 itens"));
   assert(logrede_segnala_linha("algo qualquer status=503 no servidor"));
   assert(logrede_segnala_linha("Exception in thread main"));
+  assert(logrede_segnala_linha("[ciclo] app=voltou t=5 descanso=0 estagio=0 player=1 trailer=0/0 video=1/0 rss=440.0MB"));
   assert(!logrede_segnala_linha("FPS=59.9 pior=18.2ms janks=0 | pior-quadro: texto 1.0ms em 3 linhas"));
   assert(!logrede_segnala_linha("[tex] erro ao enviar textura 512x512"));
   assert(!logrede_segnala_linha("[mem] livre 512 MB"));

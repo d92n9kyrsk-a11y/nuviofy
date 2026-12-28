@@ -28,6 +28,7 @@ int natal_quer(const char *ajustes, int mes, int dia) {
 #if !defined(NV_ANDROID)
 int natal_cobre(void) { return 0; }
 int natal_visivel(void) { return 0; }
+int natal_inteira(void) { return 1; }
 int natal_sair(uint32_t ms, int zoom) { (void)ms; (void)zoom; return 0; }
 #endif
 

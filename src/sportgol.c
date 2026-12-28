@@ -294,7 +294,7 @@ static void desenharCartao(Cartao *c, GfxRect r, float a, Uint32 agora) {
     if (!c->pronto) {
       c->pronto = 1; c->quem[0] = 0;
       for (i = 0; i < c->nNomes; i++)
-        if (c->nomes[i][0] && (float)txt_largura(TXT_G28R, c->nomes[i]) <= resto) {
+        if (c->nomes[i][0] && (float)txt_largura_crua(TXT_G28R, c->nomes[i]) <= resto) {
           snprintf(c->quem, sizeof c->quem, "%s", c->nomes[i]);
           break;
         }
@@ -306,7 +306,7 @@ static void desenharCartao(Cartao *c, GfxRect r, float a, Uint32 agora) {
     txt_desenhar_alpha(p, xl, y2 - (float)p.h * 0.5f, a * cabe(xl, y2 - (float)p.h * 0.5f, (float)p.w, (float)p.h));
     if (c->quem[0]) {
       TxtLinha s = txt_linha(TXT_G28R, "\xc2\xb7", GC_TINTA3, GC_TINTA3, GC_TINTA3, 255);
-      TxtLinha q = txt_linha_corta(TXT_G28R, c->quem, GC_TINTA2, GC_TINTA2, GC_TINTA2, 255, resto);
+      TxtLinha q = txt_linha_corta_crua(TXT_G28R, c->quem, GC_TINTA2, GC_TINTA2, GC_TINTA2, 255, resto);
       float xs = xl + pw + 10.0f, xq = xl + pw + sw + 20.0f;
       txt_desenhar_alpha(s, xs, y2 - (float)s.h * 0.5f, a * cabe(xs, y2 - (float)s.h * 0.5f, (float)s.w, (float)s.h));
       txt_desenhar_alpha(q, xq, y2 - (float)q.h * 0.5f, a * cabe(xq, y2 - (float)q.h * 0.5f, (float)q.w, (float)q.h));

@@ -22,6 +22,10 @@
 #include <SDL2/SDL.h>
 
 void perfilsel_iniciar(void);
+// Casa (2026-12-27): R85, the same screen with the profile already chosen elsewhere (the menu of the top bar): the
+// cursor is on it and OK has been pressed, so a locked one asks for its PIN and the others open. An index that is not
+// in the list leaves the plain choice screen.
+void perfilsel_iniciar_em(int indice);
 void perfilsel_evento(const SDL_Event *e);
 void perfilsel_atualizar(float dt, Uint32 agora);
 void perfilsel_desenhar(Uint32 agora);

@@ -256,24 +256,27 @@ static int recomendada(const char *pref, int secundaria) {
   const char *emb[LEGUI_MAX_CAND];
   int tipos[LEGUI_MAX_CAND], mapa[LEGUI_MAX_CAND], ne = 0, i, r;
   Legenda *add;
-  int na = 0;
+  int na = 0, outra = -1;
   if (!pref || !*pref || !strcasecmp(pref, "none") || !strcmp(pref, "forced")) return -1;
   if (!secundaria) {
     for (i = 0; i < nCand; i++) if (cand[i].embutida) {
       emb[ne] = cand[i].idioma; tipos[ne] = cand[i].tipo; mapa[ne++] = i;
     }
     r = ling_legenda_auto_tipo(pref, "", 0, emb, tipos, ne, 1, NULL, 0, 1);
-    if (r >= 0) return mapa[r];
+    // Casa (2026-12-27): R87: as at start-up, the file's OTHER Spanish is advised only when no add-on has the one asked for.
+    if (r >= 0 && ling_variante_nota(emb[r], pref) != 1) return mapa[r];
+    if (r >= 0) outra = mapa[r];
   }
   add = malloc(sizeof *add * LEG_MAX);
-  if (!add) return -1;
+  if (!add) return outra;
   for (i = 0; i < nCand && na < LEG_MAX; i++)
     if (!cand[i].embutida && (!secundaria || legendasui_cand_secundaria_ok(&cand[i]))) {
       add[na] = cand[i].leg; mapa[na++] = i;
     }
   r = legauto_escolher(add, na, pref, legauto_midia(video_url_atual()), NULL, 0, 0);
+  if (r >= 0 && outra >= 0 && ling_variante_nota(add[r].idioma, pref) == 1) r = -1;
   free(add);
-  return r >= 0 ? mapa[r] : -1;
+  return r >= 0 ? mapa[r] : outra;
 }
 
 // montarLinhas roda TODO QUADRO (legendasui_corpo) e pedia a mesma decisao
@@ -363,6 +366,14 @@ static void montarLinhas(void) {
       for (g = 0; g < 3; g++)
         for (i = 0; i < nCand; i++) {
           if (usado[i] || (g < 2 && !ling_casa(cand[i].idioma, pref[g]))) continue;
+          // Casa (2026-12-27): of the two Spanish the preferred one opens the group, then the ones that do not say which.
+          if (g < 2 && ling_variante(pref[g])) {
+            int af;
+            for (af = 3; af > 0; af--)
+              for (j = i; j < nCand; j++)
+                if (!usado[j] && ling_afinidade(cand[j].idioma, pref[g]) == af) { usado[j] = 1; ordem[n++] = j; }
+            continue;
+          }
           for (j = i; j < nCand; j++)
             if (!usado[j] && (cand[i].idioma[0] ? cand[j].idioma[0] && ling_casa(cand[j].idioma, cand[i].idioma)
                                                 : !cand[j].idioma[0])) { usado[j] = 1; ordem[n++] = j; }
@@ -1157,7 +1168,11 @@ void legendasui_corpo(GfxRect c, float a) {
 // are up and squeezes to the side of a grown island (the subtitle panel).
 #define LEG2_LINHAS 4
 static float bandaFim;
-static float larguraSecundaria(void) { return NV_TELA_W - 120.0f; }
+// Casa (2026-12-28): narrower beside the sources panel (0 = the whole screen); the player moves the drawing.
+static float largMax;
+void legendasui_largura_maxima(float w) { largMax = w; }
+static float larguraSecundaria(void) { return largMax > 0.0f ? largMax : NV_TELA_W - 120.0f; }
+static float margemSecundaria(void) { return (NV_TELA_W - larguraSecundaria()) * 0.5f; }
 
 static void corEstilo(int i, int *r, int *g, int *b) {
   static const unsigned char c[VIDEO_LEG_NCORES][3] = {
@@ -1240,7 +1255,7 @@ void legendasui_desenhar_secundaria(const LegendasGeo *g) {
   VideoLegendaEstilo secundario;
   const VideoLegendaEstilo *e = &secundario;
   int n, i, nl = 0, r, gg, b, fundo, borda, posicao = ajustes_leg2_posicao();
-  float topo, x0 = 60.0f, x1 = 60.0f + larguraSecundaria(), alpha, y, altura = 0.0f;
+  float topo, x0 = margemSecundaria(), x1 = x0 + larguraSecundaria(), alpha, y, altura = 0.0f;
   TxtEstilo est;
   GfxRect il;
   bandaFim = 0.0f;
@@ -1261,7 +1276,7 @@ void legendasui_desenhar_secundaria(const LegendasGeo *g) {
       if (il.y + il.h + 16.0f < topo + 120.0f) topo = il.y + il.h + 16.0f;   // small pill: go under it
       else if (il.x + il.w * 0.5f > NV_TELA_W * 0.5f) x1 = il.x - 32.0f;
       else x0 = il.x + il.w + 32.0f;
-      if (x1 - x0 < 560.0f) { x0 = 60.0f; x1 = 60.0f + larguraSecundaria(); topo = il.y + il.h + 16.0f; }
+      if (x1 - x0 < 560.0f) { x0 = margemSecundaria(); x1 = x0 + larguraSecundaria(); topo = il.y + il.h + 16.0f; }
     }
   }
   for (i = 0; i < n && nl < LEG2_LINHAS; i++)

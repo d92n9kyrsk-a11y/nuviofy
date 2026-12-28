@@ -55,6 +55,10 @@ typedef struct {
 int   notasui_fontes_n(const NotasSecao *s);      // blocos de fonte (desenho)
 // CONTENT height (without the header that detail.c draws). Cheap: it rasterises nothing.
 float notasui_fontes_altura(const NotasSecao *s);
+// Casa (2026-12-27): G609, the place of the section while the scores are on their way: the height it has with the usual
+// handful of sources (one strip in "Uma linha") and the plates of the average card and of the blocks.
+float notasui_sagoma_altura(void);
+void  notasui_sagoma_desenhar(float x, float y, float a);
 // Draws with the top-left corner at (x, y); `y` may be off screen (costs
 // nothing). `foco[0]` is the focus spring 0..1 of the average card (NULL = none).
 // Returns the height used.

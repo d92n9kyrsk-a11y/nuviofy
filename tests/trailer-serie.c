@@ -19,6 +19,8 @@ void extras_teste_trailer_audio(const char *cod);
 void extras_teste_audio_pref(const char *v);
 void extras_teste_idiomas_video(const char *idioma, const char *original, char *dst, unsigned cap);
 void extras_teste_publicar_hero(const char *id, const char *corpo, const char *idioma);
+void extras_teste_hero_pendente(const char *id);
+long extras_teste_tmdb_do_id(const char *imdb, int *serie);
 const char *desc_tmdb_idioma(void) { return "en-US"; }
 
 static int falhas;
@@ -198,6 +200,42 @@ int main(void) {
     extras_teste_idiomas_video("en-US", "", idiomas, sizeof idiomas);
     check("automatic: fallback to UI language when no playback preference",
           strstr(idiomas, "en,null") != NULL);
+  }
+  // Casa (2026-12-26): B58. Titles whose id is "tmdb:N", and TMDB answering after Apple and IMDb in English.
+  {
+    const char *j = "{\"results\":[{\"site\":\"YouTube\",\"type\":\"Trailer\",\"key\":\"AbC_123-xYz\",\"iso_639_1\":\"en\"}]}";
+    char yt[16];
+    int s = 1;
+    TrailerCandidatos c;
+    const char *u = NULL;
+    int q = 0;
+    check("tmdb:550 asks for film 550", extras_teste_tmdb_do_id("tmdb:550", &s) == 550 && s == 1);
+    check("tmdb:m550 is a film", extras_teste_tmdb_do_id("tmdb:m550", &s) == 550 && s == 0);
+    check("tmdb:t1399:2:5 is series 1399", extras_teste_tmdb_do_id("tmdb:t1399:2:5", &s) == 1399 && s == 1);
+    check("an IMDb id and an empty tmdb: carry no TMDB number",
+          !extras_teste_tmdb_do_id("tt0000205", &s) && !extras_teste_tmdb_do_id("tmdb:", &s));
+    extras_teste_publicar_hero("tmdb:1399", j, "en-US");
+    check("the trailer of a tmdb: title is found, from its episode too",
+          extras_hero_trailer_obter("tmdb:1399", yt, sizeof yt) && !strcmp(yt, "AbC_123-xYz") &&
+          extras_hero_trailer_obter("tmdb:1399:2:5", yt, sizeof yt));
+    check("another tmdb: title does not take it", !extras_hero_trailer_obter("tmdb:139", yt, sizeof yt));
+
+    memset(&c, 0, sizeof c);
+    c.appleRespondeu = c.imdbRespondeu = 1;   // both said "no trailer"
+    trailerfonte_definir_so_idioma(0);
+    extras_teste_hero_pendente("tt0000207");
+    c.youtubeIdiomaPreferido = extras_hero_trailer_idioma_preferido("tt0000207");
+    c.youtubeRespondeu = extras_hero_trailer_respondeu("tt0000207");
+    check("English: TMDB still answering holds the choice",
+          c.youtubeIdiomaPreferido == 0 && !c.youtubeRespondeu &&
+          trailerfonte_escolher_destaque(TRF_AUTO, 1, &c, &u, &q) == TRF_ESPERA);
+    check("a title nobody asked TMDB about does not wait",
+          extras_hero_trailer_respondeu("tt0000999") && extras_hero_trailer_respondeu("kitsu:12"));
+    extras_teste_publicar_hero("tt0000207", j, "en-US");
+    c.youtubeRespondeu = extras_hero_trailer_respondeu("tt0000207");
+    c.youtube = extras_hero_trailer_obter("tt0000207", yt, sizeof yt) ? yt : NULL;
+    check("English: the YouTube trailer that arrives after is used",
+          c.youtubeRespondeu && trailerfonte_escolher_destaque(TRF_AUTO, 1, &c, &u, &q) == TRF_ABRE && q == TRF_YOUTUBE);
   }
   puts(falhas ? "trailer-serie: FALHOU" : "trailer-serie: tudo ok");
   return falhas ? 1 : 0;

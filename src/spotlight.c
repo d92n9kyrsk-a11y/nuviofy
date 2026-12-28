@@ -45,12 +45,15 @@
 #include "addons.h"
 #include "teclado.h"
 #include "gfx.h"
+#include "sagoma.h"   // Casa (2026-12-27)
 #include "text.h"
 #include "tex_cache.h"
 #include "anim.h"
 #include "layout.h"
 #include "segurar.h"
 #include "ajustes.h"
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
+#include "confirma.h"   // Casa (2026-12-27)
 #include "ajustes_ux.h"
 #include "idioma.h"
 #include "posterprov.h"
@@ -154,10 +157,14 @@ enum {
   L_LIMPAR,
   L_AJUSTE,
   L_GUIA,         // recurso do Guia de uso (modo guia)
+  // Casa (2026-12-27): the places still waiting for their title or person, the same size as the real rows.
+  L_SAG_TOPO,
+  L_SAG_TITULO,
+  L_SAG_PESSOA,
 };
 // Heights WITHOUT gaps between rows, like the .row elements of the mockup: the best
 // result is 140 of art + 16 above and below, the title row 62 of poster + 12.
-static const float ALTURA[] = { 50, 64, 172, 86, 86, 86, 86, 72, 72, 64, 64, 80, 76 };
+static const float ALTURA[] = { 50, 64, 172, 86, 86, 86, 86, 72, 72, 64, 64, 80, 76, 172, 86, 86 };
 
 typedef struct {
   int  tipo;
@@ -175,10 +182,26 @@ typedef struct {
   char id[80];
   char base[600];
   char chave[96];    // identidade, para foco e entrada sobreviverem a remontagem
+  int  posto;        // Casa (2026-12-27): its fixed place (1.. = titles, SP_POSTO_PES.. = people), 0 = none
   float y, h;
 } Linha;
 
 static Linha lin[SP_MAX_LIN];
+// Casa (2026-12-27): FIXED PLACES (the owner: "all the components of the pages must already be in place"). While the addons answer,
+// the list already has its places: the best result, SP_MAX_TIT - 1 titles, the people. A title takes the first free place; once
+// it has been ON SCREEN it never leaves it, the ones nobody has seen yet can still be reordered. The best result is decided at
+// once when a title is equal to the text, otherwise SP_MIGLIORE_MS after the first answer, and never changes afterwards.
+// Places nobody took are at the bottom and leave when the search ends.
+#define SP_MAX_TIT        9
+#define SP_SAG_PES        3
+#define SP_POSTO_PES      40
+#define SP_MIGLIORE_MS    1000u
+#define SP_MIGLIORE_MAX_MS 3000u
+static Linha postoT[SP_MAX_TIT];           // the row in each place; [0] = the best result
+static unsigned char postoVisto[SP_MAX_TIT];   // 0 = free or never seen, 1 = its title stays there, 2 = drawn, so its picture stays too
+static Uint32 spPartito, spPrima;          // when this text was asked for, and its first answer (0 = none yet)
+static unsigned spStadio;                  // spStadioOra() at the last assembly
+static int   spFocoPend;                   // Down before the best result was there: the focus goes to it when it is
 static int   nLin;
 static float animLin[SP_MAX_LIN], entraLin[SP_MAX_LIN];
 
@@ -209,7 +232,7 @@ static int   nConsulta;
 static char  montada[SP_MAX_TXT];  // consulta da ultima remontagem
 static int   ultimoRemoto = -1, ultimoBuscando = -1, ultimaGeracao = -1;
 static unsigned ultimaGerPessoa;
-static unsigned ultimaRevCatalogo;
+static unsigned ultimaRevCatalogo, ultimaRevIdade;
 static float scrollY, scrollAlvo, velY;
 #ifdef NV_TOUCH_UI
 static ToqueRolagem toqueSpot;
@@ -321,7 +344,9 @@ static GfxRect teclaRect(int f, int c) {
 }
 
 // --- Montagem da lista --------------------------------------------------------------
-static int focavel(int tipo) { return tipo != L_CAB && tipo != L_AVISO; }
+static int ehTitulo(int tipo) { return tipo == L_TOPO || tipo == L_TITULO; }
+// Casa (2026-12-27): a place still on its way is no stop for the focus.
+static int focavel(int tipo) { return tipo != L_CAB && tipo != L_AVISO && tipo < L_SAG_TOPO; }
 
 static Linha *nova(int tipo) {
   Linha *l;
@@ -372,6 +397,51 @@ static void metaTitulo(const CatItem *ci, char *dst, size_t n) {
            (ci->meta[0] || tp[0]) && nota[0] ? " \xc2\xb7 " : "", nota);
 }
 
+// Casa (2026-12-27): bit 1 = the best result can be decided, 2 = the addons have all answered, 4 = the people have.
+static IdadeAttesa spEta;   // Casa (2026-12-28): in a kids profile the ages of the titles are waited for as well
+static int spVem(void) { return nv_idade_attesa(&spEta, desc_buscando(), SDL_GetTicks()); }
+static unsigned spStadioOra(void) {
+  const Uint32 ora = SDL_GetTicks();
+  const int fine = !spVem();
+  return (fine || (spPrima && ora - spPrima >= SP_MIGLIORE_MS) || ora - spPartito >= SP_MIGLIORE_MAX_MS ? 1u : 0u) |
+         (fine ? 2u : 0u) | (spotpessoa_pendente(consulta) ? 0u : 4u);
+}
+static int spMiglioreAtteso(void) {
+  int i;
+  for (i = 0; i < nLin; i++) if (lin[i].tipo == L_SAG_TOPO) return 1;
+  return 0;
+}
+// Casa (2026-12-28): once the best result can be decided (bit 1) its empty place only says that the addons are still being asked.
+// A person's name has no title for it: Down waited there for the slowest addon with the people already on screen. It reads the
+// stage of the rows on screen (spStadio), so the focus never leaves one frame before the best result takes its place.
+static int spPrimaDelMigliore(void) { return spMiglioreAtteso() && !(spStadio & 1u); }
+static int spRigheInArrivo(void) {   // an empty place of any kind (title or person) is still on screen
+  for (int i = 0; i < nLin; i++) if (lin[i].tipo >= L_SAG_TOPO) return 1;
+  return 0;
+}
+static void sagomaLinha(int tipo, int posto) {
+  Linha *l = nova(tipo);
+  if (!l) return;
+  l->posto = posto;
+  snprintf(l->chave, sizeof l->chave, "sag|%d", posto);
+}
+// A group assembled again keeps the order it had: what arrived later goes after it.
+static void tenerOrdine(int da, char (*antes)[96], int nAntes) {
+  static Linha tmp;
+  int w = da, k, r;
+  for (k = 0; k < nAntes && w < nLin; k++)
+    for (r = w; r < nLin; r++) {
+      if (!lin[r].chave[0] || strcmp(lin[r].chave, antes[k])) continue;
+      if (r != w) {
+        tmp = lin[r];
+        memmove(&lin[w + 1], &lin[w], (size_t)(r - w) * sizeof lin[0]);
+        lin[w] = tmp;
+      }
+      w++;
+      break;
+    }
+}
+
 static const char *arteDe(const CatItem *ci, int paisagem) {
   const char *a;
   if (paisagem && ci->backdrop[0]) return ci->backdrop;
@@ -408,6 +478,35 @@ static void linhaTitulo(int tipo, int idx) {
   snprintf(l->chave, sizeof l->chave, "t|%s|%s", ci->imdb, ci->titulo);
 }
 
+// Casa (2026-12-27): the same title, by its id (by its name when it has none).
+static int spStesso(const Linha *l, const CatItem *ci) {
+  return ci && (l->id[0] || ci->imdb[0] ? !strcmp(l->id, ci->imdb) : !strcmp(l->t1, ci->titulo));
+}
+static int spPostoVisto(const CatItem *ci) {
+  int k;
+  for (k = 0; k < SP_MAX_TIT; k++) if (postoVisto[k] && spStesso(&postoT[k], ci)) return 1;
+  return 0;
+}
+// The row of the title `idx` in its place. One that has been drawn keeps its picture and its words: a better copy of the same title
+// is for the next search. What was missing can still arrive.
+static void spPosto(int tipo, int idx, int k) {
+  const int prima = nLin;
+  Linha *l;
+  linhaTitulo(tipo, idx);
+  if (nLin == prima) return;
+  l = &lin[prima];
+  l->posto = 1 + k;
+  if (postoVisto[k] == 2 && spStesso(&postoT[k], cat_item(idx))) {
+    const Linha *v = &postoT[k];
+    if (v->arte[0] && !tex_falhou(v->arte)) { memcpy(l->arte, v->arte, sizeof l->arte); l->paisagem = v->paisagem; }
+    memcpy(l->t1, v->t1, sizeof l->t1);
+    if (v->t2[0]) memcpy(l->t2, v->t2, sizeof l->t2);
+    if (v->genero[0]) memcpy(l->genero, v->genero, sizeof l->genero);
+    memcpy(l->chave, v->chave, sizeof l->chave);
+  }
+  postoT[k] = *l;
+}
+
 typedef struct { int idx, pont, ordem; } Cand;
 static int candCmp(const void *a, const void *b) {
   const Cand *x = a, *y = b;
@@ -415,7 +514,6 @@ static int candCmp(const void *a, const void *b) {
   return x->ordem - y->ordem;
 }
 
-#define SP_MAX_TIT 9
 static int tituloDoUsuario(const CatItem *ci) {
   return ci->naLista || ci->naColecao || ci->progresso > 0 || ci->retomadoMs > 0;
 }
@@ -481,6 +579,7 @@ static void montarTitulos(const char *alvo) {
       bonus = tituloDoUsuario(ci) || (cf && !strcmp(cf->chave, "continue_watching")) ? 15 : 5;
       busca_normalizar(ci->titulo, nome, sizeof nome);
       if (!(p = pontuar(nome, alvo))) continue;
+      if (nv_idade_oculta(ci)) continue;   // Casa (2026-12-27): R81
       for (k = 0; k < nc; k++) {
         const CatItem *o = c[k].idx >= 0 ? cat_item(c[k].idx) : NULL;
         if (c[k].idx == idx || (o && ci->imdb[0] && !strcmp(o->imdb, ci->imdb))) {
@@ -535,19 +634,48 @@ static void montarTitulos(const char *alvo) {
           junta = k;
         }
       }
-      if (junta >= 0) { sai[i] = 1; if (c[i].pont > c[junta].pont) c[junta].pont = c[i].pont; }
+      if (junta >= 0) {
+        // Casa (2026-12-27): the copy already on screen stays: swapping it would change the row under the eyes.
+        if (spPostoVisto(a)) { sai[junta] = 1; if (c[junta].pont > c[i].pont) c[i].pont = c[junta].pont; }
+        else { sai[i] = 1; if (c[i].pont > c[junta].pont) c[junta].pont = c[i].pont; }
+      }
     }
     for (i = 0; i < nc; i++) if (!sai[i]) c[w++] = c[i];
     nc = w;
     qsort(c, (size_t)nc, sizeof *c, candCmp); }
-  if (nc > 64) nc = 64;
-  if (nc > 0) {
-    cabecalho(i18n("Melhor resultado"));
-    linhaTitulo(L_TOPO, c[0].idx);
-  }
-  if (nc > 1) {
-    cabecalho(i18n("Títulos"));
-    for (i = 1; i < nc && i < SP_MAX_TIT; i++) linhaTitulo(L_TITULO, c[i].idx);
+  // Casa (2026-12-27): each title to its place (see SP_MAX_TIT).
+  { int slot[SP_MAX_TIT], k, cab = 0;
+    unsigned char preso[capacidade];
+    const unsigned stadio = spStadio;
+    memset(preso, 0, sizeof preso);
+    for (k = 0; k < SP_MAX_TIT; k++) {
+      slot[k] = -1;
+      if (postoVisto[k]) for (i = 0; i < nc; i++)
+        if (!preso[i] && spStesso(&postoT[k], cat_item(c[i].idx))) { slot[k] = c[i].idx; preso[i] = 1; break; }
+      if (slot[k] < 0) postoVisto[k] = 0;
+    }
+    if (slot[0] < 0) for (i = 0; i < nc; i++) if (!preso[i]) {
+      const CatItem *ci = cat_item(c[i].idx);
+      preso[i] = 1;   // not decided yet: it is not listed below either, or it would be seen there and then move up
+      busca_normalizar(ci ? ci->titulo : "", nome, sizeof nome);
+      if ((stadio & 1u) || pontuar(nome, alvo) == 100) { slot[0] = c[i].idx; postoVisto[0] = 1; }
+      break;
+    }
+    for (k = 1, i = 0; k < SP_MAX_TIT; k++) if (slot[k] < 0) {
+      while (i < nc && preso[i]) i++;
+      if (i < nc) { slot[k] = c[i].idx; preso[i] = 1; }
+    }
+    if (slot[0] >= 0 || !(stadio & 2u)) {
+      cabecalho(i18n("Melhor resultado"));
+      if (slot[0] >= 0) spPosto(L_TOPO, slot[0], 0);
+      else sagomaLinha(L_SAG_TOPO, 1);
+    }
+    for (k = 1; k < SP_MAX_TIT; k++) {
+      if (slot[k] < 0 && (stadio & 2u)) continue;
+      if (!cab) { cabecalho(i18n("Títulos")); cab = 1; }
+      if (slot[k] >= 0) spPosto(L_TITULO, slot[k], k);
+      else sagomaLinha(L_SAG_TITULO, 1 + k);
+    }
   }
 }
 
@@ -883,6 +1011,17 @@ static void montarGuia(const char *q) {
   snprintf(consultaRealce, sizeof consultaRealce, "%s", q);
 }
 
+// Casa (2026-12-27): people, collections, channels, catalogs, each group in the order it already had.
+static void spGruppiFermi(int da, char (*antes)[96], int nAntes) {
+  int i, fim = nLin, ini;
+  for (i = da; i < fim; i = ini) {
+    for (ini = i + 1; ini < fim && lin[ini].tipo != L_CAB; ini++) ;
+    nLin = ini;                       // only this group
+    tenerOrdine(i + 1, antes, nAntes);
+    nLin = fim;
+  }
+}
+
 static void remontar(void) {
 #ifdef NV_TOUCH_UI
   if (strcmp(montada, consulta)) toquerol_limpar(&toqueSpot);
@@ -890,12 +1029,27 @@ static void remontar(void) {
   char alvo[SP_MAX_TXT * 2];
   char chaveFoco[96] = "";
   static char chavesAntes[SP_MAX_LIN][96];
+  int sagAntes[SP_MAX_LIN];                 // Casa (2026-12-27): the place of the rows that were a skeleton
+  float yFoco = 0.0f;
+  const int ferma = !modoAjustes && !modoGuia && !strcmp(montada, consulta);
   float entraAntes[SP_MAX_LIN];
   int nAntes = nLin, i, j;
   // Publication during assembly must stay pending until the next frame.
   ultimaRevCatalogo = cat_revisao_itens();
-  if (focoL >= 0 && focoL < nLin) snprintf(chaveFoco, sizeof chaveFoco, "%s", lin[focoL].chave);
-  for (i = 0; i < nLin; i++) { memcpy(chavesAntes[i], lin[i].chave, 96); entraAntes[i] = entraLin[i]; }
+  ultimaRevIdade = nv_idade_revisao();   // Casa (2026-12-27): R81
+  // Casa (2026-12-27): with the focus still in the field, Down must go to the first row, which may have arrived after the others.
+  if (focoL >= 0 && focoL < nLin && (painel == P_LISTA || modoAjustes || modoGuia)) {
+    snprintf(chaveFoco, sizeof chaveFoco, "%s", lin[focoL].chave);
+    yFoco = lin[focoL].y;
+  }
+  for (i = 0; i < nLin; i++) {
+    memcpy(chavesAntes[i], lin[i].chave, 96); entraAntes[i] = entraLin[i];
+    sagAntes[i] = lin[i].tipo >= L_SAG_TOPO ? lin[i].posto : 0;
+  }
+  if (!ferma) {   // another text: nothing of it has been seen yet
+    memset(postoVisto, 0, sizeof postoVisto);
+    spPartito = SDL_GetTicks(); spPrima = 0; spFocoPend = 0;
+  }
   snprintf(montada, sizeof montada, "%s", consulta);
   nLin = 0;
   busca_normalizar(consulta, alvo, sizeof alvo);
@@ -916,19 +1070,28 @@ static void remontar(void) {
   spotpessoa_pedir(consulta, SDL_GetTicks());
   if (busca_codepoints(alvo) < 2) montarVazio();
   else {
+    int dopo, attesa;
     desc_buscar(consulta);
+    if (!spPrima && desc_busca_chegou(consulta)) spPrima = SDL_GetTicks() ? SDL_GetTicks() : 1u;
+    spStadio = spStadioOra();
     montarTitulos(alvo);
+    dopo = nLin;
     montarPessoas(alvo);
-    montarColecoes(alvo);
-    montarCanais(alvo);
-    montarCatalogos(alvo);
-    if (desc_buscando()) {
-      Linha *l = nova(L_AVISO);
-      if (l) { snprintf(l->t1, sizeof l->t1, "%s", i18n("Buscando nos seus addons…"));
-               snprintf(l->chave, sizeof l->chave, "aviso"); }
-    } else if (nLin == 0) {
-      montarAjustes(consulta);
+    // Casa (2026-12-27): the people keep their places too, and what is below them waits for them, or it would be pushed down.
+    if (!(spStadio & 4u)) {
+      if (nLin == dopo) cabecalho(i18n("Pessoas"));
+      while (nLin - dopo - 1 < SP_SAG_PES && nLin < SP_MAX_LIN) sagomaLinha(L_SAG_PESSOA, SP_POSTO_PES + nLin - dopo - 1);
+    } else {
+      montarColecoes(alvo);
+      montarCanais(alvo);
+      montarCatalogos(alvo);
     }
+    if (ferma) spGruppiFermi(dopo, chavesAntes, nAntes);
+    for (i = dopo; i < nLin && (lin[i].tipo == L_PESSOA || i == dopo); i++)
+      if (lin[i].tipo == L_PESSOA) lin[i].posto = SP_POSTO_PES + i - dopo - 1;
+    // The addons are still being asked: the skeletons say it, in the places the titles will take.
+    attesa = spVem();
+    if (nLin == 0 && !attesa) montarAjustes(consulta);
     if (nLin == 0) {
       Linha *l = nova(L_AVISO);
       if (l) { snprintf(l->t1, sizeof l->t1, i18n("Nada encontrado para “%s”."), consulta);
@@ -950,13 +1113,25 @@ static void remontar(void) {
       entraLin[i] = 0.0f;
       for (j = 0; j < nAntes; j++)
         if (lin[i].chave[0] && !strcmp(chavesAntes[j], lin[i].chave)) { entraLin[i] = entraAntes[j]; break; }
+      // Casa (2026-12-27): what takes the place of a skeleton appears there, without sliding in.
+      if (j == nAntes && ferma && lin[i].posto)
+        for (j = 0; j < nAntes; j++) if (sagAntes[j] == lin[i].posto) { entraLin[i] = entraAntes[j]; break; }
     } }
   memset(animLin, 0, sizeof animLin);
   focoL = -1;
   if (chaveFoco[0])
     for (i = 0; i < nLin; i++) if (!strcmp(lin[i].chave, chaveFoco)) { focoL = i; break; }
+  // Casa (2026-12-27): the empty places above the focus have left: the page moves with it, so what is being looked at stays still.
+  if (ferma && painel == P_LISTA && focoL >= 0 && lin[focoL].y != yFoco) {
+    scrollY = fmaxf(0.0f, scrollY + lin[focoL].y - yFoco);
+    scrollAlvo = fmaxf(0.0f, scrollAlvo + lin[focoL].y - yFoco);
+  }
   if (focoL < 0) for (i = 0; i < nLin; i++) if (focavel(lin[i].tipo)) { focoL = i; break; }
   if (focoL < 0 && painel == P_LISTA) painel = P_CAMPO;
+  if (spFocoPend && !spPrimaDelMigliore() && (focoL >= 0 || !spRigheInArrivo())) {   // nothing to stand on yet: it keeps waiting
+    spFocoPend = 0;
+    if (focoL >= 0) { painel = P_LISTA; kbAberto = 0; }
+  }
   ultimoRemoto = !modoAjustes && busca_codepoints(alvo) >= 2 ? remotoTotal() : -1;
   ultimoBuscando = modoAjustes ? 0 : desc_buscando();
   ultimaGeracao = modoAjustes ? 0 : desc_busca_geracao();
@@ -1183,6 +1358,19 @@ int spot_pediu(SpotPedido *p) {
   return 1;
 }
 
+// Casa (2026-12-27): emptying the recent searches cannot be undone: it asks first (confirma.h), like the Search page.
+static void limparRecentesSim(int arg) {
+  (void)arg;
+  buscasrec_limpar();
+  if (!aberto) return;
+  painel = P_CAMPO;
+  remontar();
+}
+static void limparRecentes(void) {
+  okPress = okLongo = 0;   // the release of this OK goes to the window
+  confirma_abrir("Buscas recentes", "Limpar as buscas recentes?", "A lista de buscas deste perfil fica vazia.", "Limpar",
+                 limparRecentesSim, 0);
+}
 static void acionar(int i) {
   Linha *l;
   if (i < 0 || i >= nLin) return;
@@ -1196,9 +1384,7 @@ static void acionar(int i) {
       remontar();
       return;
     case L_LIMPAR:
-      buscasrec_limpar();
-      painel = P_CAMPO;
-      remontar();
+      limparRecentes();
       return;
     case L_TOPO: case L_TITULO:
       // Events may arrive before the update that observes the publication.
@@ -1235,10 +1421,31 @@ static void acionar(int i) {
   spot_fechar();
 }
 
+// Casa (2026-12-27): HOLDING OK ON A TITLE opens its menu, as on every poster (app.c, SPOT_MENU). The box closes under it and
+// comes back as it was if the menu closes with nothing chosen (spot_retomar).
+static void menuDoTitulo(int i) {
+  int idx;
+  if (i < 0 || i >= nLin) return;
+  idx = cat_indice_vivo(lin[i].ref, lin[i].id);
+  if (idx < 0) { remontar(); return; }
+  memset(&pedido, 0, sizeof pedido);
+  pedido.tipo = SPOT_MENU; pedido.indice = idx;
+  registrar();
+  temPedido = 1;
+  spot_fechar();
+}
+void spot_retomar(void) {
+  if (aberto || modoAjustes || !nLin) return;
+  memset(&spJan, 0, sizeof spJan);
+  aberto = 1; temPedido = 0; okPress = okLongo = 0;
+  kbAberto = 0;
+  painel = focoL >= 0 && focoL < nLin ? P_LISTA : P_CAMPO;
+}
+
 static void removerRecente(int i) {
   if (i < 0 || i >= nLin) return;
   if (lin[i].tipo == L_RECENTE) buscasrec_remover(lin[i].ref);
-  else if (lin[i].tipo == L_LIMPAR) buscasrec_limpar();
+  else if (lin[i].tipo == L_LIMPAR) { limparRecentes(); return; }
   else return;
   remontar();
 }
@@ -1263,8 +1470,10 @@ static void moverLista(int d) {
 
 // Going down to the results CLOSES the app keyboard: it only serves the field.
 static void entrarLista(void) {
+  if (spPrimaDelMigliore()) { spFocoPend = 1; return; }   // Casa (2026-12-27): it goes there as soon as the best result is known
   if (focoL < 0 || focoL >= nLin || !focavel(lin[focoL].tipo)) focoL = primeiraFocavel();
   if (focoL >= 0) { painel = P_LISTA; kbAberto = 0; }
+  else if (spRigheInArrivo()) spFocoPend = 1;
 }
 
 static void aplicarTecla(void) {
@@ -1350,22 +1559,24 @@ void spot_evento(const SDL_Event *e) {
   }
   if (e->type != SDL_KEYDOWN && e->type != SDL_KEYUP) return;
   k = e->key.keysym.sym;
+  if (e->type == SDL_KEYDOWN) spFocoPend = 0;   // Casa (2026-12-27): any other key means something else
 
   // OK on a recent search decides on RELEASE (tap = search, hold = remove), like the
-  // pills on the Search screen.
+  // pills on the Search screen. Casa (2026-12-27): so does a title (tap = its page, hold = its menu).
   if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && painel == P_LISTA && focoL >= 0 && focoL < nLin &&
-      (lin[focoL].tipo == L_RECENTE || lin[focoL].tipo == L_LIMPAR)) {
+      (lin[focoL].tipo == L_RECENTE || lin[focoL].tipo == L_LIMPAR || ehTitulo(lin[focoL].tipo))) {
     if (e->type == SDL_KEYDOWN) {
-      if (!okPress) { okPress = 1; okLongo = 0; okDesde = SDL_GetTicks(); }
+      if (!okPress && !e->key.repeat) { okPress = 1; okLongo = 0; okDesde = SDL_GetTicks(); }
     } else if (okPress) {
       okPress = 0;
       if (okLongo) okLongo = 0;
-      else if (ponteiro_ok_longo()) removerRecente(focoL);
+      else if (ponteiro_ok_longo()) { if (ehTitulo(lin[focoL].tipo)) menuDoTitulo(focoL); else removerRecente(focoL); }
       else acionar(focoL);
     }
     return;
   }
   if (e->type != SDL_KEYDOWN) { okPress = 0; return; }
+  okPress = okLongo = 0;   // Casa (2026-12-27): any other key gives up the hold: an arrow pressed with OK down removed the search it landed on
 
   if (modoAjustes && (k == SDLK_AC_BACK || k == SDLK_ESCAPE ||
       e->key.keysym.scancode == NV_SCANCODE_BACK)) {
@@ -1510,11 +1721,12 @@ void spot_atualizar(float dt, Uint32 agora) {
   // term changes or when the search ends (the "Buscando..." notice goes away).
   if (!modoAjustes) spotpessoa_atualizar(agora);
   if (strcmp(montada, consulta) ||
-      (!modoAjustes && cat_revisao_itens() != ultimaRevCatalogo)) remontar();
+      (!modoAjustes && (cat_revisao_itens() != ultimaRevCatalogo || nv_idade_revisao() != ultimaRevIdade))) remontar();
   else if (!modoAjustes && nConsulta >= 2) {
     int n = remotoTotal(), b = desc_buscando(), g = desc_busca_geracao();
     if (n != ultimoRemoto || b != ultimoBuscando || g != ultimaGeracao ||
-        spotpessoa_geracao() != ultimaGerPessoa) remontar();
+        spotpessoa_geracao() != ultimaGerPessoa ||
+        (busca_codepoints(consulta) >= 2 && spStadioOra() != spStadio)) remontar();   // Casa (2026-12-27): also when a wait is over
   }
   corpoH = corpoPasso(&corpoV, corpoH, corpoAlvo(), dt);
   if (corpoH < 0.0f) { corpoH = 0.0f; if (corpoV < 0.0f) corpoV = 0.0f; }
@@ -1546,7 +1758,9 @@ void spot_atualizar(float dt, Uint32 agora) {
   }
   if (painel == P_LISTA && okPress && !okLongo && segurar_venceu(agora, okDesde ? okDesde : 1, "spotlight recentes")) {
     okLongo = 1;
-    removerRecente(focoL);
+    if (focoL >= 0 && focoL < nLin && ehTitulo(lin[focoL].tipo)) menuDoTitulo(focoL);
+    else removerRecente(focoL);
+    if (!aberto) return;
   }
   if (painel != P_LISTA) okPress = okLongo = 0;
   // Scrolling: only what is needed for the focused row to fit (with its group header
@@ -1668,7 +1882,7 @@ static void desenhaCampo(float dy, float a, Uint32 agora) {
   if (modoAjustes && nConsulta && !ouve) {
     char up[96];
     float w;
-    idioma_maiusc_em(ajustes_idioma(), up, sizeof up, i18n(modoGuia ? "Buscar no guia" : "Buscar nos ajustes"));
+    idioma_maiusc_em(ajustes_idioma(), up, sizeof up, i18n(modoGuia ? "Guia de uso" : "Buscar nos ajustes"));
     w = txt_tracking(TXT_MINI, up, SP_TINTA, -1, 0, 0, 2.1f);
     if (xMax - w - 30.0f > tx + 200.0f) {
       TxtLinha m = txt_linha(TXT_MINI, "M", SP_TINTA, 255);
@@ -1677,13 +1891,13 @@ static void desenhaCampo(float dy, float a, Uint32 agora) {
     }
   }
   if (nConsulta) {
-    TxtLinha l = txt_linha_corta(TXT_CALLOUT, consulta, SP_TINTA, 255, xMax - tx - 10.0f);
+    TxtLinha l = txt_linha_corta_crua(TXT_CALLOUT, consulta, SP_TINTA, 255, xMax - tx - 10.0f);
     txt_desenhar_alpha(l, tx, ty - l.h * 0.5f, a);
     tx += l.w + 2.0f;
   } else {
     const char *ph = ouve ? i18n(st_estado() == ST_PERMISSAO ? "Permita o microfone para falar…" : "Ouvindo…")
                    : av[0] ? i18n(av)
-                   : modoAjustes ? i18n(modoGuia ? "Buscar no guia" : "Buscar nos ajustes")
+                   : modoAjustes ? i18n(modoGuia ? "Buscar" : "Buscar nos ajustes")   // Casa (2026-12-28): "Buscar no guia" is the TV guide's
                    : i18n(comMic ? "Buscar ou falar: filmes, séries, pessoas, canais"
                                  : "Buscar filmes, séries, pessoas e canais");
     int amb = !ouve && av[0];
@@ -1793,9 +2007,11 @@ static void desenhaTeclado(float dy, float a) {
       if (ic) gfx_icone((GfxRect){ t.x + (t.w - 30) * 0.5f, t.y + (t.h - 30) * 0.5f, 30, 30 }, ic,
                         tom / 255.0f, tom / 255.0f, tom / 255.0f, a);
       else {
-        TxtLinha l = spTelefone()
-          ? txt_linha_corta(f < kbFil ? TXT_PAINEL_ITEM : TXT_CAPTION, s, tom, tom, tom, 255, t.w - 12.0f)
-          : txt_linha(f < kbFil ? TXT_PAINEL_ITEM : TXT_CAPTION, s, tom, tom, tom, 255);
+        // Casa (2026-12-27): the letters never go through the translations (see txt_linha_crua).
+        TxtLinha l = f < kbFil ? txt_linha_crua(TXT_PAINEL_ITEM, s, tom, tom, tom, 255)
+          : spTelefone()
+          ? txt_linha_corta(TXT_CAPTION, s, tom, tom, tom, 255, t.w - 12.0f)
+          : txt_linha(TXT_CAPTION, s, tom, tom, tom, 255);
         txt_desenhar_alpha(l, t.x + (t.w - l.w) * 0.5f, t.y + (t.h - l.h) * 0.5f, a);
       }
     }
@@ -1807,7 +2023,10 @@ static void desenhaTeclado(float dy, float a) {
 // Art of one line in the rectangle `r`, with a skeleton until it arrives.
 static void arte(GfxRect r, const char *url, float raio, int circulo, float a) {
   GLuint tex = (url && url[0]) ? tex_obter_larg(url, r.w) : 0;
+  float vem = sagoma_revela(url, tex != 0, SDL_GetTicks());   // Casa (2026-12-27): the picture fades in over its skeleton
   if (tex) {
+    if (vem < 0.995f) sagoma_caixa(r, circulo ? 0.5f : raio, a);
+    a *= vem;
     if (circulo) gfx_rect(r, tex, GFX_AVATAR, 0, 0, 0, 0.0f, 0, 0, 0, a);
     else {
       gfx_tex_aspect_atual = tex_aspecto(url);
@@ -1823,7 +2042,8 @@ static void arte(GfxRect r, const char *url, float raio, int circulo, float a) {
 // 15/700 em caixa alta, espacado (.14em), branco a 45 %, colado embaixo.
 static void kicker(const char *t, float x, float yBase, float a) {
   char up[200];
-  idioma_maiusc_em(ajustes_idioma(), up, sizeof up, t);
+  // Casa (2026-12-26): G605, translated before the uppercase (an uppercase Portuguese caption no longer matches the table).
+  idioma_maiusc_em(ajustes_idioma(), up, sizeof up, i18n(t));
   { TxtLinha l = txt_linha(TXT_MINI, "M", SP_TINTA, 255);
     txt_tracking(TXT_MINI, up, SP_TINTA, x, yBase - l.h, .45f * a, 2.1f); }
 }
@@ -1961,6 +2181,39 @@ static void spFocoCru(GfxRect r, float raioPx, float f, float a) {
   else if (ajustes_vidro()) gfx_cor(r, rr, 1, 1, 1, .12f * f * a);
   else gfx_cor(r, rr, .17f, .176f, .204f, f * a);
 }
+// The long-press bar at the foot of the focused row. On a title it waits for the press to be more than a tap.
+static void barraSegurar(int i, GfxRect r, float a) {
+  float p;
+  if (painel != P_LISTA || i != focoL || !okPress || okLongo) return;
+  p = anim_clamp((SDL_GetTicks() - okDesde) / (float)NV_HOLD_MS, 0.0f, 1.0f);
+  if (p > (ehTitulo(lin[i].tipo) ? 0.25f : 0.02f))
+    gfx_cor((GfxRect){ r.x + 18.0f, r.y + r.h - 8.0f, (r.w - 36.0f) * p, 4.0f }, 0.5f, 1, 1, 1, 0.9f * a);
+}
+// Casa (2026-12-27): the same boxes and lines of text the real row has (L_TOPO, L_TITULO, L_PESSOA below).
+static void desenhaSagoma(int tipo, GfxRect r, float a) {
+  if (tipo == L_SAG_TOPO) {
+    GfxRect art = { r.x + 16.0f, r.y + 16.0f, 250.0f, r.h - 32.0f };
+    float th = txt_linha(TXT_ROW_TITULO, "A", SP_TINTA, 255).h, mh = txt_linha(TXT_ILHA_META, "A", SP_TINTA, 255).h;
+    float gh = txt_linha(TXT_ILHA_GENERO, "A", SP_TINTA, 255).h, tx, ty;
+    if (spTelefone()) art.w = fminf(art.w, r.w * 0.35f);
+    sagoma_caixa(art, 14.0f / art.h, a);
+    tx = art.x + art.w + 24.0f;
+    ty = r.y + (r.h - (th + 6.0f + mh + 6.0f + gh)) * 0.5f;
+    sagoma_linha(tx, ty, 260.0f, th, a);
+    sagoma_linha(tx, ty + th + 6.0f, 190.0f, mh, a);
+    sagoma_linha(tx, ty + th + 6.0f + mh + 6.0f, 150.0f, gh, a);
+    return;
+  }
+  { GfxRect ic = { r.x + 16.0f, r.y + 12.0f, 42.0f, r.h - 24.0f };
+    float th = txt_linha(TXT_ILHA_ITEM, "A", SP_TINTA, 255).h, mh = txt_linha(TXT_ILHA_APOIO, "A", SP_TINTA, 255).h;
+    float tx, ty = r.y + (r.h - (th + 3.0f + mh)) * 0.5f;
+    if (tipo == L_SAG_PESSOA) ic.w = ic.h;
+    sagoma_caixa(ic, tipo == L_SAG_PESSOA ? 0.5f : 8.0f / ic.h, a);
+    tx = ic.x + ic.w + 18.0f;
+    sagoma_linha(tx, ty, 230.0f, th, a);
+    sagoma_linha(tx, ty + th + 3.0f, 160.0f, mh, a); }
+}
+
 static void desenhaLinha(int i, float x, float y, float a) {
   Linha *l = &lin[i];
   float f = animLin[i], w = listaW;
@@ -1986,8 +2239,9 @@ static void desenhaLinha(int i, float x, float y, float a) {
     }
     return;
   }
+  if (l->tipo >= L_SAG_TOPO) { desenhaSagoma(l->tipo, r, a); return; }   // Casa (2026-12-27)
   if (l->tipo == L_AVISO) {
-    TxtLinha t = txt_linha_corta(TXT_PG_ROTULO, l->t1, SP_TINTA, 255, w - 32.0f);
+    TxtLinha t = txt_linha_corta_crua(TXT_PG_ROTULO, l->t1, SP_TINTA, 255, w - 32.0f);
     txt_desenhar_alpha(t, x + 16.0f, y + 16.0f, .88f * a);
     if (l->t2[0]) {
       TxtLinha s = txt_linha_corta(TXT_ILHA_APOIO, l->t2, SP_TINTA, 255, w - 32.0f);
@@ -2027,7 +2281,7 @@ static void desenhaLinha(int i, float x, float y, float a) {
       dw += 40.0f;
     }
     { float tw = r.x + r.w - tx - 26.0f - dw;
-      TxtLinha t = txt_linha_corta(TXT_ROW_TITULO, l->t1, SP_TINTA, 255, tw);
+      TxtLinha t = txt_linha_corta_crua(TXT_ROW_TITULO, l->t1, SP_TINTA, 255, tw);
       TxtLinha m = txt_linha_corta(TXT_ILHA_META, l->t2, SP_TINTA, 255, tw);
       TxtLinha g = { 0, 0, 0 };
       if (l->genero[0]) g = txt_linha_corta(TXT_ILHA_GENERO, l->genero, SP_TINTA, 255, tw);
@@ -2105,23 +2359,22 @@ static void desenhaLinha(int i, float x, float y, float a) {
     }
     tx = ic.x + ic.w + 18.0f;
     if (l->tipo == L_RECENTE || l->tipo == L_LIMPAR) {
-      TxtLinha t = txt_linha_corta(l->tipo == L_LIMPAR ? TXT_ILHA_META : TXT_PG_ROTULO, l->t1,
+      TxtLinha t = txt_linha_corta_crua(l->tipo == L_LIMPAR ? TXT_ILHA_META : TXT_PG_ROTULO, l->t1,
                                    SP_TINTA, 255, r.x + r.w - tx - 16.0f);
       txt_desenhar_alpha(t, tx, r.y + (r.h - t.h) * 0.5f, (l->tipo == L_LIMPAR ? .62f : a1) * a);
       // The long-press bar: release before it fills and it does not erase.
-      if (painel == P_LISTA && i == focoL && okPress && !okLongo) {
-        float p = anim_clamp((SDL_GetTicks() - okDesde) / (float)NV_HOLD_MS, 0.0f, 1.0f);
-        if (p > 0.02f) gfx_cor((GfxRect){ r.x + 18.0f, r.y + r.h - 8.0f, (r.w - 36.0f) * p, 4.0f },
-                               0.5f, 1, 1, 1, 0.9f * a);
-      }
+      barraSegurar(i, r, a);
       return;
     }
-    { TxtLinha t = txt_linha_corta(TXT_ILHA_ITEM, l->t1, SP_TINTA, 255, r.x + r.w - tx - 16.0f);
+    // Casa (2026-12-28): a film, a person, a channel or a collection keeps its name; the catalogs and the settings are the app's.
+    { TxtLinha t = txt_linha_corta_crua(TXT_ILHA_ITEM, l->tipo == L_CATALOGO || l->tipo == L_AJUSTE || l->tipo == L_GUIA
+                                        ? i18n(l->t1) : l->t1, SP_TINTA, 255, r.x + r.w - tx - 16.0f);
       TxtLinha m = txt_linha_corta(TXT_ILHA_APOIO, l->t2, SP_TINTA, 255, r.x + r.w - tx - 16.0f);
       float bloco = t.h + (l->t2[0] ? 3.0f + m.h : 0);
       float ty = r.y + (r.h - bloco) * 0.5f;
       txt_desenhar_alpha(t, tx, ty, a1 * a);
       if (l->t2[0]) txt_desenhar_alpha(m, tx, ty + t.h + 3.0f, a2 * a); }
+    if (ehTitulo(l->tipo)) barraSegurar(i, r, a);
   }
 }
 
@@ -2142,6 +2395,8 @@ static void desenhaLista(float dy, float a) {
     float e = entraLin[i];
     if (y > topo + vis + 20.0f || y + lin[i].h < topo - 20.0f) continue;
     if (!spTelefone() && lin[i].h <= vis && y + lin[i].h + (1.0f - e) * 10.0f > topo + vis + 0.1f) continue;
+    // Casa (2026-12-27): seen: its place and its content are settled for this search.
+    if (lin[i].posto >= 1 && lin[i].posto <= SP_MAX_TIT && ehTitulo(lin[i].tipo) && a > 0.05f) postoVisto[lin[i].posto - 1] = 2;
     // New line rises 10 px and lights up; the one that was already there stays still.
     desenhaLinha(i, listaX, y + (1.0f - e) * 10.0f, a * e);
   }

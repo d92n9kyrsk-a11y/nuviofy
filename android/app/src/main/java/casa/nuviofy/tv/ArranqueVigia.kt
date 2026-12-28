@@ -86,6 +86,13 @@ class ArranqueVigia(private val act: NuvioActivity) {
     private var focoDesde = 0L            // since when the window has had the focus after the return (0 = not yet)
     private var semFocoLogado = false
     private var cutucado = false          // Casa (2026-12-19): nudge already tried since this return
+    // Casa (2026-12-26): Reddit Confident_Area on 2.1.7 (Xiaomi TV S Pro): the C loop froze at the start of a 4K film
+    // (pause and seek dead, then a black screen after Home) while SDL said RESUMED. The watchdog only looked after a
+    // return to the front, and there its nudge could do nothing. Now, after startup, it keeps one tick a second while
+    // the app is in front: a loop frozen with the focus is logged with WHERE the C thread is (ondeparado.c) and, after
+    // PARADO_MS, the same dialog opens with Restart, also in the middle of a film.
+    private var quadrosVivo = -1L         // frame counter at the last tick that saw it move
+    private var ondeLogado = false        // the "where" lines already written for this stall
 
     fun iniciar() { if (!desligado) h.postDelayed(tique, 1000) }
     fun parar() { h.removeCallbacksAndMessages(null); dialogo?.dismiss(); dialogo = null }
@@ -98,6 +105,7 @@ class ArranqueVigia(private val act: NuvioActivity) {
             h.removeCallbacks(tique)
             if (sim) {
                 quadrosNaVolta = quadros(); focoDesde = 0L; semFocoLogado = false; cutucado = false
+                quadrosVivo = quadrosNaVolta; ondeLogado = false   // Casa (2026-12-26)
                 h.postDelayed(tique, 1000)
             }
         }
@@ -114,7 +122,10 @@ class ArranqueVigia(private val act: NuvioActivity) {
         // A presented frame proves the app opened: the STARTUP watchdog is over (false
         // positive on the TCL: the profile picker was already on screen).
         // Casa (2026-12-19): it no longer switches off for good, it becomes the return watchdog.
-        if (q > 0 || etapa() == "pronto") { arrancou = true; return false }
+        // Casa (2026-12-26): the tick goes on as the stall watchdog (verificarVolta), it no longer stops here.
+        // quadrosNaVolta stays -1 until a real return to the front (frente): a stall right after startup is a
+        // "laco-parado", not a bad return, and must not change what Back does (marcarVoltaRuim).
+        if (q > 0 || etapa() == "pronto") { arrancou = true; quadrosNaVolta = -1L; quadrosVivo = q; return true }
         if (q != ultQuadros) { ultQuadros = q; ultMudou = agora }
         if (dialogo != null || !naFrente || agora < adiadoAte) return true
         val travou = if (q <= 0) agora - maxOf(nascido, naFrenteDesde) >= ARRANQUE_MS
@@ -123,10 +134,19 @@ class ArranqueVigia(private val act: NuvioActivity) {
         return true
     }
 
-    // Casa (2026-12-19): see VOLTA_PARADO_MS. Stops ticking as soon as the loop has drawn since the return.
+    // Casa (2026-12-19): see VOLTA_PARADO_MS. Casa (2026-12-26): also the stall watchdog after startup, ticking while in front.
     private fun verificarVolta(agora: Long, q: Long): Boolean {
         if (!naFrente) return false
-        if (q != quadrosNaVolta) return false
+        // Casa (2026-12-26): a moving loop resets the stall state and keeps ticking (it used to stop here for good).
+        if (q != quadrosVivo) {
+            quadrosVivo = q; focoDesde = 0L; cutucado = false; ondeLogado = false; semFocoLogado = true
+            // A long but passing stall (30 s in a driver or in I/O) must not end the film: the loop is back, the
+            // stall dialog goes away by itself.
+            if (dialogo != null && !enviando && motivoAberto.let { it == "laco-parado" || it == "volta-parado" }) {
+                registrar(resumo("laco-voltou")); dialogo?.dismiss(); dialogo = null
+            }
+            return true
+        }
         if (dialogo != null || agora < adiadoAte) return true
         val foco = act.hasWindowFocus()
         if (!foco) {
@@ -138,11 +158,15 @@ class ArranqueVigia(private val act: NuvioActivity) {
             return true
         }
         if (focoDesde == 0L) focoDesde = agora
+        val semVolta = q == quadrosNaVolta   // not a single frame since the return to the front
         if (!cutucado && agora - focoDesde >= VOLTA_CUTUCAR_MS) {
             cutucado = true
-            registrar(resumo("volta-cutucada") + " acao=${act.cutucarSdl()}")
+            registrar(resumo(if (semVolta) "volta-cutucada" else "laco-cutucado") + " acao=${act.cutucarSdl()}")
         }
-        if (agora - focoDesde >= VOLTA_PARADO_MS) mostrar("volta-parado")
+        // Casa (2026-12-26): SDL RESUMED and still no frame: the C thread is stuck in our code or in the driver.
+        if (!ondeLogado && cutucado && act.sdlRetomado()) { ondeLogado = true; registrarOnde() }
+        if (semVolta && agora - focoDesde >= VOLTA_PARADO_MS) mostrar("volta-parado")
+        else if (!semVolta && agora - focoDesde >= PARADO_MS) mostrar("laco-parado")
         return true
     }
 
@@ -169,7 +193,8 @@ class ArranqueVigia(private val act: NuvioActivity) {
             return true
         }
         // Casa (2026-12-19): drawn = startup over, the return watchdog takes over (not switched off).
-        if (quadros() > 0 || etapa() == "pronto") { arrancou = true; h.removeCallbacks(tique); return false }
+        // Casa (2026-12-26): the tick stays on as the stall watchdog.
+        if (quadros() > 0 || etapa() == "pronto") { arrancou = true; quadrosNaVolta = -1L; quadrosVivo = quadros(); return false }
         if (agora - nascido < VOLTAR_PARADO_MS) return false
         if (dialogo == null) mostrar("voltar")
         return true
@@ -192,9 +217,20 @@ class ArranqueVigia(private val act: NuvioActivity) {
         Log.w(TAG, linha)
     }
 
+    // Casa (2026-12-26): see ondeparado.h. Twice per stall at most (at the nudge and when the dialog opens): a sample
+    // that moves between the two says the thread is alive but looping, one that stays says it is waiting.
+    private fun registrarOnde() {
+        registrar(try { act.nativeOndeParado() } catch (e: Throwable) { "[vigia] onde: $e" })
+        registrar(act.pilhaJavaSdl())
+    }
+
+    private var motivoAberto = ""
     private fun mostrar(motivo: String) {
+        motivoAberto = motivo
         val linha = resumo(motivo)
         registrar(linha)
+        val travado = arrancou && (motivo == "volta-parado" || motivo == "laco-parado") && act.sdlRetomado()
+        if (travado) registrarOnde()
         if (motivo == "volta-parado") act.marcarVoltaRuim()   // Casa (2026-12-23): Back closes for real from now on
         val corpo = TextView(act).apply {
             setPadding(48, 24, 48, 0)
@@ -216,7 +252,8 @@ class ArranqueVigia(private val act: NuvioActivity) {
         if (podeEnviar) b.setPositiveButton(t("Invia registro", "Enviar registro", "Send log"), null)
         else if (podePublicar) b.setPositiveButton(t("Pubblica su GitHub", "Publicar no GitHub", "Publish on GitHub"), null)
         val d = b
-            .setNeutralButton(t("Attendi", "Esperar", "Wait"), null)
+            // Casa (2026-12-26): with SDL RESUMED the C thread is stuck for good: waiting does not help, a new process does.
+            .setNeutralButton(if (travado) t("Riavvia", "Reiniciar", "Restart") else t("Attendi", "Esperar", "Wait"), null)
             .setNegativeButton(t("Esci", "Sair", "Exit"), null)
             .setCancelable(true)
             .setOnCancelListener { sair() }   // Back in the dialog = exit
@@ -224,6 +261,7 @@ class ArranqueVigia(private val act: NuvioActivity) {
         d.setOnShowListener {
             d.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener { if (podeEnviar) enviar(motivo, linha) else publicarAvisar() }
             d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                if (travado) { Log.w(TAG, "[vigia] reiniciando pelo vigia"); act.reiniciarPeloVigia(); return@setOnClickListener }
                 adiadoAte = SystemClock.elapsedRealtime() + 30_000
                 d.dismiss(); dialogo = null
             }

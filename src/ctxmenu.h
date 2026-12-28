@@ -118,6 +118,7 @@ void ctx_abrir_cartaz(int indice, GfxRect r, const char *arte);
 void ctx_abrir_lista(const LstLista *l);
 // 1 ONCE when the person chose "Open list"; whoever opened it does the rest.
 int  ctx_pediu_lista(void);
+int  ctx_tem_pedido(void);   // Casa (2026-12-27): 1 = something chosen in the menu waits for app.c
 // Casa (2026-12-15): "Ver detalhes" or "Ver o trailer em tela cheia" chosen in the title's menu: the catalogue
 // index, once (-1 = nothing asked). `trailer` 1 = the page must start the trailer full screen; 2 = the page must open
 // its source sheet (Casa 2026-12-22, R50, only from the Continue watching row).

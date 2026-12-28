@@ -31,6 +31,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 int arte_reserva_episodios(const char *imdb, const char *corpo) { (void)imdb; (void)corpo; return 0; }
+int arte_reserva_foto_episodio(const char *url, const char *imdb, int t, int e, const char *alt) { (void)url; (void)imdb; (void)t; (void)e; (void)alt; return 0; }
 
 int ajustes_social(void) { return 1; }
 int ajustes_hist_conta(void) { return 1; }

@@ -6,7 +6,8 @@ int main(void) {
   assert(!strcmp(CHAVE[AJ_HERO_TAMANHO], "heroSizeLocal"));
   assert(somenteDesteAparelho(AJ_HERO_TAMANHO));
   assert(OPCOES[AJ_HERO_TAMANHO].n == 3);
-  assert(valorPadrao[AJ_HERO_TAMANHO] == 0);
+  assert(valorPadrao[AJ_HERO_TAMANHO] == 2);   // Casa (2026-12-27): Extra large from the factory
+  valor[AJ_HERO_SINOPSE_TAM] = 0;              // Casa (2026-12-27): Large from the factory; here only the size of the hero may enlarge the plot
   const float logo[] = {1.0f, 1.25f, 1.5f};
   const float info[] = {1.0f, 1.15f, 1.3f};
   for (int size = 0; size < 3; size++) {

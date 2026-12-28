@@ -1,26 +1,11 @@
 // "WHAT DID YOU THINK?" - the reaction in the credits (Screen D of the Social redesign).
 //
-// WHEN IT ASKS (reacao_regra_perguntar, pure, tested):
-//   MOVIE: at the same instant the post-playback shows "Mais como este"
-//          (posplay_regra_filme: credits marker accepted, otherwise the proportional
-//          estimate; never before halfway).
-//   SERIES: only at the END OF THE SEASON or the LAST AVAILABLE EPISODE, in the window
-//          of the next-episode card (player_regra_proximo). A mid-season episode does
-//          NOT ask: the "A seguir" card is the invitation that matters there, and asking
-//          at every episode would charge for the same answer ten times. The reaction is
-//          per TITLE (the whole series): once answered, it never asks again for that series.
-//   Never with the setting off (Reproducao > "Perguntar o que achou nos creditos"),
-//   never for a title already answered, once per player session.
-//
-// WHERE: card in the bottom right corner, without covering the whole video. With the
-// post-playback on screen it moves up above the panel (posplay_topo), never over the
-// next-episode card or the related row.
-//
-// KEYBOARD: LEFT/RIGHT move between the three options, OK chooses, BACK skips. The card
-// only takes those four keys, and only with the player controls hidden: with the bar
-// up, LEFT/RIGHT remain the skip-forward. DOWN is never its key (the post-playback uses
-// it to return to the bar).
-// It goes away by itself after 8 s (the count restarts with each key pressed on it).
+// IN THE PLAYER (Casa, 2026-12-27) the question is the FIRST ROW OF THE END PANEL (posplay.c): one line and three
+// thumbs above the next episode, or above the similar titles of a film. No card of its own rises any more: two boxes
+// on the same credits were what the owner could not make sense of. For a series the thumbs rate the EPISODE that is
+// ending. Settings (Reproducao > "Perguntar o que achou nos creditos") turns the row on or off.
+// The card of this file still opens there for one thing: a title a friend recommended goes on, after the thumb, to
+// its second step, "send a message?" (8 s without a key and it leaves; it takes keys only with the controls hidden).
 //
 // NOT ANSWERED, THE QUESTION STAYS PENDING and shows up discreetly on the title page
 // (detail.c): a small line in the bottom right corner, "↑ O que achou de X?". UP on the
@@ -43,11 +28,6 @@
 #define REACAO_PENDENTE_DIAS 30
 
 // --- pure (test) --------------------------------------------------------------
-// `temProximo`: there is a next episode in the list; `proxOutraTemporada`: it is in
-// another season (this is the end of the season). `cred` = credits marker (0 = none).
-// Movie ignores the first two.
-int reacao_regra_perguntar(int ehSerie, int temProximo, int proxOutraTemporada,
-                           double posSeg, double durSeg, double cred);
 // Trakt note for each answer (8/5/2); 0 for an invalid value.
 int reacao_nota_trakt(int reacao);
 // 1 with the card on screen in the player (so the player dims the video underneath).
@@ -72,21 +52,22 @@ void reacao_esquecer(const char *imdb, const char *tipo, int contas);
 int  reacao_nota(const char *imdb);
 unsigned reacao_tags(const char *id);
 int reacao_episodio_abrir(const CatItem *ci, int temporada, int episodio);
-void reacao_player_episodio(int temporada, int episodio);
-// Casa (2026-12-22): R30 (Reddit ProcedureSoggy5193), the same card as the automatic question, opened by
-// hand from the Rate button of the end panel (posplay.c) for what is playing now: the episode told by
-// reacao_player_episodio, or the movie. It leaves no pending question behind. 1 = opened.
-int  reacao_player_abrir(const CatItem *ci, int ehSerie, Uint32 agora);
+// Casa (2026-12-27): THE THUMBS OF THE END PANEL (posplay.c). `alvo` is what they rate, "tt..." for a film or "tt...:S:E" for
+// the episode, written by reacao_fila_alvo (0 = this title cannot be rated).
+int  reacao_fila_alvo(const CatItem *ci, int serie, int temporada, int episodio, char *dst, size_t n);
+int  reacao_fila_nota(const char *alvo);              // the thumb already chosen, 0 to 2, or -1
+// OK on thumb `i`: saves it (or takes it back when it was the chosen one), with the same storage, upload and answer to a
+// friend as the card. 1 = the card opened for the message to that friend.
+int  reacao_fila_votar(const CatItem *ci, const char *alvo, int i);
+void reacao_fila_pendente(const CatItem *ci);         // a film left unanswered: the question waits on its page
 void reacao_nota_definir(const char *imdb, int nota);
 int  reacao_nota_para_reacao(int nota);   // >=7 gostei, 4-6 mais ou menos, 1-3 nao
 // Casa (2026-12-14): per frame; imports the ratings of the linked Simkl account (see reacao.c). No network on the caller.
 void reacao_simkl_passo(unsigned agoraMs);
 
 // --- player -----------------------------------------------------------------------
-// Per frame, with the real title (not the channel). Opens the card at the right moment.
-void reacao_player_atualizar(float dt, Uint32 agora, const CatItem *ci,
-                             int ehSerie, double posSeg, double durSeg,
-                             double cred, int temProximo, int proxOutraTemporada);
+// Per frame: animates the card and counts its 8 s.
+void reacao_player_atualizar(float dt, Uint32 agora);
 // 1 = consumed. `controlesVisiveis`: with the bar up the card takes no key.
 int  reacao_evento(const SDL_Event *e, int controlesVisiveis);
 // `baseY` is the line above which the card fits (already minus the post-playback).

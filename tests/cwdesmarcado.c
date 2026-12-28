@@ -19,6 +19,7 @@ int homeestado_salvar_se_geracao(const CatFileira *fils, int n, unsigned g) { (v
 int homeestado_identidade_geracao(unsigned g, char *dono, unsigned tamDono, int *perfil) {
   (void)g; if (dono && tamDono) dono[0] = 0; if (perfil) *perfil = 0; return 0; }
 int arte_reserva_episodios(const char *imdb, const char *corpo) { (void)imdb; (void)corpo; return 0; }
+int arte_reserva_foto_episodio(const char *url, const char *imdb, int t, int e, const char *alt) { (void)url; (void)imdb; (void)t; (void)e; (void)alt; return 0; }
 
 int ajustes_social(void) { return 1; }
 int ajustes_hist_conta(void) { return 1; }

@@ -13,6 +13,7 @@
 #include "fontefalha.h"
 #include "streams.h"
 #include "teclado.h"
+#include "confirma.h"   // Casa (2026-12-27)
 #include "rede.h"
 #include "js.h"
 #include "addonurl.h"
@@ -35,7 +36,7 @@
 // [Usar este addon] [Alterar endereço] [Remover addon]. The account is changed row by row (sync.h).
 #define PRIMEIRO 1            // visual row of the first addon
 static int   foco, sair, aoVivo, teste;   // Casa (2026-12-18): teste = the "Test add-on sources" page
-static int   nivel, armado, focoSalvo;
+static int   nivel, focoSalvo;
 static char  alvoBase[NV_ADDON_URL_MAX];      // the open addon by address: a sync may reorder the list
 static char  aviso[160];
 // 1 when someone turned an addon on or off during this visit. See the note in
@@ -106,7 +107,7 @@ static void testeCancelar(void);
 void addonsui_abrir(void) {
   if (teste) testeCancelar();
   aoVivo = 0; teste = 0; foco = addons_n() > 0 ? PRIMEIRO : 0; sair = 0; mexeu = 0; scrollY = 0.0f;
-  nivel = 0; armado = 0; aviso[0] = 0; alvoBase[0] = 0; verificarCancelar();
+  nivel = 0; aviso[0] = 0; alvoBase[0] = 0; verificarCancelar();
   // Probes here and not at startup: they are N network trips, and they only matter to
   // whoever opened this screen. Whoever has already answered is not asked again.
   addons_sondar_manifestos();
@@ -363,12 +364,20 @@ static void dizer(int r, const char *feito) {
                   "O endereço não respondeu como um addon";
   snprintf(aviso, sizeof aviso, "%s", i18n(t));
 }
-static void fecharAddon(void) { nivel = 0; armado = 0; foco = focoSalvo; }
+static void fecharAddon(void) { nivel = 0; foco = focoSalvo; }
 static void abrirAddon(void) {
   int i = foco - PRIMEIRO;
   if (nivel || aoVivo || teste || i < 0 || i >= addons_n()) return;
   snprintf(alvoBase, sizeof alvoBase, "%s", addons_base(i));
-  focoSalvo = foco; nivel = 1; foco = 0; armado = 0; aviso[0] = 0;
+  focoSalvo = foco; nivel = 1; foco = 0; aviso[0] = 0;
+}
+static void removerSim(int arg) {
+  int i = addonAberto(), r;
+  (void)arg;
+  if (!nivel || i < 0) return;
+  r = sync_editar_addon(alvoBase, NULL, addons_nome(i));
+  dizer(r, "Addon removido");
+  if (r == SYNC_ADD_OK) { mexeu = 1; fecharAddon(); }
 }
 static void ok(void) {
   int n = addons_n();
@@ -390,12 +399,12 @@ static void ok(void) {
     if (foco == 0) { addons_alternar(i); mexeu = 1; }
     else if (confRodando) snprintf(aviso, sizeof aviso, "%s", i18n("Conferindo o endereço…"));
     else if (foco == 1) pedirEndereco();
-    else if (!armado) { armado = 1; snprintf(aviso, sizeof aviso, "%s", i18n("OK de novo remove o addon")); }
+    // Casa (2026-12-27): the one confirmation window; the second OK it had before was also given by a held OK.
     else {
-      int r = sync_editar_addon(alvoBase, NULL, addons_nome(i));
-      dizer(r, "Addon removido");
-      armado = 0;
-      if (r == SYNC_ADD_OK) { mexeu = 1; fecharAddon(); }
+      char p[200];
+      snprintf(p, sizeof p, i18n("Remover %s?"), addons_nome(i));
+      confirma_abrir("Addons", p, "O addon sai da sua conta, em todas as TVs. Para voltar é preciso adicionar o endereço de novo.",
+                     "Remover", removerSim, 0);
     }
     return;
   }
@@ -415,8 +424,8 @@ void addonsui_evento(const SDL_Event *e) {
   if (foco > ultimo) foco = ultimo;
   if (e->type != SDL_KEYDOWN) return;
   switch (e->key.keysym.sym) {
-    case SDLK_UP:     if (foco > 0) { foco--; armado = 0; } break;
-    case SDLK_DOWN:   if (foco < ultimo) { foco++; armado = 0; } break;
+    case SDLK_UP:     if (foco > 0) foco--; break;
+    case SDLK_DOWN:   if (foco < ultimo) foco++; break;
     case SDLK_RETURN: case SDLK_KP_ENTER: ok(); break;
     case SDLK_RIGHT: abrirAddon(); break;
     case SDLK_AC_BACK: case SDLK_ESCAPE: case SDLK_BACKSPACE: case SDLK_LEFT:
@@ -437,7 +446,7 @@ void addonsui_evento(const SDL_Event *e) {
 void addonsui_ponteiro(int i, int b) {
   (void)b;
   if (sair || teclado_aberto() || i < 0 || i > ultimaLinha() || i == foco) return;
-  foco = i; armado = 0;
+  foco = i;
 }
 int addonsui_foco(void) { return foco; }
 
@@ -497,7 +506,7 @@ static const char *capacidades(int i) {
 
 // THE ADDONS SCREEN IN THE GLASS UI (Ajustes mockup, "addons" frame): the same arrangement of Ajustes islands, drawn by ajustes.c (which has the pieces).
 void addonsui_desenhar(Uint32 agora) {
-  AjAddonsVista v = { nivel, foco, nivel ? addonAberto() : foco - PRIMEIRO, armado, aviso };
+  AjAddonsVista v = { nivel, foco, nivel ? addonAberto() : foco - PRIMEIRO, aviso };
   ajustes_desenhar_addons(&v);
   if (teclado_aberto()) teclado_desenhar(agora);
 }

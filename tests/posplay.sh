@@ -28,9 +28,11 @@ echo "posplay: desfoque do proximo episodio presente (#177)"
 python3 - <<'PYTEST'
 from pathlib import Path
 s = Path('src/posplay.c').read_text()
-draw = s.split('void posplay_desenhar(', 1)[1]
-assert draw.count('gfx_desfocado(t, arte)') == 1
-assert 'if (t && posplay_desfocar_thumb(idx, proxT, proxE))' in draw
+# Casa (2026-12-26): the still now comes from arteEpisodio, used by the card and by the request made before it.
+assert s.count('gfx_desfocado(t, arte)') == 1
+still = s.split('static GLuint arteEpisodio(', 1)[1].split('\n}', 1)[0]
+assert 'if (t && posplay_desfocar_thumb(idx, px->temporada, px->episodio))' in still and 'gfx_desfocado(t, arte)' in still
+assert s.count('px->thumb') == 2, 'the still is only drawn through arteEpisodio'
 print('posplay: next episode thumbnail uses one guarded blur pass (#232)')
 PYTEST
 

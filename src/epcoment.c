@@ -22,7 +22,7 @@ static char show[64];
 // Casa (2026-12-20): the episode's name, for the panel's heading (Reddit ProcedureSoggy5193: the reviews did not
 // say which episode they belong to; the "S1 E3" of the menu island fades out with the transition).
 static char epNome[120];
-static int temp, episodio, foco, dentro, quantidade, notaImdb, notaTmdb;
+static int temp, episodio, foco, dentro, quantidade, notaTmdb;
 static float scroll;
 static int filtro, cardCap;
 static int rawIndex(int pos) {
@@ -57,15 +57,11 @@ void epcoment_abrir(const char *imdb, int t, int e) {
   quantidade = -2; scroll = 0;
   filtro=0;
   if (cards) memset(cards, 0, cardCap*sizeof *cards);
-  notaImdb = notaTmdb = 0; epNome[0] = 0;
+  notaTmdb = 0; epNome[0] = 0;
   int item = cat_indice_por_imdb(show);
   for (int i = 0; item >= 0 && i < cat_n_episodios(item); i++) {
     const CatEp *ep = cat_episodio(item, i);
-    if (ep && ep->temporada == t && ep->episodio == e) { notaImdb = ep->notaImdb; notaTmdb=ep->nota; snprintf(epNome, sizeof epNome, "%s", ep->nome); break; }
-  }
-  if (ajustes_nota_episodio(EX_IMDB) && !notaImdb) {
-    printf("[nuvio] episode IMDb %s S%dE%d: metadata has no per-episode IMDb rating\n", show, t, e);
-    fflush(stdout);
+    if (ep && ep->temporada == t && ep->episodio == e) { notaTmdb=ep->nota; snprintf(epNome, sizeof epNome, "%s", ep->nome); break; }
   }
   extras_pedir_comentarios_ep(show, temp, episodio);
 }
@@ -243,7 +239,6 @@ void epcoment_desenhar(GfxRect r, float a) {
   if (!tmdb) {
     int cru[EX_NFONTES]={0}; unsigned char querer[EX_NFONTES]={0};
     cru[EX_TRAKT]=notas.nota*10; querer[EX_TRAKT]=1;
-    cru[EX_IMDB]=notaImdb; querer[EX_IMDB]=ajustes_nota_episodio(EX_IMDB);
     cru[EX_TMDB]=notaTmdb*10; querer[EX_TMDB]=ajustes_nota_episodio(EX_TMDB);
     NotasPlano plano; notasui_planejar(&plano,cru,kx-x-10,0,querer);
     notasui_desenhar_linha(&plano,x,r.y+223,a);
@@ -284,7 +279,7 @@ void epcoment_desenhar(GfxRect r, float a) {
     if (*user) { while (user[k] && ((unsigned char)user[k] & 0xc0) == 0x80 && k < 7) k++; memcpy(inicial, user, k); inicial[k] = 0; }
     gfx_cor((GfxRect){x + 24, y + 28, 44, 44}, .5f, i % 2 ? .15f : .35f, i % 2 ? .65f : .47f, i % 2 ? .43f : .98f, ca);
     texto(TXT_G21B, inicial, x + 37, y + 36, ca);
-    txt_desenhar_alpha(txt_linha_corta(TXT_G21B, user, 243, 242, 239, 255, w - 220), x + 82, y + 24, ca);
+    txt_desenhar_alpha(txt_linha_corta_crua(TXT_G21B, user, 243, 242, 239, 255, w - 220), x + 82, y + 24, ca);
     texto(TXT_G18R, cards[i].data, x + 82, y + 53, .6f * ca);
     int nota = extras_comentario_ep_nota(i);
     if (nota) {

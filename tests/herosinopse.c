@@ -45,6 +45,8 @@ int main(void) {
   snprintf(it[1].titulo, sizeof it[1].titulo, "Completo");
   snprintf(it[1].sinopse, sizeof it[1].sinopse, "Ja tinha.");
   snprintf(it[1].logo, sizeof it[1].logo, "https://p.test/logo.png");
+  // Casa (2026-12-27): complete also means artwork: since 18/12 a title without a wide picture is looked up too.
+  snprintf(it[1].backdrop, sizeof it[1].backdrop, "https://p.test/fundo.jpg");
   snprintf(it[2].imdb, sizeof it[2].imdb, "tt38961497");
   snprintf(it[2].tipo, sizeof it[2].tipo, "movie");
   snprintf(it[2].titulo, sizeof it[2].titulo, "Miasma");

@@ -76,6 +76,7 @@ void spot_abrir_guia(void);
 // Reopens the local search after opening a result, restoring the query and the focus.
 void spot_reabrir_ajustes(void);
 void spot_fechar(void);
+void spot_retomar(void);   // Casa (2026-12-27): opens again as it was left (query, list, focus)
 int  spot_aberto(void);
 // Still on screen (open or leaving through the animation).
 int  spot_visivel(void);
@@ -99,7 +100,8 @@ enum {
   SPOT_CATALOGO,    // indice = cat_fileira(indice)
   SPOT_ADDONS,      // opens the Addons screen
   SPOT_AJUSTE,      // indice = OpcaoId estavel da preferencia
-  SPOT_GUIA         // indice = recurso do Guia de uso (ajustes_guia_ir)
+  SPOT_GUIA,        // indice = recurso do Guia de uso (ajustes_guia_ir)
+  SPOT_MENU         // Casa (2026-12-27): indice = catalog index; OK held on a title: its poster menu
 };
 typedef struct {
   int  tipo;

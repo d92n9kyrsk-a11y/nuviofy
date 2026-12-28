@@ -43,6 +43,9 @@
 #include "layout.h"
 #include "focoprof.h"
 #include "sinopse.h"
+#include "ctxlista.h"
+#include "sagoma.h"
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -227,6 +230,13 @@ static const char *posterEmPe(const MapaObra *o, const char *url) {
   return artehero_poster_vertical(&t, url, tex_aspecto(url));
 }
 
+static GfxRect exFocoRect;   // Casa (2026-12-27): where the focused poster was drawn and its art: the held-OK menu is born beside it
+static char exFocoArte[NV_ARTE_URL_MAX];
+static void lembrarCartaz(const MapaObra *o, GfxRect r) {
+  exFocoRect = r;
+  snprintf(exFocoArte, sizeof exFocoArte, "%s", posterEmPe(o, posterprov_card(o->imdb, o->tmdb, o->tipo, o->poster)));
+}
+
 // Poster with a skeleton while the art does not arrive; `f` is the focus (0..1).
 static void cartaz(const MapaObra *obra, GfxRect r, float f, float a) {
   const char *url = posterEmPe(obra, posterprov_card(obra->imdb, obra->tmdb, obra->tipo, obra->poster));
@@ -243,11 +253,15 @@ static void cartaz(const MapaObra *obra, GfxRect r, float f, float a) {
   // little larger than the poster, and the poster covers the core.
   foco_anel(r, raio, f, a);
   if (t) {
+    // Casa (2026-12-27): the picture fades in over its moving skeleton instead of replacing a grey plate.
+    float rev = sagoma_revela(url, 1, SDL_GetTicks());
+    if (rev < 1.0f) sagoma_caixa(r, raio, a * (1.0f - rev));
     gfx_tex_aspect_atual = tex_aspecto(url);
-    gfx_rect(r, t, GFX_CARD, f, 0, 0, raio, 1, 1, 1, a);
+    gfx_rect(r, t, GFX_CARD, f, 0, 0, raio, 1, 1, 1, a * rev);
     gfx_tex_aspect_atual = 0.0f;
   } else {
-    gfx_cor(r, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
+    sagoma_revela(url, 0, SDL_GetTicks());
+    sagoma_arte(url, r, raio, a);
   }
 }
 
@@ -311,6 +325,39 @@ static void trocarModo(int m) {
 }
 
 // --- climas ---------------------------------------------------------------------
+
+// Casa (2026-12-27): R81: Explore follows the kids profile too. The copies are filtered as they arrive, and taken again when an age comes in.
+static int exOculta(const MapaObra *o) {
+  char id[32];
+  if (!nv_idade_ativa()) return 0;
+  if (o->imdb[0]) snprintf(id, sizeof id, "%s", o->imdb);
+  else snprintf(id, sizeof id, "tmdb:%ld", o->tmdb);
+  return nv_idade_oculta_id(id, strcmp(o->tipo, "movie") != 0);
+}
+static int lerClimas(void) {
+  static unsigned idade;
+  const unsigned r = nv_idade_revisao();
+  if (r != idade) climasRev = 0;
+  if (!mapa_climas_copiar(&climas, &climasRev)) return 0;
+  idade = r;
+  if (nv_idade_ativa())
+    for (int c = 0; c < climas.n; c++) {
+      MapaClima *m = &climas.c[c];
+      int n = 0;
+      for (int i = 0; i < m->n; i++)
+        if (!exOculta(&m->itens[i])) { if (n != i) { m->itens[n] = m->itens[i]; m->visto[n] = m->visto[i]; } n++; }
+      m->n = n;
+    }
+  return 1;
+}
+static int lerVizinhos(void) {
+  static unsigned idade;
+  const unsigned r = nv_idade_revisao();
+  if (r != idade) vizRev = 0;
+  if (!mapa_vizinhos_copiar(&viz, &vizRev)) return 0;
+  idade = r;
+  return 1;
+}
 
 static void climaSeparar(void) {
   const MapaClima *c;
@@ -377,7 +424,7 @@ static void vizFiltrarTrilha(void) {
       int naTrilha = 0;
       for (k = 0; k < nTrilha - 1 && !naTrilha; k++)
         if (!strcmp(trilha[k].obra.titulo, gr->itens[i].obra.titulo)) naTrilha = 1;
-      if (!naTrilha) gr->itens[n++] = gr->itens[i];
+      if (!naTrilha && !exOculta(&gr->itens[i].obra)) gr->itens[n++] = gr->itens[i];
     }
     gr->n = n;
   }
@@ -413,7 +460,7 @@ static void comecarToca(const MapaObra *o, int org) {
   origem = org;
   vizRev = 0;           // copies even when the title was already published
   pedirPasso(&trilha[0]);
-  if (mapa_vizinhos_copiar(&viz, &vizRev)) vizFiltrarTrilha();
+  if (lerVizinhos()) vizFiltrarTrilha();
   vzLinha = 0; vzCol = 0;
   vizAjustarFoco();
   trocarModo(MODO_VIZ);
@@ -572,11 +619,58 @@ static void eventoViz(SDL_Keycode k) {
   abrindo = 0;
 }
 
+// Casa (2026-12-27): HOLDING OK ON A POSTER OPENS THE TITLE'S MENU here too, as on every other list of posters: a tap acts
+// on release, the hold opens the menu at the threshold (ctxlista.h). exFocoRect/exFocoArte come from the last drawing.
+static CtxHold exHold;
+static const MapaObra *obraFocada(void) {
+  if (modo == MODO_CLIMA) return climaObraFocada();
+  if (modo == MODO_VIZ) {
+    int g[MAPA_VIZ_GRUPOS], n = gruposVisiveis(g);
+    if (vzLinha < 0) return viz.foco.titulo[0] ? &viz.foco : NULL;
+    if (vzLinha < n && vzCol >= 0 && vzCol < viz.g[g[vzLinha]].n) return &viz.g[g[vzLinha]].itens[vzCol].obra;
+  }
+  return NULL;
+}
+// Casa (2026-12-27): R81: in a kids profile titles come INTO the rows as their ages arrive, so the focus follows the title
+// and not the place. `o` is the one that had it before the rows changed.
+static int mesmaObra(const MapaObra *a, const MapaObra *b) {
+  return a->tmdb > 0 && b->tmdb > 0 ? a->tmdb == b->tmdb && !strcmp(a->tipo, b->tipo) : !strcmp(a->titulo, b->titulo);
+}
+static void focoNaObra(const MapaObra *o) {
+  if (modo == MODO_CLIMA && clAberto >= 0 && clAberto < climas.n) {
+    for (int i = 0; i < caN[caLinha]; i++)
+      if (mesmaObra(&climas.c[clAberto].itens[caIdx[caLinha][i]], o)) { caCol[caLinha] = i; return; }
+  } else if (modo == MODO_VIZ && vzLinha >= 0) {
+    int g[MAPA_VIZ_GRUPOS], n = gruposVisiveis(g);
+    for (int l = 0; l < n; l++)
+      for (int i = 0; i < viz.g[g[l]].n; i++)
+        if (mesmaObra(&viz.g[g[l]].itens[i].obra, o)) { vzLinha = l; vzCol = i; return; }
+  }
+}
+static int menuNaObra(void) {
+  const MapaObra *o = obraFocada();
+  char ano[8] = "";
+  if (!o) return 0;
+  if (o->ano > 0) snprintf(ano, sizeof ano, "%d", o->ano);
+  return ctxlista_menu(o->imdb, o->tmdb, o->tipo, o->titulo, ano, o->poster, exFocoRect, exFocoArte);
+}
+static void okNaObra(void) {
+  if (modo == MODO_CLIMA) eventoClima(SDLK_RETURN);
+  else if (modo == MODO_VIZ) eventoViz(SDLK_RETURN);
+}
+
 static void scoutpag_evento(SDL_Keycode k);   // scoutpag.inc
 static int scoutpag_voltar(void);             // 1 = Back only closed the question
 
 void explorar_evento(const SDL_Event *e) {
-  if (!e || e->type != SDL_KEYDOWN) return;
+  if (!e) return;
+  switch (ctxhold_evento(&exHold, e, obraFocada() != NULL)) {
+    case CTXH_LONGO: if (!menuNaObra()) okNaObra(); return;
+    case CTXH_TOQUE: okNaObra(); return;
+    case CTXH_CONSUMIDO: return;
+    default: break;
+  }
+  if (e->type != SDL_KEYDOWN) return;
 #ifdef NV_TOUCH_UI
   if (toquerol_navegacao(e)) {
     if (modo != MODO_CLIMAS && telefoneui_ativo()) {
@@ -937,10 +1031,10 @@ static void fileiraClima(int linha, float y, float w, float h, float a) {
 #else
     ponteiro_alvo(r.x, r.y, r.w, r.h, ponteiroClima, NULL, linha, i);
 #endif
-    if (sel) r = crescer(r, 0.06f * f);
+    if (sel) { r = crescer(r, 0.06f * f); lembrarCartaz(o, r); }
     cartaz(o, r, f, a);
     if (sel) {
-      TxtLinha t = txt_linha_corta(TXT_BODY, o->titulo, 240, 241, 245, 255, w + 120.0f);
+      TxtLinha t = txt_linha_corta_crua(TXT_BODY, o->titulo, 240, 241, 245, 255, w + 120.0f);
       txt_desenhar_alpha(t, x, r.y + r.h + 12.0f, a);
     }
   }
@@ -1017,7 +1111,7 @@ static void desenharTrilha(float a) {
   if (origem == ORIGEM_CLIMA && clAberto >= 0 && clAberto < climas.n)
     snprintf(raiz, sizeof raiz, "%s", i18n(mapa_clima_nome(climas.c[clAberto].id)));
   for (i = 0; i < nTrilha; i++) {
-    float wt = (float)txt_largura(TXT_CAPTION, trilha[i].obra.titulo);
+    float wt = (float)txt_largura_crua(TXT_CAPTION, trilha[i].obra.titulo);
     float wv = i > 0 ? (float)txt_largura(TXT_CAPTION2, trilha[i].via) + 40.0f : 0.0f;
     wPasso[i] = (wt > 300.0f ? 300.0f : wt) + 42.0f;
     wVia[i] = wv > 260.0f ? 260.0f : wv;
@@ -1045,7 +1139,7 @@ static void desenharTrilha(float a) {
       txt_desenhar_alpha(l, x, 136.0f, a);
       x += l.w + 14.0f;
     }
-    l = txt_linha_corta(TXT_CAPTION, trilha[i].obra.titulo, cor, cor, atual ? 24 : 236, 255, 300.0f);
+    l = txt_linha_corta_crua(TXT_CAPTION, trilha[i].obra.titulo, cor, cor, atual ? 24 : 236, 255, 300.0f);
     p = (GfxRect){ x, 128.0f, l.w + 28.0f, l.h + 14.0f };
     if (atual) gfx_cor(p, 0.5f, 0.94f, 0.95f, 0.97f, 0.95f * a);
     else painel(p, 0.5f, a);
@@ -1061,9 +1155,10 @@ static void desenharHero(float a) {
   float f = vzLinha < 0 ? focoT : 0.0f;
   GfxRect p = { x, y, 240.0f, 360.0f };
   cartaz(o, p, 0.0f, a);
+  if (vzLinha < 0) lembrarCartaz(o, p);
   if (viz.focoVisto) seloVisto(p, a);
   y += p.h + 22.0f;
-  y += txt_bloco_corta(TXT_TITULO3, o->titulo, 246, 246, 248, x, y, EX_HERO_W, 56.0f, a, 2) + 8.0f;
+  y += txt_bloco_corta_crua(TXT_TITULO3, o->titulo, 246, 246, 248, x, y, EX_HERO_W, 56.0f, a, 2) + 8.0f;
   metaObra(o, meta, sizeof meta);
   { TxtLinha l = txt_linha_corta(TXT_CAPTION, meta, 186, 190, 202, 255, EX_HERO_W);
     txt_desenhar_alpha(l, x, y, a);
@@ -1175,11 +1270,12 @@ static void desenharGrupos(float a) {
         GfxRect fundo = { x - 10.0f, p.y - 10.0f, EX_VZ_CARD + 14.0f, EX_VZ_PH + 20.0f };
         painel(fundo, 14.0f / fundo.h, ae * f * 0.8f);
         p = crescer(p, 0.05f * f);
+        lembrarCartaz(&it->obra, p);
       }
       cartaz(&it->obra, p, f, ae);
       if (it->visto) seloVisto(p, ae);
       ty = p.y + 2.0f;
-      ty += txt_bloco_corta(TXT_CAPTION, it->obra.titulo, sel ? 255 : 230, sel ? 255 : 232, sel ? 255 : 238,
+      ty += txt_bloco_corta_crua(TXT_CAPTION, it->obra.titulo, sel ? 255 : 230, sel ? 255 : 232, sel ? 255 : 238,
                             x + EX_VZ_PW + 14.0f, ty, EX_VZ_CARD - EX_VZ_PW - 18.0f, 31.0f, ae, 2) + 4.0f;
       porque(gr, it, pq, sizeof pq);
       txt_bloco_corta(TXT_CAPTION2, pq, tr, tg, tb, x + EX_VZ_PW + 14.0f, ty,
@@ -1467,13 +1563,13 @@ void explorar_iniciar(void) {
   origem = ORIGEM_NADA;
   trocarModo(MODO_CLIMAS);
   mapa_climas_pedir();
-  mapa_climas_copiar(&climas, &climasRev);
+  lerClimas();
   if (ajustes_home_nuviofy()) scoutpag_iniciar();   // Casa (07/12/2026): Arc-style Scout
 }
 
 void explorar_abrir_titulo(const MapaObra *o) {
   if (!o || !o->titulo[0]) return;
-  if (climas.n == 0) { mapa_climas_pedir(); mapa_climas_copiar(&climas, &climasRev); }
+  if (climas.n == 0) { mapa_climas_pedir(); lerClimas(); }
   clAberto = -1;
   comecarToca(o, ORIGEM_DETALHE);
 }
@@ -1486,8 +1582,15 @@ void explorar_encerrar(void) {
 
 void explorar_atualizar(float dt, Uint32 agora) {
   int reduzida = ajustes_animacoes_reduzidas();
-  (void)agora;
-  int climasMudou = mapa_climas_copiar(&climas, &climasRev);
+  if (!obraFocada()) ctxhold_cancelar(&exHold);
+  else if (ctxhold_passo(&exHold, agora, 1) && menuNaObra()) ctxhold_cancelar(&exHold);
+  static MapaObra focada;
+  const MapaObra *foc = nv_idade_ativa() ? obraFocada() : NULL;
+  MapaObra retrato = viz.foco;
+  // At the first place nobody chose anything yet: there the focus stays at the start of the row.
+  if (foc && (modo == MODO_CLIMA ? caCol[caLinha] <= 0 : vzLinha < 0 || (vzLinha == 0 && vzCol <= 0))) foc = NULL;
+  if (foc) focada = *foc;
+  int climasMudou = lerClimas();
   if (climasMudou) {
 #ifdef NV_TOUCH_UI
     if(telefoneui_ativo() && modo!=MODO_VIZ)
@@ -1496,12 +1599,14 @@ void explorar_atualizar(float dt, Uint32 agora) {
     if (clFoco >= climas.n) clFoco = climas.n > 0 ? climas.n - 1 : 0;
     // The /discover of the opened climate arrived: the rows grow, the focus stays.
     climaSeparar();
+    if (foc && modo == MODO_CLIMA) focoNaObra(&focada);
   }
-  if (mapa_vizinhos_copiar(&viz, &vizRev)) {
+  if (lerVizinhos()) {
 #ifdef NV_TOUCH_UI
     if(telefoneui_ativo() && modo==MODO_VIZ)ponteiro_cancelar_alvo(ponteiroViz);
 #endif
     vizFiltrarTrilha(); vizAjustarFoco();
+    if (foc && modo == MODO_VIZ && mesmaObra(&retrato, &viz.foco)) focoNaObra(&focada);   // same portrait, not the next one
   }
   tempo += reduzida ? 0.0f : dt;
   entrada += dt;

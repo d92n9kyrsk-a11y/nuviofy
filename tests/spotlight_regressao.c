@@ -12,10 +12,14 @@ static void teste_sp_free(void *ptr);
 #define desc_busca_n teste_total
 #define desc_buscando teste_buscando
 #define desc_busca_geracao teste_geracao
+#define desc_busca_chegou teste_chegou
+#define SDL_GetTicks teste_ora   // the clock is the test's own: a slow machine does not end a wait early
 #define spotpessoa_pedir teste_pessoas_pedir
 #define spotpessoa_atualizar teste_pessoas_atualizar
 #define spotpessoa_n teste_pessoas_n
+#define spotpessoa_item teste_pessoas_item
 #define spotpessoa_geracao teste_pessoas_geracao
+#define spotpessoa_pendente teste_pessoas_pendente
 #define guia_preparar_busca teste_guia
 #define guia_logo_desenhar teste_logo
 #define gfx_recorte teste_recorte
@@ -26,6 +30,7 @@ static void teste_sp_free(void *ptr);
 #define gfx_sem_recorte teste_sem_recorte
 #define txt_linha teste_linha
 #define txt_linha_corta teste_linha_corta
+#define txt_linha_corta_crua teste_linha_corta_crua   // the names of titles, people and channels
 #define txt_desenhar_alpha teste_texto
 #define txt_tracking teste_tracking
 #ifndef SPOTLIGHT_SOURCE
@@ -37,6 +42,9 @@ static void teste_sp_free(void *ptr);
 #include "dados.h"
 #include <assert.h>
 
+static Uint32 orologio = 1000;
+Uint32 teste_ora(void) { return orologio; }
+int teste_chegou(const char *t);
 static CatItem rem[7][DESC_BUSCA_POR_ALVO + 1];
 static int quant[7], nAlvosTeste = 2, falhas, cortadas, artes, montagens;
 static float fimRecorte;
@@ -45,6 +53,7 @@ static char generoDesenhado[160];
 static CatItem publicacao;
 static CatFileira fileiraPublicacao;
 static int publicarNaMontagem, focoDesenhado;
+static int buscandoTeste;
 static const char *nomeFoco;
 // Intercept only Spotlight's new temporary buffer, not catalogue allocations.
 static int bufferFalhar, bufferPedidos, bufferLiberacoes, bufferVivos;
@@ -71,6 +80,7 @@ static void bufferZerar(void) {
 }
 void teste_buscar(const char *t) { montagens++; snprintf(termo, sizeof termo, "%s", t); }
 int teste_alvos(void) { return nAlvosTeste; }
+int teste_chegou(const char *t) { (void)t; for (int i = 0; i < 7; i++) if (quant[i]) return 1; return !buscandoTeste; }
 int teste_n(int a, const char *t) { return !strcmp(t, termo) ? quant[a] : 0; }
 int teste_item(int a, int i, CatItem *it) {
   assert(a >= 0 && a < 7 && i >= 0 && i <= DESC_BUSCA_POR_ALVO);
@@ -86,17 +96,26 @@ int teste_total(const char *t) {
 int teste_buscando(void) {
   // Interleaves a real publish after the groups are assembled, before
   // re-assembly registers the versions. Deterministic, no thread race.
-  if (publicarNaMontagem) {
-    publicarNaMontagem = 0;
+  // Casa (2026-12-27): the first question of an assembly is asked before the groups, the second after them.
+  if (publicarNaMontagem && !--publicarNaMontagem) {
     cat_definir_tudo(&publicacao, 1, &fileiraPublicacao, 1);
   }
-  return 0;
+  return buscandoTeste;
 }
 int teste_geracao(void) { return 1; }
 void teste_pessoas_pedir(const char *t, unsigned a) { (void)t; (void)a; }
 void teste_pessoas_atualizar(unsigned a) { (void)a; }
-int teste_pessoas_n(const char *t) { (void)t; return 0; }
+static int unaPersona;   // Casa (2026-12-28): one person has been found
+int teste_pessoas_n(const char *t) { (void)t; return unaPersona; }
+int teste_pessoas_item(const char *t, int i, SpotPessoa *p) {
+  (void)t;
+  if (i >= unaPersona) return 0;
+  memset(p, 0, sizeof *p); p->tmdb = 77; snprintf(p->nome, sizeof p->nome, "Silo Persona");
+  return 1;
+}
 unsigned teste_pessoas_geracao(void) { return 0; }
+static int pessoasVindo;
+int teste_pessoas_pendente(const char *t) { (void)t; return pessoasVindo; }
 void teste_guia(void) {}
 void teste_logo(const char *url, const char *nome, GfxRect r, float w, float h, float c, float a) {
   (void)url; (void)nome; (void)r; (void)w; (void)h; (void)c; (void)a;
@@ -113,6 +132,11 @@ TxtLinha teste_linha(TxtEstilo e, const char *s, int r, int g, int b, int a) {
 TxtLinha teste_linha_corta(TxtEstilo e, const char *s, int r, int g, int b, int a, float w) {
   if (e == TXT_ILHA_GENERO) snprintf(generoDesenhado, sizeof generoDesenhado, "%s", s);
   (void)w; return teste_linha(e, s, r, g, b, a);
+}
+// Casa (2026-12-28): spotlight.c draws the names as they are, never through the translations: without this twin the focused row
+// was on screen and the test could not see its name.
+TxtLinha teste_linha_corta_crua(TxtEstilo e, const char *s, int r, int g, int b, int a, float w) {
+  return teste_linha_corta(e, s, r, g, b, a, w);
 }
 void teste_texto(TxtLinha l, float x, float y, float a) { (void)l; (void)x; (void)y; (void)a; }
 float teste_tracking(TxtEstilo e, const char *s, int r, int g, int b,
@@ -262,6 +286,114 @@ static void janelaCompartilhada(void) {
         "#555: montagem seguinte recupera o remoto e libera o lote");
 }
 
+// Casa (2026-12-27): THE ANSWERS ARRIVE ONE AT A TIME. What has been drawn never moves; the places are all there from the first
+// frame and what nobody took leaves at the end.
+static float yDe(const char *id) {
+  for (int i = 0; i < nLin; i++) if (ehTitulo(lin[i].tipo) && !strcmp(lin[i].id, id)) return lin[i].y;
+  return -1.0f;
+}
+static int quante(int tipo) { int n = 0; for (int i = 0; i < nLin; i++) n += lin[i].tipo == tipo; return n; }
+static CatItem parziale(const char *id, const char *titolo) {
+  CatItem c = item(id, "movie", "2015", 0);
+  snprintf(c.titulo, sizeof c.titulo, "%s", titolo);
+  return c;
+}
+static void postiFermi(void) {
+  CatItem base = parziale("ttAltro", "Outro");
+  SDL_Event giu = {0};
+  float a, b;
+  giu.type = SDL_KEYDOWN; giu.key.keysym.sym = SDLK_DOWN;
+  memset(quant, 0, sizeof quant); nAlvosTeste = 3;
+  cat_definir_tudo(&base, 1, NULL, 0);
+  buscandoTeste = 1; pessoasVindo = 1;
+  montar();
+  check(quante(L_SAG_TOPO) == 1 && quante(L_SAG_TITULO) == 8 && quante(L_SAG_PESSOA) == 3 && !quante(L_AVISO),
+        "posti: la lista ha gia' tutti i suoi posti prima delle risposte");
+  assentar();   // the panel opens first: while it is still growing no row is drawn, and only a drawn title is settled
+  float alta = corpoAlvo();
+  corpoH = alta; corpoV = 0.0f;   // Casa (2026-12-28): the panel fully open: a row counts as seen only when it is inside it
+  // First answer: nothing equal to the text. The likely best is held back, the others show at once.
+  rem[0][0] = parziale("ttUno", "Silo parcial um"); rem[0][1] = parziale("ttDue", "O Silo dois"); rem[0][2] = parziale("ttTre", "O Silo tres");
+  quant[0] = 3;
+  spot_atualizar(.016f, 1); desenhaLista(0, 1);
+  check(quante(L_SAG_TOPO) == 1 && quante(L_TITULO) == 2 && yDe("ttUno") < 0, "posti: prima risposta subito, il migliore ancora da decidere");
+  check(corpoAlvo() == alta, "posti: il riquadro non cambia altezza");
+  a = yDe("ttDue"); b = yDe("ttTre");
+  // Down now: the focus waits for the best result and goes there.
+  painel = P_CAMPO; spot_evento(&giu);
+  check(painel == P_CAMPO && spFocoPend, "posti: Giu' prima del migliore aspetta");
+  // A second answer with a closer name: what is on screen stays where it is.
+  rem[1][0] = parziale("ttQuattro", "Silo quatro"); quant[1] = 1;
+  spot_atualizar(.016f, 2); desenhaLista(0, 1);
+  check(yDe("ttDue") == a && yDe("ttTre") == b, "posti: una risposta tardiva non sposta i titoli gia' visti");
+  orologio += SP_MIGLIORE_MS + 60;
+  spot_atualizar(.016f, 3); desenhaLista(0, 1);
+  check(quante(L_TOPO) == 1 && lin[1].tipo == L_TOPO && yDe("ttDue") == a && yDe("ttTre") == b, "posti: il migliore entra nel suo posto dopo un secondo");
+  check(painel == P_LISTA && focoL == 1 && !spFocoPend, "posti: il fuoco va sul migliore appena c'e'");
+  char migliore[80]; snprintf(migliore, sizeof migliore, "%s", lin[1].id);
+  // Even an equal title, now, does not take the place of the one on screen.
+  rem[2][0] = parziale("ttEsatto", "Silo"); quant[2] = 1; pessoasVindo = 0;
+  spot_atualizar(.016f, 4); desenhaLista(0, 1);
+  check(!strcmp(lin[1].id, migliore) && yDe("ttEsatto") > 0, "posti: il migliore gia' visto non cambia piu'");
+  // The better copy of a drawn title does not change its picture.
+  { int r = -1; for (int i = 0; i < nLin; i++) if (!strcmp(lin[i].id, "ttDue")) r = i;
+    CatItem novo[8]; int n = cat_n(); assert(n <= 8);
+    for (int i = 0; i < n; i++) { novo[i] = *cat_item(i); if (!strcmp(novo[i].imdb, "ttDue")) strcpy(novo[i].poster, "altra-foto"); }
+    char prima[NV_ARTE_URL_MAX]; snprintf(prima, sizeof prima, "%s", lin[r].arte);
+    cat_definir_tudo(novo, n, NULL, 0);
+    spot_atualizar(.016f, 5);
+    check(!strcmp(lin[r].id, "ttDue") && !strcmp(lin[r].arte, prima), "posti: la foto gia' vista non cambia"); }
+  buscandoTeste = 0;
+  spot_atualizar(.016f, 6);
+  check(!quante(L_SAG_TOPO) && !quante(L_SAG_TITULO) && !quante(L_SAG_PESSOA) && yDe("ttDue") == a && yDe("ttTre") == b,
+        "posti: alla fine escono solo i posti rimasti vuoti");
+  // Equal to the text: at once.
+  buscandoTeste = 1; quant[0] = quant[1] = 0;
+  cat_definir_tudo(&base, 1, NULL, 0); montar();
+  check(!strcmp(lin[1].id, "ttEsatto"), "posti: un titolo uguale al testo e' subito il migliore");
+  // Nobody finds anything.
+  quant[2] = 0; cat_definir_tudo(&base, 1, NULL, 0); montar();
+  check(quante(L_SAG_TOPO) == 1, "posti: ricerca vuota, sagome mentre cerca");
+  buscandoTeste = 0; spot_atualizar(.016f, 7);
+  check(!quante(L_SAG_TOPO) && quante(L_AJUSTE) + quante(L_AVISO) > 0, "posti: ricerca vuota, alla fine lo dice");
+  // Casa (2026-12-28): a person and no title. Down waits only while the best result can still be decided, not for the slowest addon.
+  buscandoTeste = 1; pessoasVindo = 0; unaPersona = 1;
+  cat_definir_tudo(&base, 1, NULL, 0); montar();
+  painel = P_CAMPO; spot_evento(&giu);
+  check(painel == P_CAMPO && spFocoPend, "persona: Giu' subito aspetta ancora il migliore");
+  orologio += SP_MIGLIORE_MAX_MS + 60;
+  spot_atualizar(.016f, 8);
+  check(quante(L_SAG_TOPO) == 1 && painel == P_LISTA && focoL >= 0 && lin[focoL].tipo == L_PESSOA && !spFocoPend,
+        "persona: finita l'attesa il fuoco va sulla persona, con gli add-on ancora in corso");
+  painel = P_CAMPO; spot_evento(&giu);
+  check(painel == P_LISTA && !spFocoPend, "persona: dopo, Giu' entra subito");
+  // A title that arrives now takes the best place, and the focus stays on the person.
+  quant[0] = 1; spot_atualizar(.016f, 9);
+  check(quante(L_TOPO) == 1 && lin[focoL].tipo == L_PESSOA, "persona: un titolo tardivo non sposta il fuoco");
+  // Nothing at all to stand on: Down keeps waiting, and lands on the first row that comes.
+  quant[0] = 0; unaPersona = 0;
+  cat_definir_tudo(&base, 1, NULL, 0); montar();
+  orologio += SP_MIGLIORE_MAX_MS + 60; spot_atualizar(.016f, 10);
+  painel = P_CAMPO; spot_evento(&giu);
+  check(painel == P_CAMPO && spFocoPend, "persona: senza righe Giu' resta in attesa");
+  quant[0] = 1; spot_atualizar(.016f, 11);
+  check(painel == P_LISTA && focoL >= 0 && lin[focoL].tipo == L_TOPO && !spFocoPend, "persona: poi va sulla prima riga che arriva");
+  // The addons end with nothing before the people answer: Down, before or after that, still lands on the person.
+  for (int dopo = 0; dopo < 2; dopo++) {
+    buscandoTeste = 1; pessoasVindo = 1; unaPersona = 0; quant[0] = 0;
+    cat_definir_tudo(&base, 1, NULL, 0); montar();
+    painel = P_CAMPO;
+    if (!dopo) spot_evento(&giu);
+    buscandoTeste = 0; spot_atualizar(.016f, 12);
+    if (dopo) spot_evento(&giu);
+    check(!quante(L_SAG_TOPO) && quante(L_SAG_PESSOA) && painel == P_CAMPO && spFocoPend, "persona: solo le persone in arrivo, Giu' aspetta");
+    pessoasVindo = 0; unaPersona = 1; spot_atualizar(.016f, 13);
+    check(painel == P_LISTA && focoL >= 0 && lin[focoL].tipo == L_PESSOA && !spFocoPend, "persona: arrivata, il fuoco e' suo");
+  }
+  unaPersona = 0;
+  nAlvosTeste = 2;
+}
+
 int main(void) {
   assert(SDL_Init(SDL_INIT_TIMER | SDL_INIT_EVENTS) == 0);
   dados_iniciar(getenv("NUVIO_DADOS")); ajustes_iniciar();
@@ -365,7 +497,7 @@ int main(void) {
 
   publicacao = lote[1]; fileiraPublicacao = cw; fileiraPublicacao.ini = 0;
   strcpy(publicacao.backdrop, "fundo-publicado-durante-montagem");
-  publicarNaMontagem = 1;
+  publicarNaMontagem = 2;
   remontar();
   assert(!publicarNaMontagem && !strcmp(lin[1].arte, "fundo-novo-A"));
   spot_atualizar(.016f, 2);
@@ -443,6 +575,7 @@ int main(void) {
     check(!strcmp(topoId(), "tt14688458"), "#405: exato do 7o alvo ranqueado em primeiro"); }
 
   janelaCompartilhada();
+  postiFermi();
 
   // CH− on the LG (481 raw) closes the Spotlight, like the YELLOW one.
   { aberto = 1;

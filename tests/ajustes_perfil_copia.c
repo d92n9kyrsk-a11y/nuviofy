@@ -15,6 +15,7 @@ int teste_restaurando(void) { return esperaTeste; }
 #define sync_ajustes_restaurando teste_restaurando
 #include "../src/ajustes.c"
 #include <assert.h>
+#undef main   // SDL.h renames main when __ANDROID__ is set: without this an empty stand-in ran in place of the test
 
 static int noDisco(const char *arq, const char *chave) {
   char *t = dados_ler(arq), *p;

@@ -222,6 +222,13 @@ float tgraf_altura_dados(const TgDados *d) {
          (d && d->nAmg > 0 ? TG_GAP + TG_CARD_H : 0);
 }
 
+void tgraf_sagoma(float x, float y, float w, float a) {
+  TxtLinha lt = txt_linha(TXT_HEADLINE, i18n("Seu progresso"), 245, 248, 255, 255);
+  txt_desenhar_alpha(lt, x, y, a);
+  gfx_esqueleto((GfxRect){ x, y + TG_CAB, w, TG_CARD_H }, TG_RAIO / TG_CARD_H,
+                NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
+}
+
 static float suaveSaida(float x) {
   if (x <= 0.0f) return 0.0f;
   if (x >= 1.0f) return 1.0f;

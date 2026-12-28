@@ -1,6 +1,7 @@
 // Ver ctxinfo.h.
 #include "ctxinfo.h"
 #include "extras.h"
+#include "anim.h"
 #include "notasui.h"
 #include "polegar.h"   // Casa (2026-12-18): the green thumb
 #include "imdbnota.h"
@@ -302,6 +303,13 @@ static float linhaIcone(const char *icone, const char *texto, float x, float y, 
   return LINHA_H;
 }
 
+// Casa (2026-12-27): the glass the words are in, while it grows (ctxinfo_desenhar_ate): how much of what stands between y0 and y1 shows.
+static const GfxRect *vidro;
+static float vidroLado = 1.0f;
+static float noVidro(float ca, float y0, float y1) {
+  if (!vidro) return ca;
+  return ca * vidroLado * anim_clamp((vidro->y + vidro->h - y1) / 12.0f, 0.0f, 1.0f) * anim_clamp((y0 - vidro->y) / 8.0f, 0.0f, 1.0f);
+}
 // THE SAME LOOP measures and draws: the height never disagrees with the drawing.
 static float fazer(const CatItem *ci, const CtxInfoEstado *st, float x, float y, float w,
                    float a, float ca, int desenhar) {
@@ -323,18 +331,19 @@ static float fazer(const CatItem *ci, const CtxInfoEstado *st, float x, float y,
       float raio = 22.0f / r.h;
       if (t) {
         gfx_tex_aspect_atual = tex_aspecto(arte);
-        gfx_card_forcar_cover_atual = 1.0f;   // preenche a faixa (sem barras laterais)
+        gfx_card_forcar_cover_atual = 2.0f;   // fills the band (no side bars). Casa (2026-12-27): from the top of the picture, as the low highlight: it cut the heads
         gfx_rect(r, t, GFX_CARD, 0, 0, 0, raio, 0, 0, 0, a);
         gfx_card_forcar_cover_atual = 0.0f;
         gfx_tex_aspect_atual = 0.0f;
       } else gfx_cor(r, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
       gfx_veu_base(r, raio, 0.62f, 0.78f * a);
       logotitulo_desenhar(ci, ci->titulo, TXT_ILHA_NOME, r.x + INSET, r.y + r.h - 18.0f - LOGO_H,
-                          LOGO_W, LOGO_H, r.w - 2.0f * INSET, ca);
+                          LOGO_W, LOGO_H, r.w - 2.0f * INSET,
+                          noVidro(ca, r.y + r.h - 18.0f - LOGO_H, r.y + r.h - 18.0f));
     }
     y += ARTE_H + 18.0f;
   } else {
-    if (desenhar) logotitulo_desenhar(ci, ci->titulo, TXT_ILHA_NOME, cx, y + 8.0f, LOGO_W, 52.0f, cw, ca);
+    if (desenhar) logotitulo_desenhar(ci, ci->titulo, TXT_ILHA_NOME, cx, y + 8.0f, LOGO_W, 52.0f, cw, noVidro(ca, y + 8.0f, y + 60.0f));
     y += 8.0f + 52.0f + 12.0f;
   }
 
@@ -344,6 +353,7 @@ static float fazer(const CatItem *ci, const CtxInfoEstado *st, float x, float y,
     float h = (float)t.h > BADGE_H ? (float)t.h : BADGE_H;
     if (m.meta[0] || m.classif[0]) {
       if (desenhar) {
+        const float ca0 = ca, ca = noVidro(ca0, y, y + h);
         txt_desenhar_alpha(t, cx, y + (h - (float)t.h) * 0.5f, .78f * ca);
         if (m.classif[0])
           badge_desenhar(cx + (m.meta[0] ? (float)t.w + 12.0f : 0.0f), y + (h - BADGE_H) * 0.5f,
@@ -353,7 +363,7 @@ static float fazer(const CatItem *ci, const CtxInfoEstado *st, float x, float y,
     } }
   if (m.genero[0]) {
     TxtLinha t = txt_linha_corta(TXT_ILHA_GENERO, m.genero, 243, 242, 239, 255, cw);
-    if (desenhar) txt_desenhar_alpha(t, cx, y, .52f * ca);
+    if (desenhar) txt_desenhar_alpha(t, cx, y, .52f * noVidro(ca, y, y + (float)t.h));
     y += (float)t.h + 4.0f;
   }
 
@@ -365,10 +375,10 @@ static float fazer(const CatItem *ci, const CtxInfoEstado *st, float x, float y,
     // Casa (2026-12-18): fixed slot (width of "100%") while the thumb may still land, so the ratings never slide.
     const float wp = (m.polegar > 0 || m.notasCarregando) ? notasui_polegar(0.0f, 0.0f, 100, 0.0f) : 0.0f;
     y += 12.0f;
-    if (wp > 0.0f) { if (desenhar) notasui_polegar(px, y + NOTAS_H * 0.5f, m.polegar, ca);   // Casa (2026-12-18)
+    if (wp > 0.0f) { if (desenhar) notasui_polegar(px, y + NOTAS_H * 0.5f, m.polegar, noVidro(ca, y, y + NOTAS_H));   // Casa (2026-12-18)
                      px += wp + 20.0f; }
     notasui_planejar(&p, m.cru, cw - (px - cx), 0.0f, NULL);
-    if (desenhar && p.n > 0) notasui_desenhar_linha(&p, px, y + NOTAS_H * 0.5f, ca);
+    if (desenhar && p.n > 0) notasui_desenhar_linha(&p, px, y + NOTAS_H * 0.5f, noVidro(ca, y, y + NOTAS_H));
     y += NOTAS_H;
   } else if (m.notasCarregando) {
     int i;
@@ -376,7 +386,7 @@ static float fazer(const CatItem *ci, const CtxInfoEstado *st, float x, float y,
     if (desenhar)
       for (i = 0; i < 3; i++)
         gfx_cor((GfxRect){ cx + (float)i * 92.0f, y + (NOTAS_H - 24.0f) * 0.5f, 80.0f, 24.0f },
-                0.5f, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, .8f * ca);
+                0.5f, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, .8f * noVidro(ca, y, y + NOTAS_H));
     y += NOTAS_H;
   }
 
@@ -388,7 +398,8 @@ static float fazer(const CatItem *ci, const CtxInfoEstado *st, float x, float y,
     for (i = 0; i < sinCache.n; i++) {
       if (desenhar) {
         TxtLinha t = txt_linha_corta(sinopse_estilo(TXT_ILHA_TEXTO), sinCache.l[i], 243, 242, 239, 255, cw);
-        txt_desenhar_alpha(t, cx, y + (float)i * SIN_LEAD, .66f * ca);
+        // Casa (2026-12-27): the block comes in whole. Line by line, the last one showing had no "..." and read as a cut text.
+        txt_desenhar_alpha(t, cx, y + (float)i * SIN_LEAD, .66f * noVidro(ca, y, y + (float)(sinCache.n - 1) * SIN_LEAD + (float)t.h));
       }
     }
 #ifdef NV_NUVIOFY
@@ -408,8 +419,9 @@ static float fazer(const CatItem *ci, const CtxInfoEstado *st, float x, float y,
   // ONDE PAROU, AMIGOS, AGENDA.
   if (m.prog[0] || m.amigos[0] || m.agenda[0]) y += 14.0f;
   if (m.prog[0]) {
-    y += linhaIcone("aj_circle-play", m.prog, cx, y, cw, ca, desenhar);
+    y += linhaIcone("aj_circle-play", m.prog, cx, y, cw, noVidro(ca, y, y + LINHA_H), desenhar);
     if (m.progFrac > 0.0f) {
+      const float ca0 = ca, ca = noVidro(ca0, y, y + 4.0f);
       float ar, ag, ab;
       ajustes_acento(&ar, &ag, &ab);
       if (desenhar) {
@@ -420,13 +432,14 @@ static float fazer(const CatItem *ci, const CtxInfoEstado *st, float x, float y,
       y += 10.0f;
     }
   }
-  if (m.amigos[0]) y += linhaIcone("aj_users", m.amigos, cx, y, cw, ca, desenhar);
-  if (m.agenda[0]) y += linhaIcone("aj_calendar", m.agenda, cx, y, cw, ca, desenhar);
+  if (m.amigos[0]) y += linhaIcone("aj_users", m.amigos, cx, y, cw, noVidro(ca, y, y + LINHA_H), desenhar);
+  if (m.agenda[0]) y += linhaIcone("aj_calendar", m.agenda, cx, y, cw, noVidro(ca, y, y + LINHA_H), desenhar);
 
   // STATE BADGES: what is already true about the title on this account.
   if (m.salvo || m.visto) {
     float bx = cx;
     y += 14.0f;
+    ca = noVidro(ca, y, y + BADGE_H);
     if (m.salvo) { if (desenhar) badge_desenhar(bx, y, i18n("Salvo"), BADGE_REALCE, ca);
                    bx += badge_largura(i18n("Salvo")) + BADGE_GAP; }
     if (m.visto && desenhar) badge_desenhar(bx, y, i18n("Assistido"), BADGE_REALCE, ca);
@@ -443,6 +456,17 @@ float ctxinfo_altura(const CatItem *ci, const CtxInfoEstado *st, float w) {
 float ctxinfo_desenhar(const CatItem *ci, const CtxInfoEstado *st,
                        float x, float y, float w, float a, float ca) {
   return fazer(ci, st, x, y, w, a, ca, 1);
+}
+float ctxinfo_desenhar_ate(const CatItem *ci, const CtxInfoEstado *st,
+                           float x, float y, float w, float a, float ca, const GfxRect *r) {
+  // The words are PAD + INSET inside the panel: they show from when the glass has them on both sides.
+  const float m = PAD + INSET;
+  float h;
+  vidro = r;
+  vidroLado = r ? anim_clamp((fminf(r->x + r->w - (x + w), x - r->x) + m) / (m * 0.5f), 0.0f, 1.0f) : 1.0f;
+  h = fazer(ci, st, x, y, w, a, ca, 1);
+  vidro = NULL; vidroLado = 1.0f;
+  return h;
 }
 
 void ctxinfo_texto(const CatItem *ci, const CtxInfoEstado *st, char *dst, size_t cap) {

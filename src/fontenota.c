@@ -9,10 +9,17 @@
 // accent) counts as a separator, so that "🇬🇧English" matches "english".
 static int prende(unsigned char c) { return c < 0x80 && isalnum(c); }
 
+// Casa (2026-12-27): FIRST LETTER BEFORE THE COMPARE. A new source goes through some 150 of these
+// searches over its whole text (up to 2.7 KB), on the thread that draws, all in the frame where the
+// addon answers. The full compare ran at every position; now only where the first letter fits.
+// Same result: an empty term still matches at once.
+#define PODE_COMECAR(q, a, b) (*(q) == (a) || *(q) == (b))
 // Position of the term as a word (case-insensitive), starting from `de`; NULL = none.
 static const char *palavraEm(const char *t, const char *de, const char *termo) {
   size_t n = strlen(termo);
+  const char a = (char)tolower((unsigned char)termo[0]), b = (char)toupper((unsigned char)termo[0]);
   for (const char *q = de; *q; q++) {
+    if (n && !PODE_COMECAR(q, a, b)) continue;
     if (strncasecmp(q, termo, n)) continue;
     if (q > t && prende((unsigned char)q[-1])) continue;
     if (prende((unsigned char)q[n])) continue;
@@ -23,7 +30,9 @@ static const char *palavraEm(const char *t, const char *de, const char *termo) {
 static int palavra(const char *t, const char *termo) { return palavraEm(t, t, termo) != NULL; }
 static int contem(const char *t, const char *termo) {
   size_t n = strlen(termo);
-  for (const char *q = t; *q; q++) if (!strncasecmp(q, termo, n)) return 1;
+  const char a = (char)tolower((unsigned char)termo[0]), b = (char)toupper((unsigned char)termo[0]);
+  for (const char *q = t; *q; q++)
+    if ((!n || PODE_COMECAR(q, a, b)) && !strncasecmp(q, termo, n)) return 1;
   return 0;
 }
 static int algum(const char *t, const char *const *termos, int comoPalavra) {
@@ -224,15 +233,54 @@ int fontenota_it_itunes(const char *t) {
   return achou && !palavra(t, "ita") && !palavra(t, "italian") && !palavra(t, "italiano");
 }
 
+// Casa (2026-12-27): WHICH SPANISH THE TEXT NAMES (ling_variante). A plain "Spanish" in a release name is the dub from
+// Spain by convention (the Latin one is written "Latino"), so it serves whoever asked for Spain and stays "maybe" for whoever
+// asked for Latin America. The Spanish flag next to a Latin mark is a second track, not the same one said twice.
+enum { ES_LATINO = 1, ES_ESPANHA = 2, ES_GENERICO = 4, ES_BANDEIRA = 8 };
+static int espanhois(const char *t) {
+  static const char *const LAT[] = { "latino", "latin american", "spanish latin", "spanish.latin", "spanish (latin", "latin spanish",
+                                     "latam", "es-419", "es-la", NULL };
+  static const char *const ESP[] = { "castellano", "castilian", "es-es", "spanish (spain", "european spanish", NULL };
+  static const char *const GEN[] = { "spanish", "español", "espanol", "doblado", "spa", NULL };
+  static const char *const PAISES[] = { "MX", "AR", "CO", "CL", "PE", "VE", NULL };
+  const char *d = strstr(t, "\xF0\x9F\x92\x83");   // the dancer: how AIOStreams draws "Latino"
+  int r = 0;
+  for (int i = 0; LAT[i]; i++) if (palavraDeAudio(t, LAT[i])) r |= ES_LATINO;
+  for (int i = 0; PAISES[i]; i++) if (bandeiraDeAudio(t, PAISES[i])) r |= ES_LATINO;
+  if (d && !deLegenda(t, d, 4)) r |= ES_LATINO;
+  for (int i = 0; ESP[i]; i++) if (palavraDeAudio(t, ESP[i])) r |= ES_ESPANHA;
+  for (int i = 0; GEN[i]; i++) if (palavraDeAudio(t, GEN[i])) r |= ES_GENERICO;
+  if (bandeiraDeAudio(t, "ES")) r |= ES_BANDEIRA;
+  return r;
+}
+// The asked variant against what espanhois() found. `outra` (may be NULL): only the other Spanish is named.
+static int espanholPedido(int achados, int variante, int *outra) {
+  const int temE = achados & (ES_ESPANHA | ES_BANDEIRA);
+  if (outra) *outra = 0;
+  if (variante == 'L') {
+    if (achados & ES_LATINO) return FN_IDIOMA_EXPLICITO;
+    if (achados & ES_ESPANHA) { if (outra) *outra = 1; return FN_IDIOMA_NADA; }
+    return achados ? FN_IDIOMA_DUAL : FN_IDIOMA_NADA;
+  }
+  if (temE || (achados & (ES_GENERICO | ES_LATINO)) == ES_GENERICO) return FN_IDIOMA_EXPLICITO;
+  if (outra) *outra = (achados & ES_LATINO) != 0;
+  return FN_IDIOMA_NADA;
+}
+
 int fontenota_idioma(const char *t, const char *pref) {
   const Lingua *l = NULL;
   if (!t || !pref || !pref[0]) return FN_IDIOMA_NADA;
+  if (ling_variante(pref)) {
+    int v = espanholPedido(espanhois(t), ling_variante(pref), NULL);
+    if (v != FN_IDIOMA_NADA) return v;
+  } else {
   for (size_t k = 0; k < sizeof LINGUAS / sizeof LINGUAS[0]; k++)
     if (ling_casa(LINGUAS[k].cod, pref)) { l = &LINGUAS[k]; break; }
   if (!l) return FN_IDIOMA_NADA;
   for (int i = 0; l->palavras[i]; i++) if (palavraDeAudio(t, l->palavras[i])) return FN_IDIOMA_EXPLICITO;
   if (!(ling_casa(l->cod, "it") && fontenota_it_itunes(t)))
     for (int i = 0; l->bandeiras[i]; i++) if (bandeiraDeAudio(t, l->bandeiras[i])) return FN_IDIOMA_EXPLICITO;
+  }
   if (palavraDeAudio(t, "dual audio") || palavraDeAudio(t, "dual-audio") || palavraDeAudio(t, "dualaudio") ||
       palavraDeAudio(t, "dual") || palavraDeAudio(t, "multi audio") || palavraDeAudio(t, "multi-audio") ||
       palavraDeAudio(t, "multi"))
@@ -273,6 +321,7 @@ int fontenota_idioma_outro(const char *t, const char *pref, const char *original
 
 // -------------------------------------------------------------------- nota
 
+static int pedidoDe(const FonteNotaEntrada *e, const FonteNota *n, const char *t);
 void fontenota_avaliar(const FonteNotaEntrada *e, FonteNota *n) {
   char t[192 + 2048 + 512 + 8];
   int dec, der = 0, teto, h;
@@ -332,21 +381,51 @@ void fontenota_avaliar(const FonteNotaEntrada *e, FonteNota *n) {
 
   n->idioma = !e->idiomaPref || !e->idiomaPref[0] ? FN_IDIOMA_NADA
             : e->temIdiomaDeclarado ? e->idiomaDeclarado : fontenota_idioma(t, e->idiomaPref);
+  // Casa (2026-12-27): one of the two Spanish is preferred. A list that only says "Spanish" arrives as DUAL and the release
+  // name tells which one; the other Spanish is worth half a "maybe" and is never fined as a foreign language.
+  if (ling_variante(e->idiomaPref)) {
+    int outra, doTexto = espanholPedido(espanhois(t), ling_variante(e->idiomaPref), &outra);
+    if (e->temIdiomaDeclarado && e->idiomaDeclarado == FN_IDIOMA_DUAL) {
+      if (doTexto == FN_IDIOMA_EXPLICITO) n->idioma = FN_IDIOMA_EXPLICITO;
+      else if (outra) n->idioma = FN_IDIOMA_NADA;
+      else if (ling_variante(e->idiomaPref) == 'E') n->idioma = FN_IDIOMA_EXPLICITO;
+    } else if (e->temIdiomaDeclarado) outra = e->declaradoOutraVariante;
+    if (outra && n->idioma == FN_IDIOMA_NADA) n->alertas |= FN_A_OUTRA_VARIANTE;
+  }
   // Casa (2026-12-18): an addon's declared "Italian" that only comes from the iTunes tag.
   if (n->idioma == FN_IDIOMA_EXPLICITO && e->temIdiomaDeclarado && ling_casa(e->idiomaPref, "it") &&
       fontenota_it_itunes(t))
     n->idioma = FN_IDIOMA_NADA;
-  n->ptsIdioma = n->idioma == FN_IDIOMA_EXPLICITO ? FN_PTS_IDIOMA : n->idioma == FN_IDIOMA_DUAL ? FN_PTS_IDIOMA_DUAL : 0;
+  n->ptsIdioma = n->idioma == FN_IDIOMA_EXPLICITO ? FN_PTS_IDIOMA : n->idioma == FN_IDIOMA_DUAL ? FN_PTS_IDIOMA_DUAL
+               : n->alertas & FN_A_OUTRA_VARIANTE ? FN_PTS_IDIOMA_DUAL / 2 : 0;
   // Casa (2026-12-16): only another language and not the preferred one (nor dual/multi) costs a
   // step and a half, so a foreign 4K falls below a 1080p in the preferred language and above a
   // 720p one. A list declared by the addon decides on its own, like the language above.
   // With the original language still unknown (sheet not loaded yet) nothing is penalised: a Japanese
   // anime must not lose its Japanese sources because TMDB answered late.
-  if (n->idioma == FN_IDIOMA_NADA && linguaConhecida(e->idiomaPref) && linguaConhecida(e->idiomaOriginal) &&
+  if (n->idioma == FN_IDIOMA_NADA && !(n->alertas & FN_A_OUTRA_VARIANTE) && linguaConhecida(e->idiomaPref) && linguaConhecida(e->idiomaOriginal) &&
       (e->temIdiomaDeclarado ? !e->declaradoOriginal : fontenota_idioma_outro(t, e->idiomaPref, e->idiomaOriginal))) {
     n->ptsCompat += FN_PTS_OUTRO_IDIOMA;
     n->alertas |= FN_A_OUTRO_IDIOMA;
   }
+  n->pedido = pedidoDe(e, n, t);
+}
+
+// Casa (2026-12-27): see FN_PEDIDO_*. Here the original language is no excuse: the owner wants a 1080p with Italian
+// audio before a 4K in English only, and an English film is exactly that case. An add-on's list that lacks the preferred
+// language says "another one", unless the list or the text talks about more tracks ("multi", "dual", the language
+// written in the name): then nobody knows. An "Italian" that is only the iTunes tag is decided by the text.
+static int pedidoDe(const FonteNotaEntrada *e, const FonteNota *n, const char *t) {
+  int texto;
+  if (!e->idiomaPref || !e->idiomaPref[0] || e->idiomaPref[0] == '*' || e->idiomaPref[0] == '~' ||
+      !strcasecmp(e->idiomaPref, "none")) return FN_PEDIDO_SEM;
+  if (n->idioma == FN_IDIOMA_EXPLICITO) return FN_PEDIDO_CERTO;
+  if (n->idioma == FN_IDIOMA_DUAL || e->declaradoMisto) return FN_PEDIDO_INCERTO;
+  texto = e->temIdiomaDeclarado ? fontenota_idioma(t, e->idiomaPref) : FN_IDIOMA_NADA;
+  if (texto != FN_IDIOMA_NADA) return FN_PEDIDO_INCERTO;
+  if (n->alertas & FN_A_OUTRA_VARIANTE) return FN_PEDIDO_OUTRO;
+  if (e->temIdiomaDeclarado && e->idiomaDeclarado != FN_IDIOMA_EXPLICITO) return FN_PEDIDO_OUTRO;
+  return fontenota_idioma_outro(t, e->idiomaPref, NULL) ? FN_PEDIDO_OUTRO : FN_PEDIDO_INCERTO;
 }
 
 long fontenota_evidencia(const FonteNota *n) {
@@ -388,7 +467,7 @@ void fontenota_explicar(const FonteNota *n, char *dst, size_t tam) {
   static const char *const AU[] = { "unknown", "basic", "surround", "lossless" };
   static const char *const CO[] = { "unknown", "avc", "hevc", "av1" };
   static const char *const ID[] = { "none", "dual/multi", "preferred" };
-  char al[96] = "";
+  char al[128] = "";
   if (!dst || !tam) return;
   if (!n) { dst[0] = 0; return; }
   if (n->alertas & FN_A_REMUX_IMPLAUSIVEL) strcat(al, " remux-implausible");
@@ -397,6 +476,7 @@ void fontenota_explicar(const FonteNota *n, char *dst, size_t tam) {
   if (n->alertas & FN_A_UPSCALE) strcat(al, " upscale");
   if (n->alertas & FN_A_HI10P) strcat(al, " hi10p");
   if (n->alertas & FN_A_OUTRO_IDIOMA) strcat(al, " other-language");
+  if (n->alertas & FN_A_OUTRA_VARIANTE) strcat(al, " other-spanish");
   snprintf(dst, tam, "tier=%s kbps=%d(%s) audio=%s codec=%s%s lang=%s evidence=%+ld adjust=%+ld alerts=%s",
            TIER[n->tier + 1], n->kbps, KO[n->kbpsOrigem], AU[n->audio], CO[n->codec], n->bits10 ? "/10bit" : "",
            ID[n->idioma], fontenota_evidencia(n), fontenota_ajuste(n), al[0] ? al + 1 : "none");

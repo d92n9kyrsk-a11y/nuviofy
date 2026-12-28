@@ -133,6 +133,9 @@ int video_live_progresso(double *pos, double *fim);
 int video_recuperando_live(void);
 // HLS target duration for this live session; zero for VOD/unknown.
 unsigned video_live_segmento_ms(void);
+// Casa (2026-12-26): R80, running time of the title from the catalogue (0 = unknown), for a film whose HLS playlist
+// is still being written and does not say how long it is. Cleared on each open.
+void video_definir_duracao_prevista(double segundos);
 #endif
 // Dolby Vision claim of the CHOSEN SOURCE (the addon describes the file). Call BEFORE
 // video_tocar/definir_fonte: it decides the hdrType that the ACB describes to tv.display.

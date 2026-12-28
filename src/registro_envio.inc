@@ -251,7 +251,7 @@ static float envTelefoneConteudo(const AvisosEnvio *env, float x, float y, float
         txt = "O servidor de registros só aceita envio de quem entrou com a conta Nuvio ou o Trakt."; break;
       case AVISOS_ENVIO_INDISPONIVEL:
         tit = "Esta versão não tem servidor de registros";
-        txt = "O registro só pode ser lido nesta tela (botão vermelho ou Ajustes › Sobre e ajuda › Ver o registro na tela)."; break;
+        txt = "O registro só pode ser lido nesta tela (botão vermelho ou Ajustes › Sistema › Algum problema? › Ver o que deu errado)."; break;
       default:
         tit = "O servidor de registros não aceitou agora";
         txt = ajustes_envio_auto() ? "O problema é do lado de lá, não da sua TV. O registro continua aqui; com “Enviar registros sozinho” ligado, ele vai no próximo envio automático."
@@ -281,7 +281,7 @@ static float envTelefoneConteudo(const AvisosEnvio *env, float x, float y, float
       y += envTelefoneStat("Envio automático", v, x, y, w, al);
     }
   } else {
-    y += telefonecartao_texto(TXT_AJ_ESTADO, "Sobre e ajuda", x, y, w, 28, .68f * al) + 12;
+    y += telefonecartao_texto(TXT_AJ_ESTADO, "Algum problema?", x, y, w, 28, .68f * al) + 12;
     y += telefonecartao_titulo("Enviando o registro", x, y, w, al);
     y += telefonecartao_texto(TXT_AJ_TEXTO, "Os últimos 200 KB desta sessão, sem senhas nem chaves, para quem faz o app. Endereços vão cortados no host.", x, y, w, 30, .62f * al) + 24;
     { char ln[32]; rgMilhar(ln, sizeof ln, env->linhas ? env->linhas : envLinhasArq); snprintf(v, sizeof v, i18n("%s · %s linhas"), kb, ln); }
@@ -406,7 +406,7 @@ static void registro_envio_desenharCorpo_(void) {
           break;
         case AVISOS_ENVIO_INDISPONIVEL:
           tit = "Esta versão não tem servidor de registros";
-          txt = "O registro só pode ser lido nesta tela (botão vermelho ou Ajustes › Sobre e ajuda › Ver o registro na tela).";
+          txt = "O registro só pode ser lido nesta tela (botão vermelho ou Ajustes › Sistema › Algum problema? › Ver o que deu errado).";
           break;
         default:
           tit = "O servidor de registros não aceitou agora";
@@ -471,7 +471,7 @@ static void registro_envio_desenharCorpo_(void) {
     return;
   }
   // Enviando.
-  ajustes_ui_kicker("Sobre e ajuda", x, y, 1);
+  ajustes_ui_kicker("Algum problema?", x, y, 1);
   y += 18 + 8;
   y += rgBloco(TXT_ILHA_TITULO, "Enviando o registro", x, y, w, 48, 1, 2) + 14;
   y += rgBloco(TXT_AJ_TEXTO, "Os últimos 200 KB desta sessão, sem senhas nem chaves, para quem faz o app. Endereços vão cortados no host.",

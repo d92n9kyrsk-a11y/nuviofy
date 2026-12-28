@@ -63,11 +63,12 @@ int main(void) {
   assert(txt_iniciar("deploy/app", 1));
   snprintf(caminho, sizeof caminho, "%s/ajustes.txt", dir);
 
-  // Default: the usual rail.
-  gravar("homeLayoutLocal 0\nmodernSidebar 0\n");
-  assert(!ajustes_menu_topo() && ajustes_rail_largura_fixa() > 0.0f);
+  // Casa (2026-12-27): the classic layouts are gone (a stored 0 reads as Nuviofy, whose bar is on by default), so "without
+  // the bar" is now "Top bar" off: no bar and no fixed rail either, the side panel is born on LEFT.
+  gravar("homeLayoutLocal 4\nmodernSidebar 0\nbarraTopoLocal 1\n");
+  assert(!ajustes_menu_topo() && ajustes_nuv_sem_barra() && ajustes_rail_largura_fixa() == 0.0f);
 
-  gravar("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 1\n");
+  gravar("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 1\nbarraTopoLocal 0\n");
   assert(ajustes_menu_topo());
   assert(ajustes_rail_largura_fixa() == 0.0f);
   assert(ajustes_conteudo_x() == NV_CONTENT_PAD);
@@ -85,9 +86,20 @@ int main(void) {
   assert(!menu_aberto() && !menu_escolheu() && menu_destino() == MENU_INICIO);
 
   abrir(MENU_INICIO);
-  tecla(SDLK_LEFT); tecla(SDLK_LEFT);         // to the left of Home is the profile circle; it does not go past there
+  // Casa (2026-12-27): R85, the profile circle is the last one on the RIGHT, and OK opens its small menu.
+  tecla(SDLK_LEFT); tecla(SDLK_LEFT); tecla(SDLK_RETURN);   // nothing to the left of Home
+  assert(menu_escolheu() && !menu_pediu_trocar() && menu_destino() == MENU_INICIO);
+  abrir(MENU_INICIO);
+  for (int i = 0; i < 20; i++) tecla(SDLK_RIGHT);
   tecla(SDLK_RETURN);
-  assert(menu_escolheu() && menu_pediu_trocar() && menu_destino() == MENU_INICIO);
+  assert(menu_aberto() && !menu_escolheu());                // the menu, not a choice
+  tecla(SDLK_ESCAPE);
+  assert(menu_aberto() && !menu_escolheu());                // Back closes only it
+  tecla(SDLK_RETURN);
+  for (int i = 0; i < 20; i++) tecla(SDLK_DOWN);            // the last row: the profile's settings
+  assert(menu_aberto());
+  tecla(SDLK_RETURN);
+  assert(!menu_aberto() && menu_escolheu() && menu_pediu_ajustes_perfil() && menu_pediu_perfil() < 0 && !menu_pediu_trocar());
 
   // The pill hugs the content: no label cut off and well short of the screen, in the
   // longest-label languages (pt, en, de, ru, fr).
@@ -95,31 +107,28 @@ int main(void) {
     for (int j = 0; j < 5; j++) {
       char cfg[160];
       MenuTopoGeo g;
-      snprintf(cfg, sizeof cfg, "homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 1\nmenuExplorarLocal 0\nmenuGuiaLocal 0\nmenuAgendaLocal 0\nmenuPerfilLocal 0\nidioma %d\n", idiomas[j]);
+      snprintf(cfg, sizeof cfg, "homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 1\nbarraTopoLocal 0\nmenuExplorarLocal 0\nmenuGuiaLocal 0\nmenuAgendaLocal 0\nmenuPerfilLocal 0\nidioma %d\n", idiomas[j]);
       gravar(cfg);
       menu_topo_geo(&g);
       printf("topo idioma %d: largura %.0f cortado %d\n", idiomas[j], g.trilha[2], g.cortado);
       assert(g.cortado == 0 && g.trilha[2] > 600.0f && g.trilha[2] < 1300.0f);
     }
-    gravar("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 1\n"); }
+    gravar("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 1\nbarraTopoLocal 0\n"); }
 
   abrir(MENU_INICIO);
   tecla(SDLK_ESCAPE);
   assert(!menu_aberto() && !menu_escolheu());
 
   // In Dynamic the option does not apply: its pill is already the top.
-  gravar("homeLayoutLocal 2\nmodernSidebar 0\nmenuTopoLocal 1\n");
+  gravar("homeLayoutLocal 2\nmodernSidebar 0\nmenuTopoLocal 1\nbarraTopoLocal 0\n");
   assert(!ajustes_menu_topo());
 
-  // Desligado de novo: a rail e as setas dela voltam.
-  gravar("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 0\n");
-  assert(!ajustes_menu_topo() && ajustes_rail_largura_fixa() > 0.0f);
-  abrir(MENU_INICIO);
-  tecla(SDLK_DOWN); tecla(SDLK_RIGHT);
-  assert(menu_escolheu() && menu_destino() == MENU_EXPLORAR);
+  // Off again: no bar.
+  gravar("homeLayoutLocal 4\nmodernSidebar 0\nbarraTopoLocal 1\n");
+  assert(!ajustes_menu_topo() && ajustes_nuv_sem_barra());
 
   // #461: with the bar on top, UP on the first item of the screen opens the bar.
-  gravar("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 1\n");
+  gravar("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 1\nbarraTopoLocal 0\n");
   menu_fechar(); assentar();
   assert(ajustes_menu_topo());
   biblioteca_iniciar();
@@ -196,7 +205,7 @@ int main(void) {
   busca_encerrar();
 
   // Without the bar on top, UP on Library does not ask to leave.
-  gravar("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 0\n");
+  gravar("homeLayoutLocal 4\nmodernSidebar 0\nbarraTopoLocal 1\n");
   biblioteca_iniciar();
   { SDL_Event e; SDL_memset(&e, 0, sizeof e); e.type = SDL_KEYDOWN; e.key.keysym.sym = SDLK_UP;
     biblioteca_evento(&e);

@@ -431,6 +431,8 @@ static int scoutOcupado(void) {
   return r;
 }
 
+int desc_scout_ocupado(void) { return scoutOcupado(); }
+
 static int scoutCopiar(CatItem *dst, int max) {
   int n = 0;
   pthread_mutex_lock(&scoutTrava);

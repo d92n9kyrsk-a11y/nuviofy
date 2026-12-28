@@ -15,6 +15,11 @@
 // an unknown id is not a provider that is down.
 static pthread_mutex_t pausaTrava = PTHREAD_MUTEX_INITIALIZER;
 static time_t pausaAte;
+// Casa (2026-12-27): the pause alone gave the wait back every minute: on the Mi Box each title opened after it lost 3 s to
+// a catalogue that was not answering, and the cast showed up 4 s after the page. After a failure Nuvio is "in doubt" until
+// it has answered METAPROV_FIDUCIA times in a row: meanwhile Cinemeta is asked at the same time and whoever is valid first
+// wins. nuvioDubbio = answers still missing; 0 = trusted, one request only, as always. sondaViva: one probe at a time.
+static int nuvioDubbio, sondaViva;
 
 static int nuvioPausado(void) {
   int p;
@@ -26,11 +31,25 @@ static int nuvioPausado(void) {
 static void nuvioPausar(void) {
   pthread_mutex_lock(&pausaTrava);
   pausaAte = time(NULL) + METAPROV_PAUSA_S;
+  nuvioDubbio = METAPROV_FIDUCIA;
   pthread_mutex_unlock(&pausaTrava);
+}
+static void nuvioRispose(void) {
+  pthread_mutex_lock(&pausaTrava);
+  if (nuvioDubbio > 0) nuvioDubbio--;
+  pthread_mutex_unlock(&pausaTrava);
+}
+static int nuvioInDubbio(void) {
+  int d;
+  pthread_mutex_lock(&pausaTrava);
+  d = nuvioDubbio > 0;
+  pthread_mutex_unlock(&pausaTrava);
+  return d;
 }
 void metaprov_zerar_pausa(void) {
   pthread_mutex_lock(&pausaTrava);
   pausaAte = 0;
+  nuvioDubbio = 0;
   pthread_mutex_unlock(&pausaTrava);
 }
 
@@ -167,6 +186,86 @@ int metaprov_busca_valida(const char *corpo) {
 
 static int falhaDeRede(int st) { return st == 0 || st >= 500; }
 
+// Casa (2026-12-27): the Nuvio request made while the catalogue is in doubt (see nuvioDubbio). It belongs to two threads,
+// the caller and the probe: whoever leaves last frees it. The probe goes on alone when Cinemeta was faster, because its
+// outcome is what tells whether Nuvio can be trusted again.
+typedef struct {
+  pthread_mutex_t trava;
+  pthread_cond_t fim;
+  int pronta, donos, seg;
+  char *corpo;              // valid body, or NULL
+  char url[400];
+  MetaprovGet get;
+  void *ctx;
+} Sonda;
+
+static void sondaLasciare(Sonda *s) {
+  int resta;
+  pthread_mutex_lock(&s->trava);
+  resta = --s->donos;
+  pthread_mutex_unlock(&s->trava);
+  if (resta) return;
+  pthread_cond_destroy(&s->fim);
+  pthread_mutex_destroy(&s->trava);
+  free(s->corpo);
+  free(s);
+}
+
+static void *sondaFio(void *u) {
+  Sonda *s = u;
+  int st = 0;
+  char *c = s->get(s->url, s->seg, &st, s->ctx);
+  if (c && metaprov_meta_valido(c)) nuvioRispose();
+  else { free(c); c = NULL; if (falhaDeRede(st)) nuvioPausar(); }
+  pthread_mutex_lock(&pausaTrava);
+  sondaViva = 0;
+  pthread_mutex_unlock(&pausaTrava);
+  pthread_mutex_lock(&s->trava);
+  s->corpo = c; s->pronta = 1;
+  pthread_cond_signal(&s->fim);
+  pthread_mutex_unlock(&s->trava);
+  sondaLasciare(s);
+  return NULL;
+}
+
+// NULL = no probe (one is already out, or no thread): the caller goes on with Cinemeta alone.
+static Sonda *sondaPartire(const char *url, int seg, MetaprovGet get, void *ctx) {
+  Sonda *s;
+  pthread_t f;
+  int occupata;
+  pthread_mutex_lock(&pausaTrava);
+  occupata = sondaViva;
+  sondaViva = 1;
+  pthread_mutex_unlock(&pausaTrava);
+  if (occupata) return NULL;
+  s = calloc(1, sizeof *s);
+  if (s) {
+    pthread_mutex_init(&s->trava, NULL);
+    pthread_cond_init(&s->fim, NULL);
+    snprintf(s->url, sizeof s->url, "%s", url);
+    s->seg = seg; s->get = get; s->ctx = ctx; s->donos = 2;
+    if (pthread_create(&f, NULL, sondaFio, s) == 0) { pthread_detach(f); return s; }
+    pthread_cond_destroy(&s->fim);
+    pthread_mutex_destroy(&s->trava);
+    free(s);
+  }
+  pthread_mutex_lock(&pausaTrava);
+  sondaViva = 0;
+  pthread_mutex_unlock(&pausaTrava);
+  return NULL;
+}
+
+// Takes the probe's body and leaves it. `aspetta` = wait for the answer (the request has its own deadline), else only look.
+static char *sondaCorpo(Sonda *s, int aspetta) {
+  char *c;
+  pthread_mutex_lock(&s->trava);
+  while (aspetta && !s->pronta) pthread_cond_wait(&s->fim, &s->trava);
+  c = s->corpo; s->corpo = NULL;
+  pthread_mutex_unlock(&s->trava);
+  sondaLasciare(s);
+  return c;
+}
+
 char *metaprov_meta_com(const char *tipo, const char *id, int seg_cine,
                         MetaprovGet get, void *ctx, int *prov) {
   char url[400], *c;
@@ -175,6 +274,41 @@ char *metaprov_meta_com(const char *tipo, const char *id, int seg_cine,
   if (!get) get = metaprov_get_rede;
   if (prov) *prov = -1;
   if (!tipo || !id || !id[0]) return NULL;
+  if (idDoNuvio(id) && !nuvioPausado() && nuvioInDubbio()) {   // Casa (2026-12-27): see nuvioDubbio
+    Sonda *s;
+    metaprov_url_meta(url, sizeof url, METAPROV_NUVIO, tipo, id, metaprov_idioma());
+    s = sondaPartire(url, segN, get, ctx);
+    metaprov_url_meta(url, sizeof url, METAPROV_CINEMETA, tipo, id, NULL);
+    c = get(url, seg_cine, &st, ctx);
+    if (s) {
+      // The localised record wins when it is already here; it is waited for only when Cinemeta has nothing.
+      char *n = sondaCorpo(s, !c || !metaprov_meta_valido(c));
+      if (n) {
+        free(c);
+        if (prov) *prov = METAPROV_NUVIO;
+        printf("[meta] %s/%s: catalogo do Nuvio (%s), em paralelo\n", tipo, id, metaprov_idioma());
+        return n;
+      }
+    } else if (!c || !metaprov_meta_valido(c)) {
+      // No probe of our own (another title's is out) and Cinemeta has nothing: Nuvio is asked here, or the title is lost.
+      char *n;
+      metaprov_url_meta(url, sizeof url, METAPROV_NUVIO, tipo, id, metaprov_idioma());
+      n = get(url, segN, &st, ctx);
+      if (n && metaprov_meta_valido(n)) {
+        free(c);
+        nuvioRispose();
+        if (prov) *prov = METAPROV_NUVIO;
+        return n;
+      }
+      free(n);
+      if (falhaDeRede(st)) nuvioPausar();
+    }
+    if (c) {
+      if (prov) *prov = METAPROV_CINEMETA;
+      printf("[meta] %s/%s: Cinemeta, em paralelo com o Nuvio\n", tipo, id);
+    }
+    return c;
+  }
   if (idDoNuvio(id) && !nuvioPausado()) {
     metaprov_url_meta(url, sizeof url, METAPROV_NUVIO, tipo, id, metaprov_idioma());
     c = get(url, segN, &st, ctx);
@@ -289,7 +423,8 @@ char *metaprov_meta_cinemeta_com(const char *tipo, const char *id, int seg,
   return c;
 }
 
-int metaprov_nuvio_primeiro(const char *id) { return idDoNuvio(id) && !nuvioPausado(); }
+// Casa (2026-12-27): in doubt = metaprov_meta already asks Cinemeta at once, a request of one's own would only double it.
+int metaprov_nuvio_primeiro(const char *id) { return idDoNuvio(id) && !nuvioPausado() && !nuvioInDubbio(); }
 
 char *metaprov_meta(const char *tipo, const char *id, int seg_cine, int *prov) {
   return metaprov_meta_com(tipo, id, seg_cine, metaprov_get_rede, NULL, prov);

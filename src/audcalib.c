@@ -70,7 +70,8 @@ void audcalib_atualizar(Uint32 agora) {
   // The clip lasts a minute: back to the start while the picture is between two bounces.
   // One seek per lap: the position only moves back when the seek has landed, a few frames later.
   if (video_terminou() || (video_duracao() > 10.0 && video_pos() > video_duracao() - 1.0)) {
-    if (!C.voltando) { C.voltando = agora | 1u; video_buscar(0.0); }
+    // Casa (2026-12-27): not `agora | 1u`, 1 ms ahead on an even time: the unsigned check below would seek twice.
+    if (!C.voltando) { C.voltando = agora ? agora : 1u; video_buscar(0.0); }
     else if (agora - C.voltando > 2000u) C.voltando = 0;
   } else C.voltando = 0;
 }

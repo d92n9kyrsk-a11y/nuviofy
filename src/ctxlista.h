@@ -67,6 +67,11 @@ int  ctxlista_abrir(int idx, GfxRect r, const char *arte);
 int  ctxlista_pedir(const char *imdb, long tmdb, const char *tipo,
                     const char *titulo, const char *ano, const char *poster,
                     GfxRect r, const char *arte);
+// Casa (2026-12-27): the two together, for a poster that knows only the title's ids: the menu now if the catalog has it,
+// asked for otherwise. 1 if it opened or will open; 0 = do the normal tap.
+int  ctxlista_menu(const char *imdb, long tmdb, const char *tipo,
+                   const char *titulo, const char *ano, const char *poster,
+                   GfxRect r, const char *arte);
 // app.c, when desc_titulo_pronto() returns `idx`: 1 if the request was for a menu (it opened; do not open
 // the page), 0 if there is no live request.
 int  ctxlista_tomar(int idx);

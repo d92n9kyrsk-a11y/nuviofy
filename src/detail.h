@@ -32,6 +32,8 @@ int  detail_pediu_menu(void);   // 1 once: LEFT at the edge asked for the side m
 // muted (without closing) and gets its sound back afterwards.
 void detail_sob_menu(int sim);
 int  detail_sob_menu_ativo(void);
+// Casa (2026-12-27): app.c says on every frame whether a window (the list of sources, a notice...) is over the page.
+void detail_coberto(int sim);
 // 0..1 of how much the detail took over the screen; the home uses it to lower the rows.
 float detail_progresso(void);        // 1 while the screen exists, including while it is leaving
 // 1 when the card already covers the whole screen and drawing the home underneath is wasted
@@ -63,6 +65,9 @@ void detail_pedir_reproduzir(void);   // arma o pedido (OK no card de retomada)
 // Casa (2026-12-11): plays the trailer full screen as soon as a source answers (up to 12 s),
 // for the "Trailer" button of the Discover page.
 void detail_pedir_trailer(void);
+// Casa (2026-12-27): R82: the next opening keeps the trailer that Home is playing for that same title, full screen; Back then leaves the page.
+void detail_ampliar_trailer_ao_abrir(void);
+void detail_ampliar_trailer_esquecer(void);   // the opening did not happen: the request must not reach the next one
 // Casa (2026-12-22): R50, opens the source sheet of this page for episode t/e (0/0 = the film, or the page's own episode).
 void detail_pedir_fontes(int t, int e);
 
@@ -75,6 +80,12 @@ int  detail_pediu_abrir(void);
 // Call BEFORE opening another title with the page open: it stores the current one so that Voltar
 // returns to it instead of closing the page.
 void detail_volta_notar(int novo);
+// Casa (2026-12-28): B71. 1 when the open page can be swapped for another title without taking anything from the person's
+// hands: at rest, still on the buttons at the top, not a card of the carousel, nothing asked and not served yet, no sheet or trailer of its own open.
+int  detail_trocavel(void);
+// The next page opened, if it is `imdb`, starts on the episodes ini..ini+n-1 of the season (the first one not watched).
+void detail_preferir_episodios(const char *imdb, int temporada, int ini, int n);
+int  detail_estudio_volta(void);   // Casa (2026-12-27): title to reopen when the studio list closes with Back, or -1
 
 // The eye button: marks the title as ASSISTIDO. It is not the same as detail_pediu_marcar, which
 // is "add to the list": the eye used to fall into the same `else` as the sources button and never

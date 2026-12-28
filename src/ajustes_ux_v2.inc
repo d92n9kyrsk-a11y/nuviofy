@@ -64,6 +64,7 @@ static int aj2Degrau(void) {
 // 4), rotulo 36/500 (600 na ativa), icone 40; a linha em foco abre a
 // descricao (24, linha 1,35, ate 2 linhas): padding 18 28 20. Fio de 1 px com
 // margem 8 24 depois de "Diferentes do padrao". Esvanece nos 70 px de baixo.
+#define GUIA_AZUL 0.039f, 0.518f, 1.0f   // #0A84FF, the blue of the news dots (novidades_ajustes.inc); also in ajustes_ux_guia.inc, included after this file
 #define AJ2_MENU_PAD   18.0f
 // Medidas do indice (04/10): a linha, o vao entre linhas e o respiro entre grupos
 // se ajustam a altura da ilha (aj2MenuMedir) — a 80% tudo cabe sem rolar; a 100% ou
@@ -386,6 +387,7 @@ static void aj2DesenharMenu(const Aj2Pose *p) {
       }
       gfx_cor(r, 38.0f / r.h, ar, ag, ab, 0.14f);
     }   // um toque leve do acento
+    gfx_foco_gota_fim();   // Casa (2026-12-27)
   }
   // As tres pilulas do alto (aj2Chips). Recolhido (rotulos a 0) viram so o
   // icone, cada uma no comeco da sua fileira, para caberem na coluna de
@@ -861,7 +863,7 @@ static void aj2GradeDescoberta(int t) {
       bw = txt_tracking(TXT_V2_KICK, up, 255, 255, 255, -1, 0, 1, 2.0f) + 22;
       if (x + l.w + 18 + bw < r.x + r.w - 20) {
         GfxRect br = { x + l.w + 18, yc - 16, bw, 32 };
-        gfx_cor(br, 6.0f / 32.0f, 0.86f, 0.20f, 0.22f, 1);
+        gfx_cor(br, 6.0f / 32.0f, GUIA_AZUL, 1);   // Casa (2026-12-28): news not seen yet, the blue of the news dots (it was red)
         txt_tracking(TXT_V2_KICK, up, 255, 255, 255, br.x + 11, br.y + (32 - 23) * 0.5f, 1, 2.0f);
       }
     } }

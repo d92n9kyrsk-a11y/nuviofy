@@ -38,6 +38,7 @@
 #include <SDL2/SDL_image.h>
 #include "gl_compat.h"
 #include "posterprov.h"
+#include "trailer.h"
 #include "trakt.h"
 #include "socialvis.h"
 #include <unistd.h>
@@ -69,10 +70,26 @@ static const Fil FILS[] = {
   { "comedia_movie", "Comédia - Filme",      "movie",  10, 1 },
   { "ficcao_movie", "Ficção científica - Filme", "movie", 10, 1 },
 };
-#define NF (getenv("NV_COL") ? 3 : (int)(sizeof FILS / sizeof *FILS))
+// NV_FILAS=<n>: only the first n rows (2 = Continue and one catalogue).
+#define NF (getenv("NV_COL") ? 3 : getenv("NV_FILAS") ? atoi(getenv("NV_FILAS")) : (int)(sizeof FILS / sizeof *FILS))
 
 static SDL_Window *janela;
 static const char *dirDados;
+
+// Casa (2026-12-27): NV_TRAILER_VERO=1: THE TRAILER REALLY STARTS. NV_TRAILER_CARTAZ fakes a trailer already playing, and so it
+// never saw that from the rows none started. Here home_trailer_passo runs whole: the player is trailer.c's own fake and the only
+// invented answer is the address (linked with -Wl,--wrap, see home_trailer_fileira.sh).
+#define NV_VERO getenv("NV_TRAILER_VERO")
+const char *__wrap_trailerapple_url(const char *imdb);
+int __wrap_trailerapple_respondeu(const char *imdb);
+const char *__wrap_trailerapple_url(const char *imdb) { return imdb && imdb[0] && NV_VERO ? "https://media.test/apple.m3u8" : NULL; }
+int __wrap_trailerapple_respondeu(const char *imdb) { (void)imdb; return NV_VERO != NULL; }
+// Casa (2026-12-27): THE CLOCK OF THE TV, one frame every 1/60 s whatever this machine takes to draw it: the movements on the real clock and
+// those on `dt` are then together, as they are there. Step "c" of NV_PASSI starts it (linked with -Wl,--wrap=SDL_GetTicks).
+static double relogio;
+extern Uint32 __real_SDL_GetTicks(void) __attribute__((weak));
+Uint32 __wrap_SDL_GetTicks(void);
+Uint32 __wrap_SDL_GetTicks(void) { return relogio > 0.0 ? (Uint32)relogio : __real_SDL_GetTicks(); }
 static double fillUlt, fillVisUlt, modoUlt[GFX_NMODOS]; static int rectUlt;
 
 static void gravar(const char *bmp) {
@@ -84,7 +101,7 @@ static void gravar(const char *bmp) {
   // NV_TRAILER_CARTAZ: the SIMULATED VIDEO PLANE under the UI, as the TV composes the
   // premultiplied framebuffer (final = ui + video * (1 - UI alpha)). The
   // "video" is a full-screen colored grid: wherever it shows is the hole.
-  if (getenv("NV_TRAILER_CARTAZ")) {
+  if (getenv("NV_TRAILER_CARTAZ") || NV_VERO) {
     int x;
     for (y = 0; y < 1080; y++) for (x = 0; x < 1920; x++) {
       unsigned char *q = pix + ((size_t)y * 1920 + x) * 4;
@@ -111,12 +128,15 @@ static void gravar(const char *bmp) {
 static void quadros(int n, const char *bmp) {
   int i;
   for (i = 0; i < n; i++) {
-    Uint32 agora = SDL_GetTicks();
+    Uint32 agora;
+    if (relogio > 0.0) relogio += 1000.0 / 60.0;
+    agora = SDL_GetTicks();
     SDL_PumpEvents();
     tex_bombear(8);
+    ctx_atualizar(1.0f / 60.0f, agora);   // before the Home, as app.c
     home_atualizar(1.0f / 60.0f, agora);
     // The trailer step of app.c (app_atualizar); here only in its capture.
-    if (getenv("NV_TRAILER_CARTAZ")) home_trailer_passo(1, 1.0f / 60.0f, agora);
+    if (getenv("NV_TRAILER_CARTAZ") || NV_VERO) home_trailer_passo(1, 1.0f / 60.0f, agora);
     corviva_quadro(1.0f / 60.0f, ajustes_cor_viva(), ajustes_cor_logo(), ajustes_animacoes_reduzidas());
     txt_novo_quadro();
     tex_novo_quadro();
@@ -126,7 +146,6 @@ static void quadros(int n, const char *bmp) {
     glClear(GL_COLOR_BUFFER_BIT);
     gfx_ambiente(1.0f);
     home_desenhar(agora);
-    ctx_atualizar(1.0f / 60.0f, agora);
     ctx_desenhar(agora);
     if (getenv("NV_STAGE_SCALE")) home_holofote_desenhar(agora);
     // NV_MENU=1: the bar on top, as app.c (in Dynamic, the pill at the top).
@@ -227,14 +246,14 @@ int main(int argc, char **argv) {
 #ifdef NV_LINUX_DESKTOP
   // Home: on Linux the shaders are GLES2 (gl_compat.h), the context too.
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, getenv("GL3") ? 3 : 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
 #else
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, getenv("GL3") ? 3 : 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
 #endif
   // The trailer hole only exists in the ALPHA of the frame: without an alpha channel it disappears.
-  if (getenv("NV_TRAILER_CARTAZ")) SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+  if (getenv("NV_TRAILER_CARTAZ") || NV_VERO) SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
   janela = SDL_CreateWindow("Nuvio: layouts da home", SDL_WINDOWPOS_CENTERED,
                             SDL_WINDOWPOS_CENTERED, 1920, 1080,
                             SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
@@ -328,6 +347,13 @@ int main(int argc, char **argv) {
       }
       // NV_SEM_LOGO=1: no title with a logo (the text header of the menu).
       if (a < 10 && !getenv("NV_SEM_LOGO")) snprintf(c->logo, sizeof c->logo, "deploy/app/art/logo/%02d.png", a);
+      // NV_SEM_ARTE=1: catalogue titles in turn with no landscape art, with none at all, and with one that fails to load.
+      if (FILS[k].catalogo && getenv("NV_SEM_ARTE")) {
+        if (i % 3 == 1) c->poster[0] = 0;
+        if (i % 3 == 2) snprintf(c->backdrop, sizeof c->backdrop, "deploy/app/art/nao-existe.jpg");
+        else c->backdrop[0] = 0;
+        snprintf(c->backdropCatalogo, sizeof c->backdropCatalogo, "%s", c->backdrop);
+      }
       // NV_ARTE_ADDON=1: every item comes from an addon (origin; including the one in
       // the first row, which opens the featured item) and also carries a "from
       // TMDB" background, another photo, local ,, so that the capture separates
@@ -712,6 +738,57 @@ int main(int argc, char **argv) {
 #else
     assert(0 && "round collection test requires NV_DINPALCO_AUDIT");
 #endif
+  }
+
+  // Casa (2026-12-27): NV_PASSI="90 =capa d 90 =fila1 r r 60 =lado": a script for one layout (first digit of `layers`):
+  // d u l r = arrow, a number = frames, w<ms> = that long, =name = screenshot. The proof of the coherent home, movement included.
+  // h = OK held until the menu opens, k = the same without letting go, b = Back in the menu, c = the clock of the TV (relogio),
+  // *name,n,k = n screenshots, one every k frames: the movement and not only where it ends.
+  // ?card ?hero ?none = where a trailer must be by now (NV_TRAILER_VERO); a wrong answer makes the run fail.
+  if (getenv("NV_PASSI")) {
+    char roteiro[1200], *t;
+    int errados = 0;
+    if (NV_VERO) trailer_teste_falso(1);
+    snprintf(roteiro, sizeof roteiro, "%s", getenv("NV_PASSI"));
+    ajusta(camadas[0] - '0', getenv("NV_VIDRO") ? atoi(getenv("NV_VIDRO")) : 1);
+    for (i = 0; i < 14; i++) tecla(SDLK_UP);
+    for (t = strtok(roteiro, " "); t; t = strtok(NULL, " ")) {
+      if (*t == '=') { snprintf(bmp, sizeof bmp, "%s-%s.bmp", saida, t + 1); quadros(1, bmp);
+                       printf("[passo] %s fill=%.2f vis=%.2f rects=%d\n", t + 1, fillUlt, fillVisUlt, rectUlt); fflush(stdout); }
+      else if (*t >= '0' && *t <= '9') quadros(atoi(t), NULL);
+      else if (*t == 'c') relogio = (double)SDL_GetTicks();
+      else if (*t == 'b') teclaCtx(SDLK_ESCAPE);
+      else if (*t == 'h' || *t == 'k') {
+        SDL_Event e;
+        int q;
+        memset(&e, 0, sizeof e);
+        e.type = SDL_KEYDOWN; e.key.keysym.sym = SDLK_RETURN;
+        home_evento(&e);
+        for (q = 0; q < 600 && !ctx_aberto(); q++) quadros(1, NULL);
+        if (!ctx_aberto()) { printf("[passo] FALHOU the menu did not open\n"); errados++; }
+        e.type = SDL_KEYUP;
+        if (*t == 'h') { if (ctx_aberto()) ctx_evento(&e); else home_evento(&e); }
+      }
+      else if (*t == '*') {
+        char nome[80] = "";
+        int n = 1, passo = 1, q;
+        sscanf(t + 1, "%79[^,],%d,%d", nome, &n, &passo);
+        for (q = 0; q < n; q++) { snprintf(bmp, sizeof bmp, "%s-%s-%02d.bmp", saida, nome, q); quadros(q ? passo : 1, bmp); }
+      }
+      else if (*t == 'w') { Uint32 fim = SDL_GetTicks() + (Uint32)atoi(t + 1); while (SDL_GetTicks() < fim) quadros(1, NULL); }
+      else if (*t == '?') {
+        GfxRect r = trailer_retangulo();
+        // A card is 640x360 at most, whatever its row; the low highlight is as wide as the screen's safe area.
+        const char *onde = !trailer_aberto() ? "none" : r.w < 900.0f ? "card" : "hero";
+        if (strcmp(onde, t + 1)) errados++;
+        printf("[passo] %s trailer=%s expected=%s rect=%.0f,%.0f %.0fx%.0f\n", strcmp(onde, t + 1) ? "FALHOU" : "ok",
+               onde, t + 1, r.x, r.y, r.w, r.h);
+        fflush(stdout);
+      }
+      else tecla(*t == 'd' ? SDLK_DOWN : *t == 'u' ? SDLK_UP : *t == 'l' ? SDLK_LEFT : SDLK_RIGHT);
+    }
+    SDL_Quit();
+    return errados != 0;
   }
 
   // NV_SO_CTX=1: skips the trip through the layouts and goes straight to the poster

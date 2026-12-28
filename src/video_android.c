@@ -36,6 +36,7 @@
 #include "capmkv.h"
 #include "audioinfo.h"
 #include "video_reconexao.h"
+#include "inicio.h"
 #include "idioma.h"
 #include "linguas.h"
 #include "audioescolha.h"
@@ -408,6 +409,7 @@ static jlong livePosMs, liveBufferFimMs;
 static int liveProgressoValido, liveBufferValido;
 static int sampleBytes = -1, samplePeakBytes = -1;
 static unsigned liveSegmentoMs; // protected by travaRetomada; reset on each open
+static volatile int duracaoPrevistaMs;   // Casa (2026-12-26): see video_definir_duracao_prevista
 static Uint32 liveRecuperandoAte; // protected by travaRetomada, with the open generation
 // F07: the player arms the next video_tocar with its cache limit
 // (cacheboost_backend_cache); trailers never arm, so they stay uncached and
@@ -499,6 +501,11 @@ JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeFaixa(JNIEnv *env, jc
   f->numero = idx;
   f->ordinalMkv = tipo ? idx : -1;
   if (strcmp(l, "und") && strcmp(l, "unknown") && strcmp(l, "zxx")) snprintf(f->idioma, sizeof f->idioma, "%s", l);
+  // Casa (2026-12-27): "Latino" and "Castellano" both come tagged "spa"; the name says which one it is. Only that: another
+  // language in the name stays with the tag here, as it was.
+  { const char *pn = ling_do_nome(nm);
+    if (f->idioma[0] && pn && ling_variante(pn) && ling_casa(pn, f->idioma) && ling_nome_vence(pn, f->idioma))
+      snprintf(f->idioma, sizeof f->idioma, "%s", pn); }
   if (f->idioma[0]) snprintf(f->rotulo, sizeof f->rotulo, "%s", i18n(ling_nome(f->idioma)));
   else snprintf(f->rotulo, sizeof f->rotulo, "%s %d", i18n(tipo ? "Legenda" : "Áudio"),
                 tipo ? nNovasL : nNovasA);
@@ -712,7 +719,7 @@ static unsigned novaRetomada(int estado) {
   unsigned geracao;
   pthread_mutex_lock(&travaRetomada);
   if (++sessao == 0) sessao++;
-  geracao = sessao; retomadaInicialEstado = estado; liveRecuperandoAte = 0; liveSegmentoMs = 0;
+  geracao = sessao; retomadaInicialEstado = estado; liveRecuperandoAte = 0; liveSegmentoMs = 0; duracaoPrevistaMs = 0;
   posMs = posNativoMs = 0;
   livePosMs = liveBufferFimMs = 0; liveProgressoValido = liveBufferValido = 0;
   sampleBytes = samplePeakBytes = -1;
@@ -740,6 +747,7 @@ static void estadoRetomada(int estado) {
 JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeTela(JNIEnv *env, jclass cls, jint hdr, jint dv) {
   (void)env; (void)cls;
   stream_definir_tela(hdr, dv);
+  stream_tela_muda(hdr != 1);   // Casa (2026-12-27): see stream_pref_hdr
   printf("[video] android tela hdr=%d dv=%d\n", (int)hdr, (int)dv);
   fflush(stdout);
 }
@@ -808,6 +816,16 @@ JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeTaxaFilme(JNIEnv 
   return ajustes_taxa_filme();
 }
 
+// Casa (2026-12-26): R80, running time of the title from the catalogue, for films whose HLS playlist has no end yet
+// (ListaCrescente.kt). Set by player.c while the real duration is unknown, cleared on each open.
+void video_definir_duracao_prevista(double segundos) {
+  duracaoPrevistaMs = segundos > 0.0 && segundos < 172800.0 ? (int)(segundos * 1000.0) : 0;
+}
+JNIEXPORT jint JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeDuracaoPrevista(JNIEnv *env, jclass cls) {
+  (void)env; (void)cls;
+  return duracaoPrevistaMs;
+}
+
 JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeTunneling(JNIEnv *env, jclass cls) {
   (void)env; (void)cls;
   return ajustes_tunneling();
@@ -839,6 +857,24 @@ JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeDownmix(JNIEnv *e
 JNIEXPORT jint JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeMpv(JNIEnv *env, jclass cls) {
   (void)env; (void)cls;
   return ajustes_mpv();
+}
+
+// Casa (2026-12-27): G665, whether night mode can work on the sound playing now: 0 yes, 1 it goes to the receiver as it
+// is and the app has no decoder for it, 2 the second player. Written by Kotlin's main thread, read by the panel.
+static volatile int noiteEstado;
+JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeNoiteEstado(JNIEnv *env, jclass cls, jint estado) {
+  (void)env; (void)cls;
+  noiteEstado = (int)estado;
+}
+int video_android_noite_estado(void) { return noiteEstado; }
+// Kotlin keeps the last request across opens, so every open states it: on only for the full-screen player with the
+// setting on (trailers stay untouched). The Audio panel calls it too, during the film.
+void video_android_noite(void) {
+  JNIEnv *env = mNoite ? ambiente() : NULL;
+  if (!env) return;
+  (*env)->CallStaticVoidMethod(env, gCls, mNoite, (jint)(playerSessao ? ajustes_audio_noite() : 0),
+                               (jint)(playerSessao ? ajustes_audio_falas() : 0));
+  fimChamada(env);
 }
 
 // Casa (2026-12-22): R42, night mode and dialogue volume need decoded sound (NvPlayer builds a PCM-only sink).
@@ -892,7 +928,7 @@ JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeEvento(JNIEnv *env, j
   (void)env; (void)cls;
   switch (tipo) {
     case EV_PRONTO:  if (!prontoLoad) marco("video: pronto (android)"); durMs = a; prontoLoad = 1; break;
-    case EV_TOCANDO: tocando = 1; bufferando = 0; pausaVista = 0; if (!tocandoDesde) tocandoDesde = SDL_GetTicks() | 1; break;
+    case EV_TOCANDO: tocando = 1; bufferando = 0; pausaVista = 0; if (!tocandoDesde) { Uint32 t = SDL_GetTicks(); tocandoDesde = t ? t : 1u; } break;   // Casa (2026-12-27): `| 1` could be 1 ms ahead, and video_pronto said ready before the picture
     case EV_PAUSADO: tocando = 0; if (pausaPedida) pausaVista = 1; break;
     case EV_FIM:     terminou = 1; tocando = 0; break;
     // No `falhou` here: video_bombear decides between reconnecting and giving up.
@@ -1082,16 +1118,7 @@ static int abrirSessao(int inicioMs, int fracao) {
   // Enabled only after opening: a failure in the middle does not leave the ceiling stuck.
   tex_pressao_reproducao(playerSessao);
   if (playerSessao && cacheboost_volume() != CB_VOL_NORMAL) cacheboost_backend_ganho(cacheboost_volume());
-  // Casa (2026-12-21): R42. Kotlin keeps the last request across opens, so every open states it: on only for the
-  // full-screen player with the setting on (trailers stay untouched).
-  if (mNoite) {
-    JNIEnv *en = ambiente();
-    if (en) {
-      (*en)->CallStaticVoidMethod(en, gCls, mNoite, (jint)(playerSessao ? ajustes_audio_noite() : 0),
-                                  (jint)(playerSessao ? ajustes_audio_falas() : 0));
-      fimChamada(en);
-    }
-  }
+  video_android_noite();   // Casa (2026-12-21): R42
   return 1;
 }
 
@@ -1228,6 +1255,12 @@ int  video_reconectando(void) {
   return nv_recon_ativa(&recon) && (recon.pendente || !prontoLoad || reconMacio) ? recon.tentativa : 0;
 }
 
+// Casa (2026-12-26): B55 and R80, a film (never a channel) in a playlist that a server is writing: after a jump the
+// server can take half a minute to publish the first segments, and a reload at 30 s would make it start over.
+static Uint32 prazoParado(void) {
+  return reconPermitida && inicio_url_prepara(urlAtual) ? INICIO_ABRE_PREPARA_MS : NV_RECON_PRAZO_MS;
+}
+
 void video_bombear(void) {
   double pos = video_pos();
   int eraRecarga = recarregarPausa >= 0;
@@ -1272,13 +1305,13 @@ void video_bombear(void) {
     reconBuscarMs = -1;
   }
   if (!falhou && (!prontoLoad || reconMacio || reconBuscarMs >= 0 || (!pausaPedida && bufferando)) &&
-      nv_recon_expirou(&recon, SDL_GetTicks())) {
+      nv_recon_expirou(&recon, SDL_GetTicks()) && SDL_GetTicks() - recon.abriu >= prazoParado()) {
     reconErroCod = 2002; reconErroPend = 1;
     snprintf(erroTxt, sizeof erroTxt, "2002 player error: recovery timeout");
   }
   // A silent VOD stall also needs recovery when Media3 never emits an error.
   if (!falhou && reconPermitida && reconIniciou && !pausaPedida && !nv_recon_ativa(&recon) &&
-      bufferando && SDL_GetTicks() - bufferDesde >= NV_RECON_PRAZO_MS) {
+      bufferando && SDL_GetTicks() - bufferDesde >= prazoParado()) {
     reconErroCod = 2002; reconErroPend = 1;
     snprintf(erroTxt, sizeof erroTxt, "2002 player error: stalled download");
   }

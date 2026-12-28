@@ -2,6 +2,7 @@
 #include "deeplink.h"
 #include <assert.h>
 #include <string.h>
+#include <stdio.h>
 
 typedef struct { long tmdb; const char *tipo; } CatItem;
 static CatItem items[] = {{603, "channel"}, {603, "series"}, {603, "movie"}};
@@ -33,6 +34,19 @@ static void trocarTela(int t) { (void)t; }
 static void menu_definir_destino(int t) { (void)t; }
 static void busca_definir_consulta(const char *s) { (void)s; }
 static int cat_indice_por_imdb(const char *s) { (void)s; return -1; }
+// Casa (2026-12-26): G600 stubs. tt8111088 exists only as a MOVIE item (index 2), like the catalog of the profile where
+// The Mandalorian opened as a movie; the typed lookup must not take it for a series link.
+static int imdbMovieOnly;
+static int cat_indice_por_imdb_tipo(const char *s, const char *t) {
+  (void)s;
+  if (imdbMovieOnly) return !strcmp(t, "movie") ? 2 : -1;
+  return -1;
+}
+static char typedAsked[8];
+static void desc_pedir_titulo_tipo(const char *s, const char *t) {
+  assert(!strcmp(s, "tt8111088"));
+  snprintf(typedAsked, sizeof typedAsked, "%s", t);
+}
 static int cat_n(void) { return count; }
 static const CatItem *cat_item(int i) { return &items[i]; }
 static void abrirPorIndice(int i) { opened = i; detail = 1; }
@@ -103,6 +117,23 @@ int main(int argc, char **argv) {
     assert(opened == -1 && played == 0);
     assert(requested == (series ? 1 : 2));
     items[1].tipo = "series";
+  }
+
+  // Casa (2026-12-26): G600. A series link for an id the catalog holds only as a movie fetches the series; it does
+  // not open the movie item. The movie link still opens it.
+  {
+    DeepLink d;
+    imdbMovieOnly = 1; count = 3;
+    assert(deeplink_parse("nuviofy://meta/series/tt8111088", &d) && d.tipoDado);
+    opened = -1; typedAsked[0] = 0; detail = 0;
+    deeplinkAbrir(&d);
+    assert(opened == -1 && !strcmp(typedAsked, "series"));
+    assert(deeplink_parse("nuviofy://meta/movie/tt8111088", &d));
+    opened = -1; typedAsked[0] = 0; detail = 0;
+    deeplinkAbrir(&d);
+    assert(opened == 2 && !typedAsked[0]);
+    assert(deeplink_parse("https://www.imdb.com/title/tt8111088/", &d) && !d.tipoDado);
+    imdbMovieOnly = 0;
   }
   return 0;
 }

@@ -65,10 +65,12 @@ static void heroTempoInicio(int indice) {
 #include "gif.h"
 #include "gifcolecao.h"
 #include "badges.h"
+#include "bidi.h"   // Casa (2026-12-27): the row counter is one piece in Arabic (home_coerente_cartao.inc)
 #include "selospacote.h"
 #include "svdesenho.h"
 #include "amigostitulo.h"
 #include "extras.h"
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
 #include "diretor.h"
 #include "descoberta.h"
 #include "dados.h"
@@ -210,6 +212,8 @@ typedef struct {
   // only with the collection's cover. FILEIRA_CATALOGOS is Automatic: the shape the
   // account gave the folder (`forma`) applies.
   TipoFileira estiloCol;
+  // Casa (2026-12-27): outlines drawn while the row is on its way (home_plano.inc). 0 = none.
+  int espera;
 } Fileira;
 
 static int fileiraItemIndice(const Fileira *f, int coluna) {
@@ -225,6 +229,7 @@ static int fileiraItemIndice(const Fileira *f, int coluna) {
 // #366: somente a descoberta muda. O catalogo, as listas e o historico
 // continuam inteiros; os indices visiveis conservam a ordem do provedor.
 static int filmeVistoOculto(const CatItem *item) {
+  if (nv_idade_oculta(item)) return 1;   // Casa (2026-12-27): R81, not for the kids profile
   return ajustes_ocultar_filmes_vistos() && item &&
          !strcmp(item->tipo, "movie") && cat_visto(item);
 }
@@ -238,6 +243,7 @@ static void montarBiblioteca(Fileira *f) {
     const CatItem *it = cat_item(i);
     int c = 0;
     if (!it || !it->naLista || !(it->listaFontes & (1u << fonte))) continue;
+    if (nv_idade_oculta(it)) continue;   // Casa (2026-12-27): R81
     // Casa (2026-12-18): cat_item() can return NULL for an instant while the catalog block is swapped (the
     // SIGSEGV in reacao_nota from detail.c); an entry that cannot be read counts as different, never as a crash.
     while (c < f->n) {
@@ -268,8 +274,11 @@ static void montarCanais(Fileira *f) {
   snprintf(f->chave, sizeof f->chave, "live_channels");
 }
 static void filtrarFilmesVistos(Fileira *f, const CatFileira *cf) {
-  if (!f || !cf || !ajustes_ocultar_filmes_vistos() ||
-      !cf->base[0] || !cf->catId[0]) return;
+  if (!f || !cf) return;
+  // Casa (2026-12-27): R81: in a kids profile every row is filtered, the lists of Trakt too, which have no add-on behind them.
+  // "Continue watching" has its own cut where the rows are built.
+  if (!(nv_idade_ativa() && strcmp(cf->chave, "continue_watching")) &&
+      (!ajustes_ocultar_filmes_vistos() || !cf->base[0] || !cf->catId[0])) return;
   int teto = f->n, visiveis = 0;
   for (int c = 0; c < cf->n && visiveis < teto && visiveis < MAX_CARDS; c++) {
     int indice = cf->ini + c;
@@ -407,6 +416,14 @@ static int  temItemFoco = 0;
 static GfxRect ancoraFoco; static int temAncoraFoco = 0;
 static uint64_t itemFocoSessao;
 static unsigned itemFocoCatalogo;
+// Casa (2026-12-27): the focused card in the hands of the poster menu (home_ctx.inc): asked in a frame, good for the drawing after it.
+#define COBRE_MAX 2
+typedef struct { int indice, n; GfxRect q[COBRE_MAX]; float k; } HomeCobre;
+static HomeCobre cobreProssimo, cobreOra;
+static int semAnelFoco;   // the menu draws the focus ring around its own glass
+static int cobreCard(int indice);
+static float cobreAlfa(GfxRect q);
+static void cobreComeca(void);
 static void publicarItemFoco(void) {
   // Casa (2026-12-14): the art URL often comes from artehero's 16-slot string ring, and the cards painted
   // after the focused one in the same frame reuse the slot. The poster menu copied it after the frame, so
@@ -416,6 +433,10 @@ static void publicarItemFoco(void) {
     snprintf(arteFoco, sizeof arteFoco, "%s", itemFoco.arte);
     itemFoco.arte = arteFoco;
   }
+  // Casa (2026-12-27): whoever knows more than the picture's box says it after this call.
+  itemFoco.cartao = itemFoco.inteiro = itemFoco.rect;
+  itemFoco.raio = itemFoco.anel = itemFoco.pressao = 0.0f;
+  itemFoco.quadrado = 0;
   itemFocoSessao = perfis_sessao_geracao();
   itemFocoCatalogo = cat_revisao();
   temItemFoco = 1;
@@ -478,13 +499,15 @@ static float velY = 0.0f;
 static AnimBorda bordaFil[MAX_FIL];
 static AnimBorda bordaPag;
 static float bordaX(int r) { return (r >= 0 && r < MAX_FIL) ? bordaFil[r].x : 0.0f; }
+static int pedidoDoCartaz = 0;   // Casa (2026-12-27): R82, the last request to open came from OK on a poster of the rows
 static int sair = 0, pedidoAbrir = 0, pedidoTocar = 0, pedidoMenu = 0;
 static int pedidoSair = 0;   // Casa (2026-12-23): second Back at the top, see home_pediu_sair
 // Casa (07/12/2026): Nuviofy hero buttons (mockup D). With a title in progress there are two,
 // "Resume SxEy" (0) and "Details" (1); otherwise only "Details". heroBotao is the lit one.
 static int heroBotao = 0;
+static int homeNuv(void);   // home_coerente.inc, just below
 static int heroTemRetomada(const CatItem *ci) {
-  return ajustes_home_nuviofy() && ci && (ci->progresso > 0 || ci->restanteMin > 0) &&
+  return homeNuv() && ci && (ci->progresso > 0 || ci->restanteMin > 0) &&
          (strcmp(ci->tipo, "series") || ci->episodio > 0);
 }
 // Casa (2026-12-14): the compact hero styles of the Nuviofy home ("Estilo do destaque"):
@@ -492,7 +515,8 @@ static int heroTemRetomada(const CatItem *ci) {
 // -1 outside the Nuviofy home, so every other layout keeps its exact path.
 // Casa (2026-12-18): Opera is always the carousel card, with its own measures (layout.h, NV_OPERA_*). The NV_NUV2_CARD_*
 // names are kept, so every place that draws the card follows without a second copy of the code.
-static int nuvEstilo(void) { return ajustes_home_opera() ? AJ_HERO_ESTILO_CARROSSEL : ajustes_home_nuviofy() ? ajustes_hero_estilo() : -1; }
+#include "home_coerente.inc"
+static int nuvEstilo(void) { return ajustes_home_opera() || hcAtiva() ? AJ_HERO_ESTILO_CARROSSEL : ajustes_home_nuviofy() ? ajustes_hero_estilo() : -1; }
 #undef NV_NUV2_CARD_X
 #undef NV_NUV2_CARD_Y
 #undef NV_NUV2_CARD_W
@@ -504,26 +528,25 @@ static int nuvEstilo(void) { return ajustes_home_opera() ? AJ_HERO_ESTILO_CARROS
 #undef NV_NUV2_CARD_PAD
 #undef NV_NUV2_LOGO_H
 #undef NV_NUV2_SIN_W
-#define NV_NUV2_CARD_X       (ajustes_home_opera() ? NV_OPERA_CARD_X : 220.0f)
-// Casa (2026-12-20): without the top bar (ajustes_nuv_sem_barra) the carousel card rises into the free space: Opera's
-// to 65, the same margin as its sides, Nuviofy's to 64. The shelf and everything under the card follow it, and the
-// value depends only on the setting, so nothing moves while the home is used.
-#define NV_NUV2_CARD_Y       (ajustes_home_opera() ? (ajustes_nuv_sem_barra() ? NV_OPERA_CARD_X : NV_OPERA_CARD_Y) \
+// Casa (2026-12-27): with the coherent home (home_coerente.inc) the card is the same in the three layouts; the older measures are
+// left for the phone, where that home is off.
+#define NV_NUV2_CARD_X       (hcAtiva() ? hcRet().x : ajustes_home_opera() ? NV_OPERA_CARD_X : 220.0f)
+// Casa (2026-12-20): without the top bar (ajustes_nuv_sem_barra) the carousel card rises into the free space. The shelf and
+// everything under the card follow it, and the value depends only on the setting, so nothing moves while the home is used.
+#define NV_NUV2_CARD_Y       (hcAtiva() ? hcRet().y : ajustes_home_opera() ? (ajustes_nuv_sem_barra() ? NV_OPERA_CARD_X : NV_OPERA_CARD_Y) \
                                                    : (ajustes_nuv_sem_barra() ? 64.0f : 112.0f))
-#define NV_NUV2_CARD_W       (ajustes_home_opera() ? NV_OPERA_CARD_W : 1480.0f)
-// Casa (2026-12-22): R5 and R32: with "Destaque em quadro fixo" the tall and the short card are the same height, so the whole
-// machinery below (shelf, rows, copy) stands still by itself. R55 (no highlight above the rows) still wins on the short one.
-#define NV_NUV2_CARD_H_ALTA  (ajustes_hero_quadro() ? NV_NUV2_QUADRO_H : ajustes_home_opera() ? NV_OPERA_CARD_H_ALTA : 810.0f)   // Casa (2026-12-18): see layout.h
-// Casa (2026-12-22): R55 (GitHub #22): with Opera's highlight above the rows off, the short card is 0 tall, so the shelf
-// rises to the top by itself; nuvFaixaAlfa fades the card out before it gets that small.
-#define NV_NUV2_CARD_H_BAIXA (ajustes_opera_sem_faixa() ? 0.0f : ajustes_hero_quadro() ? NV_NUV2_QUADRO_H \
-                              : ajustes_home_opera() ? NV_OPERA_CARD_H_BAIXA : 300.0f)
+#define NV_NUV2_CARD_W       (hcAtiva() ? hcRet().w : ajustes_home_opera() ? NV_OPERA_CARD_W : 1480.0f)
+#define NV_NUV2_CARD_H_ALTA  (hcAtiva() ? (hcEssencial() ? 1080.0f : HC_H_CAPA) : ajustes_home_opera() ? NV_OPERA_CARD_H_ALTA : 810.0f)   // Casa (2026-12-18): see layout.h
+#define NV_NUV2_CARD_H_BAIXA (hcAtiva() ? HC_H : ajustes_home_opera() ? NV_OPERA_CARD_H_BAIXA : 300.0f)
 #define NV_NUV2_CARD_FIL_GAP (ajustes_home_opera() ? NV_OPERA_CARD_FIL_GAP : 48.0f)
-#define NV_NUV2_CARD_RAIO    (ajustes_home_opera() ? NV_OPERA_CARD_RAIO : 28.0f)
-#define NV_NUV2_CARD_GAP     (ajustes_home_opera() ? NV_OPERA_CARD_GAP : 28.0f)
-#define NV_NUV2_CARD_PAD     (ajustes_home_opera() ? NV_OPERA_CARD_PAD : 52.0f)
+#define NV_NUV2_CARD_RAIO    (hcAtiva() ? HC_RAIO : ajustes_home_opera() ? NV_OPERA_CARD_RAIO : 28.0f)
+#define NV_NUV2_CARD_GAP     (hcAtiva() ? HC_GAP : ajustes_home_opera() ? NV_OPERA_CARD_GAP : 28.0f)
+#define NV_NUV2_CARD_PAD     (hcAtiva() ? HC_PAD : ajustes_home_opera() ? NV_OPERA_CARD_PAD : 52.0f)
 #define NV_NUV2_LOGO_H       (ajustes_home_opera() ? NV_OPERA_LOGO_H : 96.0f)
 #define NV_NUV2_SIN_W        (ajustes_home_opera() ? NV_OPERA_SIN_W : 660.0f)
+// Casa (2026-12-27): title to cards, 68 real px on the coherent home. Same name as layout.h's, so every row measure follows.
+#undef NV_LEGACY_ROW_HEAD_H
+#define NV_LEGACY_ROW_HEAD_H (hcAtiva() ? ANC(HC_TITULO) : 64.0f)
 static int nuvCompacto(void) { int e = nuvEstilo(); return e >= 0 && e != AJ_HERO_ESTILO_CHEIO; }
 static int nuvCartao(void);   // defined beside heroArtworkRect
 // The compact styles have up to four buttons: Resume (only with progress), Details, Trailer
@@ -544,19 +567,9 @@ static int heroNuvEsperaTrailer(Uint32 agora);
 static int heroTrailerNoAr(void);   // Casa (2026-12-18): used by Opera's button list
 static int heroBotoesLista(const CatItem *ci, int out[4]) {
   int n = 0;
-  // Casa (2026-12-22): R5: the framed banner has two buttons: Resume and Details where there is something to resume, else
-  // Details and Trailer. While a trailer plays its sound button is always there, or the sound could not be turned on.
-  if (ajustes_hero_quadro()) {
-    const int retoma = heroTemRetomada(ci);
-    if (retoma) out[n++] = HB_RETOMAR;
-    out[n++] = HB_DETALHES;
-    if (!retoma || (heroTrailerNoAr() && trailer_tocando())) out[n++] = HB_TRAILER;
-    else if (heroAcao == HB_TRAILER) heroAcao = HB_DETALHES;
-    return n;
-  }
   // Casa (2026-12-18): Opera, as Debrid Stream: one white "Details" pill. While a trailer plays an
   // "Audio" button (fixed width, see HB_TRAILER) joins it, so the sound can still be turned on or off.
-  if (ajustes_home_opera()) {
+  if (ajustes_home_opera() && !hcAtiva()) {
     out[n++] = HB_DETALHES;
     // Casa (2026-12-18): only while the trailer really plays (not while it opens or buffers at the start).
     if (heroTrailerNoAr() && trailer_tocando()) out[n++] = HB_TRAILER;
@@ -787,6 +800,9 @@ static int podeExpandir(int r) {
 // Casa (2026-12-19): whether row `r` opens its focused card at all. Opera's Continue watching (operaCw) opens even on the
 // Nuviofy home with "Expand poster" off: opening into the episode's still is what that shape is.
 static int expandeFil(int r) {
+  // Casa (2026-12-27): on the coherent home "Poster in focus" decides, on every row and whatever the highlight does.
+  if (hcAtiva() && podeExpandir(r) && !operaCw(fileiras[r].tipo))
+    return hcFoco() != AJ_FOCO_CRESCE;
   return podeExpandir(r) && (ajustes_expandir_poster() || operaCw(fileiras[r].tipo));
 }
 // Casa (2026-12-19): "use the poster when expanding" (owner: the swap from the standing cover to the landscape one
@@ -797,12 +813,21 @@ static int expandeFil(int r) {
 // follows the frame continuously, so while the card widens the poster grows smoothly from "fits" to "fills": one
 // texture, the one already on screen, no landscape download, no dissolve. Opera's Continue keeps opening into the
 // episode's still: that is a different picture, not the cover.
+static int expPainel(int r);
 static int expZoom(int r) {
+  if (expPainel(r)) return 1;   // Casa (2026-12-27): the panel opens beside the poster, which keeps its picture
   return ajustes_expandir_zoom() && r >= 0 && r < nFileiras && !operaCw(fileiras[r].tipo);
 }
 // Width of the open card of row `r`: `lw` its width and `h` its height at rest, `esc` the focus scale.
+// Casa (2026-12-27): the card that tells (AJ_FOCO_CONTA) keeps its poster and gains the panel beside it; it does not grow.
+static int expPainel(int r) {
+  return hcAtiva() && hcFoco() == AJ_FOCO_CONTA && r >= 0 && r < nFileiras && !operaCw(fileiras[r].tipo) && podeExpandir(r);
+}
+// Casa (2026-12-27): below the first row, with the highlight gone, only the card can say logo and facts. Elsewhere the highlight
+// says them, and the open card is the picture alone. A "Static highlight" never tells the card in focus either: the card speaks.
+static int hcCartaoParla(int r) { return (hcPrima() && r > 0) || ajustes_hero_parado(); }
 static float expLarguraAberta(int r, float lw, float h, float esc) {
-  (void)r; (void)lw;
+  if (expPainel(r)) return lw * esc + ANC(HC_PAINEL_W);
   return h * esc * NV_EXP_ASPECTO;
 }
 static Uint32 heroTrocaEm = 0;
@@ -822,14 +847,14 @@ static int palcoMostra = -1, palcoAnterior = -1;
 static CatItem palcoItens[2]; // displayed and outgoing; URLs keep their cache entries warm
 static float palcoItemA = 1.0f;
 static int dinPalcoSplit(void) {
-  return ajustes_home_layout() == HOME_LAYOUT_DINAMICA && !focoHero &&
+  return homeDin() && !focoHero &&
          foco.fileira >= 0 && foco.fileira < nFileiras &&
          (fileiras[foco.fileira].tipo == FILEIRA_PALCO ||
           fileiras[foco.fileira].tipo == FILEIRA_HEROI_DIVIDIDO);
 }
 static int palcoFundoDestino(void) {
   if (dinPalcoSplit() && fileiras[foco.fileira].tipo == FILEIRA_HEROI_DIVIDIDO) return PALCO_ARTE;
-  return (ajustes_home_layout() == HOME_LAYOUT_MODERNA || dinPalcoSplit()) && !focoHero &&
+  return (hcAtiva() || ajustes_home_layout() == HOME_LAYOUT_MODERNA || dinPalcoSplit()) && !focoHero &&
          foco.fileira >= 0 && foco.fileira < nFileiras &&
          fileiras[foco.fileira].tipo == FILEIRA_PALCO ? ajustes_palco_fundo() : PALCO_ATUAL;
 }
@@ -1000,6 +1025,14 @@ static float cartaoTrailerAlpha(int item, Uint32 agora) {
 static char (*heroTrailerTocou)[24];
 static size_t heroTrailerTocouN, heroTrailerTocouCap;
 static int heroTrailerMemoriaFalhou;
+#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
+// Casa (2026-12-26): B58. On TMDB the same number is one work as a film and another as a series: a "tmdb:" id is only
+// asked when the item, or the letter in the id ("tmdb:t1399"), says which of the two it is.
+static int heroTrailerTipoCerto(const CatItem *ci) {
+  return strncmp(ci->imdb, "tmdb:", 5) || ci->imdb[5] == 'm' || ci->imdb[5] == 't' ||
+         !strcmp(ci->tipo, "series") || !strcmp(ci->tipo, "movie");
+}
+#endif
 static int heroTrailerJaTocou(const char *imdb) {
   size_t i;
   if (!imdb || !imdb[0]) return 0;
@@ -1151,7 +1184,7 @@ static float escalaDoAjuste(void) {
 // Three drawings of the SAME home: the same focus, the same rows, the same springs. What changes is where things sit (these functions), which is the highlight's art and how it behaves (desenhaHero), and the background under the rows (home_desenhar). MODERNA returns exactly the constants this file has always used: tests/homelayouts_shot.sh compares the frame byte by byte.
 // Focused Stage/Split share Moderna geometry; the saved layout stays Dinamica.
 static int layoutHome(void) {
-  return dinPalcoSplit() ? HOME_LAYOUT_MODERNA : ajustes_home_layout();
+  return hcAtiva() || dinPalcoSplit() ? HOME_LAYOUT_MODERNA : ajustes_home_layout();
 }
 // Casa (07/12/2026): the Nuviofy layout is the Moderna geometry with a taller hero
 // (layout.h, NV_NUV_*). Every Moderna measure that depends on the first row's top
@@ -1171,8 +1204,7 @@ static int nuvAltaAtiva(void) {
 static void nuvAltaPasso(float dt, int reduzido) {
   float quer = (focoHero && ajustes_hero_ligado()) ? 1.0f : 0.0f, u;
   if (quer != nuvAltaPara) { nuvAltaDe = nuvAltaVal; nuvAltaPara = quer; nuvAltaT = 0.0f; }
-  // Casa (2026-12-22): R55, the rows cross the whole screen there, so they get twice the time.
-  nuvAltaT = reduzido ? 1.0f : fminf(1.0f, nuvAltaT + dt * 1000.0f / (NV_NUV2_ALTA_MS * (ajustes_opera_sem_faixa() ? 2.0f : 1.0f)));
+  nuvAltaT = reduzido ? 1.0f : fminf(1.0f, nuvAltaT + dt * 1000.0f / (NV_NUV2_ALTA_MS));
   u = 1.0f - nuvAltaT;
   nuvAltaVal = nuvAltaDe + (nuvAltaPara - nuvAltaDe) * (1.0f - u * u * u);
 }
@@ -1209,32 +1241,29 @@ static float nuvDesce(void) {
 // and re-laying it out every frame would shrink the logo while it moves). So there are two fixed layouts, the tall
 // one and the short one (logo, meta and the hint, no synopsis), and the block fades out and back in across the
 // switch at the middle of the tween while it rides the card's bottom edge. Only moves and fades, never a resize.
-// Casa (2026-12-22): R55, without the short card there is only the tall copy, and it just leaves.
-// Casa (2026-12-22): R5, the framed banner has one height, so one copy, and it never fades.
-static int nuvCopiaCurta(void) { return nuvAltaAtiva() && !ajustes_opera_sem_faixa() && !ajustes_hero_quadro() && nuvAltaVal < 0.5f; }
+// Casa (2026-12-27): only the touch screens still use this card; the TV has home_coerente.inc.
+static int nuvCopiaCurta(void) { return !hcAtiva() && nuvAltaAtiva() && nuvAltaVal < 0.5f; }
 static float nuvCopiaFade(void) {
-  if (!nuvAltaAtiva()) return 1.0f;
-  if (ajustes_hero_quadro() && !ajustes_opera_sem_faixa()) return 1.0f;
-  return ajustes_opera_sem_faixa() ? anim_clamp(2.0f * nuvAltaVal - 1.0f, 0.0f, 1.0f) : fabsf(2.0f * nuvAltaVal - 1.0f);
+  if (hcAtiva() || !nuvAltaAtiva()) return 1.0f;
+  return fabsf(2.0f * nuvAltaVal - 1.0f);
 }
-// Casa (2026-12-22): R55, light of the whole highlight: 1, or gone by the time a third of the card is left. At 0 nothing
-// of it is drawn (home_desenhar_), so the rows also cost less there.
+// Light of the whole highlight. At 0 nothing of it is drawn (home_desenhar_), so the rows also cost less there.
 static float nuvFaixaAlfa(void) {
-  if (!nuvAltaAtiva() || !ajustes_opera_sem_faixa()) return 1.0f;
-  return anim_clamp((nuvAltaVal - 0.35f) / 0.50f, 0.0f, 1.0f);
+  return hcAtiva() ? hcVal.ha : 1.0f;   // Casa (2026-12-27)
 }
 // The shelf is the SHORT card's: every size limit that reads topoFileiras() (limitaRotulo, limita43...) sees the
 // rows where they stand with the focus on them, and the tall card only translates them (nuvDesce in scrollY).
 static float shelfTopRaw(void) {
+  if (hcAtiva()) return HC_LINHA - hcSobe();   // Casa (2026-12-27): the row under the low highlight; hcPasso moves it from there
   if (nuvCompacto())
     return nuvAltaAtiva() ? NV_NUV2_CARD_Y + NV_NUV2_CARD_H_BAIXA + NV_NUV2_CARD_FIL_GAP : NV_NUV2_SHELF_TOP;
-  return ajustes_home_nuviofy() ? NV_NUV_SHELF_TOP : NV_SHELF_TOP;
+  return homeNuv() ? NV_NUV_SHELF_TOP : NV_SHELF_TOP;
 }
 static float shelfTop(void) { return ANC(shelfTopRaw()); }
 // Casa (07/12/2026): the Movies and Series tabs of the Nuviofy layout are this same home
 // with only the catalog rows of one kind. 0 = everything, 1 = movies, 2 = series.
 static int homeFiltroTipo(void) {
-  if (!ajustes_home_nuviofy()) return 0;
+  if (!homeNuv()) return 0;
   switch (menu_destino()) {
     case MENU_FILMES: return 1;
     case MENU_SERIES: return 2;
@@ -1242,7 +1271,7 @@ static int homeFiltroTipo(void) {
   }
 }
 static float heroEmpurraBase(void) {
-  return ANC(ajustes_home_nuviofy() ? NV_NUV_HERO_EMPURRA : NV_HOME_HERO_EMPURRA);
+  return ANC(homeNuv() ? NV_NUV_HERO_EMPURRA : NV_HOME_HERO_EMPURRA);
 }
 static int homeRetratoTelefone(void) {
 #ifdef NV_TOUCH_UI
@@ -1255,10 +1284,12 @@ static float homeConteudoX(void) {
   // Portrait uses the bar as a layer. If there is still a visible rail, it mirrors its reserve to centre without drawing under it.
   if (homeRetratoTelefone())
     return ajustes_rail_largura_fixa() > 0.0f ? fmaxf(48.0f, ajustes_conteudo_x()) : 48.0f;
+  if (hcAtiva()) return ANC(HC_X);   // Casa (2026-12-27)
   if (ajustes_home_opera()) return ANC(NV_OPERA_X);   // Casa (2026-12-18): Opera, rows aligned with the hero card
   return ANC(ajustes_conteudo_x());
 }
 static float homeMargemDireita(void) {
+  if (hcAtiva()) return ANC(HC_X);   // Casa (2026-12-27): same margin on both sides
   return homeRetratoTelefone() ? homeConteudoX() : ANC(NV_HOME_SAFE_RIGHT);
 }
 static float homeConteudoDireita(void) { return NV_TELA_W - homeMargemDireita(); }
@@ -1291,6 +1322,7 @@ static float repousoFileirasDin(void) {
   return ANC(NV_DIN_REPOUSO_FIL) * (heroCompactoTelefone() ? 0.75f : 1.0f);
 }
 static float empurraHeroModerna(void) {
+  if (hcAtiva()) return ANC(HC_LINHA_CAPA - HC_LINHA);   // Casa (2026-12-27)
   if (homeRetratoTelefone()) return 620.0f - shelfTop();
   return heroCompactoTelefone()
        ? (shelfTop() + heroEmpurraBase()) * 0.75f - shelfTop()
@@ -1323,6 +1355,12 @@ static float topoFileiras(void) {
 }
 // Nothing of a row is drawn above this (gfx_recorte): Moderna lets the rows rise 96 px over the art; Padrao cuts flush with the banner, so the row that leaves does NOT pass over it; Dinamica does not cut: the row vanishes by the fade and the highlight has already risen.
 static float corteFileiras(void) {
+  // Casa (2026-12-27): the row that leaves goes BEHIND the low highlight; with hcPrima rows and highlight are one block, no cut.
+  // Essential's cover is the whole screen and the rows stand ON it, so there the cut goes away as the cover comes.
+  if (hcAtiva()) {
+    const GfxRect h = hcRet();
+    return hcPrima() ? 0.0f : ANC(hcEssencial() ? hcMix(HC_Y + HC_H - hcSobe(), 0.0f, hcVal.cv) : h.y + h.h);
+  }
   if (homeRetratoTelefone() && !ajustes_hero_ligado()) return 132.0f;
 #ifdef NV_TOUCH_UI
   if (heroCompactoTelefone() && toqueLivreY) {
@@ -1338,7 +1376,7 @@ static float corteFileiras(void) {
       return ajustes_hero_ligado() ? ANC(NV_PAD_BANNER_Y + NV_PAD_BANNER_H + 8.0f) : 0.0f;
     case HOME_LAYOUT_DINAMICA: return 0.0f;
     // Casa (2026-12-22): R55, with the shelf near the top the 96 px would let the row that leaves cross the top bar.
-    default:                   return ANC(shelfTopRaw() - (heroCompactoTelefone() ? 0.0f : nuvAltaAtiva() && ajustes_opera_sem_faixa() ? 24.0f : 96.0f));
+    default:                   return ANC(shelfTopRaw() - (heroCompactoTelefone() ? 0.0f : 96.0f));
   }
 }
 // How far the rows GO DOWN with the focus on the highlight (the scroll is worth less than this). Padrao: nothing; the banner already shows the whole highlight and row 0 stays where it is. Dinamica: the distance between "first row peeking" and "row in focus", which is how much the highlight rises when going down.
@@ -1406,7 +1444,7 @@ static float escalaCartazPadrao(void) {
 // so a row never changes measure while it is on screen. The other layouts keep 360x203.
 static float colDeitadaK(void) {
   static const float k[3] = { 300.0f / 360.0f, 1.0f, 420.0f / 360.0f };
-  return ajustes_home_nuviofy() ? k[ajustes_cartaz_tamanho()] : 1.0f;
+  return homeNuv() ? k[ajustes_cartaz_tamanho()] : 1.0f;
 }
 // THE THREE FORMS OF THE FOLDER, with the measurements of the web (components.css, .home-collection-card): LANDSCAPE is the compact landscape that the native app always drew; SQUARE has the side of the poster height (`flex-basis: var(--home-poster-height)`); POSTER is the upright poster of the catalogue rows. The poster is always 2:3, even with "posteres deitados": the folder asked for a poster.
 static void medidaColecao(int forma, float *w, float *h) {
@@ -1436,9 +1474,12 @@ static void medidaColecao(int forma, float *w, float *h) {
 // bigger than Medium): Small 180x270, Medium 230x345, Large 300x450. 450 is the tallest poster that still fits
 // whole with the focused row at its shelf and a one-line name under it (NV_NUV_TIT_H): 460 + 64 + 450 + 44 + the
 // focus growth < 1056. Opera, and the phone held upright, keep 0.8/1.0/1.4 x 200x300 with the dp factor.
-static int nuvTitProprios(void) { return ajustes_home_nuviofy() && !ajustes_home_opera(); }
-static int nuvCartazFixo(void) { return nuvTitProprios() && !homeRetratoTelefone(); }
+static int nuvTitProprios(void) { return homeNuv() && !ajustes_home_opera(); }
+static int nuvCartazFixo(void) { return hcAtiva() || (nuvTitProprios() && !homeRetratoTelefone()); }
 static float nuvCartazK(void) {
+  // Casa (2026-12-27): the coherent home, the same posters in the three layouts: 200x300, 240x360, 280x420.
+  static const float kHc[3] = { 1.0f, 1.2f, 1.4f };
+  if (hcAtiva()) return kHc[ajustes_cartaz_tamanho()];
   static const float k[3] = { 0.8f, 1.0f, 1.4f }, kFixo[3] = { 0.9f, 1.15f, 1.5f };
   return (nuvCartazFixo() ? kFixo : k)[ajustes_cartaz_tamanho()];
 }
@@ -1446,29 +1487,29 @@ static float nuvCartazK(void) {
 static float escalaCartazNuv(void) {
   return nuvCartazFixo() && !ajustes_posteres_deitados() ? 1.0f : escalaDoAjuste() * escalaPosterTelefone();
 }
-static float nuvCartazW(void) { return ajustes_home_nuviofy() ? NV_NUV_POSTER_W * nuvCartazK() : NV_CARD_W; }
-static float nuvCartazH(void) { return ajustes_home_nuviofy() ? NV_NUV_POSTER_H * nuvCartazK() : NV_CARD_H; }
+static float nuvCartazW(void) { return homeNuv() ? NV_NUV_POSTER_W * nuvCartazK() : NV_CARD_W; }
+static float nuvCartazH(void) { return homeNuv() ? NV_NUV_POSTER_H * nuvCartazK() : NV_CARD_H; }
 // Casa (2026-12-14): the measures of the three shapes of "Continue watching" (home_continua.inc), from the
-// mockups the owner chose: closed width and height, open width and height, gap, closed and open radius.
-enum { CWV_W, CWV_H, CWV_AW, CWV_AH, CWV_GAP, CWV_RAIO, CWV_ARAIO, CWV_N };
+// mockups the owner chose: closed width, height, open width, gap, radius. Casa (2026-12-27): one height, open or closed.
+enum { CWV_W, CWV_H, CWV_AW, CWV_GAP, CWV_RAIO, CWV_N };
 // Casa (2026-12-18): Opera's "Continue watching" follows Debrid Stream's row grammar: standing posters at rest,
 // the focused one opening into the episode's 16:9 still through the common poster expansion, the progress as
 // a glass strip on the poster's foot and the resume line plus two lines of plot under the focused card.
 // Everything that shapes the Nuviofy zoom card (cwvMedida, cwEscala, desenhaContinuaNuv) stays out of Opera.
 // Casa (2026-12-19): ajustes_cw_opera() also brings this row to the Nuviofy home when its shape is "Opera".
 static int operaCw(TipoFileira t) { return t == FILEIRA_CONTINUE && ajustes_cw_opera(); }
-static int cwNuv(TipoFileira t) { return t == FILEIRA_CONTINUE && ajustes_home_nuviofy() && !ajustes_cw_opera(); }
+static int cwNuv(TipoFileira t) { return t == FILEIRA_CONTINUE && homeNuv() && !ajustes_cw_opera(); }
 // Opera: the block under the focused card (gap, 28 px resume line, two 24 px plot lines), reserved for good.
 #define NV_OPERA_CW_INFO_H 124.0f
 static float cwvMedida(int qual) {
   static const float M[AJ_CW_VISUAL_N][CWV_N] = {
-    { 420, 150, 544, 306, 26, 75, 24 },   // pills
-    { 288, 162, 544, 306, 28, 16, 24 },   // episode
-    { 176, 176, 544, 306, 24, 20, 24 },   // panel
-    // Casa (2026-12-15): zoom, the new default (layout.h)
-    { NV_NUV_CWZ_W, NV_NUV_CWZ_H, NV_NUV_CWZ_AW, NV_NUV_CWZ_AH, NV_NUV_CWZ_GAP, NV_NUV_CWZ_RAIO, NV_NUV_CWZ_ARAIO },
+    // Casa (2026-12-27): G610, the owner's new shapes (home_continua.inc)
+    { NV_NUV_CWR_W, NV_NUV_CWR_H, NV_NUV_CWR_AW, NV_NUV_CWR_GAP, NV_NUV_CWR_RAIO },   // glass
+    { NV_NUV_CWR_W, NV_NUV_CWR_H, NV_NUV_CWR_LADO_AW, NV_NUV_CWR_GAP, NV_NUV_CWR_RAIO },   // side by side
+    { NV_NUV_CWG_W, NV_NUV_CWG_H, NV_NUV_CWG_AW, NV_NUV_CWR_GAP, NV_NUV_CWR_RAIO },   // large
+    { NV_NUV_CWR_W, NV_NUV_CWR_H, NV_NUV_CWR_AW, NV_NUV_CWR_GAP, NV_NUV_CWR_RAIO },   // zoom
     // Casa (2026-12-19): Opera's shape never reads these (cwNuv is false for it); zoom's values keep the table whole.
-    { NV_NUV_CWZ_W, NV_NUV_CWZ_H, NV_NUV_CWZ_AW, NV_NUV_CWZ_AH, NV_NUV_CWZ_GAP, NV_NUV_CWZ_RAIO, NV_NUV_CWZ_ARAIO },
+    { NV_NUV_CWR_W, NV_NUV_CWR_H, NV_NUV_CWR_AW, NV_NUV_CWR_GAP, NV_NUV_CWR_RAIO },
   };
   return M[ajustes_cw_visual()][qual] * gfx_poster_k();
 }
@@ -1479,7 +1520,7 @@ static float larguraDe(TipoFileira t) {
         ? escalaCartazPadrao() * NV_PAD_CARTAZ_W * gfx_poster_k()
         : escalaCartazNuv() * nuvCartazW() * gfx_poster_k();   // Casa (2026-12-18): fixed sizes
     case FILEIRA_CONTINUE: if (operaCw(t)) return larguraDe(FILEIRA_POSTER);   // Casa (2026-12-18): operaCw (2026-12-19: + Nuviofy)
-                           return ajustes_home_nuviofy() ? cwvMedida(CWV_W) : NV_DESTAQUE_W * gfx_poster_k();
+                           return homeNuv() ? cwvMedida(CWV_W) : NV_DESTAQUE_W * gfx_poster_k();
     // Existing editorial option: panoramic 16:9 card.
     case FILEIRA_DESTAQUE: return layoutHome() == HOME_LAYOUT_DINAMICA
                                 ? NV_DIN_DEST_W * gfx_poster_k() : NV_DESTAQUE_EDITORIAL_W * gfx_poster_k();
@@ -1675,8 +1716,8 @@ static void heroFiltrarArte(const char *tipo) {
   // the set at the next rebuild after the hero has moved on.
   // Review fix: the title on screen first claims its slot, so the cut to `lim` can never drop it.
   // Casa (2026-12-19): one entry per TITLE, not per catalogue index. Every row keeps its own copy of a title, so a
-  // show present in several rows (an Italian show in three rows) entered the set several times;
-  // early on, when it was among the few with art, the carousel slid from that show to the same show (Mi Box).
+  // show present in several rows (an Italian TV row, Scout) entered the set several times;
+  // early on, when it was among the few with art, the carousel slid from the same show to the same show (Mi Box).
   { int temAtual = 0;
     const CatItem *atual = NULL;
     for (i = 0; i < heroSetN; i++) if (heroSet[i] == heroAtual) { temAtual = 1; break; }
@@ -1731,20 +1772,22 @@ static void heroMontarSet(void) {
 
 static void heroSetGarantir(void) {
   unsigned fr = fil_revisao();
-  int ocultar = ajustes_ocultar_filmes_vistos();
+  int ocultar = (ajustes_ocultar_filmes_vistos() ? 1 : 0) | (nv_idade_ativa() ? 2 : 0);   // Casa (2026-12-27): R81
+  static unsigned heroSetIdadeRev;
+  const unsigned idadeRev = nv_idade_revisao();
   // Casa (2026-12-15): also rebuilt when items are enriched, so a title whose logo or backdrop arrives late joins
   // (heroFiltrarArte). Item changes come in bursts (progress, cast, art), so for those alone at most every 3 s.
   static Uint32 heroSetItensEm;
   unsigned ir = cat_revisao_itens();
   int cn = cat_n(), nf = nFileiras;
   if (heroSetRev && fr == heroSetFilRev && cn == heroSetCat && nf == heroSetNFil &&
-      ocultar == heroSetOcultaVistos && homeFiltroTipo() == heroSetFiltro &&
+      ocultar == heroSetOcultaVistos && homeFiltroTipo() == heroSetFiltro && idadeRev == heroSetIdadeRev &&
       (ir == heroSetItensRev || SDL_GetTicks() - heroSetItensEm < 3000u))
     return;
   heroSetItensEm = SDL_GetTicks();
   int filtroMudou = heroSetRev && heroSetFiltro != homeFiltroTipo();
   heroSetFiltro = homeFiltroTipo();
-  heroSetOcultaVistos = ocultar; heroSetItensRev = ir;
+  heroSetOcultaVistos = ocultar; heroSetItensRev = ir; heroSetIdadeRev = idadeRev;
   heroSetFilRev = fr; heroSetCat = cn; heroSetNFil = nf; heroSetRev = 1;
   heroMontarSet();
   // Casa (07/12/2026): on a tab change the hero starts again from the first title of the new
@@ -1863,9 +1906,6 @@ static const char *arteDoItem(const CatItem *item, int *ehPoster) {
 // A poster is a good editorial reserve, but it must not be cover-stretched into a 16:9 hero, because that cuts exactly the face and the title. It stays contained on the right side, with the same vignette as the hero, and the rest of the composition remains available for the copy of the title.
 // Parameters of GFX_VITRINE (Padrao and Dinamica), set by desenhaHero before drawing the art. Module globals and not arguments, because the art leaves by three paths (the one that enters, the one that leaves, the poster) and all of them read the same.
 static float vitVeu = 0.9f, vitAncora = 0.5f, vitDissolve = 0.0f, vitRaio = 0.0f;
-// Casa (2026-12-22): R5: where the bottom veil of the carousel's card starts (fraction of its height, 0 = the shader's own 0.38).
-// The framed banner keeps two lines of synopsis at half height, unreadable over a bright picture with the veil starting that low.
-static float nuvVeuIni(void) { return ajustes_hero_quadro() ? 0.08f : 0.0f; }
 // Where the lower veil begins, 0..1 of the art's height (0 = the shader's default).
 static float vitVeuIni = 0.0f;
 // #232 (re-report of #177): "Desfocar proximo episodio" only applied to the card at the end of the player. The home highlight (arte_hero_do_item) requests the STILL of the episode of whoever is "a seguir" and drew it sharp: ajustes_cw_desfocar_proximo had no caller. Here: a series item with no progress that is the next episode of a series, drawn with the episode's still (never the title's art, which delivers nothing), with the setting on.
@@ -1966,7 +2006,7 @@ static void desenhaPlaceholderHero(GfxRect r, const CatItem *item, float alpha,
                        bloco.y + bloco.h * 0.5f - t.h * 0.5f,
                        alpha); }
   if (item && item->titulo[0]) {
-    TxtLinha t = txt_linha_corta(TXT_CAPTION, item->titulo,
+    TxtLinha t = txt_linha_corta_crua(TXT_CAPTION, item->titulo,
                                  211, 216, 226, 255, bloco.w - 56.0f);
     txt_desenhar_alpha(t, bloco.x + 28.0f,
                        bloco.y + bloco.h * 0.5f + 20.0f, alpha * 0.76f);
@@ -1984,7 +2024,7 @@ static void desenhaArteAusente(GfxRect r, float raio, const CatItem *item,
                      centro - estado.h * 0.5f - (item && item->titulo[0] ? 8.0f : 0.0f),
                      alpha * 0.9f);
   if (item && item->titulo[0]) {
-    TxtLinha nome = txt_linha_corta(TXT_MINI, item->titulo,
+    TxtLinha nome = txt_linha_corta_crua(TXT_MINI, item->titulo,
                                     160, 165, 178, 255, r.w - 32.0f);
     txt_desenhar_alpha(nome, r.x + (r.w - nome.w) * 0.5f,
                        centro + 12.0f, alpha * 0.78f);
@@ -2115,8 +2155,11 @@ static const char *arte_hero_do_item(const CatItem *item) {
 static const CatItem *cat_item_exato(int i) {
   int n = cat_n();
   if (i < 0 || i >= n) return NULL;
-  return cat_item(i);
+  { const CatItem *it = cat_item(i);
+    return nv_idade_oculta(it) ? NULL : it; }   // Casa (2026-12-27): R81: nothing of a hidden title is drawn, not even while the hero has no other
 }
+// Casa (2026-12-27): R81: the hero stands on a title this profile must not see (no title of the Home is known to be fine yet).
+static int heroBarrado(void) { return nv_idade_oculta(cat_item(heroAtual)); }
 
 // The art/ folder is a reserve collection only in the no-catalog mode. When the network
 // has published items, no generic file may take the place of another title.
@@ -2214,6 +2257,7 @@ static void heroPasso(int d) {
 static void abrirMenuCartaz(void) {
   const Fileira *s;
   if (focoHero || foco.fileira < 0 || foco.fileira >= nFileiras) {
+    if (heroBarrado()) return;
     ctx_fileira(NULL, NULL);
     ctx_dispensar_retomar(0);
     ctx_abrir(heroAtual);
@@ -2266,7 +2310,7 @@ static float alturaDe(TipoFileira t) {
         ? escalaCartazPadrao() * NV_PAD_CARTAZ_H * gfx_poster_k()
         : escalaCartazNuv() * nuvCartazH() * gfx_poster_k();   // Casa (2026-12-18): fixed sizes
     case FILEIRA_CONTINUE: if (operaCw(t)) return alturaDe(FILEIRA_POSTER);   // Casa (2026-12-18): operaCw (2026-12-19: + Nuviofy)
-                           return ajustes_home_nuviofy() ? cwvMedida(CWV_AH) : NV_DESTAQUE_H * gfx_poster_k();
+                           return homeNuv() ? cwvMedida(CWV_H) : NV_DESTAQUE_H * gfx_poster_k();
     case FILEIRA_DESTAQUE: return layoutHome() == HOME_LAYOUT_DINAMICA
                                 ? NV_DIN_DEST_H * gfx_poster_k() : NV_DESTAQUE_EDITORIAL_H * gfx_poster_k();
     case FILEIRA_TOP10_NUM: if (nuvCartazFixo()) return nuvCartazH() * gfx_poster_k();   // Casa (2026-12-18)
@@ -2343,6 +2387,7 @@ static float gapDe(TipoFileira t) {
 static float fileiraGapBase(void);
 static float fileiraGap(void) { return fileiraGapBase() * ajustes_espaco_fileiras(); }
 static float fileiraGapBase(void) {
+  if (hcAtiva()) return ANC(HC_VAO);   // Casa (2026-12-27)
   // Padrao: the wide breathing room between sections of Nuvio's original home (~100 px from
   // the base of the cards to the next title, in the owner's capture). The background is flat,
   // and the empty space is what separates one row from the next.
@@ -2350,7 +2395,7 @@ static float fileiraGapBase(void) {
   // Dinamica: a single, tighter gap, to fit more rows around the middle one (layout.h,
   // NV_DIN_FILEIRA_GAP).
   if (layoutHome() == HOME_LAYOUT_DINAMICA) return NV_DIN_FILEIRA_GAP;
-  if (ajustes_home_nuviofy()) return NV_NUV_FILEIRA_GAP;   // Casa (07/12/2026): mockup D
+  if (homeNuv()) return NV_NUV_FILEIRA_GAP;   // Casa (07/12/2026): mockup D
   return ajustes_posteres_deitados() ? NV_FILEIRA_GAP_LAND : NV_FILEIRA_GAP;
 }
 // Card radius, as a fraction of the smaller side (the shader's SDF is normalised). This is
@@ -2509,7 +2554,15 @@ static float escalaDe(TipoFileira t) {
   // The Herói card is already the whole row: growing on focus would take it off the screen.
   // What says it is in focus is the ring, as on the round one.
   if (t == FILEIRA_HEROI) return 0.0f;
+  if (hcAtiva()) return NV_R_CARD_FOCO_ESCALA - 1.0f;   // Casa (2026-12-27): white border AND growth, as on the drawings
   return ajustes_borda_foco() ? 0.0f : 0.06f;
+}
+// Casa (2026-12-27): focus growth of row `r`. A card that opens does not swell too: open it is exactly the drawing's 768x360 or 640x360, and its
+// white ring already says where the focus is. With the ring off the growth is what says it, so it stays.
+static float crescimentoFoco(int r) {
+  if (r < 0 || r >= nFileiras) return 0.0f;
+  if (hcAtiva() && ajustes_borda_foco() && !operaCw(fileiras[r].tipo) && expandeFil(r)) return 0.0f;
+  return escalaDe(fileiras[r].tipo);
 }
 // --- SIZE PER ROW, and not per type -----------------------------------------------
 //
@@ -2600,7 +2653,7 @@ static float topoFocoNuv(void) {
 static float limitaRotulo(int r, float e) {
   TipoFileira t = fileiras[r].tipo;
   float h0, hMax;
-  if (!ajustes_home_nuviofy() || layoutHome() == HOME_LAYOUT_DINAMICA || homeRetratoTelefone()) return e;
+  if (!homeNuv() || layoutHome() == HOME_LAYOUT_DINAMICA || homeRetratoTelefone()) return e;
   // Casa (2026-12-18): Opera's Continue row has no name under the posters but the same kind of block (resume
   // line + two lines of plot) under the focused card, so it gets the same ceiling with that block's height.
   // Casa (2026-12-18): the Nuviofy posters keep the ceiling with "Titles under the posters" on Never (block 0):
@@ -2669,25 +2722,10 @@ static float alturaFil(int r) {
   float h = alturaDe(fileiras[r].tipo);
   if (fileiras[r].tipo == FILEIRA_CATALOGOS) { float w; medidaCol(&fileiras[r], &w, &h); }
   if (fileiras[r].tipo == FILEIRA_HEROI || fileiras[r].tipo == FILEIRA_HEROI_DIVIDIDO) return h;
-  // Casa (2026-12-15): "Continue watching" kept the height of its OPEN card even with the focus elsewhere, and
-  // the empty band under the closed cards pushed the next row out of sight. The row now takes the open height
-  // only while it holds the focus, on the same spring as its focus, so the rows below make room as it opens.
-  if (cwNuv(fileiras[r].tipo)) {   // Casa (2026-12-18): Opera's posters keep one height (operaCw)
-    // Casa (2026-12-15): the "episode" shape writes the title UNDER the closed card (home_continua.inc, +12 px and
-    // a 21 px bold line): count that band, or the next row's header lands on the title.
-    // Casa (2026-12-15): two lines of the title now (NV_CW_EP_NOME_H, was 48): fixed, whatever the name.
-    // Casa (2026-12-15, later): the title moved onto the card (logo over the picture), so nothing is reserved below.
-    const float hc = cwvMedida(CWV_H);
-    // The open card grows on its own (2nd order) spring: the row follows whichever is larger, so a card
-    // still closing never spills over the row below.
-    float k = animFocoFil[r];
-    for (int c = 0; c < fileiras[r].n && c < MAX_CARDS; c++) if (cwZoom[r][c] > k) k = cwZoom[r][c];
-    h = hc + (h - hc) * anim_clamp(k, 0.0f, 1.0f);
-  }
+  // Casa (2026-12-27): the row of "Continue watching" no longer changes height with the focus: its cards open sideways only
+  // (cwvMedida), so the rows below stand still.
   return h * escalaFil(r);
 }
-// Casa (2026-12-15): the height of an OPEN "Continue watching" card, whatever the row's focus (used by home_continua.inc).
-static float alturaAbertaCw(int r) { return alturaDe(FILEIRA_CONTINUE) * escalaFil(r); }
 // TOTAL height the row occupies: the art plus the label block, when it exists. Without adding the
 // label here, the next row rises over the text: it was the same defect the row title had already
 // had over the cards. The Timeline takes the years strip; the Palco, the title's name in the centre.
@@ -2713,6 +2751,7 @@ static float alturaTotalFil(int r) {
                          ? rotuloAltura(r) : 0.0f) + extraTipo(fileiras[r].tipo);
 }
 static float alfaFileiraHome(int r, float y, float topo, float corte) {
+  if (hcAtiva() && r >= 0 && r < MAX_FIL) return hcPronto ? hcFil[r] : 1.0f;   // Casa (2026-12-27): hcPasso
   float fade = anim_clamp((y - (topo - 80.0f)) / 80.0f, 0.0f, 1.0f);
   if (layoutHome() == HOME_LAYOUT_DINAMICA) {
     float meia = 0.5f * (NV_LEGACY_ROW_HEAD_H + alturaTotalFil(r));
@@ -2796,7 +2835,7 @@ static float dinRolagemCentrada(int r, float off) {
 // touching the expansion clock.
 static float sobraDireitaFoco(int r, float abre) {
   float lw  = larguraFil(r);
-  float esc = 1.0f + escalaDe(fileiras[r].tipo);
+  float esc = 1.0f + crescimentoFoco(r);
   float w   = lw * esc;
   if (abre > 0.0f)
     w += (expLarguraAberta(r, lw, alturaFil(r), esc) - lw * esc) * abre;   // Casa (2026-12-19): zoom only
@@ -2818,11 +2857,9 @@ static float alvoScrollFil(int r, int col, float atual, float abre) {
     if (fileiras[r].verTudo && col == fileiras[r].n - 1)
       dir += larguraFil(r) * NV_PALCO_VIZ + gapDe(FILEIRA_PALCO);
   }
-  // Casa (2026-12-14): the three shapes of "Continue watching": the focused card always opens at the left
-  // edge; in the panel `scroll / step` IS the title inside it, so there is no end to stop at.
+  // Casa (2026-12-14): the shapes of "Continue watching": the focused card always opens at the left edge.
   if (cwNuv(fileiras[r].tipo)) {   // Casa (2026-12-18): Opera scrolls as a poster row
     float k = larguraFil(r) / larguraDe(FILEIRA_CONTINUE), fim;
-    if (ajustes_cw_visual() == AJ_CW_VISUAL_PAINEL) return esq;
     fim = (float)(fileiras[r].n - 1) * passo + cwvMedida(CWV_AW) * k + 9.0f - util;
     return fmaxf(0.0f, fminf(esq, fim));
   }
@@ -3081,6 +3118,8 @@ static float homeScrollYPasso(float alvo, float dt, int reduzido) {
   return anim_mola2_reduzida(&velY, scrollY, alvo, dt, NV_MOLA2_SCROLL, reduzido);
 }
 
+#include "home_coerente_passo.inc"
+#include "home_plano.inc"   // Casa (2026-12-27): the rows have their place from the first frame
 // FilTipo (choice in Settings) -> TipoFileira (the shape the drawing knows). The translation lives here
 // because this is the only file that knows what each shape measures; fileiras.h cannot include home.h
 // without closing a header cycle.
@@ -3166,6 +3205,7 @@ static int posIgnora(const char *chave) {
 }
 
 static void posCapturar(void) {
+  if (nFileiras > 0 && planoReais() < 1) return;   // Casa (2026-12-27): only outlines: the places in memory are for the rows to come
   int r, antigoN = nPosViva;
   HomePos antigo[MAX_FIL];
   char antigoFoco[192];
@@ -3385,7 +3425,7 @@ static int focoVertical(int dy) {
 
 static void home_evento_(const SDL_Event *e) {
   if (e->type == SDL_QUIT) { sair = 1; return; }
-  if (homevazio_ativo(nFileiras)) {
+  if (homevazio_ativo(planoReais())) {
     if (homevazio_evento(e)) return;
     if (e->type == SDL_KEYDOWN) {
       SDL_Keycode k = e->key.keysym.sym;
@@ -3469,6 +3509,7 @@ static void home_evento_(const SDL_Event *e) {
         okDesde = 0; okPressionando = 0; okLongDisparado = 0; okHold = 0.0f;
         // Casa (2026-12-15): the short click's wave on the lit hero button too (okCliqueFil -2, desenhaBotoesNuviofy).
         if (dur < NV_HOLD_MS && !ajustes_animacoes_reduzidas()) { okClique = 1.0f; okCliqueEm = SDL_GetTicks(); okCliqueFil = -2; okCliqueCol = -1; }
+        if (heroBarrado()) return;   // Casa (2026-12-27): R81
         if (dur >= NV_HOLD_MS) abrirMenuCartaz();
         // Casa (2026-12-14): compact styles: OK does what the lit button says.
         else if (nuvCompacto()) {
@@ -3539,7 +3580,7 @@ static void home_evento_(const SDL_Event *e) {
         if (okTocaNaFileira(fl))
           pedidoTocar = 1;
         else
-          pedidoAbrir = 1;
+          pedidoAbrir = pedidoDoCartaz = 1;
       }
       return;
     } }
@@ -3633,7 +3674,8 @@ static void home_evento_(const SDL_Event *e) {
       // Casa (2026-12-14): with the menu as a bar at the top (reached with Up) and a compact style, LEFT is
       // free again and goes back one title, as the owner asked for the carousel.
       // Second pass: also from the first title, because the last one is now in sight on its left.
-      if (ajustes_home_nuviofy() ? !(nuvCompacto() && ajustes_menu_topo())
+      // Casa (2026-12-27): Essenziale keeps stepping back, and the menu from the first title: its bar has no other key.
+      if (homeNuv() && !hcEssencial() ? !(nuvCompacto() && ajustes_menu_topo())
                                  : heroPosDe(heroIntencao()) <= 0) { pedidoMenu = 2; return; }
       // Casa (2026-12-20): going back no longer switches the carousel off until the next
       // visit (Reddit ProcedureSoggy5193: "the timer stops and stays on that card"). heroPasso
@@ -3650,7 +3692,7 @@ static void home_evento_(const SDL_Event *e) {
       }
       // Casa (2026-12-13): down from the highlight is the first row on screen. After the Movies/Series tab
       // the focus, found again by key, pointed at that tab's first row and three rows were skipped.
-      if (ajustes_home_nuviofy()) {
+      if (homeNuv()) {
         int primeira = primeiraFileiraNavegavel();
         if (primeira >= 0 && foco.fileira != primeira) { foco.fileira = primeira; foco.coluna = 0; }
       }
@@ -3731,6 +3773,7 @@ static int assinaturaPrefs(void) {
        | (ajustes_bib_home() ? 1 << 14 : 0)
        | (ajustes_titulos_cartaz() << 18)   // Casa (2026-12-18): as posterLabels above, in the Nuviofy home
        | (ajustes_canais_home() ? 1 << 22 : 0)   // Casa (2026-12-22): the Live TV row
+       | (nv_idade_ativa() ? 1 << 23 : 0)   // Casa (2026-12-27): R81
        | (ajustes_cw_opera() ? 1 << 21 : 0);   // Casa (2026-12-19): Continue watching as Opera's changes that row's shape
 }
 
@@ -3745,7 +3788,7 @@ static int assinaturaPrefs(void) {
 // was the only one on Automatic that did not come out like the others. Whoever wants the showcase there
 // chooses "Paisagem grande" in the row style.
 static int vitrineNaPrimeira(void) {
-  return ajustes_home_layout() == HOME_LAYOUT_DINAMICA || !ajustes_hero_ligado();
+  return homeDin() || !ajustes_hero_ligado();
 }
 
 // --- DINAMICA: THE SHAPE OF EACH ROW COMES FROM WHAT IT IS ------------------------
@@ -3871,6 +3914,7 @@ static void sincronizarFileiras(void) {
   static int ultRetomarLig = -1;   // Casa (2026-12-14): the "Retomar agora" switch, so flipping it rebuilds the rows
   unsigned catRev = cat_revisao(), filRev = fil_revisao();
   unsigned itensRev = ajustes_ocultar_filmes_vistos() || ajustes_bib_home() ? cat_revisao_itens() : 0;
+  itensRev += nv_idade_revisao() * 2654435761u;   // Casa (2026-12-27): R81: the titles just found to be fine enter their rows
   int filLim = fil_limite();
   // The CURATION of the Herói row goes into the guard: the recommendation arrives AFTER the catalog (and comes back every 30
   // min), and without this term the card would only swap on the next publish of the discovery, which can take the whole night.
@@ -3945,7 +3989,7 @@ static void sincronizarFileiras(void) {
         revisao = (revisao ^ *s) * 16777619u;
     }
   }
-  if ((nCat < 1 && !col_n() && !nFileiras) || (nCat == filsAplicadas && assin == prefsAplicadas
+  if ((nCat < 1 && !col_n() && !nFileiras && !planoCarrega) || (nCat == filsAplicadas && assin == prefsAplicadas
       && revisao == ultimaRevisao && retomarAplicada == retomarRev)) return;
   // Store the state by key: inserting the hub must not transfer the horizontal scroll of one row to another.
   //
@@ -3959,6 +4003,14 @@ static void sincronizarFileiras(void) {
   static Fileira antigas[MAX_FIL];
   int nAntigas = nFileiras;
   memcpy(antigas, fileiras, sizeof antigas);
+  // Casa (2026-12-27): what the row in focus and its open card had, by name and not by number (home_plano.inc).
+  const float somaAntes = hcSoma(foco.fileira);
+  const int expAntes = expFileira >= 0 && expFileira < nFileiras && !focoHero && expFileira == foco.fileira && expColuna == foco.coluna;
+  const int expAbrindoAntes = expAbrindo, expProntaAntes = expPronta, expRetentouAntes = expRetentou;
+  const float expAbreAntes = expAbre, expVAntes = expV, expMixAntes = expMix;
+  char expId[sizeof posViva[0].itemId] = "", focoChave[sizeof fileiras[0].chave] = "";
+  if (foco.fileira >= 0 && foco.fileira < nFileiras) snprintf(focoChave, sizeof focoChave, "%s", fileiras[foco.fileira].chave);
+  if (expAntes) { const HomePos *p = posAchar(posViva, nPosViva, focoChave); if (p) snprintf(expId, sizeof expId, "%s", p->itemId); }
 #ifdef NV_TOUCH_UI
   int livresAntes[MAX_FIL], toqueAntes = toqueFileira;
   memcpy(livresAntes, toqueLivreX, sizeof livresAntes);
@@ -3988,10 +4040,10 @@ static void sincronizarFileiras(void) {
     // `continueWatchingCardStyle`: "card" and "largo" draw landscape, "poster" uses the same 2:3 as the other rows. It is the
     // preference, not the row's type, that decides the shape.
     fileiras[destino].tipo = (!strcmp(cf->chave, "continue_watching")
-                              && (ajustes_cw_estilo() != 2 || ajustes_home_nuviofy()))   // Casa (2026-12-26): the plain style belongs to the other Homes, where its row is
+                              && (ajustes_cw_estilo() != 2 || homeNuv()))   // Casa (2026-12-26): the plain style belongs to the other Homes, where its row is
                            ? FILEIRA_CONTINUE : perfilCatalogo(cf->titulo);
     if (!strcmp(cf->chave, "continue_watching")) {
-      if (ajustes_cw_estilo() == 2 && !ajustes_home_nuviofy()) fileiras[destino].tipo = FILEIRA_NORMAL;
+      if (ajustes_cw_estilo() == 2 && !homeNuv()) fileiras[destino].tipo = FILEIRA_NORMAL;
     } else if (!temDestaque && vitrineNaPrimeira() && cf->n > 0 && cf->base[0]
                && cf->catId[0]) {
       fileiras[destino].tipo = FILEIRA_DESTAQUE;
@@ -4023,7 +4075,7 @@ static void sincronizarFileiras(void) {
     // list changes; the catalog keeps the item. It goes through the WHOLE window (cf->n), not just the already cut ceiling, so the
     // row does not shrink a card for no reason.
     if (!strcmp(cf->chave, "continue_watching") &&
-        (ajustes_cw_ordem() == CWO_SEPARAR || cw_retido()[0])) {
+        (ajustes_cw_ordem() == CWO_SEPARAR || cw_retido()[0] || nv_idade_ativa())) {
       Fileira *cw = &fileiras[destino];
       int c, nm = 0, tirou = 0, teto = cw->n;
       // Future cards follow the main row; scan them even when it is full.
@@ -4031,6 +4083,7 @@ static void sincronizarFileiras(void) {
         int idx = cf->ini + c;
         const CatItem *it = cat_item(idx);
         if (it && cw_retido_exclui(it->imdb)) { tirou = 1; continue; }
+        if (it && nv_idade_oculta(it)) { tirou = 1; continue; }   // Casa (2026-12-27): R81
         if (it && ajustes_cw_ordem() == CWO_SEPARAR && cwo_e_futuro(it->imdb)) {
           if (nProxHome < MAX_CARDS) proxHome[nProxHome++] = idx;
           continue;
@@ -4131,7 +4184,7 @@ static void sincronizarFileiras(void) {
       fileiras[i].estiloCol = t != FIL_TIPO_AUTO ? tipoDaEscolha(t) : FILEIRA_CATALOGOS;
     else if (t != FIL_TIPO_AUTO) fileiras[i].tipo = tipoDaEscolha(t);
   }
-  if (ajustes_home_layout() == HOME_LAYOUT_DINAMICA) dinAtribuirTipos(destino);
+  if (homeDin()) dinAtribuirTipos(destino);
   for(int i=0;i<destino;i++) {
     Fileira *s=&fileiras[i];s->stackN=0;
     if(s->tipo==FILEIRA_TOP10 && s->n > 0 && s->base[0] && s->catId[0]) {
@@ -4182,7 +4235,8 @@ static void sincronizarFileiras(void) {
   // Casa (2026-12-12): in Nuviofy the interrupted title is the mini PiP (ilha.c), not a row.
   // Casa (2026-12-14): "Retomar agora" off (Settings > Home > Continuar assistindo): no strip on any Home; the title stays in
   // "Continuar assistindo" (app.c cwRetidoSincronizar stops holding it).
-  if (retomarIndice >= 0 && destino < MAX_FIL && !ajustes_home_nuviofy() && ajustes_retomar_agora()) {
+  if (retomarIndice >= 0 && destino < MAX_FIL && !ajustes_home_nuviofy() && ajustes_retomar_agora() &&
+      !nv_idade_oculta(cat_item(retomarIndice))) {   // Casa (2026-12-27): R81
     memmove(fileiras + 1, fileiras, sizeof(Fileira) * (size_t)destino);
     memset(&fileiras[0], 0, sizeof fileiras[0]);
     snprintf(fileiras[0].titulo, sizeof fileiras[0].titulo, "Retomar agora");
@@ -4252,7 +4306,8 @@ static void sincronizarFileiras(void) {
     int temCw = 0;
     for (int i = 0; i < destino; i++)
       if (!strcmp(fileiras[i].chave, "continue_watching")) temCw = 1;
-    if (reservaEstado != 2 && temCw && !homeFiltroTipo() && fil_tem_ordem() && !fil_oculta("continue_watching")) {
+    // Casa (2026-12-27): only without a list to foresee the rows; and until the end of the load, not for 30 s (home_plano.inc).
+    if ((planoAtivo ? planoCarrega && !planoVale() : reservaEstado != 2) && temCw && !homeFiltroTipo() && fil_tem_ordem() && !fil_oculta("continue_watching")) {
       int cw = -1;
       for (int i = 0; i < fil_n(); i++)
         if (!strcmp(fil_chave(i), "continue_watching")) { cw = i; break; }
@@ -4322,7 +4377,7 @@ static void sincronizarFileiras(void) {
     // Casa (07/12/2026): the Nuviofy layout always opens on Continue Watching (owner's
     // choice for the new home). Only the drawing order changes: the saved row order and
     // Settings stay as they are, and "Retomar agora" keeps its fixed place above it.
-    if (ajustes_home_nuviofy()) {
+    if (homeNuv()) {
       int base = (w > 0 && !strcmp(arranjo[0].chave, "last_session")) ? 1 : 0;
       for (int i = base + 1; i < w; i++)
         if (!strcmp(arranjo[i].chave, "continue_watching")) {
@@ -4424,7 +4479,14 @@ static void sincronizarFileiras(void) {
       }
     }
   }
+  // Casa (2026-12-27): home_plano.inc
+  destino = planoReservar(fileiras, destino);
+  destino = planoAdiar(fileiras, destino, antigas, nAntigas, planoNovo || assin != prefsAplicadas, SDL_GetTicks());
+  planoNovo = 0;
   nFileiras = destino;
+  { int igual = nFileiras == nAntigas;
+    for (r = 0; r < nFileiras && igual; r++) igual = !strcmp(fileiras[r].chave, antigas[r].chave);
+    if (!igual) homeMonta++; }
   retomarAplicada = retomarRev;
   ultimaRevisao = revisao;
   filsAplicadas = nCat;
@@ -4494,11 +4556,25 @@ static void sincronizarFileiras(void) {
     for (k = 0; k < nFileiras; k++)
       cols[k] = fileiras[k].n + (fileiras[k].verTudo ? 1 : 0);
     focus_iniciar(&foco, nFileiras, cols);
+    if (planoReais() > 0) {   // Casa (2026-12-27): see posCapturar
     posAplicarTabela(posViva, nPosViva, posVivaFoco, posVivaCol);
     // Rebase saved IDs on the restored columns. Otherwise navigation back
     // onto an old column can resurrect its previous ID on the next rebuild.
     nPosViva = 0;
     posCapturar();
+    }
+  }
+  // Casa (2026-12-27): the row being watched stays where it is, and its card stays open (it closed and opened again at every arrival).
+  // hcPasso already holds the row on the coherent home.
+  if (planoAtivo && !hcAtiva() && !focoHero && foco.fileira < nFileiras && focoChave[0] && !strcmp(fileiras[foco.fileira].chave, focoChave))
+    scrollY += hcSoma(foco.fileira) - somaAntes;
+  if (expAntes && expId[0] && !focoHero && foco.fileira < nFileiras && !strcmp(fileiras[foco.fileira].chave, focoChave)) {
+    const HomePos *p = posAchar(posViva, nPosViva, focoChave);
+    if (p && !strcmp(p->itemId, expId)) {
+      expFileira = foco.fileira; expColuna = foco.coluna;
+      expAbre = expAbreAntes; expV = expVAntes; expMix = expMixAntes;
+      expAbrindo = expAbrindoAntes; expPronta = expProntaAntes; expRetentou = expRetentouAntes;
+    }
   }
   // It ALSO says the limit and how many came from the catalog. With a single number, a home of 5 rows could not tell "the limit
   // is 5" from "only 5 catalogs answered": the two questions the owner asks when home comes up short.
@@ -4506,7 +4582,7 @@ static void sincronizarFileiras(void) {
          nFileiras, fil_limite(), nCat, motivoCorte);
 }
 
-int home_tem_fileiras(void) { return nFileiras > 0; }
+int home_tem_fileiras(void) { return planoReais() > 0; }   // Casa (2026-12-27): the outlines are not rows yet
 
 // A HOME OF ANOTHER PROFILE OPENS AT THE TOP, as at startup: highlight in focus, row 0 on its first poster, no scroll, and the
 // session's position memory forgotten. It belongs to the previous profile's rows, and the next re-assembly would reapply it by
@@ -4526,6 +4602,7 @@ void home_ir_topo(void) {
   nuvAltaDe = nuvAltaPara = nuvAltaVal = nuvAltaT = 1.0f;
   scrollY = -nuvDesce();
   velY = 0.0f;
+  hcPronto = 0; hcVal.cv = 1.0f; hcVal.ha = 1.0f;   // Casa (2026-12-27): the next step starts on the cover, already still
   nPosViva = 0;
   posVivaFoco[0] = 0;
   posVivaCol = 0;
@@ -4682,6 +4759,7 @@ static void home_atualizar_(float dt, Uint32 agora) {
 #ifdef NV_TOUCH_UI
   if (!telefoneui_ativo()) { toqueHomeLimpar(); toqueHeroCancelar(); }
 #endif
+  planoTentar(agora);   // Casa (2026-12-27)
   sincronizarFileiras();
   // THE FRIENDS ROW has as many columns as faces (+ "Adicionar"), and this changes without the catalog changing (a new friend
   // arrives from recomenda.c).
@@ -4778,10 +4856,10 @@ static void home_atualizar_(float dt, Uint32 agora) {
       okAnelA = anim_mola(okAnelA, 0.0f, dt, okAnel >= 1.0f ? 7.0f : 9.0f);
       if (okAnelA < 0.01f || okAnel < 0.01f) okAnelA = okAnel = 0.0f;
     }
-    // Casa (2026-12-15): with the menu open the press is over. Left to the springs, the sunken card and the
-    // red light finished their way back only after Back, under the white focus ring, which the owner saw as a
-    // strange flash. They settle while the menu covers the card, so Back finds it already at rest.
-    if (ctx_aberto() && !okPressionando) { okDip = 1.0f; okAnel = okAnelA = 0.0f; }
+    // Casa (2026-12-15): with the menu open the press is over: left to its spring, the light finished its way back only after Back.
+    // Casa (2026-12-27): the light alone, which the menu takes over with the card (HomeItem.pressao). The sunken card comes up by its
+    // own spring: put back in one frame, it jumped under the finger at the very start of the menu's movement.
+    if (ctx_aberto() && !okPressionando) okAnel = okAnelA = 0.0f;
     if (okClique > 0.0f) okClique = fmaxf(0.0f, 1.0f - (float)(SDL_GetTicks() - okCliqueEm) / (OK_CLIQUE_S * 1000.0f)); }
   if (okPressionando && okHold >= 1.0f && !okLongDisparado) {
     okLongDisparado = 1;
@@ -4993,7 +5071,7 @@ static void home_atualizar_(float dt, Uint32 agora) {
   }
   // Expansion clock. It resets on each movement and counts only while the focus is still.
   expDt = dt > 0.1f ? 0.1f : dt;
-  if ((ajustes_expandir_poster() || ajustes_cw_opera()) && !homeRetratoTelefone()) {   // Casa (2026-12-19): + operaCw
+  if ((ajustes_expandir_poster() || ajustes_cw_opera() || (hcAtiva() && hcFoco() != AJ_FOCO_CRESCE)) && !homeRetratoTelefone()) {   // Casa (2026-12-19): + operaCw
     static Uint32 espera;
     if (foco.fileira != expFileira || foco.coluna != expColuna) {
       espera = expDesde && agora - expDesde < EXP_RAPIDO_MS ? EXP_RAPIDO_ESPERA : 0u;
@@ -5074,7 +5152,14 @@ static void home_atualizar_(float dt, Uint32 agora) {
   }
   nuvContextoPasso(dt, motionReduzido);
   colecaoPasso(dt, agora);
-  if (heroDesliza < 1.0f && heroVertDir != 0) {
+  if (heroDesliza < 1.0f && hcAtiva()) {
+    // Casa (2026-12-27): the coherent home: one clock for the highlight and the rows (HC_MS), whichever way the focus went.
+    float d = dt > 1.0f / 30.0f ? 1.0f / 30.0f : dt;
+    if (heroDesejado >= 0) d *= 2.0f;
+    nuvOff = nuvVel = 0.0f;
+    heroDesliza = motionReduzido ? 1.0f : heroDesliza + d * (1000.0f / HC_MS);
+    if (heroDesliza >= 1.0f) { heroDesliza = 1.0f; heroVertDir = 0; heroAntesAnt = -1; }
+  } else if (heroDesliza < 1.0f && heroVertDir != 0) {
     // Casa (2026-12-15): the vertical row change is timed; a long frame only stretches it (capped step), and
     // another title already asked hurries it, like the compact slide below.
     float d = dt > 1.0f / 30.0f ? 1.0f / 30.0f : dt;
@@ -5173,12 +5258,15 @@ static void home_atualizar_(float dt, Uint32 agora) {
   }
   { // Casa (07/12/2026): Nuviofy, focus on the rows: they rise under the hero synopsis.
     // Casa (2026-12-14): not in the compact styles, where the rows never move.
-    float sobe = (ajustes_home_nuviofy() && !nuvCompacto() && layoutHome() == HOME_LAYOUT_MODERNA &&
+    float sobe = (homeNuv() && !nuvCompacto() && layoutHome() == HOME_LAYOUT_MODERNA &&
                   !focoHero) ? ANC(NV_NUV_SHELF_SOBE) : 0.0f;
     alvoY += sobe;
     nuvSubida = anim_mola2_reduzida(&nuvSubidaVel, nuvSubida, sobe, dt, NV_MOLA2_SCROLL, motionReduzido);
     if (nuvSubida < 0.0f) nuvSubida = 0.0f;
   }
+  if (!hcAtiva()) hcPronto = 0;
+  if (hcAtiva()) { hcPasso(dt, motionReduzido); if (ajustes_home_opera()) operaPasso(dt, motionReduzido, nFileiras); }
+  else
   { // Casa (2026-12-18): the tall carousel card pushes the rows down by nuvDesce. The spring keeps its own
     // coordinate (the offset comes off before it runs and goes back after), and the drawing, which reads
     // scrollY, sees rows and card bottom move on the same 150 ms curve.
@@ -5366,7 +5454,7 @@ static GfxRect heroArteRect = { 0, 0, NV_TELA_BASE_W, NV_TELA_BASE_H };
 // hero's own left and foot ramps; the still art leaves as usual, so the rest is page.
 static GfxRect heroTrailerJanela(GfxRect arte) {
   GfxRect v = arte;
-  if (!ajustes_home_nuviofy()) return arte;
+  if (!homeNuv()) return arte;
   // Casa (2026-12-14): compact styles: the whole height of the art, 16:9, against its right edge
   // (the right half of the screen in horizon and lineup, the right part of the carousel card).
   // Second pass: on the card the video is as wide as the card and starts at the top of the screen; only
@@ -5412,8 +5500,8 @@ float home_topo_fracao(void) {
   float f;
   // Top bar (#461): only with the focus on the highlight, like the pill on the scrolled page.
   // Casa (07/12/2026): in Nuviofy the tabs stay on screen, as in mockup D.
-  if (ajustes_home_nuviofy()) return 1.0f;
-  if (ajustes_home_layout() != HOME_LAYOUT_DINAMICA) return ajustes_menu_topo() ? (float)focoHero : 1.0f;
+  if (homeNuv()) return 1.0f;
+  if (!homeDin()) return ajustes_menu_topo() ? (float)focoHero : 1.0f;
   f = 1.0f + dinHeroY() / 140.0f;
   return f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
 }
@@ -5600,6 +5688,13 @@ static float nuvTecla(const char *chave, float x, float y, float bh, float a, in
   txt_desenhar_alpha(t, x + (w - t.w) * 0.5f, q.y + (h - t.h) * 0.5f, a);
   return x + w + ANC(12.0f);
 }
+// Casa (2026-12-27): the words of the bubble. The coherent Home (home_coerente_hero.inc) does not draw it: the owner found it ugly there.
+static TxtLinha dicaNuvTexto(int toca) {
+  char lin[128];
+  if (toca) snprintf(lin, sizeof lin, "%s", i18n("Segure OK para detalhes e opções"));
+  else snprintf(lin, sizeof lin, "%s" NV_R_SEP "%s", i18n("Segure OK"), i18n("Opções"));
+  return txt_linha(TXT_DET_BOTAO, lin, 245, 245, 245, 255);
+}
 static void desenhaDicaNuv(const CatItem *ci, float x, float y, float bh, float a) {
   const Fileira *f;
   const char *rot;
@@ -5616,10 +5711,10 @@ static void desenhaDicaNuv(const CatItem *ci, float x, float y, float bh, float 
   if (toca) {
     const float d = bh, ic = d * 0.42f, bolhaH = ANC(40.0f);
     const GfxRect disco = { x, y, d, d };
-    gfx_cor(disco, 0.5f, 1, 1, 1, 0.96f * a);
-    gfx_icone((GfxRect){ x + (d - ic) * 0.5f + ic * 0.08f, y + (d - ic) * 0.5f, ic, ic }, "play", 0.07f, 0.07f, 0.08f, a);
+    gfx_cor(disco, 0.5f, NV_R_PLAY_DISCO, NV_R_PLAY_DISCO_A * a);
+    gfx_icone((GfxRect){ x + (d - ic) * 0.5f + ic * 0.08f, y + (d - ic) * 0.5f, ic, ic }, "play", NV_R_PLAY_TINTA, a);
     if (!foco_pode_pressao_longa()) return;
-    t = txt_linha(TXT_DET_BOTAO, i18n("Segure OK para detalhes e opções"), 245, 245, 245, 255);
+    t = dicaNuvTexto(1);
     { const GfxRect bolha = { x + d + ANC(18.0f), y + (bh - bolhaH) * 0.5f, t.w + ANC(36.0f), bolhaH };
       gfx_cor(bolha, 0.5f, 1, 1, 1, 0.14f * a);
       txt_desenhar_alpha(t, bolha.x + ANC(18.0f), bolha.y + (bolhaH - t.h) * 0.5f, a); }
@@ -5628,15 +5723,13 @@ static void desenhaDicaNuv(const CatItem *ci, float x, float y, float bh, float 
   // Casa (2026-12-15): item 48. Where OK opens Details the hero now speaks the same language as the play
   // button: a white disc with the info mark, and the bubble saying what holding does. The written keys
   // ("OK Details · Hold OK Options") were the last place of the old hint style.
-  if (ajustes_home_nuviofy()) {
-    char lin[128];
+  if (homeNuv()) {
     const float d = bh, ic = d * 0.46f, bolhaH = ANC(40.0f);
     const GfxRect disco = { x, y, d, d };
-    gfx_cor(disco, 0.5f, 1, 1, 1, 0.96f * a);
-    gfx_icone((GfxRect){ x + (d - ic) * 0.5f, y + (d - ic) * 0.5f, ic, ic }, "aj_info", 0.07f, 0.07f, 0.08f, a);
+    gfx_cor(disco, 0.5f, NV_R_PLAY_DISCO, NV_R_PLAY_DISCO_A * a);
+    gfx_icone((GfxRect){ x + (d - ic) * 0.5f, y + (d - ic) * 0.5f, ic, ic }, "aj_info", NV_R_PLAY_TINTA, a);
     if (!foco_pode_pressao_longa()) return;
-    snprintf(lin, sizeof lin, "%s \xc2\xb7 %s", i18n("Segure OK"), i18n("Opções"));
-    t = txt_linha(TXT_DET_BOTAO, lin, 245, 245, 245, 255);
+    t = dicaNuvTexto(0);
     { const GfxRect bolha = { x + d + ANC(18.0f), y + (bh - bolhaH) * 0.5f, t.w + ANC(36.0f), bolhaH };
       gfx_cor(bolha, 0.5f, 1, 1, 1, 0.14f * a);
       txt_desenhar_alpha(t, bolha.x + ANC(18.0f), bolha.y + (bolhaH - t.h) * 0.5f, a); }
@@ -5743,7 +5836,7 @@ static void desenhaCartaNuv(GfxRect r, int idx, float d, float a, int grande) {
   if (v.x >= NV_TELA_W || v.x + v.w <= 0.0f) return;
   a *= 1.0f - 0.38f * u;
   if (a <= 0.004f) return;
-  vitVeu = 0.94f * k; vitAncora = 0.30f; vitDissolve = 0.0f; vitVeuIni = nuvVeuIni();
+  vitVeu = 0.94f * k; vitAncora = 0.30f; vitDissolve = 0.0f; vitVeuIni = 0.0f;
   vitRaio = ANC(NV_NUV2_CARD_RAIO) / v.h;
   desl = ehPoster ? 0.0f : (d < 0.0f ? 0.34f : -0.34f) * u * u * u;
   // Casa (2026-12-18): a picture that lands while the card already shows its colour block fades in (revela_arte)
@@ -5844,7 +5937,7 @@ static void desenhaGradeNuv(float a) {
     l = txt_linha(TXT_HERO_META_G, num, 255, 255, 255, 255);
     txt_desenhar_alpha(l, x, y + ANC(18.0f), at);
     xt = x + ANC(44.0f);
-    l = txt_linha_corta(TXT_HERO_META_G, c->titulo, 255, 255, 255, 255, cw - ANC(44.0f));
+    l = txt_linha_corta_crua(TXT_HERO_META_G, c->titulo, 255, 255, 255, 255, cw - ANC(44.0f));
     txt_desenhar_alpha(l, xt, y + ANC(18.0f), at);
     if (c->genero[0]) {
       l = txt_linha_corta(TXT_HERO_META, c->genero, 200, 202, 208, 255, cw - ANC(44.0f));
@@ -6030,6 +6123,7 @@ static float heroLogoMaxW(int lay, int cheio) {
 // it does not watch the logo session (artehero_logo_sessao_observar), which belongs to the title on screen.
 static void heroPedirLogo(const CatItem *ci, int lay, int cheio) {
   const char *url = ci ? artehero_logo_sessao(ci) : NULL;
+  if (hcAtiva()) { lay = layoutHome(); cheio = 1; }   // Casa (2026-12-27): the one width hcCopiaTitulo draws, whatever has the focus
   if (url && url[0]) {
     GLuint tex = tex_obter_logo_larg_qualquer(url, heroLogoMaxW(lay, cheio));
     if (ci && !strcmp(heroTempo.id, ci->imdb))
@@ -6039,7 +6133,7 @@ static void heroPedirLogo(const CatItem *ci, int lay, int cheio) {
 
 // THE HIGHLIGHT'S META LINE, ready to draw: the episode in progress ("S1 E2 nome"; owner 20/09/2026: "A SEGUIR" is the NEXT episode, and whoever
 // stopped halfway gets "continua de onde parou"), the genre (with the setting "Mostrar genero no destaque"), the year and the duration, each one
-// under its own setting, with no gap: what remains is joined with the same full dot ("TIPO • GENERO • ANO", owner 06/10, Apple TV reference).
+// under its own setting, with no gap: what remains is joined with NV_R_SEP.
 // Separated from the drawing for the test of the settings combinations (tests/herometa.c).
 void hero_meta_linha(const CatItem *ci, char *dst, size_t n) {
   int contHero = (ci && ci->progresso > 0 && ci->restanteMin > 0);
@@ -6049,7 +6143,7 @@ void hero_meta_linha(const CatItem *ci, char *dst, size_t n) {
   cab[0] = 0;
   // Casa (2026-12-15): the next episode of a finished one is in neither list, but it has a name.
   if (ci && ci->temporada > 0 && (contHero || seguirHero || (ci->episodio > 0 && (ci->progresso > 0 || ci->nomeEpisodio[0]))))
-    snprintf(cab, sizeof cab, "S%d E%d%s%s", ci->temporada, ci->episodio,
+    snprintf(cab, sizeof cab, "S%dE%d%s%s", ci->temporada, ci->episodio,
              ci->nomeEpisodio[0] ? "  \xc2\xb7  " : "", ci->nomeEpisodio);
   // The catalog's `meta` already arrives as "ANO  ·  DURACAO" (descoberta.c): partirMeta splits the two so that each one obeys its own setting.
   char ano[28], dur[64];
@@ -6071,17 +6165,17 @@ void hero_meta_linha(const CatItem *ci, char *dst, size_t n) {
   if (ajustes_hero_duracao() && dur[0]) campos[nc++] = dur;
   size_t o = 0;
   dst[0] = 0;
-  for (int k = 0; k < nc && o + 7 < n; k++) {
+  for (int k = 0; k < nc && o + 4 < n; k++) {
     size_t l = strlen(campos[k]);
-    if (o && o + 7 + l >= n) break;
-    if (o) { memcpy(dst + o, "  \xe2\x80\xa2  ", 7); o += 7; }
+    if (o && o + 4 + l >= n) break;
+    if (o) { memcpy(dst + o, NV_R_SEP, 4); o += 4; }
     if (o + l >= n) break;
     memcpy(dst + o, campos[k], l); o += l;
     dst[o] = 0;
   }
-  // The genre arrives as "Filme · Terror". On the highlight the separator is the same full dot as in the whole line, with the same breathing room.
+  // Casa (2026-12-27): one separator everywhere (NV_R_SEP), and "S1E4" as on the cards; it was a full dot with two spaces a side.
   { char t[288]; size_t i = 0, w = 0;
-    const char *de = "  \xc2\xb7  ", *para = "  \xe2\x80\xa2  ";
+    const char *de = "  \xc2\xb7  ", *para = NV_R_SEP;
     size_t nd = strlen(de), np = strlen(para);
     size_t tn = n < sizeof t ? n : sizeof t;
     while (dst[i] && w + np < tn) {
@@ -6116,7 +6210,7 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
   CatItem copiaEp;
   // Casa (2026-12-18): same wait as Opera's Continue line (operaCwInfo): while a finished episode's next one is
   // unknown, the copy (meta line, synopsis) stays hidden, then fades in, so "S1 E5" never flips to "S1 E6".
-  if (principal && ci && ajustes_home_nuviofy() && ci->episodio > 0) {
+  if (principal && ci && homeNuv() && ci->episodio > 0) {
     static char deIm[sizeof ci->imdb];
     static Uint32 pronto;
     static int esperou;
@@ -6129,7 +6223,7 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
       else pronto = 0;
     }
   }
-  if (ci && ajustes_home_nuviofy() && ci->episodio > 0) ci = continuar_efetivo(ci, &copiaEp);
+  if (ci && homeNuv() && ci->episodio > 0) ci = continuar_efetivo(ci, &copiaEp);
   int contHero = (ci && ci->progresso > 0 && ci->restanteMin > 0);
   int seguirHero = (ci && ci->progresso == 0 && (trakt_e_a_seguir(ci->imdb) || simkl_e_a_seguir(ci->imdb) || floppy_e_a_seguir(ci->imdb) || cwo_conta_a_seguir(ci->imdb)));
 
@@ -6173,14 +6267,14 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
   if (ajustes_hero_notas() && imdbRating > 0) { snprintf(nota, sizeof nota, "%.1f", imdbRating / 10.0f); idioma_decimal_texto(nota, ajustes_idioma()); }
   // Casa (07/12/2026): Nuviofy (proposal D) puts the age badge and the IMDb rating at the end of the meta line ("Serie TV · 2023 · [14+] IMDb 8,0"),
   // so the secondary line only carries the resume/next highlight. With no meta line the badges stay on the secondary line as before.
-  int metaBadges = ajustes_home_nuviofy() && metaLinha[0];
+  int metaBadges = homeNuv() && metaLinha[0];
   int temSec = (destaque[0] || (!metaBadges && (selo || nota[0])));
 
   // "Mostrar sinopse no destaque" off: hSin stays 0 and the layout (heroCopyLayout) collapses the space, so what is below rises with no gap.
   // Casa (2026-12-14): the lineup style has no synopsis: its place is taken by the strip of titles.
   const char *sinopse = (ci && ci->sinopse[0] && ajustes_hero_sinopse() &&
                          nuvEstilo() != AJ_HERO_ESTILO_GRADE) ? ci->sinopse : "";
-  if (ci && ajustes_home_nuviofy() && ajustes_hero_sinopse() && nuvEstilo() != AJ_HERO_ESTILO_GRADE) {
+  if (ci && homeNuv() && ajustes_hero_sinopse() && nuvEstilo() != AJ_HERO_ESTILO_GRADE) {
     const char *ep = heroSinopseEpisodio(ci);
     if (ep) sinopse = ep;
   }
@@ -6188,10 +6282,6 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
   // Showcase (home_vitrine_texto), another screen that borrows this block: the carousel rules stay out of it.
   const int nuvAltaCopia = nuvAltaAtiva() && vitTeto <= 0.0f;
   if (nuvAltaCopia && nuvCopiaCurta()) sinopse = "";
-  // Casa (2026-12-22): R5: the framed banner has room for the logo, the meta line, TWO synopsis lines and the buttons. A third
-  // line, or the name / friends line above the meta, pushed the logo onto the card's top edge (Mi Box, Maxton Hall).
-  const int copiaQuadro = nuvAltaCopia && ajustes_hero_quadro() && !heroCompactoTelefone() && !homeRetratoTelefone();
-  if (copiaQuadro && sinLinhas > 2) sinLinhas = 2;
 
   float hSin = sinopse[0] ? txt_bloco_corta(heroSinEstilo(), sinopse, 255, 255, 255, -1, 0,
                                             sinW, heroSinEntrelinha(), 0.0f, sinLinhas)
@@ -6229,9 +6319,9 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
   int caption = mostraNomeLogo && urlLogo && !tex_falhou(urlLogo) && ci && ci->titulo[0];
   // Casa (2026-12-18): in the short card (focus on the rows) there is no room for the name under the logo: the extra
   // line pushed the logo onto the card's top edge (Mi Box, Concrete Utopia). With a logo, the short card shows only it.
-  int soLogoCurta = caption && ajustes_home_nuviofy() && !heroCompactoTelefone() && (nuvCopiaCurta() || copiaQuadro);
+  int soLogoCurta = caption && homeNuv() && !heroCompactoTelefone() && nuvCopiaCurta();
   if (soLogoCurta) caption = 0;
-  float captionH = caption ? txt_bloco_corta(heroMetaEstilo(), ci->titulo, 255, 255, 255,
+  float captionH = caption ? txt_bloco_corta_crua(heroMetaEstilo(), ci->titulo, 255, 255, 255,
                                             -1, 0, sinW, heroMetaLinha(), 0, 1) : 0;
   // Padrão has a shorter banner: fit the logo into the measured remaining
   // space when every real information line exists, including a caption.
@@ -6261,7 +6351,7 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
   HeroCopyLayout copy = heroCopyLayout(base, hSin, metaLinha[0] != 0, temSec,
                                       captionH, logoH, btnH, btnGap, minTop, slot, friendsH);
   TxtLinha tituloTelefone = {0};
-  if (ajustes_hero_tamanho() && !heroCompactoTelefone() && !copiaQuadro) {   // the framed banner has its own order, below
+  if (ajustes_hero_tamanho() && !heroCompactoTelefone()) {
     // Keep the enlarged block above the same row boundary and below the header.
     // Casa (2026-12-14): compact styles: the logo gives way first. An enlarged logo ate the synopsis down
     // to one line ("si legge solo una riga di trama").
@@ -6271,22 +6361,6 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
       hSin = txt_bloco_corta(heroSinEstilo(), sinopse, 255, 255, 255, -1, 0,
                              sinW, heroSinEntrelinha(), 0, sinLinhas);
       hSin += txt_linha(heroSinEstilo(), "Ag", 255, 255, 255, 255).h - heroSinEntrelinha();
-      copy = heroCopyLayout(base, hSin, metaLinha[0] != 0, temSec,
-                            captionH, logoH, btnH, btnGap, minTop, slot, friendsH);
-    }
-  }
-  // Casa (2026-12-22): R5: what still does not fit in the framed banner gives way in this order: friends, second synopsis line.
-  // The room is measured with the button slot open, so nothing changes while the focus comes and goes.
-  if (copiaQuadro) {
-    const float fechado = ANC(btnH + btnGap) * (1.0f - anim_clamp(slot, 0.0f, 1.0f));
-    while (copy.logo + copy.logoHeight - fechado - minTop < ANC(NV_NUV2_QUADRO_LOGO_MIN)) {
-      if (friendsH > 0.0f) { friendsH = 0.0f; temAmigos = 0; }
-      else if (sinopse[0] && sinLinhas > 1) {
-        sinLinhas = 1;
-        hSin = txt_bloco_corta(heroSinEstilo(), sinopse, 255, 255, 255, -1, 0,
-                               sinW, heroSinEntrelinha(), 0, sinLinhas);
-        hSin += txt_linha(heroSinEstilo(), "Ag", 255, 255, 255, 255).h - heroSinEntrelinha();
-      } else break;
       copy = heroCopyLayout(base, hSin, metaLinha[0] != 0, temSec,
                             captionH, logoH, btnH, btnGap, minTop, slot, friendsH);
     }
@@ -6340,7 +6414,7 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
     // space is missing, the synopsis loses lines first, then the friends line.
     float minLogo = 88.0f;
     if (!tlogo && mostraNomeLogo && ci && ci->titulo[0])
-      minLogo = (float)txt_linha_corta(TXT_TITULO1, ci->titulo, 255, 255, 255, 255, maxWLogo).h;
+      minLogo = (float)txt_linha_corta_crua(TXT_TITULO1, ci->titulo, 255, 255, 255, 255, maxWLogo).h;
     while (copy.logo + copy.logoHeight - minTop < minLogo && (hSin > 0.0f || friendsH > 0.0f)) {
       if (hSin > 0.0f) hSin = fmaxf(0.0f, hSin - heroSinEntrelinha());
       else friendsH = 0.0f, temAmigos = 0;
@@ -6355,7 +6429,7 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
   if (heroCompactoTelefone()) {
     float minLogo = 48.0f;
     if (!tlogo && mostraNomeLogo && ci && ci->titulo[0]) {
-      tituloTelefone = txt_linha_corta(TXT_TITULO2, ci->titulo, 255, 255, 255, 255, maxWLogo);
+      tituloTelefone = txt_linha_corta_crua(TXT_TITULO2, ci->titulo, 255, 255, 255, 255, maxWLogo);
       minLogo = (float)tituloTelefone.h;
     }
     minTop = 132.0f;
@@ -6379,13 +6453,13 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
     if (wTit > maxWLogo) { wTit = maxWLogo; hTit = wTit / ap; }
     // Casa (2026-12-13): a logo both wide and tall ended under the tabs at the top. One fixed ceiling, so
     // that it never changes size while it moves (the resting x, not the one of the sliding swap).
-    if (ajustes_home_nuviofy() && homeConteudoX() + wTit > 580.0f && hTit > 130.0f) { hTit = 130.0f; wTit = hTit * ap; }
+    if (homeNuv() && homeConteudoX() + wTit > 580.0f && hTit > 130.0f) { hTit = 130.0f; wTit = hTit * ap; }
     // Align the image to the slot base so actions sit directly below even
     // when a wide logo uses less than the maximum reserved height.
     // Casa (2026-12-18): in the short card the logo never rises above the block's ceiling (26 px inside the card): when the
     // laid-out slot is taller than the room left, the logo shrinks on its own base instead of crossing the card's edge.
     // Measured on the resting base (not the sliding one, nor the Cinema descent), so the size stays fixed while it moves.
-    if (ajustes_home_nuviofy() && !heroCompactoTelefone() && (nuvCopiaCurta() || copiaQuadro) && baseLogoRepouso - hTit < minTop) {
+    if (homeNuv() && !heroCompactoTelefone() && nuvCopiaCurta() && baseLogoRepouso - hTit < minTop) {
       hTit = fmaxf(ANC(20.0f), baseLogoRepouso - minTop);
       wTit = hTit * ap;
     }
@@ -6426,28 +6500,26 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
       // lines of the smaller title, as wide as the synopsis, standing on the same base.
       // Casa (2026-12-18): in the short card (Opera with focus on the rows) the logo slot is ~57 px: two 54 px lines
       // or one TXT_TITULO1 line stood out over its top edge. There the name takes one line of the smaller title.
-      // Casa (2026-12-22): R5: the same in the framed banner when the room is under those two lines (Opera).
-      if (ajustes_home_nuviofy() && !heroCompactoTelefone() &&
-          (nuvCopiaCurta() || (copiaQuadro && baseLogoRepouso - minTop < 2.0f * 54.0f))) {
-        TxtLinha tit = txt_linha_corta(TXT_TITULO2, ci->titulo, 255, 255, 255, 255,
-                                       copiaQuadro ? fmaxf(maxWLogo, homeTextoLargura(900.0f)) : maxWLogo);
+      if (homeNuv() && !heroCompactoTelefone() && nuvCopiaCurta()) {
+        TxtLinha tit = txt_linha_corta_crua(TXT_TITULO2, ci->titulo, 255, 255, 255, 255,
+                                       maxWLogo);
         txt_desenhar_alpha(tit, x, logoY + logoH - (float)tit.h, aTexto * (1.0f - cin));
-      } else if (ajustes_home_nuviofy() && !heroCompactoTelefone() &&
+      } else if (homeNuv() && !heroCompactoTelefone() &&
           // Casa (2026-12-18): measured, not rasterised: a 150-character name made a 5000 px texture just to compare.
-          (float)txt_largura(TXT_TITULO1, ci->titulo) > maxWLogo) {
+          (float)txt_largura_crua(TXT_TITULO1, ci->titulo) > maxWLogo) {
         const float lead = 54.0f, tw = fmaxf(sinW, maxWLogo);
-        float th = txt_bloco_corta(TXT_TITULO2, ci->titulo, 255, 255, 255, x, 0, tw, lead, 0.0f, 2);
-        txt_bloco_corta(TXT_TITULO2, ci->titulo, 255, 255, 255, x, logoY + logoH - th, tw, lead,
+        float th = txt_bloco_corta_crua(TXT_TITULO2, ci->titulo, 255, 255, 255, x, 0, tw, lead, 0.0f, 2);
+        txt_bloco_corta_crua(TXT_TITULO2, ci->titulo, 255, 255, 255, x, logoY + logoH - th, tw, lead,
                         aTexto * (1.0f - cin), 2);
       } else {
         TxtLinha tit = heroCompactoTelefone() ? tituloTelefone
-                     : txt_linha_corta(TXT_TITULO1, ci->titulo, 255, 255, 255, 255, maxWLogo);
+                     : txt_linha_corta_crua(TXT_TITULO1, ci->titulo, 255, 255, 255, 255, maxWLogo);
         txt_desenhar_alpha(tit, x, logoY + logoH - (float)tit.h,
                            aTexto * (1.0f - cin));
       }
       // Without a logo, the small name comes in below (the same as in the details).
       if (cin > 0.005f) {
-        TxtLinha t2 = txt_linha_corta(TXT_TITULO2, ci->titulo, 255, 255, 255, 255,
+        TxtLinha t2 = txt_linha_corta_crua(TXT_TITULO2, ci->titulo, 255, 255, 255, 255,
                                       NV_DETW_LOGO_MAXW * 0.5f);
         txt_desenhar_alpha(t2, x, trailercinema_base() - t2.h, ajustes_esconder_logo_trailer() ? 0.0f : aTexto * cin);
       }
@@ -6455,7 +6527,7 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
   }
 
   if (caption && aCopy > 0.004f)
-    txt_bloco_corta(heroMetaEstilo(), ci->titulo, 255, 255, 255, x, copy.caption,
+    txt_bloco_corta_crua(heroMetaEstilo(), ci->titulo, 255, 255, 255, x, copy.caption,
                     sinW, heroMetaLinha(), aCopy, 1);
 
   if (temAmigos && aCopy > 0.004f) {
@@ -6523,7 +6595,7 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
     const int cinza = opera ? 235 : 179;
     // Casa (2026-12-19): a line too long for the column drops its last whole parts ("  •  2026", "  •  Serie TV")
     // instead of ending in "..." (seen on the Mi Box: "Serie TV • ..."); "..." stays only if the first part alone does not fit.
-    { const char *sep = "  \xe2\x80\xa2  ";
+    { const char *sep = NV_R_SEP;
       char *ult;
       while (txt_largura(heroMetaEstilo(), metaLinha) > (int)(sinW - badgeW) && (ult = strstr(metaLinha, sep)) != NULL) {
         char *q;
@@ -6627,7 +6699,7 @@ static GfxRect heroArtworkRect(int lay, int cheio) {
   if (nuvCompacto() && !homeRetratoTelefone()) return (GfxRect){0, 0, NV_TELA_W, ANC(NV_NUV2_ARTE_H)};
   GfxRect r = lay == HOME_LAYOUT_DINAMICA
             ? (GfxRect){0, dinHeroY(), NV_TELA_W, ANC(NV_DIN_ARTE_H)}
-            : cheio ? (GfxRect){0, 0, NV_TELA_W, ANC(ajustes_home_nuviofy() ? NV_NUV_HERO_ARTE_H : NV_HERO_CHEIO_H)}
+            : cheio ? (GfxRect){0, 0, NV_TELA_W, ANC(homeNuv() ? NV_NUV_HERO_ARTE_H : NV_HERO_CHEIO_H)}
                     : (GfxRect){ANC(NV_HERO_ARTE_X), 0, ANC(NV_HERO_ARTE_W), ANC(NV_HERO_ARTE_H)};
 #ifdef NV_TOUCH_UI
   if (heroCompactoTelefone()) {
@@ -6697,15 +6769,16 @@ static void colecaoTexto(const ColFolder *folder, float x, float a) {
   int details=ajustes_hero_pasta_detalhes(), ehDiretor=!strcasecmp(folder->group,"Directors");
   // Casa (2026-12-18): the carousel card is 300 px tall on the rows (it was 430), so the sheet moves up 42 px
   // and its caption sits 28 px inside the card's bottom edge, which it follows while the card changes height.
-  const int cartaCurta = nuvAltaAtiva() && nuvCartao() && !ajustes_hero_quadro();   // Casa (2026-12-22): R5, the banner has the room of the old 430 card
+  const int cartaCurta = nuvAltaAtiva() && nuvCartao();
   const float dy = cartaCurta ? -42.0f : 0.0f;
   const float yCapCarta = ANC(NV_NUV2_CARD_Y + nuvCardH()) - 28.0f - 30.0f;
   if(details) {
-    TxtLinha group=txt_linha(TXT_HERO_META,folder->group,201,206,218,255);
+    // Casa (2026-12-28): the group of the pinned lists (listas.c) is a text of the app; the others are the user's.
+    TxtLinha group=txt_linha_crua(TXT_HERO_META,!strcmp(folder->groupId,"listas_fixadas")?i18n(folder->group):folder->group,201,206,218,255);
     txt_desenhar_alpha(group,x,NV_COLLECTION_HERO_GROUP_Y+dy,a);
   }
   if (ehDiretor) {
-    TxtLinha name=txt_linha_corta(TXT_TITULO1,folder->title,244,243,247,255,homeTextoLargura(780));
+    TxtLinha name=txt_linha_corta_crua(TXT_TITULO1,folder->title,244,243,247,255,homeTextoLargura(780));
     txt_desenhar_alpha(name,x,NV_COLLECTION_HERO_LOGO_Y+dy,a);
     if(!details) return;
     const char *meta=diretor_meta(folder->title);
@@ -6746,7 +6819,7 @@ static void colecaoTexto(const ColFolder *folder, float x, float a) {
              0,0,0,0,.96f,.97f,.98f,a);
     fimTitulo=yLogo+h;
   } else {
-    TxtLinha name=txt_linha_corta(TXT_TITULO1,folder->title,241,243,247,255,homeTextoLargura(700));
+    TxtLinha name=txt_linha_corta_crua(TXT_TITULO1,folder->title,241,243,247,255,homeTextoLargura(700));
     txt_desenhar_alpha(name,x,yLogo,a);
     fimTitulo=yLogo+name.h;
   }
@@ -6879,7 +6952,7 @@ static void colecaoPasso(float dt, Uint32 agora) {
   const float k = ajustes_animacoes_reduzidas() ? 1.0f : (dt > 1.0f / 30.0f ? 1.0f / 30.0f : dt) * (1000.0f / NV_NUV2_FADE_MS);
   const int fr = foco.fileira, cartas = nuvCartao() && !homeRetratoTelefone();
   int quer = -1, sai;
-  if (!ajustes_home_nuviofy() || layoutHome() != HOME_LAYOUT_MODERNA) {
+  if (!homeNuv() || layoutHome() != HOME_LAYOUT_MODERNA) {
     colSel = colAnt = colQuer = -1; colA = 0.0f; colT = 1.0f; colOff = colVel = colVizA = 0.0f; return;
   }
   // Hidden behind a page: kept as it is, so coming back does not show the title underneath for a moment.
@@ -6951,7 +7024,7 @@ static float heroBaseCopia(int lay, GfxRect r, float empurra, float descida) {
   // Casa (2026-12-18): Opera keeps Debrid Stream's 55 px under the "Details" button (button bottom at 878 on the 813 card).
   if (nuvAltaAtiva()) return ANC(NV_NUV2_CARD_Y + nuvCardH() - (ajustes_home_opera() ? 55.0f : 28.0f)) + descida;
   if (nuvCompacto()) return ANC(nuvEstilo() == AJ_HERO_ESTILO_GRADE ? NV_NUV2_GRADE_BASE : NV_NUV2_COPY_BASE) + descida;   // Casa (2026-12-14): compact styles
-  if (ajustes_home_nuviofy()) return ANC(NV_NUV_COPY_BASE) + descida;   // Casa (07/12/2026): fixed, mockup D
+  if (homeNuv()) return ANC(NV_NUV_COPY_BASE) + descida;   // Casa (07/12/2026): fixed, mockup D
   return ANC(shelfTopRaw() - NV_HERO_COPY_GAP - 24.0f) + empurra + descida;
 }
 static GfxRect heroEditorialRect(int editorial, float aspect) {
@@ -7008,7 +7081,12 @@ static const char *palcoArteOutra(const CatItem *item, const char *centro, const
   return NULL;
 }
 // Stage art concepts (owner 18/10): backdrops only, then the title logo.
-static void desenhaPalcoItem(const CatItem *item, float a) {
+// Casa (2026-12-27): G609 (logoattesa.h). `pt` = how much of the name and of the logo is showing: the item on stage steps
+// its wait and writes it, the outgoing one keeps what it was showing. Two copies of the SAME title cross here when its
+// backdrop or logo lands late, and they would share one wait.
+typedef struct { float nome, logo; } PalcoMarca;
+static PalcoMarca palcoMarcas[2];
+static void desenhaPalcoItem(const CatItem *item, float a, PalcoMarca *pt, int sai) {
   // Snapshots keep the resolved URL, including outgoing art after a setting change.
   const char *art = item->backdrop;
   GLuint tex = art[0] ? tex_obter_palco(art) : 0;
@@ -7059,14 +7137,16 @@ static void desenhaPalcoItem(const CatItem *item, float a) {
   const char *uL = logotitulo_url(item, lw);
   GLuint tl = uL ? tex_obter_logo_larg_qualquer(uL, lw) : 0;
   float asp = tl ? tex_aspecto(uL) : 0.0f;
+  if (!sai) logotitulo_passo(item, uL, lw, tl && asp > 0.01f, &pt->nome, &pt->logo);
   if (tl && asp > 0.01f) {
     float wL = lw, hL = wL / asp;
     if (hL > lh) { hL = lh; wL = hL * asp; }
     gfx_rect((GfxRect){ centro ? lx + (lw - wL) * 0.5f : lx, meio ? ly + (lh - hL) * 0.5f : ly + lh - hL, wL, hL },
-             tl, tex_marca_escura(uL) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, 1, 1, 1, a);
-  } else if (item->titulo[0]) {
-    TxtLinha t = txt_linha_corta(TXT_ILHA_TITULO, item->titulo, 255, 255, 255, 255, lw);
-    txt_desenhar_alpha(t, centro ? lx + (lw - t.w) * 0.5f : lx, ly + lh - t.h, a);
+             tl, tex_marca_escura(uL) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, 1, 1, 1, a * pt->logo);
+  }
+  if (pt->nome > 0.0f && item->titulo[0]) {
+    TxtLinha t = txt_linha_corta_crua(TXT_ILHA_TITULO, item->titulo, 255, 255, 255, 255, lw);
+    txt_desenhar_alpha(t, centro ? lx + (lw - t.w) * 0.5f : lx, ly + lh - t.h, a * pt->nome);
   }
   if (m == PALCO_CORTINA && item->sinopse[0]) {
     char frase[sizeof item->sinopse];
@@ -7090,6 +7170,8 @@ static void desenhaPalcoArte(void) {
   if (mudou && palcoItemA >= 1.0f && (tex || !art)) {
     palcoAnterior = palcoMostra;
     palcoItens[1] = palcoItens[0];
+    palcoMarcas[1] = palcoMarcas[0];
+    palcoMarcas[0] = (PalcoMarca){ 0.0f, 0.0f };
     palcoMostra = palcoFundoItem;
     if (item) palcoItens[0] = *item;
     else memset(&palcoItens[0], 0, sizeof palcoItens[0]);
@@ -7097,14 +7179,15 @@ static void desenhaPalcoArte(void) {
     palcoItemA = palcoAnterior < 0 || ajustes_animacoes_reduzidas() ? 1.0f : 0.0f;
   }
   if (palcoItemA < 1.0f)
-    desenhaPalcoItem(&palcoItens[1], palcoFundoAlpha * (1.0f - palcoItemA));
-  desenhaPalcoItem(&palcoItens[0], palcoFundoAlpha * palcoItemA);
+    desenhaPalcoItem(&palcoItens[1], palcoFundoAlpha * (1.0f - palcoItemA), &palcoMarcas[1], 1);
+  desenhaPalcoItem(&palcoItens[0], palcoFundoAlpha * palcoItemA, &palcoMarcas[0], 0);
 }
+#include "home_coerente_hero.inc"
 static void desenhaHero(Uint32 agora, float saida) {
   (void)agora;
   const int motionReduzido = ajustes_animacoes_reduzidas();
   float aArte = 1.0f;
-  if (ajustes_home_layout() == HOME_LAYOUT_DINAMICA && palcoFundoModo == PALCO_ARTE) {
+  if (homeDin() && palcoFundoModo == PALCO_ARTE) {
     const CatItem *item = cat_item_exato(palcoFundoItem);
     const char *art = palcoArte(item);
     GLuint tex = art ? tex_obter_hero(art) : 0;
@@ -7138,7 +7221,7 @@ static void desenhaHero(Uint32 agora, float saida) {
   // NEW LAYOUTS. Their highlight is always "of the title" (the art of the focused title) and never the collection/social one of Moderna, which are full screens
   // of another subject. Measures of the text block: Moderna reads them from the usual constants, and the two new ones from layout.h.
   float dinY = 0.0f, aVis = 1.0f;
-  float logoH = ajustes_home_nuviofy() ? NV_NUV_LOGO_H : NV_LOGO_HERO_H, sinW = NV_HERO_SIN_W;
+  float logoH = homeNuv() ? NV_NUV_LOGO_H : NV_LOGO_HERO_H, sinW = NV_HERO_SIN_W;
   float btnH = NV_HERO_BOTAO_COMPACTO_H, btnGap = NV_HOME_HERO_BOTAO_GAP;
   int sinLinhas = 3;
   if (lay == HOME_LAYOUT_PADRAO) {
@@ -7170,7 +7253,7 @@ static void desenhaHero(Uint32 agora, float saida) {
     cheio = 1; logoH = NV_NUV2_LOGO_H; sinLinhas = 3;
     modoHero = nuvCard ? GFX_VITRINE : GFX_HERO_CHEIO;
     if (nuvCard) {
-      vitVeu = 0.94f; vitAncora = 0.30f; vitDissolve = 0.0f; vitVeuIni = nuvVeuIni();
+      vitVeu = 0.94f; vitAncora = 0.30f; vitDissolve = 0.0f; vitVeuIni = 0.0f;
       vitRaio = ANC(NV_NUV2_CARD_RAIO) / r.h;
       sinW = NV_NUV2_SIN_W;
     }
@@ -7178,6 +7261,7 @@ static void desenhaHero(Uint32 agora, float saida) {
     // Debrid Stream's 280x80 pill left the label stuck on the left of a half-empty pill (owner, on the TV).
   }
   sinW = homeTextoLargura(sinW);
+  if (hcAtiva() && hcOutro(saida)) return;   // Casa (2026-12-27): the coherent home (home_coerente_hero.inc)
   if(!focoHero && lay==HOME_LAYOUT_MODERNA && foco.fileira>=0 && foco.fileira<nFileiras && fileiras[foco.fileira].tipo==FILEIRA_SOCIAL) {
     float x=homeConteudoX(),a=(1-saida)*heroVisivelToque();
     const Fileira *s=&fileiras[foco.fileira];
@@ -7207,7 +7291,7 @@ static void desenhaHero(Uint32 agora, float saida) {
       if(nome&&acaoTr[0])snprintf(autoria,sizeof autoria,"%s  ·  %s",nome,acaoTr);
       else if(nome)snprintf(autoria,sizeof autoria,"%s",nome);
       else snprintf(autoria,sizeof autoria,"%s",acaoTr);
-      txt_desenhar_alpha(txt_linha_corta(TXT_HERO_META,autoria,210,210,221,255,homeTextoLargura(680)),x,146,a);
+      txt_desenhar_alpha(txt_linha_corta_crua(TXT_HERO_META,autoria,210,210,221,255,homeTextoLargura(680)),x,146,a);
 
       const char *urlPl=p->logo[0]?artehero_url_logo_larg(p->logo,520):NULL;
       GLuint tl=urlPl?tex_obter_larg(urlPl,520):0;
@@ -7217,7 +7301,7 @@ static void desenhaHero(Uint32 agora, float saida) {
         gfx_rect((GfxRect){x,208,w,h},tl,tex_marca_escura(urlPl)?GFX_MARCA:GFX_TEXTO,
                  0,0,0,0,1,1,1,a);
       } else if(p->titulo[0]) {
-        txt_desenhar_alpha(txt_linha_corta(TXT_TITULO1,p->titulo,244,243,247,255,homeTextoLargura(680)),x,208,a);
+        txt_desenhar_alpha(txt_linha_corta_crua(TXT_TITULO1,p->titulo,244,243,247,255,homeTextoLargura(680)),x,208,a);
       }
       // The same settings as the highlight (synopsis, year and duration, each in its place), WITHOUT A GAP: whatever disappears closes the space and the one below rises.
       { float yS = 326.0f; char mSoc[96];
@@ -7228,7 +7312,7 @@ static void desenhaHero(Uint32 agora, float saida) {
           if (ajustes_hero_ano() && ano[0]) snprintf(mSoc, sizeof mSoc, "%s", ano);
           if (ajustes_hero_duracao() && dur[0])
             snprintf(mSoc + strlen(mSoc), sizeof mSoc - strlen(mSoc), "%s%s",
-                     mSoc[0] ? "  \xe2\x80\xa2  " : "", dur);
+                     mSoc[0] ? NV_R_SEP : "", dur);
         }
         if(p->direcao[0]) {
           txt_desenhar_alpha(txt_linha_corta(TXT_CALLOUT,p->direcao,230,231,238,255,homeTextoLargura(680)),x,yS,a);
@@ -7259,7 +7343,7 @@ static void desenhaHero(Uint32 agora, float saida) {
     const ColFolder *folder=col_folder(fileiras[foco.fileira].folders[foco.coluna]);
     // Casa (2026-12-14): in the Nuviofy home the banner is a layer that comes in over the hero and leaves
     // it when the next title is ready (colecaoPasso); once it covers everything, only it is drawn.
-    if(folder && !folder->editorial && ajustes_home_nuviofy() && lay==HOME_LAYOUT_MODERNA) {
+    if(folder && !folder->editorial && homeNuv() && lay==HOME_LAYOUT_MODERNA) {
       if(colA>=1.0f && colSel>=0) {
         colecaoCamada(r,modoHero,aArte*(1-saida),(1-saida)*heroVisivelToque());
         heroArteRect=r;
@@ -7280,7 +7364,7 @@ static void desenhaHero(Uint32 agora, float saida) {
         int director=!strcasecmp(folder->group,"Directors");
         const char *section=director?"DIRETORES":!strcmp(folder->group,"Streaming")?"STREAMING":!strcmp(folder->group,"Themes")?"TEMAS":!strcmp(folder->group,"Genres")?"GÊNEROS":"COLEÇÕES";
         if(details) txt_desenhar_alpha(txt_linha(TXT_HERO_META,section,190,193,200,255),x,122,a);
-        txt_bloco(TXT_TITULO1,folder->title,244,243,247,x,183,homeTextoLargura(860),72,a,2);
+        txt_bloco_crua(TXT_TITULO1,folder->title,244,243,247,x,183,homeTextoLargura(860),72,a,2);
         if(details) {
           char caption[160];
           snprintf(caption,sizeof caption,"%s  ·  %d %s",i18n(director?"Filmografia":"Seleção de cinema e séries"),folder->nSources,i18n(folder->nSources==1?"lista":"listas"));
@@ -7321,7 +7405,7 @@ static void desenhaHero(Uint32 agora, float saida) {
   // Casa (2026-12-14): the carousel takes the next title while it is still settling (it keeps its speed);
   // a fade instead waits for it to be still.
   if (heroDesejado >= 0 && heroDesejado != heroAtual && heroSai <= (nuvCard ? 0.0f : 1.0f) &&
-      (heroDesliza >= 1.0f || (nuvCard && heroVertDir == 0 && fabsf(nuvOff) < (heroDirDesejado ? 0.50f : 0.02f)))) {
+      (heroDesliza >= 1.0f || (nuvCard && !hcAtiva() && heroVertDir == 0 && fabsf(nuvOff) < (heroDirDesejado ? 0.50f : 0.02f)))) {
     const char *arteD = arte_por_identidade(heroDesejado, 2);
     // An absence of art is also a ready state: the placeholder belongs to the item and can come in without erasing the previous hero first.
     int artePronta = !arteD || tex_obter_hero(arteD);
@@ -7407,7 +7491,7 @@ static void desenhaHero(Uint32 agora, float saida) {
         heroEntra = 1.0f;
         heroDesliza = 0.0f;
         heroDeslizaDir = heroDirDesejado;
-        if (nuvCard) {
+        if (nuvCard && !hcAtiva()) {   // Casa (2026-12-27): there the slide is timed (hcCurva), not a spring
           nuvOff += (float)heroDirDesejado;
           nuvW = SDL_GetTicks() - heroUltTecla < 1500u ? NV_NUV2_MOLA_TECLA : NV_NUV2_MOLA_AUTO;
         }
@@ -7422,6 +7506,7 @@ static void desenhaHero(Uint32 agora, float saida) {
     }
   }
 
+  if (hcAtiva()) { hcDesenhaHero(saida); return; }   // Casa (2026-12-27)
   const float aArteCol = aArte;
   aArte *= 1.0f - 0.45f * anim_suave(nuvEscuro);   // Casa (2026-12-14): "Continue watching" has the light
   if (colA > 0.0f && !nuvCard) aArte *= 1.0f - anim_suave(colA);
@@ -7713,7 +7798,7 @@ static void desenhaHero(Uint32 agora, float saida) {
   float empurraMax = lay == HOME_LAYOUT_MODERNA ? empurraHero() : ANC(NV_HOME_HERO_EMPURRA);
   // Casa (07/12/2026): in Nuviofy the rows never move, so the button is always there and
   // only lights up with the focus on the hero (mockup D).
-  float aBotao = ajustes_home_nuviofy() ? 1.0f : anim_clamp(empurra / empurraMax, 0.0f, 1.0f);
+  float aBotao = homeNuv() ? 1.0f : anim_clamp(empurra / empurraMax, 0.0f, 1.0f);
   float base = heroBaseCopia(lay, r, empurra, descidaCopy);
   // Padrao and Dinamica anchor the block at the BASE OF THE HIGHLIGHT ITSELF (and the button always exists, with focus or without it): the text moves with the art, not with the
   // rows as in Moderna.
@@ -7816,7 +7901,7 @@ static void desenhaHero(Uint32 agora, float saida) {
       const char *rot = i18n("Ver título");
       // In cinema mode the button and the counter are not drawn. The itemFoco further down still holds: the key that gives the UI back must not open the wrong title.
       float aBtn = aBotao * (1.0f - cin) * heroVisivelToque() * (1.0f - nuvK) * aTitulo;
-      if (aBtn > 0.004f && ajustes_home_nuviofy()) {
+      if (aBtn > 0.004f && homeNuv()) {
         const float dica = nuvCompacto() ? anim_suave(nuvDicaA) : 0.0f;
         if (recorteCopia) heroRecorteCopia(r, dAtu * passoDesl, vertOn ? 1 : colV ? 2 : 0, colV ? yAntTxt : yAtuV);
         // Casa (2026-12-15): in a vertical collection the buttons ride with the text (xAntTxt), in every style.
@@ -7830,7 +7915,7 @@ static void desenhaHero(Uint32 agora, float saida) {
           desenhaBarrasHero(NV_TELA_W - homeConteudoX() - nuvBarrasLargura(n) * 0.5f, actionY + ANC(btnH) * 0.5f, n, aBtn);
       } else if (aBtn > 0.004f) {
         // On the new layouts the button ALWAYS exists; it is only lit (in the highlight colour) with the focus on the highlight. On Moderna it only appears with the focus there.
-        int btnFoco = (lay == HOME_LAYOUT_MODERNA && !ajustes_home_nuviofy()) || focoHero;
+        int btnFoco = (lay == HOME_LAYOUT_MODERNA && !homeNuv()) || focoHero;
         // COMPACT PILL (owner, 06/10, Apple TV reference): with focus, white with dark text; without it, the usual translucent pill with light text. ~46 px, and the body is 24/600 instead
         // of the callout. With focus, the fill and the ink come from the ACCENT (botao_superficie, the same primary pill as the rest of the app, including "Cor da logo" and glass),
         // never a fixed white (owner, 06/10: it did not change with the accent).
@@ -7933,12 +8018,15 @@ void home_fundo_quadro(float dt) {
   fundoNuvK += ((float)lig - fundoNuvK) * e;
 }
 
+#include "home_coerente_fundo.inc"
+
 // GREY background, and only that. I had put the blurred art of the highlighted title here, thinking that was the "Apple TV grey", but the effect was the opposite of what was asked:
 // the hero's art went up and left normally, and its blurred copy stayed in the background, giving the impression that the image had never gone up. A neutral background competes with nothing.
 static void desenhaFundo(Uint32 agora) {
   GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
   // Only Dinamica paints the background (the frosted glass); Moderna and Padrao keep the clear, as always.
   if (layoutHome() == HOME_LAYOUT_DINAMICA) { desenhaFundoDin(agora); return; }
+  if (hcDesenhaFundo(agora)) return;   // Casa (2026-12-27): the highlight's picture, blurred
   // Casa (2026-12-14): the coloured background (home_fundo_quadro) is in the clear itself, so it costs
   // nothing; this one layer, on the lower half only, lets it sink into black towards the bottom.
   // Casa (2026-12-19): lighter in Opera (0.35), where the lower half is most of the page the hero card leaves.
@@ -8019,7 +8107,7 @@ static void desenhaCanais(int r, float y, Uint32 agora) {
     alvoCard(card.x, card.y, card.w, card.h, r, c);
     if (f > 0.01f && ajustes_borda_foco()) {
       float ar = 1.0f, ag = 1.0f, ab = 1.0f;
-      if (!ajustes_home_nuviofy()) ajustes_acento(&ar, &ag, &ab);
+      if (!homeNuv()) ajustes_acento(&ar, &ag, &ab);
       gfx_cor((GfxRect){ card.x - NV_ANEL_FOCO, card.y - NV_ANEL_FOCO, card.w + 2 * NV_ANEL_FOCO, card.h + 2 * NV_ANEL_FOCO },
               (raio * menor + NV_ANEL_FOCO) / (menor + 2 * NV_ANEL_FOCO), ar, ag, ab, f);
     }
@@ -8056,8 +8144,8 @@ static void desenhaAtalhos(int r, float y) {
     if (!redonda && f > .01f && ajustes_borda_foco()) {
       float menor = cw < ch ? cw : ch;
       float ar, ag, ab; ajustes_acento(&ar, &ag, &ab);
-      if (ajustes_home_nuviofy()) ar = ag = ab = 1.0f;   // Casa (07/12/2026): white ring as on the posters (proposal D)
-      if (ajustes_vidro() && !ajustes_home_nuviofy()) gfx_vidro_cartao(card, raio, f, 1.0f);
+      if (homeNuv()) ar = ag = ab = 1.0f;   // Casa (07/12/2026): white ring as on the posters (proposal D)
+      if (ajustes_vidro() && !homeNuv()) gfx_vidro_cartao(card, raio, f, 1.0f);
       else
       gfx_cor((GfxRect){x - NV_ANEL_FOCO, cy - NV_ANEL_FOCO,
         cw + 2*NV_ANEL_FOCO, ch + 2*NV_ANEL_FOCO},
@@ -8181,6 +8269,10 @@ static void desenhaAtalhos(int r, float y) {
       // the response to the focus does not.
       gfx_rect(card, tex, GFX_CARD, f, 0, 0, raio, 0, 0, 0, 1);
       gfx_tex_aspect_atual = 0;
+    } else if (arte && arte[0] && !tex_falhou(arte)) {   // Casa (2026-12-27): on its way, as every other card (desenhaCarregando)
+      float espera[3];
+      corDeEspera(arteColecao(r, c), espera);
+      gfx_esqueleto(card, raio, espera[0], espera[1], espera[2], 1.0f);
     }
     // The cover itself is the catalog's identity. The name/logo used to be drawn again over it, creating exactly the duplication the user pointed out on Netflix,
     // Prime Video, Disney+ and the IMDb lists. The row title stays in the header; inside the card there is only the art, with no veil, badge or auxiliary logo.
@@ -8329,16 +8421,17 @@ static void heroTrailerFonteFalhou(void) {
 // CAPTURES WITHOUT A REAL TRAILER (on the Mac trailer_suportado() is 0): the step fakes a trailer that is ALREADY PLAYING, with the same destination gates as the
 // real step (focus, mode, a poster that can and is open), and the capture composes a "video" under the hole. Only what the drawing reads: item, destination, fade and cinema mode.
 static int shotTrailer;
+static float trailerCartazEspera(void);
 void home_shot_trailer(int sim) { shotTrailer = sim; }
+static int trailerNoCartao(int posterSetting);
 static void shotTrailerPasso(int topo, float dt, Uint32 agora, int heroSetting, int posterSetting) {
   int dest = -1;   // -1 nenhum, 0 destaque, 1 cartaz
   float alvo;
   if (topo && heroAtual >= 0 && heroPendente == heroAtual && heroDesejado < 0) {
     if (focoHero) { if (heroSetting) dest = 0; }
-    else if (agora - heroPendenteEm >= (Uint32)(fmaxf(ajustes_expandir_poster_atraso(), NV_EXP_TRAILER_S) * 1000.0f)) {
-      if (posterSetting == AJ_TRAILER_CARTAZ_CHEIA) dest = 0;
-      else if (posterSetting == AJ_TRAILER_CARTAZ_CARD && cartaoTrailerItem == heroAtual &&
-               cartaoTrailerServe) dest = 1;
+    else if (agora - heroPendenteEm >= (Uint32)(trailerCartazEspera() * 1000.0f)) {
+      if (!trailerNoCartao(posterSetting)) dest = posterSetting ? 0 : -1;
+      else if (cartaoTrailerItem == heroAtual && cartaoTrailerServe) dest = 1;
     }
   }
   if (dest < 0 || heroTrailerItem != heroAtual || heroTrailerNoCartao != (dest == 1)) heroTrailerFade = 0.0f;
@@ -8346,10 +8439,49 @@ static void shotTrailerPasso(int topo, float dt, Uint32 agora, int heroSetting, 
   heroTrailerNoCartao = dest == 1;
   alvo = dest >= 0 ? 1.0f : 0.0f;
   heroTrailerFade = anim_mola(heroTrailerFade, alvo, dt, NV_MOLA_SCROLL);
-  { int toca = topo && dest == 0 && focoHero && layoutHome() != HOME_LAYOUT_PADRAO && !ajustes_home_nuviofy();   // Casa (2026-12-11): see heroTrailerJanela
+  { int toca = topo && dest == 0 && focoHero && layoutHome() != HOME_LAYOUT_PADRAO && !homeNuv();   // Casa (2026-12-11): see heroTrailerJanela
     trailercinema_passo(&heroCinema, toca, dt, ajustes_animacoes_reduzidas()); }
 }
 #endif
+
+// Casa (2026-12-27): row `r` has cards a video fits in: lying down already, or standing ones that open to 16:9. The same kinds the
+// drawing leaves out (see cartaoTrailerPode).
+static int filaAceitaTrailer(int r) {
+  TipoFileira t;
+  if (r < 0 || r >= nFileiras) return 0;
+  t = fileiras[r].tipo;
+  if (t == FILEIRA_CONTINUE || t == FILEIRA_RETORNO || t == FILEIRA_SOCIAL || t == FILEIRA_CATALOGOS || t == FILEIRA_HEROI) return 0;
+  // The Top 10 pile and the poster with its data beside it are drawn on their own and never offer the video a rectangle.
+  if (fileiras[r].stackN || t == FILEIRA_FICHA) return 0;
+  return expPainel(r) ? 0 : expandeFil(r) || larguraFil(r) >= alturaFil(r) * NV_CARTAO_TRAILER_ASP;
+}
+// Where the trailer of the poster in focus plays: 1 the card, 0 the highlight. On the coherent home "In the card" means the card
+// when it opens wide or lies down already, and the highlight otherwise (a card that only grows or tells has no room for a
+// video); once the highlight has left the screen there is only the card.
+static int trailerNoCartao(int posterSetting) {
+  if (focoHero || !posterSetting) return 0;
+  if (!hcAtiva()) return posterSetting == AJ_TRAILER_CARTAZ_CARD;
+  if (hcSoRighe()) return 1;
+  return posterSetting == AJ_TRAILER_CARTAZ_CARD && hcFoco() == AJ_FOCO_LARGA && filaAceitaTrailer(foco.fileira);
+}
+
+// Seconds the focus rests on a poster before its trailer. "Wait before opening" counts only where the poster opens: with one that
+// just grows the line is greyed out, and it kept delaying the trailer all the same.
+static float trailerCartazEspera(void) {
+  return hcAtiva() && hcFoco() == AJ_FOCO_CRESCE ? NV_EXP_TRAILER_S : fmaxf(ajustes_expandir_poster_atraso(), NV_EXP_TRAILER_S);
+}
+// The highlight is telling the title in focus on the row. It is not on "Continue watching" with the highlight kept on the carousel,
+// nor with "Static highlight": there the trailer of another title would play above the selected one.
+static int heroContaOFoco(void) {
+  const CatItem *a, *b;
+  int i;
+  if (foco.fileira < 0 || foco.fileira >= nFileiras) return 0;
+  i = fileiraItemIndice(&fileiras[foco.fileira], foco.coluna);
+  if (i < 0) return 0;
+  if (i == heroAtual) return 1;
+  a = cat_item(i); b = heroAtual >= 0 ? cat_item(heroAtual) : NULL;
+  return a && b && a->imdb[0] && !strcmp(a->imdb, b->imdb);
+}
 
 static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
   const CatItem *ci = NULL;
@@ -8360,7 +8492,10 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
   int enabled = heroSetting || posterSetting, motivo = HERO_GATE_READY;
   if (!enabled) heroTrailerVetoLog();   // only prints when the line is Ligada
   // Destination of this focus: the poster (No card mode) or the highlight's rectangle.
-  const int destCartao = !focoHero && posterSetting == AJ_TRAILER_CARTAZ_CARD;
+  const int destCartao = trailerNoCartao(posterSetting);
+  // Casa (2026-12-27): the compact styles' own rules (a key first, 3 s without keys, silent until the button) are for the focus ON
+  // the highlight. With the focus on a poster heroFocoDesde is 0 and they never came true, so from the rows no trailer started.
+  const int nuvNoHero = nuvCompacto() && focoHero;
   // The card owns its identity and readiness; a hidden hero may never draw
   // the pending title, and Dynamic layout scrolls only the hero offscreen.
   const int itemAtual = destCartao ? cartaoTrailerItem : heroAtual;
@@ -8402,9 +8537,9 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
     // Use the saved layout: Dinamica keeps hero trailers disabled even when
     // Stage/Split borrow Moderna geometry.
     int noCartaz = !focoHero && posterSetting &&
-                   (destCartao || (ajustes_hero_ligado() && ajustes_home_layout() != HOME_LAYOUT_DINAMICA)) &&
-                   (destCartao || (heroPendente == heroAtual && !ajustes_opera_sem_faixa())) &&   // Casa (2026-12-22): R55, no video in a highlight that is not drawn
-                   agora - heroPendenteEm >= (Uint32)(fmaxf(ajustes_expandir_poster_atraso(), NV_EXP_TRAILER_S) * 1000.0f);
+                   (destCartao || (ajustes_hero_ligado() && !homeDin())) &&
+                   (destCartao || (heroPendente == heroAtual && (!nuvCompacto() || heroContaOFoco()))) &&
+                   agora - heroPendenteEm >= (Uint32)(trailerCartazEspera() * 1000.0f);
     // No card: the focused card drawn last frame must accept the video.
     if (destCartao) noCartaz = noCartaz && cartaoTrailerPode && itemAtual >= 0;
     if (destCartao && !cartaoAssentado(agora)) cartaoTrailerServe = 0;
@@ -8412,7 +8547,7 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
     if (!topo) motivo = HERO_GATE_OVERLAY;
     else if (!destCartao && !ajustes_hero_ligado()) motivo = HERO_GATE_DISABLED;
     else if (focoHero ? !heroSetting : !posterSetting) motivo = HERO_GATE_SETTING;
-    else if (!destCartao && !focoHero && ajustes_home_layout() == HOME_LAYOUT_DINAMICA) motivo = HERO_GATE_DYNAMIC;
+    else if (!destCartao && !focoHero && homeDin()) motivo = HERO_GATE_DYNAMIC;
     else if (!noHero && !noCartaz) motivo = HERO_GATE_POSTER_WAIT;
   }
   pronto = pronto && itemAtual >= 0 &&
@@ -8488,9 +8623,10 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
     trailerapple_pedir(ci->imdb, ci->titulo, ci->meta, ci->tipo[0] ? !strcmp(ci->tipo, "series") : 0);
     // The hero's query is only /videos; extras_pedir (sheet, credits, related and images) stays reserved for the details page. Home: also on Android, for YouTube inside the app (trailerytb.c).
 #if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
-    extras_hero_trailer_pedir(ci->imdb,
-                              ci->tipo[0] ? !strcmp(ci->tipo, "series") : 0,
-                              ci->tmdb);
+    if (heroTrailerTipoCerto(ci))
+      extras_hero_trailer_pedir(ci->imdb,
+                                ci->tipo[0] ? !strcmp(ci->tipo, "series") : 0,
+                                ci->tmdb);
 #endif
     // IMDb requires a Referer, which no browser leaves out (and its CORS only accepts imdb.com). On Samsung, only through the recommendations service (#136).
     if (!trailerfonte_tizen() || trailerfonte_imdb_tizen()) trailerimdb_pedir(ci->imdb);
@@ -8510,7 +8646,7 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
 #ifdef __EMSCRIPTEN__
     // The worker has its own retry window. Calling here is cheap and idempotent while the same source can still arrive. After a transient failure, the cooldown lets the same
     // work try again without depending on a highlight change.
-    if (!heroTrailerTentado)
+    if (!heroTrailerTentado && heroTrailerTipoCerto(ci))
       extras_hero_trailer_pedir(ci->imdb,
                                 ci->tipo[0] ? !strcmp(ci->tipo, "series") : 0,
                                 ci->tmdb);
@@ -8562,7 +8698,7 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
       // pressed since the profile was entered (no trailer on arrival) and 3 s without touching the remote.
       // The rule lives ONLY here, in the start: in `pronto` a key press would close a playing trailer.
       ((heroTrailerPedido == 2 && !destCartao) ? 1 :
-       (nuvCompacto() && !destCartao)
+       nuvNoHero
          ? (heroTrailerLiberado && agora - heroUltTecla >= (Uint32)NV_NUV2_TRAILER_MS &&
             // Casa (2026-12-18): the total time on the hero, not the time on this title (the carousel used to
             // turn first); the title only needs a moment on screen.
@@ -8608,6 +8744,7 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
     { char k[16];
       // TMDB off (no key, or "trailers do TMDB" off): there is no list to wait for, otherwise each highlight would hold Apple for the whole window.
       int tmdbOk = desc_chave_tmdb()[0] && ajustes_tmdb_trailers();
+      int tmdbDisse = extras_hero_trailer_respondeu(ci->imdb);   // read before the list: the answer may land in between
       int pref = tmdbOk ? extras_hero_trailer_idioma_preferido(ci->imdb) : 0;
       int i = 0;
       // The first of the list that YouTube still has (removed videos stay on TMDB).
@@ -8620,7 +8757,9 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
         c.youtube = trailerytb_url(k);
         c.youtubeRespondeu = trailerytb_respondeu(k) || venceu;
         if (pref > 0 && !c.youtube) pref = c.youtubeRespondeu ? 0 : -1;
-      } else c.youtubeRespondeu = !tmdbOk || pref >= 0 || venceu;
+      // Casa (2026-12-26): B58. In English `pref` is 0 before TMDB answers: wait for the answer itself, never past the
+      // window (heroTrailerMaxEspera). Apple and IMDb still open at once when they have the trailer.
+      } else c.youtubeRespondeu = !tmdbOk || (pref >= 0 && tmdbDisse) || venceu;
       if (pref < 0 && venceu) pref = 0;
       c.youtubeIdiomaPreferido = pref;
       if (heroTrailerFalhas & (1u << TRF_YOUTUBE)) { c.youtube = NULL; c.youtubeRespondeu = 1; c.youtubeIdiomaPreferido = 0; } }
@@ -8645,10 +8784,12 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
       trailer_no_cartao(destCartao);
       trailer_abrir(u, destCartao ? cartaoVideoRect(cartaoTrailerRect) : heroTrailerJanela(heroArteRect),
                     // Casa (2026-12-14): compact styles: muted, the sound comes from the button.
-                    (nuvCompacto() && !destCartao) ? heroSomManual : ajustes_trailer_som(), 0);
+                    nuvNoHero ? heroSomManual : ajustes_trailer_som(), 0);
+      // Casa (2026-12-27): the button of the highlight switches from the sound this trailer really has.
+      if (!nuvNoHero && !destCartao && nuvCompacto()) heroSomManual = ajustes_trailer_som();
       trailer_marcar_dono(TRAILER_DONO_HOME, ci->imdb);
       heroTrailerPedido = 0;
-      if (nuvCompacto() && !destCartao) heroNuvTocou = 1;   // Casa (2026-12-18): see heroNuvTocou
+      if (nuvNoHero) heroNuvTocou = 1;   // Casa (2026-12-18): see heroNuvTocou
       // trailer_abrir is void, for compatibility with the native player. In the browser it can still refuse the creation (missing canvas). Treating that as a source error avoids
       // leaving the attempt marked forever.
       if (!trailer_aberto()) {
@@ -8715,7 +8856,7 @@ trailer_hero_fim:
                  layoutHome() != HOME_LAYOUT_PADRAO &&
                  // Casa (2026-12-11): in Nuviofy the trailer plays in a window at the top right
                  // (heroTrailerJanela), Netflix style: the text and the rows stay, so no cinema mode.
-                 !ajustes_home_nuviofy();
+                 !homeNuv();
       trailercinema_passo(&heroCinema, toca, dt, ajustes_animacoes_reduzidas());
       // Casa (2026-12-11): the side menu opens OVER the home, which stays visible. Zeroing here made the
       // text block jump back in one frame (cinema mode -> normal) right as the panel faded in: the
@@ -8886,7 +9027,7 @@ static void palcoTexto(int r, int c, GfxRect p, float a) {
     TxtLinha g = txt_linha_corta(TXT_CW_META, up, ar * 255, ag * 255, ab * 255, 255, p.w);
     txt_desenhar_alpha(g, x, y, a); y += g.h + 12;
   }
-  y += txt_bloco_corta(TXT_TITULO3, it->titulo, 243, 242, 239,
+  y += txt_bloco_corta_crua(TXT_TITULO3, it->titulo, 243, 242, 239,
                        x, y, p.w, 52, a, 3) + 16;
   {
     int nota = imdbnota_obter(it->imdb, it->nota, !strcmp(it->tipo, "series"));
@@ -8956,7 +9097,7 @@ static void desenhaFicha(const CatItem *it, float px, float py, float w, float h
   ctx_menu_ilha(ilha, NV_FICHA_RAIO, a);
   y = ilha.y + 22.0f;
   if (!it) return;
-  { TxtLinha t = txt_linha_corta(TXT_ILHA_NOME, it->titulo, 243, 242, 239, 255, tw);
+  { TxtLinha t = txt_linha_corta_crua(TXT_ILHA_NOME, it->titulo, 243, 242, 239, 255, tw);
     txt_desenhar_alpha(t, tx, y, a); y += t.h + 8.0f; }
   if (it->meta[0]) { TxtLinha m = txt_linha_corta(TXT_ILHA_META, it->meta, 243, 242, 239, 255, tw);
                      txt_desenhar_alpha(m, tx, y, 0.78f * a); y += m.h + 4.0f; }
@@ -8980,6 +9121,8 @@ static void desenhaFicha(const CatItem *it, float px, float py, float w, float h
 // The height the name takes in up to two lines (`lead` per line). txt_bloco_corta with alpha 0
 // only measures, but it measures word by word: the result is kept per (name, style, width),
 // the same small hash cache buTituloDuasLinhas uses in Search, so a still row measures nothing.
+// Casa (2026-12-28): what comes here is a title, so it is drawn as it is and never looked up in the translations ("Dom" was
+// "Sun" in English), here and in nomeQuebra/nomeAbaixo below.
 static float nomeDuasLinhasAltura(TxtEstilo est, const char *s, float larg, float lead) {
   static struct { unsigned h; float larg, lead; int est; float alt; } cache[128];
   unsigned h = 2166136261u;
@@ -8989,7 +9132,7 @@ static float nomeDuasLinhasAltura(TxtEstilo est, const char *s, float larg, floa
   i = (int)(h % 128u);
   if (cache[i].h != h || cache[i].larg != larg || cache[i].lead != lead || cache[i].est != (int)est) {
     cache[i].h = h; cache[i].larg = larg; cache[i].lead = lead; cache[i].est = (int)est;
-    cache[i].alt = txt_bloco_corta(est, s, 255, 255, 255, 0.0f, 0.0f, larg, lead, 0.0f, 2);
+    cache[i].alt = txt_bloco_corta_crua(est, s, 255, 255, 255, 0.0f, 0.0f, larg, lead, 0.0f, 2);
   }
   return cache[i].alt;
 }
@@ -8998,7 +9141,7 @@ static float nomeDuasLinhasAltura(TxtEstilo est, const char *s, float larg, floa
 static float nomeDuasLinhas(TxtEstilo est, const char *s, int r, int g, int b,
                             float x, float base, float larg, float lead, float a) {
   float alt = nomeDuasLinhasAltura(est, s, larg, lead);
-  if (alt > 0.0f) txt_bloco_corta(est, s, r, g, b, x, base - alt, larg, lead, a, 2);
+  if (alt > 0.0f) txt_bloco_corta_crua(est, s, r, g, b, x, base - alt, larg, lead, a, 2);
   return alt;
 }
 // Casa (2026-12-15): the name UNDER a card (poster label, round avatar, "episode" Continue card): up to two
@@ -9014,12 +9157,12 @@ static void nomeQuebra(TxtEstilo est, const char *t, float w, char *l1, size_t n
   i = (int)(h % 256u);
   if (cache[i].h == h && cache[i].w == w && cache[i].est == (int)est) corte = cache[i].corte;
   else {
-    if ((float)txt_largura(est, t) > w) {
+    if ((float)txt_largura_crua(est, t) > w) {
       char tent[256];
       for (size_t k = 0; t[k] && k < sizeof tent - 1; k++) {
         if (t[k] != ' ') continue;
         snprintf(tent, sizeof tent, "%.*s", (int)k, t);
-        if ((float)txt_largura(est, tent) <= w) corte = k; else break;
+        if ((float)txt_largura_crua(est, tent) <= w) corte = k; else break;
       }
     }
     cache[i].h = h; cache[i].w = w; cache[i].est = (int)est; cache[i].corte = corte;
@@ -9035,10 +9178,10 @@ static float nomeAbaixo(TxtEstilo est, float lead, const char *s, int r, int g, 
   TxtLinha t1, t2;
   if (!s || !s[0]) return 0.0f;
   nomeQuebra(est, s, w, l1, sizeof l1, l2, sizeof l2);
-  t1 = txt_linha_corta(est, l1, r, g, b, 255, w);
+  t1 = txt_linha_corta_crua(est, l1, r, g, b, 255, w);
   txt_desenhar_alpha(t1, centro ? x + (w - t1.w) * 0.5f : x, y, a);
   if (!l2[0]) return lead;
-  t2 = txt_linha_corta(est, l2, r, g, b, 255, w);
+  t2 = txt_linha_corta_crua(est, l2, r, g, b, 255, w);
   txt_desenhar_alpha(t2, centro ? x + (w - t2.w) * 0.5f : x, y + lead, a);
   return 2.0f * lead;
 }
@@ -9159,16 +9302,22 @@ static void desenhaPosterGrande(const CatItem *ci, const char *caminho,
     float asp = tl ? tex_aspecto(uL) : 0.0f;
     GfxModo m = GFX_TEXTO; float cor[3];
     const float tinta[3] = { tr / 255.0f, tg / 255.0f, tb / 255.0f };
-    if (tl && asp > 0.01f && logoSobreVeu(uL, !tk.tintaBranca, tinta, &m, cor)) {
+    // Casa (2026-12-27): G609, a logo on its way leaves the box empty (logoattesa.h). One that would not read over this
+    // veil counts as no logo.
+    const int temArte = tl && asp > 0.01f, pronto = temArte && logoSobreVeu(uL, !tk.tintaBranca, tinta, &m, cor);
+    float pNome, pLogo;
+    logotitulo_passo(ci, temArte && !pronto ? NULL : uL, largT, pronto, &pNome, &pLogo);
+    if (pronto) {
       float wL = largT, hL = wL / asp;
       if (hL > boxH) { hL = boxH; wL = hL * asp; }
       gfx_tex_aspect_atual = 0.0f;
       gfx_rect((GfxRect){ px + pad, yLogo - hL, wL, hL }, tl, m,
-               0, 0, 0, 0.0f, cor[0], cor[1], cor[2], a);
+               0, 0, 0, 0.0f, cor[0], cor[1], cor[2], a * pLogo);
       gfx_tex_aspect_atual = 0.0f;
-    } else if (ci->titulo[0]) {
+    }
+    if (pNome > 0.0f && ci->titulo[0]) {
       nomeDuasLinhas(TXT_CW_TITULO, ci->titulo, tr, tg, tb, px + pad, yLogo - 3.0f,   // Casa (2026-12-15): same texture-edge offset as the other two calls
-                     largT, NV_POSTER_G_TIT_LEAD, a);
+                     largT, NV_POSTER_G_TIT_LEAD, a * pNome);
     }
   }
 }
@@ -9360,9 +9509,9 @@ static void desenhaNomeMisto(const CatItem *cItem, float px, float pe, float w, 
   alfa = anim_clamp(alfa, 0.0f, 1.0f);
   mistura = anim_clamp(mistura, 0.0f, 1.0f);
   if (!cItem || !cItem->titulo[0] || alfa <= 0.004f) return;
-  tn = txt_linha_corta(TXT_BODY, cItem->titulo, 245, 246, 250, 255, wCorte - NV_POSTER_COPY_PADX * 2.0f);
+  tn = txt_linha_corta_crua(TXT_BODY, cItem->titulo, 245, 246, 250, 255, wCorte - NV_POSTER_COPY_PADX * 2.0f);
   if (mistura > 0.004f) {
-    tl = txt_linha_corta(TXT_BODY, cItem->titulo, 245, 246, 250, 255, wLongo - NV_POSTER_COPY_PADX * 2.0f);
+    tl = txt_linha_corta_crua(TXT_BODY, cItem->titulo, 245, 246, 250, 255, wLongo - NV_POSTER_COPY_PADX * 2.0f);
     if (tl.w != tn.w) {
       txt_desenhar_alpha(tl, px + (wLongo - tl.w) * 0.5f, pe + NV_POSTER_COPY_PADT, 0.98f * alfa * mistura);
       alfa *= 1.0f - mistura;
@@ -9378,7 +9527,8 @@ static void desenhaNomeUmaLinha(const CatItem *cItem, float px, float pe, float 
 // (never on the phone held upright, home_atualizar), else the poster with the focus growth. On the TV the Focused
 // value cut the name at the width at rest ("Le nuove…" under a card more than 600 px wide).
 static float larguraFocoFinal(int r, TipoFileira tipo) {
-  const float esc = 1.0f + escalaDe(tipo);
+  const float esc = 1.0f + crescimentoFoco(r);
+  (void)tipo;
   if (expandeFil(r) && !homeRetratoTelefone())   // Casa (2026-12-19): expandeFil, zoom only
     return expLarguraAberta(r, larguraFil(r), alturaFil(r), esc);
   return larguraFil(r) * esc;
@@ -9416,7 +9566,7 @@ static void desenhaRotuloCard(const CatItem *cItem, TipoFileira tipo, int deitad
         nomeDuasLinhas(TXT_BODY, nome, 245, 246, 250, bx, pe - 3.0f, maxL, lead, 0.98f);
         return;
       }
-      TxtLinha tn = txt_linha_corta(TXT_CAPTION, nome, 245, 246, 250, 255, maxW);
+      TxtLinha tn = txt_linha_corta_crua(TXT_CAPTION, nome, 245, 246, 250, 255, maxW);
       if (sub) {
         TxtLinha ts = txt_linha_corta(TXT_MINI, sub, 200, 202, 210, 255, maxW);
         txt_desenhar_alpha(ts, bx, py + h - base - ts.h, 0.85f);
@@ -9502,30 +9652,32 @@ static void desenhaEditorialCard(const CatItem *cItem, TipoFileira tipo, float p
             ? 28.0f : 22.0f;
   float base = py + h - pad;
   float yMeta = base - tg.h;
-  float hTit;
   // PADRAO AND DINAMICA FOLLOW THE ORIGINAL NUVIO HOME (owner's capture, 29/09): the title logo BIG in the bottom corner (~28% of the card's height, against the Moderna's 22%) and, without a logo, the name in title Bold, not in the body of the Continue card. The Moderna stays as it was (byte-by-byte baseline of homelayouts_shot).
   const int orig = layoutHome() != HOME_LAYOUT_MODERNA && tipo == FILEIRA_DESTAQUE;
   // Casa (2026-12-15): the logo only when it reads over the dark veil (logoSobreVeu: a dark
   // coloured logo vanished on it); otherwise the name, in the same place.
   GfxModo mLogo = GFX_TEXTO; float corLogo[3];
   { static const float branco[3] = { 1.0f, 1.0f, 1.0f };
-    if (tlogo && !logoSobreVeu(urlCl, 0, branco, &mLogo, corLogo)) tlogo = 0; }
+    if (tlogo && !logoSobreVeu(urlCl, 0, branco, &mLogo, corLogo)) { tlogo = 0; urlCl = NULL; } }
+  // Casa (2026-12-27): G609, a logo on its way leaves the place empty; the name only when there is none (logoattesa.h).
+  float pNome = 1.0f, pLogo = 1.0f;
+  if (ci) logotitulo_passo(ci, urlCl && urlCl[0] ? urlCl : NULL, w * .65f, tlogo != 0, &pNome, &pLogo);
   if (tlogo) {
     float ap = tex_aspecto(urlCl);
     if (ap <= 0.0f) ap = 4.0f;
-    hTit = h * (orig ? .28f : .22f);
+    float hTit = h * (orig ? .28f : .22f);
     float wTit = hTit * ap, maxW = w * (orig ? .55f : .65f);
     if (wTit > maxW) { wTit = maxW; hTit = wTit / ap; }
     GfxRect rl = { px + pad, yMeta - hTit - 10.0f, wTit, hTit };
     gfx_tex_aspect_atual = 0.0f;
-    gfx_rect(rl, tlogo, mLogo, 0, 0, 0, 0.0f, corLogo[0], corLogo[1], corLogo[2], 1.0f);
-  } else if (nome) {
+    gfx_rect(rl, tlogo, mLogo, 0, 0, 0, 0.0f, corLogo[0], corLogo[1], corLogo[2], pLogo);
+  }
+  if (nome && pNome > 0.0f) {
     const TxtEstilo est = orig ? TXT_TITULO3 : TXT_CW_TITULO;
     const float gap = orig ? 6.0f : 10.0f;
-    if (!editorialGrande(tipo) || (float)txt_largura(est, nome) <= w - pad * 2) {
-      TxtLinha tn = txt_linha_corta(est, nome, 245, 246, 249, 255, w - pad*2);
-      hTit = (float)tn.h;
-      txt_desenhar(tn, px + pad, yMeta - hTit - gap);
+    if (!editorialGrande(tipo) || (float)txt_largura_crua(est, nome) <= w - pad * 2) {
+      TxtLinha tn = txt_linha_corta_crua(est, nome, 245, 246, 249, 255, w - pad*2);
+      txt_desenhar_alpha(tn, px + pad, yMeta - (float)tn.h - gap, pNome);
     } else {
       // Casa (2026-12-15): on the big cards a name that does not fit is no longer cut after a few
       // words: two whole lines, standing on the same base, inside the logo's box (28% / 22% of
@@ -9533,11 +9685,9 @@ static void desenhaEditorialCard(const CatItem *cItem, TipoFileira tipo, float p
       const TxtEstilo est2 = orig ? TXT_V2_36B : TXT_CW_TITULO;
       const float lead = orig ? 40.0f : 32.0f;
       // The line box is a few px taller than the leading: -3 puts its foot where the single line's is.
-      hTit = nomeDuasLinhas(est2, nome, 245, 246, 249, px + pad, yMeta - gap - 3.0f,
-                            w - pad * 2, lead, 1.0f);
+      nomeDuasLinhas(est2, nome, 245, 246, 249, px + pad, yMeta - gap - 3.0f,
+                     w - pad * 2, lead, pNome);
     }
-  } else {
-    hTit = 0.0f;
   }
   if (genero) txt_desenhar(tg, px + pad, yMeta);
 
@@ -9661,10 +9811,12 @@ typedef struct {
   float zoom;      // Casa (2026-12-13): group scale around the centre (cwEscala), 1 = none
   float desce;     // Casa (2026-12-19): how far the foot went down with zoom only (expZoom); 0 elsewhere
   int comTitulo;   // Casa (2026-12-24): R40: the card's 16:9 art is the addon's poster, title printed on it
+  float painel;    // Casa (2026-12-27): 0..1, the panel beside the poster (hcPainel); 0 = none
+  float wFicha;    // Casa (2026-12-27): the whole width of "Poster with sheet" (desenhaFicha); 0 elsewhere
 } CartaoFoco;
 static CartaoFoco cartaoFoco; static float cartaoFocoRaio; static int temCartaoFoco;
 // The art's path lives in a buffer that the next card overwrites: its own copy.
-static char cartaoFocoArte[NV_TEX_URL_MAX];
+static char cartaoFocoArte[NV_TEX_URL_MAX], cartaoFocoBase[NV_TEX_URL_MAX];
 // FRIENDS CHIP in the top-LEFT corner of the poster (amigostitulo.h): up to 2 faces + "+N". It stays away from the title (below) and from the "Assistido" badge (right): `limiteX` is the left edge of that badge, and the chip shrinks so as not to pass it.
 static void desenhaChipAmigos(const CatItem *ci, float px, float py, float w, float limiteX, float a) {
   AmigosTitulo at;
@@ -9786,7 +9938,7 @@ static void desenhaHeroiCard(const CatItem *ci, int completo, const char *texto,
     gfx_rect((GfxRect){px + pad, base - hL, wL, hL}, tl,
              tex_marca_escura(urlL) ? GFX_MARCA : GFX_TEXTO, 0,0,0,0,1,1,1,1);
   } else if (ci && ci->titulo[0]) {
-    TxtLinha tn = txt_linha_corta(TXT_TITULO3, ci->titulo, 245,246,249,255,tw);
+    TxtLinha tn = txt_linha_corta_crua(TXT_TITULO3, ci->titulo, 245,246,249,255,tw);
     txt_desenhar(tn, px + pad, base - tn.h);
   }
 }
@@ -9874,7 +10026,7 @@ static void desenhaDividido(int r, float cardY) {
     gfx_tex_aspect_atual = 0;
     gfx_rect(lr, tl, tex_marca_escura(urlL) ? GFX_MARCA : GFX_TEXTO, 0,0,0,0,1,1,1,1);
   } else if (ci->titulo[0]) {
-    TxtLinha tn = txt_linha_corta(TXT_TITULO1, ci->titulo, 245,246,249,255, tw);
+    TxtLinha tn = txt_linha_corta_crua(TXT_TITULO1, ci->titulo, 245,246,249,255, tw);
     txt_desenhar(tn, x, b.logoB - tn.h);
   }
 }
@@ -9913,7 +10065,7 @@ static float cinemaInfoCard(const CatItem *ci, float px, float py, float w, floa
     snprintf(fim, sizeof fim, i18n("Termina às %s"), hh);
   }
   snprintf(linha, sizeof linha, "%s%s%s", ci->genero,
-           ci->genero[0] && fim[0] ? "  \xe2\x80\xa2  " : "", fim);
+           ci->genero[0] && fim[0] ? NV_R_SEP : "", fim);
   // Veil taller than the band's: the text rises up to the middle of the poster.
   gfx_veu_base((GfxRect){ px, py, w, h }, raioDe(w, h), 0.85f, 0.55f * abre);
   if (linha[0]) {
@@ -9931,11 +10083,14 @@ static float cinemaInfoCard(const CatItem *ci, float px, float py, float w, floa
   return ch + gap + (hs > 0.0f ? hs + gap : 0.0f);
 }
 
+#include "home_coerente_cartao.inc"
 static void pintarCartaoCorpo(const CartaoFoco *k, float raio) {
   const int r = k->r, c = k->c; const TipoFileira tipo = k->tipo; const CatItem *cItem = k->cItem;
   const char *caminho = k->caminho; const GLuint t = k->t; const float aArte = k->aArte;
   const int deitado = k->deitado, rotuloFora = k->rotuloFora;
-  const float abre = k->abre, esc = k->esc, f = k->f, px = k->px, py = k->py, w = k->w, h = k->h;
+  const float abre = k->abre, esc = k->esc, f = k->f, px = k->px, py = k->py, h = k->h;
+  // Casa (2026-12-27): with the panel open `w` stays the poster's own width (badges, name) and wq is the whole frame.
+  const float wq = k->w, w = k->painel > 0.0f ? fminf(wq, larguraFil(r) * esc) : wq;
   const float varreFoco = k->varre;
   if (tipo == FILEIRA_REDONDA) { desenhaRedonda(cItem, t, caminho, px, py, w, f, larguraFil(r)); return; }
   // Hero A keeps the curated copy or synopsis; the row heading names its source.
@@ -9952,14 +10107,14 @@ static void pintarCartaoCorpo(const CartaoFoco *k, float raio) {
           // Casa (07/12/2026): Nuviofy (proposal D) marks the focused poster with a WHITE 4 px ring, not the accent.
           // Casa (2026-12-26): only with "Border on the focused poster" on, like every other row and screen: it was forced
           // here, so the switch did nothing in Nuviofy and Opera. Off, the poster grows 6% instead (escalaDe).
-          if (f > 0.01f && ajustes_borda_foco()) {
+          if (f > 0.01f && ajustes_borda_foco() && !semAnelFoco) {
             GfxRect borda = { px - NV_ANEL_FOCO, py - NV_ANEL_FOCO,
-                              w + NV_ANEL_FOCO * 2, h + NV_ANEL_FOCO * 2 };
+                              wq + NV_ANEL_FOCO * 2, h + NV_ANEL_FOCO * 2 };
             float ar, ag, ab; ajustes_acento(&ar, &ag, &ab);
-            if (ajustes_home_nuviofy()) ar = ag = ab = 1.0f;
+            if (homeNuv()) ar = ag = ab = 1.0f;
             // OUTER RADIUS = radius of the poster + thickness of the ring, in pixels, normalised by the smaller side of the BORDER. Passing the poster's `raio` directly gave an outer corner tighter than the inner one, the "ugly points" in the owner's photo (21/09/2026); it is the calculation the collections row already did.
-            { float menor = w < h ? w : h;
-              if (ajustes_vidro() && !ajustes_home_nuviofy()) gfx_vidro_cartao((GfxRect){px, py, w, h}, raio, f, 1.0f);
+            { float menor = wq < h ? wq : h;
+              if (ajustes_vidro() && !homeNuv()) gfx_vidro_cartao((GfxRect){px, py, w, h}, raio, f, 1.0f);
               else
               gfx_cor(borda, (raio * menor + NV_ANEL_FOCO) / (menor + 2 * NV_ANEL_FOCO),
                       ar, ag, ab, f); }
@@ -9984,7 +10139,12 @@ static void pintarCartaoCorpo(const CartaoFoco *k, float raio) {
           }
           // CARD WITHOUT ART: a solid surface, not the void. Without this the card was the colour of the background. MEASURED: #242429 over #252629, a difference of (1,2,0), contrast 1.0:1. It was literally invisible, and it was the origin of the complaint "not all the posters appear": they did appear, in the exact tone of the background. The reference draws #2C2C2C in the exact box.
           gfx_veu_card_limpar();
-          if (t) veusDoCard(cItem, tipo, deitado, abre, 1, k->comTitulo);
+          // Casa (2026-12-27): on the coherent home the open card has its own dark foot, from 48% of the height (hcCartaoAberto).
+          const int hcAberto = hcAtiva() && !operaCw(tipo) && expandeFil(r);
+          if (t) veusDoCard(cItem, tipo, deitado, hcAberto ? 0.0f : abre, 1, k->comTitulo);
+          // Only the facts when the title is already there: in the picture, or written by desenhaArteAusente where no picture came.
+          const int hcSoDados = hcAberto && (k->comTitulo || expZoom(r) || (!t && (!k->caminho || tex_falhou(k->caminho))));
+          if (t && hcAberto && k->painel <= 0.0f && abre > 0.01f && hcCartaoParla(r)) gfx_veu_card_por(hcSoDados ? 0.30f : 0.52f, 0.88f * abre);
           // Without art and with a trailer, the "card without art" (solid surface) must not cover the video: the same drawing, with the alpha that is left over.
           arteSobreTrailer = k->trailer > 0.004f;
           arteCobrir = k->cobrir;
@@ -9998,7 +10158,8 @@ static void pintarCartaoCorpo(const CartaoFoco *k, float raio) {
                 desenhaArteCard(card, tipo, caminho, t, cItem, f, raio, aArteCard * k->mistura,
                                 varreFoco);
               arteSobreBase = 0;
-            } else
+            } else if (k->painel > 0.0f) hcPainel(k, (GfxRect){ px, py, wq, h }, w, raio, aArteCard);   // Casa (2026-12-27)
+            else
             desenhaArteCard(card, tipo, caminho, t, cItem, f, raio, aArteCard,
                             varreFoco); }
           arteSobreTrailer = 0; arteCobrir = 0;
@@ -10037,8 +10198,10 @@ static void pintarCartaoCorpo(const CartaoFoco *k, float raio) {
 
           // --- posterLabelsEnabled ---------------------------------------
           // LANDSCAPE card: the caption goes INSIDE the frame, over a gradient that covers 54% of the height, with 14 of side inset and 12 from the base (.home-poster-landscape-copy). UPRIGHT card: it goes BELOW the poster, in a block 74 high with 8 of top padding (.home-poster-copy). The landscape band of the Dinamica ALWAYS carries the title inside the card (Apple TV does not leave a card without a name), with the label on or off.
+          if (rotuloFora && !deitado) gfx_opacidade_grupo = ogCartao;   // Casa (2026-12-27): under the card, outside the video, it stays
           if (!(deitado && k->comTitulo))   // Casa (2026-12-24): R40, the name below a standing poster stays
           desenhaRotuloCard(cItem, tipo, deitado, rotuloFora, px, py, w, h, raio, rotuloGrande(r), larguraFil(r), esc);
+          gfx_opacidade_grupo = ogCartao * (1.0f - k->trailer);
           // Casa (2026-12-18): "Titles under the posters", one line; Focused shows it with the card's focus.
           // Casa (2026-12-18): cut on the width at rest while the card is a poster, and on the OPEN card's width
           // once it opens, dissolving with `abre` (desenhaNomeMisto). Focused fades the whole name with the focus.
@@ -10076,12 +10239,24 @@ static void pintarCartaoCorpo(const CartaoFoco *k, float raio) {
           // Casa (2026-12-24): R40: over the addon's own 16:9 poster none of this: it carries its title, and often its
           // ratings, where the logo, the band and Cinema's lines go. The logo comes in with the trailer, which covers
           // the poster and the title with it (as Nuvio does).
-          float xFaixa = (abre > 0.01f && cItem && !k->comTitulo) ? desenhaFaixaAberta(cItem, r, px, py, w, h, esc, abre) : 0.0f;
+          float xFaixa = (abre > 0.01f && cItem && !k->comTitulo && !hcAberto) ? desenhaFaixaAberta(cItem, r, px, py, w, h, esc, abre) : 0.0f;
           // Casa: no Cinema a ficha sobe o logo (cinemaInfoCard).
-          float cinSobe = (abre > 0.01f && cItem && !k->comTitulo && ajustes_home_cinema())
+          float cinSobe = (abre > 0.01f && cItem && !k->comTitulo && !hcAberto && ajustes_home_cinema())
                         ? cinemaInfoCard(cItem, px, py, w, h, esc, abre, xFaixa) : 0.0f;
           gfx_opacidade_grupo = ogCartao;
-          const float aLogoTit = k->comTitulo ? k->trailer : 1.0f;   // Casa (2026-12-24): R40
+          // Casa (2026-12-27): B64, "Hide the logo while a trailer plays" stopped at the hero: on the open card the logo
+          // stayed still over the video for the whole trailer. It now leaves with the art, like the badges; over a
+          // poster that carries its own title it only ever came in with the trailer, so there it never shows.
+          const int semLogoTr = ajustes_esconder_logo_trailer();
+          const float aLogoTit = k->comTitulo ? (semLogoTr ? 0.0f : k->trailer)   // Casa (2026-12-24): R40
+                                              : (semLogoTr ? 1.0f - k->trailer : 1.0f);
+          if (hcAberto) {   // Casa (2026-12-27): logo and facts, over a playing trailer the logo alone is enough: they leave with it
+            gfx_opacidade_grupo = ogCartao * (1.0f - k->trailer);
+            if (cItem && k->painel > 0.0f) hcPainelTexto(k, (GfxRect){ px, py, wq, h }, w);
+            else if (cItem && abre > 0.01f && hcCartaoParla(r))
+              hcCartaoAberto(k, px, py, w, h, larguraFocoFinal(r, tipo), abre, hcSoDados);
+            gfx_opacidade_grupo = ogCartao;
+          } else
           if (abre > 0.01f && cItem && cItem->logo[0] && aLogoTit > 0.004f) {
             // The width is asked of the screen, not the generic ceiling of 640: the logo never goes beyond ~65% of the card, and decoding the whole file only to shrink it afterwards was cache and time thrown away.
             // Casa (2026-12-12): the width of the OPEN card, the same the home warms it at, not the growing one.
@@ -10137,7 +10312,7 @@ static void pintarCartaoCorpo(const CartaoFoco *k, float raio) {
 // cutting, and it is multiplied by the row's group opacity like everything else in it.
 static void veuFileira(int r, GfxRect q, float raioRel) {
   float a;
-  if (!ajustes_home_nuviofy() || r < 0 || r >= MAX_FIL) return;
+  if (!homeNuv() || hcAtiva() || r < 0 || r >= MAX_FIL) return;   // Casa (2026-12-27): full light on the coherent home
   a = NV_NUV_FIL_VEU * (1.0f - anim_clamp(animFocoFil[r], 0.0f, 1.0f));
   if (a > 0.004f) gfx_cor(q, raioRel, 0.0f, 0.0f, 0.0f, a);
 }
@@ -10149,10 +10324,14 @@ static void pintarCartao(const CartaoFoco *k, float raio) {
   if (z) gfx_sem_transformar();
 }
 
+// Casa (2026-12-27): the rows were drawn just now. With another screen in front the focused card stays the last one, and the menu of the
+// same title opened from there (the Library) started from it.
+static int homeNaTela(void) { return fileirasVistasEm && SDL_GetTicks() - fileirasVistasEm < 1000u; }
+
 // Called by the poster menu, AFTER the veil: it repaints the whole focused card (ring, art, veils, label, logo) where the home painted it in this frame. 0 if the focused card was not painted (highlight, folder, stack).
 static int home_cartao_foco_por_cima_(int indice) {
   float og;
-  if (!temCartaoFoco || !temItemFoco || itemFoco.indice != indice) return 0;
+  if (!homeNaTela() || !temCartaoFoco || !temItemFoco || itemFoco.indice != indice) return 0;
   og = gfx_opacidade_grupo;
   gfx_opacidade_grupo = 1.0f;
   pintarCartao(&cartaoFoco, cartaoFocoRaio);
@@ -10207,7 +10386,7 @@ static float desenhaTituloFil(int r, float y, const char *rot, int cr, int cg, i
   int est = desenhar ? ajustes_titulo_fil() : 0;
   // Home: in Cinema the simple title gains the red bar with "Ver tudo" (Acento style) and body 40/700 instead of 33/700.
   const int cine = ajustes_home_cinema();
-  const TxtEstilo estTit = cine ? TXT_ILHA_TITULO : ajustes_home_nuviofy() ? TXT_NUV_ROW_TITULO : TXT_ROW_TITULO;
+  const TxtEstilo estTit = cine ? TXT_ILHA_TITULO : hcAtiva() ? TXT_R_SECAO : homeNuv() ? TXT_NUV_ROW_TITULO : TXT_ROW_TITULO;
   if (cine && desenhar && est == 0) est = 3;
   float ar, ag, ab;
   tfAcento(&ar, &ag, &ab);
@@ -10262,12 +10441,13 @@ static float desenhaTituloFil(int r, float y, const char *rot, int cr, int cg, i
     // Only rows that draw something at the right edge reserve it (Palco's own counter included; not the Nuviofy
     // Continue row, friends or the heroes).
     const int temPilula = f->tipo != FILEIRA_SOCIAL && f->tipo != FILEIRA_HEROI &&
-                          f->tipo != FILEIRA_HEROI_DIVIDIDO && !(f->tipo == FILEIRA_CONTINUE && ajustes_home_nuviofy());
+                          f->tipo != FILEIRA_HEROI_DIVIDIDO && !(f->tipo == FILEIRA_CONTINUE && homeNuv());
     const float wP = !temPilula ? -36.0f
                    : fmaxf(txt_largura_fixa(TXT_HERO_META, ref), (float)txt_largura(TXT_HERO_META, "Ver tudo"));
     float cauda = 16.0f + 54.0f;
     if (f->verTudo) cauda += 16.0f + (float)txt_largura(TXT_HERO_META, "Ver tudo") + 4.0f + 22.0f;
-    maxT = fminf(maxW, homeConteudoDireita() - wP - 16.0f - 20.0f - x0 - cauda);
+    // Casa (2026-12-27): on the coherent home the counter is written after this tail, so both come out of maxW.
+    maxT = hcAtiva() ? maxW - cauda : fminf(maxW, homeConteudoDireita() - wP - 16.0f - 20.0f - x0 - cauda);
     if (maxT < 120.0f) maxT = 120.0f;
   }
   *tl = txt_linha_corta(estTit, rot, cr, cg, cb, 255, maxT);
@@ -10278,13 +10458,15 @@ static float desenhaTituloFil(int r, float y, const char *rot, int cr, int cg, i
     GfxRect b = { bx, cy - bh * 0.5f, bw, bh };
     gfx_cor((GfxRect){ b.x - 2, b.y - 2, b.w + 4, b.h + 4 }, 0.5f, 0, 0, 0, 0.45f);
     gfx_cor(b, 0.5f, ar, ag, ab, 1.0f);
-    if (k > 0.02f && f->verTudo) {
-      TxtLinha lv = txt_linha(TXT_HERO_META, "Ver tudo", (int)(ar * 255), (int)(ag * 255), (int)(ab * 255), 255);
+    if (!f->verTudo) return bx + 54.0f;
+    const TxtLinha lv = txt_linha(TXT_HERO_META, "Ver tudo", (int)(ar * 255), (int)(ag * 255), (int)(ab * 255), 255);
+    if (k > 0.02f) {
       float vx = bx + bw + 16.0f - (1.0f - k) * 10.0f, vy = cy - lv.h * 0.5f;
       txt_desenhar_alpha(lv, vx, vy, k);
       gfx_icone((GfxRect){ vx + lv.w + 4.0f, cy - 11.0f, 22, 22 }, "aj_chevron-right", ar, ag, ab, k);
     }
-    return bx + 54.0f;
+    // Casa (2026-12-27): the coherent home's counter comes after "Ver tudo" too, in its place from the first frame.
+    return bx + 54.0f + (hcAtiva() ? 16.0f + lv.w + 26.0f : 0.0f);
   }
   return x0 + tl->w;
 }
@@ -10405,16 +10587,16 @@ static void anelPressaoFaixa(GfxRect q, float raio, const float cor[3], float a,
   gfx_anel_fora(q, raio, 11.0f, 5.0f, cor[0], cor[1], cor[2], 0.28f * a);
   gfx_anel_fora(q, raio, 4.0f, 7.0f, cor[0], cor[1], cor[2], a);
 }
+// Casa (2026-12-27): always white (owner: "why is it red?"). It took the theme's accent, and with a white one the fixed red of the
+// progress bar, so that it would not be lost on the white focus ring: outside that ring, it reads as the ring growing thicker.
 static void desenhaAnelPressao(GfxRect q, float raioPx, float corte) {
   const float f = 18.0f;   // the ring and its halo, outside the card
   const GfxRect o = { q.x - f, q.y - f, q.w + 2.0f * f, q.h + 2.0f * f };
   const float raio = raioPx / q.h, meio = o.w * 0.5f, cx = o.x + meio;
   const float faixa = fminf(raioPx + f + 4.0f, o.h * 0.5f), lado = o.h - 2.0f * faixa;
   const float og = gfx_opacidade_grupo, a = okAnelA;
-  float s = okAnel * (2.0f * meio + lado), cor[3], l;
-  tfAcento(&cor[0], &cor[1], &cor[2]);
-  // A white accent would be lost on the white focus ring: the red of the progress bar then.
-  if (fminf(cor[0], fminf(cor[1], cor[2])) > 0.70f) { cor[0] = 0.90f; cor[1] = 0.09f; cor[2] = 0.13f; }
+  const float cor[3] = { 1.0f, 1.0f, 1.0f };
+  float s = okAnel * (2.0f * meio + lado), l;
   gfx_opacidade_grupo = 1.0f;
   l = fminf(s, meio);
   anelPressaoFaixa(q, raio, cor, a, cx - l, o.y + o.h - faixa, 2.0f * l, faixa, corte);
@@ -10432,11 +10614,14 @@ static void desenhaAnelPressao(GfxRect q, float raioPx, float corte) {
   gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte);
 }
 #include "home_continua.inc"
+static float homeUnidade(void);
+#include "home_ctx.inc"
 
 static void home_desenhar_(Uint32 agora) {
   homeResidencia();
   // Do not keep pointers to the catalogue of another frame/profile when no title screen publishes an item (folder, social or empty state).
   temItemFoco = 0;
+  cobreComeca();   // Casa (2026-12-27)
 #ifdef NV_TOUCH_UI
   if (!telefoneui_ativo()) { toqueHomeLimpar(); toqueHeroCancelar(); }
 #endif
@@ -10448,7 +10633,8 @@ static void home_desenhar_(Uint32 agora) {
   homePintadaEm = agora ? agora : 1u;
   desenhaFundo(agora);
   float pd = detail_progresso();
-  const int vazioQr = homevazio_ativo(nFileiras);   // without add-ons: the card with the QR in place of the Home
+  const int vazioQr = homevazio_ativo(planoReais());   // without add-ons: the card with the QR in place of the Home
+  if (hcAtiva() && nuvFaixaAlfa() <= 0.004f) hcTrocaOculta();   // Casa (2026-12-27): the page behind still follows the title in focus
   if ((ajustes_hero_ligado() || dinPalcoSplit() || palcoFundoModo != PALCO_ATUAL) &&
       !vazioQr && palcoFundoAlpha > 0.004f && nuvFaixaAlfa() > 0.004f) {
     gfx_opacidade_grupo = (palcoFundoModo == PALCO_ATUAL ? palcoFundoAlpha : 1.0f) * nuvFaixaAlfa();   // Casa (2026-12-22): R55
@@ -10514,19 +10700,21 @@ static void home_desenhar_(Uint32 agora) {
   if (reentra) heroAutoDesligado = 0;   // outra visita a home: o carrossel volta
   int ordemFil = 0;
   fileirasVistasEm = agora ? agora : 1u;
-  temCartaoFoco = 0;
+  temCartaoFoco = 0; cwnFoco.tem = 0;
   temAncoraFoco = 0;
   // THE LIGHT OF THE FOCUS: one sweep per new focus, none with the key held down.
   float varreFoco = revela_varre(&revVarre,
                                  focoHero ? -1 : foco.fileira * 64 + foco.coluna, agora);
   for (int r = 0; r < (fileirasOcultas || vazioQr ? 0 : nFileiras); r++) {
     TipoFileira tipo = fileiras[r].tipo;
+    if (r < MAX_FIL) filY[r] = y;   // Casa (2026-12-27): home_plano.inc
     // In portrait the visibility follows the real cut, including before the first gesture; the memory of the focus does not hide rows that are accessible.
     float fade=alfaFileiraHome(r, y, topoFil - nuvSubida, corte);
     gfx_opacidade_grupo=fade*fade*(3-2*fade)*(1.0f-cinema);
     // Casa (2026-12-18): Opera, as Debrid Stream: every row but the focused one is dimmed to 70%.
     // Casa (2026-12-18): through operaFil, so the change of row fades in 150 ms instead of snapping.
-    if (ajustes_home_opera() && r < MAX_FIL) gfx_opacidade_grupo *= operaFilPronto ? operaFil[r].val : NV_OPERA_FIL_ALFA;
+    // Casa (2026-12-27): not on the coherent home, where every row is in full light.
+    if (ajustes_home_opera() && !hcAtiva() && r < MAX_FIL) gfx_opacidade_grupo *= operaFilPronto ? operaFil[r].val : NV_OPERA_FIL_ALFA;
     const float grupoFil = gfx_opacidade_grupo;
     { int n = fileiras[r].n;
       int visivel = y < NV_TELA_H && y + NV_LEGACY_ROW_HEAD_H + alturaFil(r) > corte;
@@ -10536,7 +10724,7 @@ static void home_desenhar_(Uint32 agora) {
       else if (!visivel)
         filEntraEm[r] = 0;
       if (visivel && n > 0) ordemFil++;
-      filNAntes[r] = n;
+      filNAntes[r] = n + fileiras[r].espera;   // Casa (2026-12-27): from its outlines a row fills in place, without entering again
       // Assentou de vez: zera para o card perguntar de graca.
       if (filEntraEm[r] && (Sint32)(agora - filEntraEm[r]) >
           (Sint32)(NV_ENTRA_MS + NV_ENTRA_PASSO_MS * NV_ENTRA_MAX_COL + 40))
@@ -10582,17 +10770,32 @@ static void home_desenhar_(Uint32 agora) {
         int cr = 168 + (int)((245 - 168) * k + 0.5f);
         int cg = 173 + (int)((246 - 173) * k + 0.5f);
         int cb = 181 + (int)((249 - 181) * k + 0.5f);
-        const float maxW = homeRetratoTelefone() ? homeLarguraUtil() - 76.0f : NV_TELA_W - homeConteudoX() - 180.0f;
+        // Casa (2026-12-27): the coherent home keeps every row in full light, titles included; the counter says which one has the focus.
+        if (hcAtiva()) { cr = 245; cg = 246; cb = 249; }
+        const float maxW = homeRetratoTelefone() ? homeLarguraUtil() - 76.0f
+                         : hcAtiva() ? homeConteudoDireita() - homeConteudoX() - hcContadorLarg(r)
+                           - (strncmp(fileiras[r].catId, "ai_", 3) ? 0.0f : 22.0f + (float)txt_largura(TXT_HERO_META, "AI-powered")) : NV_TELA_W - homeConteudoX() - 180.0f;
         const int mudo = tipo == FILEIRA_SOCIAL && ajustes_amigos_estilo() == 3 && !amigosfil_convite();
+        // Casa (2026-12-27): under the poster menu's glass, or cut by its edge, the title goes with all that follows it (its width is the
+        // last frame's; the cards put the opacity of the row back).
+        static float titFim[MAX_FIL], titAlto = 40.0f;
+        if (cobreOra.n > 0 && r < MAX_FIL)
+          gfx_opacidade_grupo *= cobreAlfa((GfxRect){ homeConteudoX(), y, fmaxf(titFim[r] - homeConteudoX(), 40.0f) + (hcAtiva() ? hcContadorLarg(r) : 0.0f), titAlto });
         const float og = gfx_opacidade_grupo;
         if (tipo == FILEIRA_HEROI_DIVIDIDO) gfx_opacidade_grupo = og * divididoRotuloAlfa(k);
         fimTit = desenhaTituloFil(r, y, rotFil, cr, cg, cb, k, maxW, !mudo, &tl);
+        if (r < MAX_FIL) { titFim[r] = fimTit; titAlto = (float)tl.h; }
         gfx_opacidade_grupo = og; }
       // THE SOURCE (Trakt, Simkl...) DOES NOT APPEAR ON THE FRIENDS ROW: the person wants to know who watched and what they thought, not where the data came from. It stays only on the friend's profile (amigoperfil.c). It was the Trakt brand here.
       if(!strncmp(fileiras[r].catId,"ai_",3)) {
         TxtLinha ai=txt_linha(TXT_HERO_META,"AI-powered",183,192,219,255);
         txt_desenhar(ai,fimTit+22,y+(tl.h-ai.h)*.5f);
+        if (hcAtiva()) fimTit += 22.0f + ai.w;   // Casa (2026-12-27): the counter comes after it
       }
+      if (hcAtiva()) {   // Casa (2026-12-27): "3 of 10" right after the title, on every row that is a list of titles
+        if (tipo != FILEIRA_SOCIAL && tipo != FILEIRA_CANAIS && tipo != FILEIRA_HEROI && tipo != FILEIRA_HEROI_DIVIDIDO && fileiras[r].n > 0)
+          hcContador(r, fimTit, y, (float)tl.h);
+      } else
       if (foco.fileira == r && !focoHero && tipo == FILEIRA_PALCO) {
         char current[32], total[32];
         snprintf(current, sizeof current, "%d", colunaDaFileira(r) + 1);
@@ -10602,7 +10805,7 @@ static void home_desenhar_(Uint32 agora) {
         float x = homeConteudoDireita() - n.w - t.w;
         txt_desenhar(n, x, y + (tl.h - n.h) * .5f);
         txt_desenhar(t, x + n.w, y + (tl.h - t.h) * .5f);
-      } else if (tipo == FILEIRA_CONTINUE && ajustes_home_nuviofy()) {
+      } else if (tipo == FILEIRA_CONTINUE && homeNuv()) {
         // Casa (2026-12-14): "1 of 12" beside the title, as in the mockups.
         if (animFocoFil[r] > 0.01f && foco.colunaLembrada[r] < fileiras[r].n) {
           char pos[48];
@@ -10633,6 +10836,12 @@ static void home_desenhar_(Uint32 agora) {
         gfx_cor((GfxRect){ px - 16.0f, py - 6.0f, wP + 32.0f, lp.h + 12.0f }, 0.5f,
                 0.04f, 0.045f, 0.055f, 0.62f * aP);
         txt_desenhar_alpha(lp, px + (wP - lp.w) * 0.5f, py, aP);
+      }
+      if (cobreOra.n > 0) gfx_opacidade_grupo = grupoFil * revela_entra(filEntraEm[r], 0.0f, agora);   // Casa (2026-12-27): only the title goes
+      if (planoFalta(r)) {   // Casa (2026-12-27): home_plano.inc
+        planoSagomas(r, y, cardY);
+        y += NV_LEGACY_ROW_HEAD_H + alturaTotalFil(r) + fileiraGap();
+        continue;
       }
       if (tipo == FILEIRA_SOCIAL) {
 #ifdef NV_TOUCH_UI
@@ -10668,7 +10877,7 @@ static void home_desenhar_(Uint32 agora) {
       if (fileiras[r].verTudo) {
         int c = fileiras[r].n;
         float f = animFoco[r][c];
-        float esc = 1.0f + escalaDe(tipo) * f;
+        float esc = 1.0f + crescimentoFoco(r) * f;
         float w = lw * esc, h = artH * esc;
         float cx = homeFileiraX(r, c) + lw * 0.5f + xOffTipo(tipo);
         float cy = cardY + artH * 0.5f;
@@ -10723,7 +10932,7 @@ static void home_desenhar_(Uint32 agora) {
         for (int c = 0; c < fileiras[r].n; c++) {
           float f = animFoco[r][c];
           if (passe == 0 && f < 0.01f) continue;
-          float esc = 1.0f + escalaDe(tipo) * f;
+          float esc = 1.0f + crescimentoFoco(r) * f;
           // Casa (2026-12-13): Continue watching on the Nuviofy home keeps its box and swells as a block.
           const int emBloco = cwNuv(tipo);   // Casa (2026-12-18): not Opera's posters
           float zoom = cwEscala(r, c);
@@ -10742,9 +10951,10 @@ static void home_desenhar_(Uint32 agora) {
           // Casa (2026-12-19): with the poster expansion (expZoom) nothing of the opened card (logo, decision band, open
           // veil) is drawn: abreDeco 0. The poster already carries its title. Casa (2026-12-20): the card opens to 16:9
           // like the others and the height no longer changes, so zoomDesce stays 0.
-          const int soZoom = expZoom(r);
+          const int soZoom = expZoom(r), painel = expPainel(r);
           float zoomDesce = 0.0f;
-          const float abreDeco = soZoom ? 0.0f : abre;
+          // Casa (2026-12-27): except on the coherent home, where hcCartaoParla decides what is written on the open card.
+          const float abreDeco = soZoom && (painel || !hcAtiva() || operaCw(tipo)) ? 0.0f : abre;
           // Cascade: delay by the VISIBLE column, not the absolute one. A row scrolled until column 20 enters through the first card on the screen.
           float entra = 1.0f;
           if (filEntraEm[r]) {
@@ -10762,7 +10972,7 @@ static void home_desenhar_(Uint32 agora) {
             int er = i < 0 ? expFileira : expFecha[i].r, ec = i < 0 ? expColuna : expFecha[i].c;
             float ea = i < 0 ? expAbre : expFecha[i].abre, escF;
             if (er != r || ec < 0 || ec >= c || ea <= 0.0f) continue;
-            escF = 1.0f + escalaDe(tipo) * animFoco[r][ec];
+            escF = 1.0f + crescimentoFoco(r) * animFoco[r][ec];
             empurra += (expLarguraAberta(r, lw, artH, escF) - lw * escF) * ea;   // Casa (2026-12-19): zoom only
           }
           if (abre > 0.0f) w = lw * esc + (larguraAberta - lw * esc) * abre;
@@ -10822,7 +11032,7 @@ static void home_desenhar_(Uint32 agora) {
           // LOGO OF THE OPEN CARD ALREADY ON FOCUS. It used to be requested only when the card opened (abre > 0), after the expansion delay: the download only started there, and the logo appeared behind the card. Requesting it now, at the width of the OPEN card (the same as the drawing below), uses that delay to download and decode, and does not promote later on a different width.
           if (cItem && cItem->logo[0] && abre <= 0.01f && r == expFileira && !soZoom &&   // Casa (2026-12-19): no logo when it only zooms
               c == expColuna && expandeFil(r)) {
-            float wFim = artH * (1.0f + escalaDe(tipo)) * NV_EXP_ASPECTO;
+            float wFim = artH * (1.0f + crescimentoFoco(r)) * NV_EXP_ASPECTO;
             const char *uP = artehero_logo_sessao_larg(cItem, wFim * 0.65f);
             if (uP) (void)tex_obter_logo_larg(uP, wFim * 0.65f);
           }
@@ -10853,13 +11063,15 @@ static void home_desenhar_(Uint32 agora) {
               gfx_rect(miolo,foto,GFX_AVATAR,0,0,0,0,1,1,1,1);gfx_tex_aspect_atual=0;}
             else {char inicial[8]="?";const char *nome=cItem->socialNome[0]?cItem->socialNome:cItem->pais;
               if(nome[0]){size_t z=1;while(z<4 && (nome[z]&0xc0)==0x80)z++;memcpy(inicial,nome,z);inicial[z]=0;}
-              TxtLinha l=txt_linha(TXT_TITULO2,inicial,235,236,240,255);txt_desenhar(l,ax+(d-l.w)*.5f,ay+(d-l.h)*.5f);}
+              TxtLinha l=txt_linha_crua(TXT_TITULO2,inicial,235,236,240,255);txt_desenhar(l,ax+(d-l.w)*.5f,ay+(d-l.h)*.5f);}
             float tx=ax+d+24.0f,tw=thumbPath?arteX-tx-24.0f:w-192.0f;
-            TxtLinha nome=txt_linha_corta(TXT_CW_TITULO,cItem->socialNome[0]?cItem->socialNome:cItem->pais,245,245,247,255,tw);
+            const char *amigo=cItem->socialNome[0]?cItem->socialNome:cItem->pais;
+            // Casa (2026-12-28): a friend's name is not a text of the app; "Amigo" is, it stands for a friend without a name.
+            TxtLinha nome=txt_linha_corta_crua(TXT_CW_TITULO,!strcmp(amigo,"Amigo")?i18n(amigo):amigo,245,245,247,255,tw);
             txt_desenhar(nome,tx,conteudoTopo);
             TxtLinha acao=txt_linha_corta(TXT_MINI,cItem->socialAcao[0]?i18n(cItem->socialAcao):cItem->provNome,181,185,196,255,tw);
             txt_desenhar(acao,tx,conteudoTopo+38.0f);
-            TxtLinha titulo=txt_linha_corta(TXT_CW_META,cItem->titulo,228,231,239,255,tw);
+            TxtLinha titulo=txt_linha_corta_crua(TXT_CW_META,cItem->titulo,228,231,239,255,tw);
             txt_desenhar(titulo,tx,conteudoTopo+92.0f);
             TxtLinha ep=txt_linha_corta(TXT_MINI,(cItem->temporada||!strcmp(cItem->tipo,"series"))?cItem->direcao:i18n("Filme"),181,185,196,255,tw);
             txt_desenhar(ep,tx,conteudoTopo+130.0f);
@@ -10868,8 +11080,10 @@ static void home_desenhar_(Uint32 agora) {
             if(f>.1f){TxtLinha ver=txt_linha(TXT_MINI,"Ver perfil",235,237,244,255);txt_desenhar_alpha(ver,tx,conteudoBase-40.0f,f);}
             continue;
           }
+          const float wIntero = w;   // Casa (2026-12-27): sheet included
+          const int coperta = !focoHero && focus_indice(&foco, r, c) && cobreCard(idxCat);   // Casa (2026-12-27): the menu paints it (home_ctx.inc)
           if (tipo == FILEIRA_FICHA) {
-            desenhaFicha(cItem, px, py, w, h, f);
+            if (!coperta) desenhaFicha(cItem, px, py, w, h, f);
             w = h * 2.0f / 3.0f;   // daqui em diante, o cartaz
           }
           const char *caminho = NULL;
@@ -10893,7 +11107,7 @@ static void home_desenhar_(Uint32 agora) {
             const char *cv = arte_por_identidade(idxCat, 0),
                        *ch = soZoom ? NULL : arte_por_identidade(idxCat, formatoDeitado(tipo));
             comTitulo = arteComTitulo(cItem, ch);
-            float escF = 1.0f + escalaDe(tipo);
+            float escF = 1.0f + crescimentoFoco(r);
             GLuint tv = cv ? tex_obter_larg_qualquer(cv, lw * escF) : 0;
             GLuint th = ch && (!cv || strcmp(cv, ch)) ? tex_obter_larg_qualquer(ch, artH * escF * NV_EXP_ASPECTO) : 0;
             if (r == expFileira && c == expColuna) {
@@ -10902,7 +11116,13 @@ static void home_desenhar_(Uint32 agora) {
                 const char *uP = artehero_logo_sessao_larg(cItem, artH * escF * NV_EXP_ASPECTO * 0.65f);
                 logoOk = !uP || tex_obter_logo_larg_qualquer(uP, artH * escF * NV_EXP_ASPECTO * 0.65f) != 0;
               }
-              expPronta = soZoom ? tv != 0 : th && logoOk;   // Casa (2026-12-19)
+              // Casa (2026-12-27): on the coherent home the card opens without its picture too, when there is none to wait for: by
+              // then the highlight has handed facts and plot over to it, and nobody would tell them. A failed landscape one has its
+              // second try first (below); after that the card opens on the poster.
+              const int semBase = !cv || !cv[0] || tex_falhou(cv);
+              const int semArte = hcAtiva() && !operaCw(tipo) &&
+                                  (soZoom ? semBase : !ch || !ch[0] || (cv && !strcmp(cv, ch)) || (expRetentou && tex_falhou(ch)));
+              expPronta = soZoom ? tv != 0 || semArte : (th && logoOk) || semArte;   // Casa (2026-12-19)
               // Casa (2026-12-20): see expRetentou. tex_esquecer clears the failure record, so the next
               // frame's tex_obter_larg_qualquer asks for the art again from scratch.
               if (!th && ch && (!cv || strcmp(cv, ch)) && !expRetentou && tex_falhou(ch)) {
@@ -10912,7 +11132,7 @@ static void home_desenhar_(Uint32 agora) {
             }
             // Casa (2026-12-14): the dissolve follows the opening both ways, and is over a little before
             // it. The landscape keeps its scale while the frame widens over it, so nothing in it moves.
-            float alvo = th ? anim_clamp(abre / NV_EXP_MISTURA, 0.0f, 1.0f) : 0.0f;
+            float alvo = th ? anim_clamp(abre / (hcAtiva() ? 0.625f : NV_EXP_MISTURA), 0.0f, 1.0f) : 0.0f;
             if (!th || ajustes_animacoes_reduzidas()) *expMixP = alvo;
             else if (*expMixP < alvo) *expMixP = fminf(alvo, *expMixP + expDt * 5.0f);
             else *expMixP = fmaxf(alvo, *expMixP - expDt * 5.0f);
@@ -10921,7 +11141,10 @@ static void home_desenhar_(Uint32 agora) {
             if (th && (mistura > 0.004f || !tv)) {
               caminho = ch; tExp = th;
               if (tv && mistura < 0.999f) { caminhoBase = cv; tBase = tv; }
-            } else { caminho = cv ? cv : ch; tExp = tv; }
+            } else {
+              caminho = cv ? cv : ch; tExp = tv;
+              if (cv && ch && strcmp(cv, ch) && tex_falhou(ch)) comTitulo = 0;   // Casa (2026-12-27): the picture that had the title never came
+            }
           }
 
           // `!focoHero` IS THE CONDITION THAT WAS MISSING HERE, and it is the same defect that the focus ring had already solved ten lines above (line 1747).
@@ -10930,7 +11153,7 @@ static void home_desenhar_(Uint32 agora) {
           //
           // Effect reported by the owner: "the hero always selects the first film, no matter which one shows". It was literal: OK always opened the first card of the first row, because it was the last to write itemFoco before app.c read it.
           if (!focoHero && focus_indice(&foco, r, c)) {
-            GfxRect aqui = emBloco ? naTv : (GfxRect){ px, py, w, h };
+            GfxRect aqui = emBloco ? naTv : (GfxRect){ px, py, painel ? fminf(w, lw * esc) : w, h };
             itemFoco.indice = idxCat;
             itemFoco.rect   = aqui;
             itemFoco.arte   = caminho;
@@ -10938,6 +11161,18 @@ static void home_desenhar_(Uint32 agora) {
             itemFoco.genero = cItem ? cItem->genero : NULL;
             itemFoco.meta   = cItem ? cItem->meta : NULL;
             publicarItemFoco();
+            // Casa (2026-12-27): the whole card, for the menu's panel (HomeItem).
+            itemFoco.cartao = (GfxRect){ cx - wIntero * zoom * 0.5f, py + h * (1.0f - zoom) * 0.5f, wIntero * zoom, h * zoom };
+            itemFoco.inteiro = (GfxRect){ px, py, wIntero, h };
+            itemFoco.raio = raioDe(w, h) * h * zoom;
+            if (f > 0.01f && ajustes_borda_foco() && (homeNuv() || !ajustes_vidro()) &&
+                tipo != FILEIRA_FICHA && tipo != FILEIRA_REDONDA && tipo != FILEIRA_HEROI) {
+              itemFoco.anel = NV_ANEL_FOCO * zoom;
+              ajustes_acento(&itemFoco.anelCor[0], &itemFoco.anelCor[1], &itemFoco.anelCor[2]);
+              if (homeNuv()) itemFoco.anelCor[0] = itemFoco.anelCor[1] = itemFoco.anelCor[2] = 1.0f;
+            }
+            itemFoco.pressao = pressaoNoCard(r, c) ? okAnelA : 0.0f;
+            itemFoco.quadrado = tipo == FILEIRA_DESTAQUE_QUADRADO;
           }
           // Requests at the card's REAL width: this row is the one that multiplies. With the single 640 ceiling each poster cost 2.4 MB and the cache overflowed with ~40 textures, evicting what was still on the screen.
           GLuint t = expCartao ? tExp : caminho ? tex_obter_larg(caminho, tipo == FILEIRA_PALCO ? lw : w) : 0;
@@ -10956,8 +11191,8 @@ static void home_desenhar_(Uint32 agora) {
               tipo != FILEIRA_SOCIAL && tipo != FILEIRA_CATALOGOS &&
               tipo != FILEIRA_HEROI) {
             // Casa (2026-12-20): the poster expansion opens to 16:9 too, so the card trailer follows the same rule.
-            int expande = expandeFil(r) && r == expFileira && c == expColuna;
-            int deitadoJa = h > 1.0f && w / h >= NV_CARTAO_TRAILER_ASP;
+            int expande = expandeFil(r) && !painel && r == expFileira && c == expColuna;   // Casa (2026-12-27): no video on the panel
+            int deitadoJa = !painel && h > 1.0f && w / h >= NV_CARTAO_TRAILER_ASP;
             // WHOLE ON SCREEN: the plane never receives a rectangle outside it (on the .tpk, #188/#195, it would show what is behind the app). A poster that leaves the screen while playing stops being served, and the step closes the trailer.
             int naTela = px >= 0.0f && py >= 0.0f && px + w <= NV_TELA_W && py + h <= NV_TELA_H;
             cartaoTrailerItem = idxCat;
@@ -10970,8 +11205,9 @@ static void home_desenhar_(Uint32 agora) {
           // Casa (2026-12-20): but it does crop (cobrir on abre, not abreDeco): the poster fills the widening frame.
           CartaoFoco ck = { r, c, tipo, cItem, caminho, t, aArte, deitado, rotuloFora, abreDeco, esc, f,
                             px, py, w, h, (!focoHero && focus_indice(&foco, r, c)) ? varreFoco : 0.0f,
-                            trailerCard, caminhoBase, tBase, mistura, abre > 0.0f, zoom, zoomDesce, comTitulo };
-          pintarCartao(&ck, raio);
+                            trailerCard, caminhoBase, tBase, mistura, abre > 0.0f && !painel, zoom, zoomDesce, comTitulo,
+                            painel ? abre : 0.0f, tipo == FILEIRA_FICHA ? wIntero : 0.0f };
+          if (!coperta) pintarCartao(&ck, raio);
           if (operaCw(tipo) && c == cwInfoCol) { cwInfoX = px; cwInfoItem = cItem; }
           // "FIRST ROW PAINTED" MARKER (#7 of the performance handoff, 05/10). "first row of the network ready" and "network catalogue published" (descoberta.c) measure when the DATA is ready; nothing measured when it reached the PIXELS. Without this milestone the window the person feels at start-up cannot be measured between publishing and painting ("hero without art on time" is the biggest field pain measured in D1). Here, on the first NORMAL card of a real row that was PAINTED (pintarCartao above): once per session, on the first card. Painting a whole row just to mark it would delay the number the marker exists to measure. Hero/social/top10 do not count: they do not represent the home's common row.
           if (tPrimeiraFileiraPintada < 0 && tipo != FILEIRA_SOCIAL &&
@@ -10980,13 +11216,15 @@ static void home_desenhar_(Uint32 agora) {
             marco("primeira fileira pintada");
           }
           if (!focoHero && focus_indice(&foco, r, c)) { cartaoFoco = ck; cartaoFocoRaio = raio; temCartaoFoco = 1;
-            cartaoFoco.caminhoBase = NULL; cartaoFoco.tBase = 0; cartaoFoco.mistura = 1.0f;
+            // Casa (2026-12-27): the dissolve too, with its own copy of the path: a card half open is painted again half open.
+            snprintf(cartaoFocoBase, sizeof cartaoFocoBase, "%s", caminhoBase ? caminhoBase : "");
+            cartaoFoco.caminhoBase = caminhoBase ? cartaoFocoBase : NULL;
             snprintf(cartaoFocoArte, sizeof cartaoFocoArte, "%s", caminho ? caminho : "");
             cartaoFoco.caminho = caminho ? cartaoFocoArte : NULL; }
 
 
           // Casa (2026-12-15): the held OK: a light that runs along the edge of the card (it was a thin bar with a text on it).
-          if (cliqueNoCard(r, c)) {
+          if (cliqueNoCard(r, c) && !coperta) {
             const float zw = w * zoom, zh = h * zoom;
             desenhaClique((GfxRect){ cx - zw * 0.5f, cy - zh * 0.5f, zw, zh }, raio * zh, corte);
             if (tipo == FILEIRA_HEROI_DIVIDIDO) {   // this row has its own clip
@@ -10994,7 +11232,7 @@ static void home_desenhar_(Uint32 agora) {
               gfx_recorte(left, corte, divididoDireita() - left, NV_TELA_H - corte);
             }
           }
-          if (pressaoNoCard(r, c)) {
+          if (pressaoNoCard(r, c) && !coperta) {
             const float zw = w * zoom, zh = h * zoom;
             desenhaAnelPressao((GfxRect){ cx - zw * 0.5f, cy - zh * 0.5f, zw, zh }, raio * zh, corte);
             if (tipo == FILEIRA_HEROI_DIVIDIDO) {   // this row has its own clip
@@ -11008,9 +11246,9 @@ static void home_desenhar_(Uint32 agora) {
         gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte);
       tex_pedido_fora(0);
       if (cwInfoItem && animFocoFil[r] > 0.01f) {
-        const float wAberta = artH * (1.0f + escalaDe(tipo)) * NV_EXP_ASPECTO;
-        gfx_opacidade_grupo = grupoFil;
-        operaCwInfo(cwInfoItem, cwInfoX, cardY + artH * (1.0f + escalaDe(tipo) * 0.5f) + 16.0f,
+        const float wAberta = artH * (1.0f + crescimentoFoco(r)) * NV_EXP_ASPECTO;
+        gfx_opacidade_grupo = grupoFil * (cobreOra.n > 0 ? cobreAlfa((GfxRect){ cwInfoX, cardY + artH, wAberta, 120.0f }) : 1.0f);   // Casa (2026-12-27)
+        operaCwInfo(cwInfoItem, cwInfoX, cardY + artH * (1.0f + crescimentoFoco(r) * 0.5f) + 16.0f,
                     // Casa (2026-12-18): a fixed width while the row scrolls to open the card, or the plot reflows.
                     expandeFil(r) ? wAberta : fminf(wAberta, NV_TELA_W - NV_OPERA_X - cwInfoX),   // Casa (2026-12-19): expandeFil
                     animFocoFil[r]);
@@ -11074,7 +11312,7 @@ static void home_desenhar_(Uint32 agora) {
           r >= foco.fileira - 1 && r <= foco.fileira + 1 && !focoHero) {
         static const int VIZ[6] = { 1, -1, 2, -2, 3, -3 }, VIZ_LADO[3] = { 0, 1, -1 };
         static Uint32 vizFocoProntoEm;   // last frame the focused row's neighbours were all in hand
-        const float wA = artH * (1.0f + escalaDe(tipo)) * NV_EXP_ASPECTO;
+        const float wA = artH * (1.0f + crescimentoFoco(r)) * NV_EXP_ASPECTO;
         const int aqui = r == foco.fileira, base = aqui ? foco.coluna : foco.colunaLembrada[r];
         const int *viz = aqui ? VIZ : VIZ_LADO, nViz = aqui ? 6 : 3;
         int i;
@@ -11133,7 +11371,7 @@ static void home_desenhar_(Uint32 agora) {
 
   gfx_opacidade_grupo=1;
   // The top mask belongs to the row viewport and follows its transitions.
-  if (!fileirasOcultas && !vazioQr && corte < 96.0f &&
+  if (!fileirasOcultas && !vazioQr && corte < 96.0f && !hcAtiva() &&   // Casa (2026-12-27): there the row that leaves fades by itself
       !focoHero && foco.fileira >= 0 && foco.fileira < nFileiras &&
       (fileiras[foco.fileira].tipo == FILEIRA_HEROI ||
        fileiras[foco.fileira].tipo == FILEIRA_HEROI_DIVIDIDO)) {
@@ -11313,6 +11551,7 @@ static int home_item_focado_(HomeItem *out) {
 // Casa (2026-12-15): opening a title closes the card's trailer video at once, but the hole stayed open for a few
 // frames and the card went black under the page that grows out of it (Mi Box): the art comes back now.
 int home_pediu_abrir(void) { int v = pedidoAbrir; pedidoAbrir = 0; if (v && heroTrailerNoCartao) heroTrailerFade = 0.0f; return v; }
+int home_abriu_do_cartaz(void) { int v = pedidoDoCartaz; pedidoDoCartaz = 0; return v; }   // Casa (2026-12-27): R82
 float home_clique_onda(void) { return okCliqueFil >= 0 ? okClique : 0.0f; }   // Casa (2026-12-15): see home.h
 // O card focado e de retomada e o OK nele TOCA (Ajustes > Continuar)?
 int home_foco_retomada(void) {
@@ -11333,11 +11572,13 @@ int home_fileira_titulos(int *out, int max, int *pos) {
   const Fileira *fl;
   int c, n = 0;
   if (pos) *pos = -1;
-  if (layoutHome() != HOME_LAYOUT_DINAMICA || focoHero) return 0;
+  // Casa (2026-12-27): the saved layout, not layoutHome(): on the coherent home Essenziale draws with Moderna's geometry, and the carousel never opened.
+  if (ajustes_home_layout() != HOME_LAYOUT_DINAMICA || focoHero) return 0;
   if (foco.fileira < 0 || foco.fileira >= nFileiras) return 0;
   fl = &fileiras[foco.fileira];
   if (fl->tipo == FILEIRA_CATALOGOS || fileiraEhCanal(fl)) return 0;
   if (fl->tipo == FILEIRA_TOP10 && fl->stackN) return 0;
+  if (fl->tipo == FILEIRA_PALCO || fl->tipo == FILEIRA_HEROI_DIVIDIDO) return 0;   // Casa (2026-12-27): as before, layoutHome() answered Moderna for these two
   // CONTINUAR ASSISTINDO DOES NOT OPEN THE CAROUSEL (owner's request, 01/10): OK on the CW does what it did before it: it plays directly or opens the details directly, according to Ajustes > Continuar. This applies to "Retomar agora" and to the CW in poster style (FILEIRA_NORMAL, identified by the key), and to "Proximos episodios", which are not catalogue rows either.
   if (fl->tipo == FILEIRA_CONTINUE || fl->tipo == FILEIRA_RETORNO ||
       !strcmp(fl->chave, "continue_watching") || !strcmp(fl->chave, "upcoming_section"))
@@ -11374,17 +11615,19 @@ void home_abrir_sessao(void) {
   Uint32 agora = SDL_GetTicks();
   home_ir_topo();
   // Only derived/transient state. The cached art can be reused; choices and persisted data still belong to the profile that loaded them.
-  temItemFoco = temCartaoFoco = 0;
+  temItemFoco = temCartaoFoco = cwnFoco.tem = 0;
+  cobreProssimo.n = cobreOra.n = 0;
   memset(&itemFoco, 0, sizeof itemFoco);
   memset(&cartaoFoco, 0, sizeof cartaoFoco);
   itemFocoSessao = 0; itemFocoCatalogo = 0;
-  sair = pedidoAbrir = pedidoTocar = pedidoMenu = pedidoSair = 0;
+  sair = pedidoAbrir = pedidoTocar = pedidoMenu = pedidoSair = pedidoDoCartaz = 0;
   pedidoSocial = pedidoGuia = pedidoBiblioteca = pedidoCanal = 0;
   guiaId[0] = 0;
   okDesde = 0; okPressionando = okLongDisparado = okConsumirSoltura = 0;
   okHold = 0.0f;
   home_retomar_esquecer();
   nFileiras = nStreamBarra = nProxHome = 0;
+  nPlano = planoPend = 0;   // Casa (2026-12-27): another account's rows foresee nothing here
   memset(fileiras, 0, sizeof fileiras);
   filsAplicadas = prefsAplicadas = -1;
   memset(animFoco, 0, sizeof animFoco);
@@ -11490,5 +11733,9 @@ int home_item_focado(HomeItem *out) {
   float u = homeUnidade();
   if (!home_item_focado_(out)) return 0;
   out->rect.x *= u; out->rect.y *= u; out->rect.w *= u; out->rect.h *= u;
+  out->cartao.x *= u; out->cartao.y *= u; out->cartao.w *= u; out->cartao.h *= u;   // Casa (2026-12-27)
+  out->inteiro.x *= u; out->inteiro.y *= u; out->inteiro.w *= u; out->inteiro.h *= u;
+  out->raio *= u; out->anel *= u;
+  out->naTela = homeNaTela();
   return 1;
 }

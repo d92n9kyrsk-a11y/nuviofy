@@ -1,7 +1,7 @@
 // Top bar = the tab strip of PlxNative (widgets.rs: draw_tab_row,
 // TabStrip, Capsule) with the A27 tokens (glassdesign/brief.md 3a): pill 48,
 // track 6 around it (60 tall), gap 2, square Busca; avatar chip 60 to
-// 64 from the edge; the clock island with the SAME height, top and margin; a single ink
+// 64 from the RIGHT edge (Casa, 2026-12-27: R85), the clock island 16 to its left with the SAME height and top; a single ink
 // (gfx_chrome_tinta) that follows "Opacidade do vidro" and never drops below
 // the floor; no label cut off in pt/en/de/ru/fr.
 // The focus capsule TRAVELS (critical spring, x and width) and does not jump; the ink is
@@ -80,19 +80,18 @@ int main(void) {
     // A27: avatar chip, track and clock island are a family: same top,
     // same height (capsules with radius h/2), margins 64/64.
     assert(PERTO(g.trilha[1], NV_ILHA_Y, 0.01f) && PERTO(g.trilha[3], NV_ILHA_H, 0.01f));
-    assert(PERTO(g.trilha[1], 32.0f, 0.01f) && PERTO(NV_ILHA_MARGEM_D, g.avatar[0], 0.01f));
+    assert(PERTO(g.trilha[1], 32.0f, 0.01f) && PERTO(NV_ILHA_MARGEM_D, NV_LAYOUT_REAL_W - g.avatar[0] - g.avatar[2], 0.01f));
     cy = NV_ILHA_Y + NV_ILHA_H * 0.5f;                                 // the island line
     assert(PERTO(g.trilha[1] + g.trilha[3] * 0.5f, cy, 0.01f));
     assert(PERTO(g.y + g.h * 0.5f, cy, 0.01f));
     assert(PERTO(g.avatar[1], g.trilha[1], 0.01f) && PERTO(g.avatar[3], g.trilha[3], 0.01f));
-    assert(PERTO(g.avatar[2], g.avatar[3], 0.01f) && PERTO(g.avatar[0], 64.0f, 0.01f));
+    assert(PERTO(g.avatar[2], g.avatar[3], 0.01f) && PERTO(menu_topo_altura(), g.avatar[3], 0.01f));
     // Concentric pills on the track: the same inset at the ends and on top.
     assert(PERTO(g.x[0] - g.trilha[0], 6.0f, 0.01f));
     assert(PERTO(g.trilha[0] + g.trilha[2] - (g.x[g.n - 1] + g.w[g.n - 1]), 6.0f, 0.01f));
-    // Centered, between the avatar and the clock island, and above where the rows start.
+    // Centered, before the clock island, and above where the rows start.
     assert(PERTO(g.trilha[0] + g.trilha[2] * 0.5f, NV_LAYOUT_REAL_W * 0.5f, 1.0f));
-    assert(g.trilha[0] > g.avatar[0] + g.avatar[2]);
-    ilhaX = NV_LAYOUT_REAL_W - NV_ILHA_MARGEM_D - ilha_relogio_largura();
+    ilhaX = g.avatar[0] - 16.0f - ilha_relogio_largura();
     assert(g.trilha[0] + g.trilha[2] < ilhaX);
     assert(g.trilha[1] + g.trilha[3] < 100.0f);
     // Busca last, square; labels with breathing room on both sides.

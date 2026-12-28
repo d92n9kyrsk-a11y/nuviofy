@@ -9,7 +9,7 @@
 //    really playing it never dims. It is a single full-screen pass at the end of the frame.
 //
 // 2. INTERFACE BRIGHTNESS IN THE PLAYER. Multiplies the COLOR (not the alpha: shape and legibility stay) of what the player
-//    draws over the video; plus an automatic step when the bar stays still with the film playing.
+//    draws over the video, once nobody has pressed a key for a while: in use it is at full strength (see esmaecer_brilho_osd).
 //
 // The state machine and the calculations are pure (no SDL or GL) for the test.
 #ifndef ESMAECER_H
@@ -68,11 +68,18 @@ int   esmaecer_mudou_escuro(int *escuro);
 
 // BRILHO DO PLAYER. `escolha` indexa V_BRILHO_PLAYER (100/80/65/50%).
 float esmaecer_brilho_base(int escolha);
-// Final factor: base is 1 and, with the film playing and the interface still for more than BRILHO_AUTO_MS, one more step, with a smooth transition. Never below 0.40.
-#define BRILHO_AUTO_MS     2000u
+// Final factor. Casa (2026-12-27): the setting, a further x0.85 after 2 s and the HDR factor were all multiplied together, so with the factory
+// values the controls in the hand were at 0.64 and at 0.54 when still: grey. Now, in this one place:
+//  - in use (last key less than BRILHO_AUTO_MS ago): 1;
+//  - still: down to the setting, with the ramp. With the film playing never above BRILHO_AUTO_PASSO; paused, the setting alone (100% stays 100%).
+// The two no longer multiply. HDR (esmaecer_brilho_hdr) stays apart and multiplies both states. Never below 0.40.
+#define BRILHO_AUTO_MS     10000u
 #define BRILHO_AUTO_RAMPA  1500u
 #define BRILHO_AUTO_PASSO  0.85f
 float esmaecer_brilho_osd(int escolha, unsigned parado_ms, int tocando);
+// Casa (2026-12-27): time since the last key or pointer event, whoever received it. The player's own clock (ultimoInput) does not see the keys
+// of the sheets over it (sources, audio, subtitles, episodes, guide), and they would dim in the hand. Not reset by playback, unlike the veil's.
+unsigned esmaecer_parado_ms(unsigned agora);
 
 // 3. UI IN HDR (#205). With HDR/DV video the TV composes the UI layer (SDR) over the HDR video: the white of the UI goes to peak white and
 //    the translucent black of the veils turns a milky gray - the "whitewashed" look the owner saw on the TCL. While the video is in HDR,

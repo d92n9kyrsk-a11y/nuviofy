@@ -182,7 +182,7 @@ int legsync_pil_passo(LegSyncPil *p, const LegSyncVisao *v, unsigned agora, cons
     if (af == 2 || af == 3) {
       p->espera = 0; p->rastreia = 0;
       p->final = legsync_pilula_final(v, provedor, texto, tam);
-      p->estado = LEGSYNC_PIL_APLICADA; p->desde = agora | 1u;
+      p->estado = LEGSYNC_PIL_APLICADA; p->desde = agora ? agora : 1u;
       r |= LEGSYNC_PIL_FINAL_TARDE | (af == 2 ? LEGSYNC_PIL_LEMBRAR : 0);
     } else if (af != 1) p->espera = 0;
     return r;
@@ -204,13 +204,14 @@ int legsync_pil_passo(LegSyncPil *p, const LegSyncVisao *v, unsigned agora, cons
     if (quer != p->estado && (p->estado == LEGSYNC_PIL_PROCURANDO || (p->estado == LEGSYNC_PIL_SINCRONIZANDO && quer == LEGSYNC_PIL_APLICADA) ||
                               (p->estado == LEGSYNC_PIL_APLICADA && quer == LEGSYNC_PIL_SINCRONIZANDO && p->troca)) &&
         agora - p->desde >= LEGSYNC_PIL_MIN_MS) {
-      p->estado = quer; p->desde = agora | 1u;
+      p->estado = quer; p->desde = agora ? agora : 1u;
     }
+    // Casa (2026-12-27): never `agora | 1`: 1 ms ahead, the check below saw 4 billion ms and the notice closed as it opened.
     // The final text comes from the REAL state ("synced" only with the offset accepted).
     if (p->estado == LEGSYNC_PIL_APLICADA) {
       int antes = p->final;
       p->final = legsync_pilula_final(v, provedor, texto, tam);
-      if (p->final && !antes) p->desde = agora | 1u;
+      if (p->final && !antes) p->desde = agora ? agora : 1u;
     }
   }
   if (p->estado == LEGSYNC_PIL_APLICADA && agora - p->desde >= (p->final == 0 ? LEGSYNC_PIL_SEMSYNC_MS : LEGSYNC_PIL_APLICADA_MS))

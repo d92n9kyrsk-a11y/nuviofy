@@ -9,6 +9,8 @@ trap 'rm -rf "$dir"' EXIT
 flags=(-O1 -g -Isrc -Itests -pthread -Wall -Wextra -ffunction-sections -fdata-sections -Wl,--gc-sections)
 cat > "$dir/stub.c" <<'STUB'
 #include "addons.h"
+void debrid_tb_conferir_cedo(const char *const *hashes, int n) { (void)hashes; (void)n; }
+int debrid_tb_pronto(void) { return 0; }
 int addons_parcial_abas(AddonAba *out, int max) { (void)out; (void)max; return 0; }
 STUB
 cc "${flags[@]}" tests/fontes_debridstream.c "$dir/stub.c" src/fontesmortas.c src/fontefalha.c \

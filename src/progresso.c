@@ -313,7 +313,7 @@ int prog_gravar_local(const char *imdb, int temporada, int episodio,
   return ok;
 }
 
-int prog_aplicar_remoto(const ProgRegistro *rem) {
+static int aplicar(const ProgRegistro *rem, int daqui) {
   ProgRegistro r;
   int i;
   if (!rem || !rem->contentId[0] || !temposValidos(rem->posSeg, rem->durSeg) ||
@@ -330,10 +330,12 @@ int prog_aplicar_remoto(const ProgRegistro *rem) {
   carregar();
   i = achar(r.perfil, r.chave);
   // `tocou` does not travel: another device's position is unknown (-1), except for the echo of our own push (same position and duration, newer updated_at).
-  r.tocou = i >= 0 && fabs(r.posSeg - regs[i].posSeg) <= 5.0 &&
+  if (!daqui) r.tocou = i >= 0 && fabs(r.posSeg - regs[i].posSeg) <= 5.0 &&
             fabs(r.durSeg - regs[i].durSeg) < 1.0 ? regs[i].tocou : -1;
   if (i >= 0) {
-    if (regs[i].pendente || r.lastWatchedMs <= regs[i].lastWatchedMs) { DESTRANCAR(); return 0; }
+    // A copy made here gives way to an episode finished here and not sent yet: the account would never hear of it.
+    if ((regs[i].pendente && (!daqui || regs[i].posSeg >= regs[i].durSeg * 0.9)) ||
+        r.lastWatchedMs <= regs[i].lastWatchedMs) { DESTRANCAR(); return 0; }
   } else {
     i = abrirVaga();
     if (i < 0) { DESTRANCAR(); return 0; }
@@ -344,6 +346,8 @@ int prog_aplicar_remoto(const ProgRegistro *rem) {
   DESTRANCAR();
   return 1;
 }
+int prog_aplicar_remoto(const ProgRegistro *rem) { return aplicar(rem, 0); }
+int prog_aplicar_copia(const ProgRegistro *r) { return aplicar(r, 1); }
 
 void prog_lote_comecar(void) { TRANCAR(); loteAtivo = 1; DESTRANCAR(); }
 void prog_lote_terminar(void) {

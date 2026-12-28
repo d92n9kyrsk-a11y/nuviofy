@@ -1909,6 +1909,10 @@ __attribute__((unused)) static void negPor(const char *url, int segundos, int fi
 }
 int tex_negativas_poupadas(void) { return negAcertos; }
 
+// Casa (2026-12-27): B65. The trace of a second look at saved art (tex_cache_ricontrollo.inc), and how it is told
+// apart: its failure says nothing about the poster provider, the saved poster is good and stays.
+static TexFetchTrace ricTraccia;
+
 static char *baixarImagem(const char *url, long *n, TexFetchTrace *trace) {
   char urlLogBuf[160];
   char *corpo;
@@ -2010,7 +2014,7 @@ static char *baixarImagem(const char *url, long *n, TexFetchTrace *trace) {
     // FAILS WITH BACKOFF. Without this the URL was refetched on every item, forever.
     // On the Android path the body arrived whole and measured 0 B.
     if (corpo) negPor(url, NV_NEG_FALHA_S, 0);
-    if (posterprov_e_provedor(url)) posterprov_download_falhou(url);   // Casa (2026-12-26): stock poster from now on
+    if (trace != &ricTraccia && posterprov_e_provedor(url)) posterprov_download_falhou(url);   // Casa (2026-12-26): stock poster from now on
     free(corpo);
     return NULL;
   }
@@ -2028,7 +2032,7 @@ static char *baixarImagem(const char *url, long *n, TexFetchTrace *trace) {
     if (!ok) {
       printf("[tex] resposta nao e imagem (%ld B): %s\n", *n, urlLog(url, urlLogBuf, sizeof urlLogBuf));
       fflush(stdout);
-      if (posterprov_e_provedor(url)) posterprov_download_falhou(url);   // Casa (2026-12-26): an error page, same as no body
+      if (trace != &ricTraccia && posterprov_e_provedor(url)) posterprov_download_falhou(url);   // Casa (2026-12-26): an error page, same as no body
       free(corpo);
       return NULL;
     } }
@@ -2131,7 +2135,7 @@ static int garantirLocal(const char *url, char *dst, size_t tam, int *foiRede,
   // Only after the original fails is it written under the original URL: for the rest
   // of the app it is as if metahub had answered.
   if (!corpo) {
-    char alt[400];
+    char alt[512];   // Casa (2026-12-27): as long as CatEp.thumb, the other source of an episode photo
     if (resolverReserva(url, alt, sizeof alt, trace)) corpo = baixarImagem(alt, &n, trace);
   }
   if (!corpo) return 0;
@@ -2141,6 +2145,7 @@ static int garantirLocal(const char *url, char *dst, size_t tam, int *foiRede,
 }
 
 #else
+#include "tex_cache_ricontrollo.inc"   // Casa (2026-12-27): B65, saved art is looked at again after some days
 // DISK HIT WITHOUT A GLOBAL LOCK (22/09/2026). One fopen, 12 bytes of signature,
 // and the size. Before, this took discoMtx, the same lock that another thread's
 // download held during the write and the two folder scans. On the C9 a hit once
@@ -2195,14 +2200,14 @@ static int garantirLocal(const char *url, char *dst, size_t tam, int *foiRede,
   }
   if (!dirCache[0]) return 0;
   nomeDeCache(url, dst, tam);
-  if (acertoDisco(dst, trace)) return 1;
+  if (acertoDisco(dst, trace)) { ricVisto(url, dst); return 1; }
   if (foiRede) *foiRede = 1;
   corpo = baixarImagem(url, &n, trace);
   // METAHUB DOWN IS NOT A GREY CARD: the same image exists on TMDB by the IMDb id.
   // Only after the original fails is it written under the original URL: for the rest
   // of the app it is as if metahub had answered.
   if (!corpo) {
-    char alt[400];
+    char alt[512];   // Casa (2026-12-27): as long as CatEp.thumb, the other source of an episode photo
     if (resolverReserva(url, alt, sizeof alt, trace)) corpo = baixarImagem(alt, &n, trace);
   }
   if (!corpo) return 0;
@@ -2212,6 +2217,7 @@ static int garantirLocal(const char *url, char *dst, size_t tam, int *foiRede,
   { Uint32 persistEm = SDL_GetTicks();
     ok = gravarArquivo(dst, ".parcial", (const unsigned char *)corpo, n);
     if (trace) trace->persistMs += SDL_GetTicks() - persistEm; }
+  if (ok) ricBaixado(url, dst);
   free(corpo);
   return ok;
 }
@@ -2299,7 +2305,7 @@ static int baixarParaItem(int idx, const char *url, char *dst, size_t tam, int *
       corpo = (unsigned char *)baixarImagem(url, &n, trace);
     }
     if (!corpo) {
-      char alt[400];
+      char alt[512];   // Casa (2026-12-27): as long as CatEp.thumb, the other source of an episode photo
       if (resolverReserva(url, alt, sizeof alt, trace)) corpo = (unsigned char *)baixarImagem(alt, &n, trace);
     }
     if (!corpo) return 0;
@@ -2364,16 +2370,17 @@ static int baixarParaItem(int idx, const char *url, char *dst, size_t tam, int *
       SDL_UnlockMutex(mtx); }
     nomeDeCache(url, dst, tam);
     if (foiRede) *foiRede = 0;
-    if (acertoDisco(dst, trace)) return 1;
+    if (acertoDisco(dst, trace)) { ricVisto(url, dst); return 1; }
     if (!gravacaoPendente(dst, &corpo, &n)) {
       if (foiRede) *foiRede = 1;
       corpo = (unsigned char *)baixarImagem(url, &n, trace);
       if (!corpo) {
-        char alt[400];
+        char alt[512];   // Casa (2026-12-27): as long as CatEp.thumb, the other source of an episode photo
         if (resolverReserva(url, alt, sizeof alt, trace))
           corpo = (unsigned char *)baixarImagem(alt, &n, trace);
       }
       if (!corpo) return 0;
+      ricBaixado(url, dst);
       if (n >= 6 && !memcmp(corpo, "GIF8", 4)) {
         Uint32 persistEm = SDL_GetTicks();
         int ok = gravarArquivo(dst, ".parcial", corpo, n);

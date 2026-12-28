@@ -4,6 +4,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/time.h>
+
+// The clock of the pause, moved forward by hand.
+static time_t oltre;
+time_t time(time_t *t) { struct timeval v; gettimeofday(&v, NULL); if (t) *t = v.tv_sec + oltre; return v.tv_sec + oltre; }
+static void metaprov_scadere_pausa_prova(void) { oltre += METAPROV_PAUSA_S + 1; }
 
 unsigned int SDL_GetTicks(void) { return 0; }
 void marco(const char *m) { (void)m; }
@@ -17,6 +25,7 @@ static int falhas;
 #define CHECK(c) do { if (!(c)) { printf("FALHOU %s:%d  %s\n", __FILE__, __LINE__, #c); falhas++; } } while (0)
 
 // Rede falsa: roteia por host; cada chamada fica registrada.
+static volatile int ritardoNuvio;   // ms the fake Nuvio takes
 static int nNuvio, nCine, segNuvio, segCine;
 static char ultimaNuvio[600];
 static int  stNuvio = 200, stCine = 200;
@@ -25,6 +34,7 @@ static char *falso(const char *url, int seg, int *st, void *ctx) {
   (void)ctx;
   if (strstr(url, "catalog.nuvio.tv")) {
     nNuvio++; segNuvio = seg; snprintf(ultimaNuvio, sizeof ultimaNuvio, "%s", url);
+    if (ritardoNuvio) usleep((useconds_t)ritardoNuvio * 1000u);
     *st = stNuvio;
     return stNuvio == 200 && corpoNuvio ? strdup(corpoNuvio) : NULL;
   }
@@ -132,6 +142,40 @@ int main(void) {
   c = metaprov_meta_com("series", "tt3", 10, falso, NULL, &prov);
   CHECK(nNuvio == 1);                                                 // 5xx tambem pausa
   free(c);
+
+  // Casa (2026-12-27): --- after a failure Nuvio is in doubt: Cinemeta is asked AT THE SAME TIME, until three good answers in a row ---
+  { struct timespec t0, t1; long ms;
+    zera(); stNuvio = 0; corpoCine = META_CINE;
+    c = metaprov_meta_com("series", "tt2", 10, falso, NULL, &prov); free(c);       // fails: pause and doubt
+    CHECK(!metaprov_nuvio_primeiro("tt3"));
+    metaprov_scadere_pausa_prova();                                                // the minute is over, the doubt is not
+    CHECK(!metaprov_nuvio_primeiro("tt3"));
+    // Still hanging: the title does not wait for it.
+    nNuvio = nCine = 0; ritardoNuvio = 400;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    c = metaprov_meta_com("series", "tt3", 10, falso, NULL, &prov);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+    CHECK(c && prov == METAPROV_CINEMETA && nCine == 1 && ms < 200); free(c);
+    // One probe at a time: a second title asked meanwhile adds nothing to a server that is not answering.
+    c = metaprov_meta_com("series", "tt4", 10, falso, NULL, &prov);
+    CHECK(c && prov == METAPROV_CINEMETA && nCine == 2); free(c);
+    usleep(600000);
+    CHECK(nNuvio == 1);
+    // It answers again, but later than Cinemeta: three times, then it is trusted and it is asked alone.
+    metaprov_scadere_pausa_prova(); stNuvio = 200; corpoNuvio = META_OK; ritardoNuvio = 40; nNuvio = nCine = 0;
+    for (int i = 0; i < METAPROV_FIDUCIA; i++) {
+      c = metaprov_meta_com("series", "tt5", 10, falso, NULL, &prov); CHECK(c != NULL); free(c); usleep(120000); }
+    CHECK(nNuvio == METAPROV_FIDUCIA && nCine == METAPROV_FIDUCIA && metaprov_nuvio_primeiro("tt5"));
+    ritardoNuvio = 0; nNuvio = nCine = 0;
+    c = metaprov_meta_com("series", "tt5", 10, falso, NULL, &prov);
+    CHECK(c && prov == METAPROV_NUVIO && nNuvio == 1 && nCine == 0); free(c);
+    // In doubt and Cinemeta does not know the title: Nuvio's answer is waited for.
+    zera(); stNuvio = 0; c = metaprov_meta_com("series", "tt6", 10, falso, NULL, &prov); free(c);
+    metaprov_scadere_pausa_prova(); stNuvio = 200; stCine = 404; corpoNuvio = META_OK; ritardoNuvio = 60;
+    c = metaprov_meta_com("series", "tt6", 10, falso, NULL, &prov);
+    CHECK(c && prov == METAPROV_NUVIO); free(c);
+    ritardoNuvio = 0; }
 
   // --- meta: prazo do Nuvio nunca passa do prazo do chamador ---
   zera(); corpoNuvio = META_OK;

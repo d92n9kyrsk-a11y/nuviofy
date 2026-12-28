@@ -94,6 +94,8 @@ const char *trailer_dono_imdb(void);
 // Takes the open trailer (outside full screen) to `r` with `som`, WITHOUT changing the
 // source or reopening the player. 0 when there is nothing to take.
 int  trailer_continuar(GfxRect r, int som);
+// Casa (2026-12-27): R82: the trailer in a window goes full screen without reopening. 0 = there was none to enlarge.
+int  trailer_ampliar(int som);
 // 1 with the trailer open and with sound (the effective `som` of the last trailer_abrir).
 int  trailer_com_som(void);
 // Full-screen mode keyboard. 1 when it consumed the key.

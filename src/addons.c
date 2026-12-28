@@ -2,6 +2,7 @@
 #include "plugins.h"
 #include "idbase.h"
 #include "armids.h"
+#include "animepar.h"
 #include "idcanal.h"
 #include "idioma.h"
 #include "linguas.h"
@@ -91,6 +92,7 @@ static struct {
   char metaPref[ADD_PREF_MAX][ADD_PREF_TAM]; int nMetaPref;
   char streamTipos[64];
   char streamPref[ADD_PREF_MAX][ADD_PREF_TAM]; int nStreamPref;
+  char legPref[ADD_PREF_MAX][ADD_PREF_TAM]; int nLegPref;   // Casa (2026-12-28): the same for "subtitles", see legIdDoAddon
   WsDecl ws;     // resource "watch_state" v2 (watchstate.h); zerado = nao participa
 } addon[ADD_MAX];
 static pthread_mutex_t addonTrava = PTHREAD_MUTEX_INITIALIZER;
@@ -106,6 +108,7 @@ typedef struct {
   int ativo, fonte, legenda, sondado, capPresumida, soVivo, mudoSeg;
   char streamTipos[64];
   char streamPref[ADD_PREF_MAX][ADD_PREF_TAM]; int nStreamPref;
+  char legPref[ADD_PREF_MAX][ADD_PREF_TAM]; int nLegPref;
 } AddonPedido;
 static uint64_t hashTexto(uint64_t h, const char *s) {
   for (; s && *s; s++) { h ^= (unsigned char)*s; h *= UINT64_C(1099511628211); }
@@ -129,6 +132,8 @@ static void copiarPedido(int i, AddonPedido *p) {
   snprintf(p->tipoCanal, sizeof p->tipoCanal, "%s", addon[i].tipoCatalogo);
   p->nStreamPref = addon[i].nStreamPref;
   memcpy(p->streamPref, addon[i].streamPref, sizeof p->streamPref);
+  p->nLegPref = addon[i].nLegPref;
+  memcpy(p->legPref, addon[i].legPref, sizeof p->legPref);
 }
 static AddonPedido *capturarPedidos(uint64_t sessao, int *n, unsigned *versao) {
   AddonPedido *p = NULL;
@@ -1384,6 +1389,26 @@ static void publicarLegendas(LegBusca *B, int final) {
   free(achadas);
 }
 
+// Casa (2026-12-28): B71. The episode's id for ONE subtitle add-on. An anime opened from the list of an anime site now plays
+// with the id of the whole series ("tt27432264:3:5", animepar.h), and AniSync, whose list it was, declares only
+// "kitsu"/"mal"/"anilist": it is through this very request that it learns what is being watched and marks it on
+// MyAnimeList, so it has to be asked with the id of its own entry ("kitsu:50021:5"). Only for an add-on that DECLARES
+// prefixes, none of them the title's, one of them the entry's. 1 with the id in `dst`.
+static int legIdDoAddon(const AddonPedido *a, const char *id, char *dst, size_t n) {
+  int k, aceita = 0;
+  if (!animepar_id_episodio || a->nLegPref <= 0) return 0;
+  for (k = 0; k < a->nLegPref; k++) {
+    size_t l = strlen(a->legPref[k]);
+    if (l && !strncmp(id, a->legPref[k], l)) return 0;
+  }
+  if (!animepar_id_episodio(id, dst, n)) return 0;
+  for (k = 0; k < a->nLegPref && !aceita; k++) {
+    size_t l = strlen(a->legPref[k]);
+    aceita = l && !strncmp(dst, a->legPref[k], l);
+  }
+  return aceita;
+}
+
 static void *buscarUmAddon(void *u) {
   LegFio *F = u;
   LegBusca *B = F->B;
@@ -1392,16 +1417,18 @@ static void *buscarUmAddon(void *u) {
   if (B->origens) origem = &B->origens[F->i];
   else { pthread_mutex_lock(&addonTrava); copiarPedido(F->i, &copia); pthread_mutex_unlock(&addonTrava); origem = &copia; }
   int i = F->i, array = 0, recebidas = 0, gi, comExtras = 0, recuou = 0, cortadas = 0;
-  char url[NV_ADDON_PEDIDO_MAX], *corpo = NULL;
-  const char *p, *q;
+  char url[NV_ADDON_PEDIDO_MAX], *corpo = NULL, idDele[64];
+  const char *p, *q, *idPedido = B->id;
+  int temporada = B->temporada;   // of the answers: the entry's own numbering is another one, so it is not checked
   RedeMedida medida = {0};
   LegLote *lote = calloc(1, sizeof *lote);
   if (!lote) return NULL;
   if ((!nv_perfil_sessao_atual(B->sessao) || pedidoMudou(B->geracao)) || !origem->ativo) { free(lote); return NULL; }
+  if (legIdDoAddon(origem, B->id, idDele, sizeof idDele)) { idPedido = idDele; temporada = -1; }
   // With extras (#201) when there are any; the old format remains the request for whoever does not know
   // the file. The protocol says extras are optional, but an add-on that answers 4xx/5xx to the path with
   // extras gets the old request right after: a generic subtitle is better than none.
-  if (B->extras[0] && legextras_url(url, sizeof url, origem->base, B->tipo, B->id, B->extras)) {
+  if (B->extras[0] && legextras_url(url, sizeof url, origem->base, B->tipo, idPedido, B->extras)) {
     comExtras = 1;
     corpo = rede_baixar_medido_controle(url, LEG_TETO_S, NULL, NULL, &medida);
     if ((!nv_perfil_sessao_atual(B->sessao) || pedidoMudou(B->geracao))) { free(corpo); free(lote); return NULL; }
@@ -1409,7 +1436,7 @@ static void *buscarUmAddon(void *u) {
   }
   if (!comExtras || recuou) {
     memset(&medida, 0, sizeof medida);
-    corpo = nv_addon_pedido_coube(origem->nome, legextras_url(url, sizeof url, origem->base, B->tipo, B->id, NULL)
+    corpo = nv_addon_pedido_coube(origem->nome, legextras_url(url, sizeof url, origem->base, B->tipo, idPedido, NULL)
                              ? (int)strlen(url) : (int)sizeof url, sizeof url)
             ? rede_baixar_medido_controle(url, LEG_TETO_S, NULL, NULL, &medida) : NULL;
   }
@@ -1440,7 +1467,7 @@ static void *buscarUmAddon(void *u) {
       js_texto(q, f, "id", id, sizeof id);
       // Subtitle Sync serves explanatory SRTs as notice-* entries, not dialogue.
       if (!strncmp(id, "error.", 6) || !strncmp(id, "notice-", 7)) { q = js_prox(f); continue; }
-      if (*q == '{' && episodioCorreto(q, f, B->temporada, B->episodio) &&
+      if (*q == '{' && episodioCorreto(q, f, temporada, B->episodio) &&
           (js_texto(q, f, "lang", l, sizeof l) ||
            js_texto(q, f, "language", l, sizeof l))) {
         // "PORTUGUESE" / "Portuguese (Brazil)" / "por" / "pt-BR" become one single code; before, the name went in
@@ -2108,6 +2135,8 @@ static void capacidadesDoManifesto(int i, const char *corpo) {
       free(trecho); } }
   lerDeclaracao(corpo, r, "meta", addon[i].metaTipos, addon[i].metaPref, &addon[i].nMetaPref);
   lerDeclaracao(corpo, r, "stream", addon[i].streamTipos, addon[i].streamPref, &addon[i].nStreamPref);
+  { char tipos[64];   // the types are not used: the old request goes to every subtitle add-on
+    lerDeclaracao(corpo, r, "subtitles", tipos, addon[i].legPref, &addon[i].nLegPref); }
   addon[i].catalogo = cat;
   // Atomic: discovery may republish the manifest (addons_manifesto_lido) while a search thread reads the source in
   // semStreamSondado.
@@ -2447,6 +2476,20 @@ static int streamAceita(const AddonPedido *a, const char *id) {
   return 0;
 }
 
+// Casa (2026-12-28): B71. The ids of an episode whose entry on the anime sites is KNOWN (animepar.h): the entry's own first,
+// then what ARM has for that entry. ARM is not asked from the "tt" side: it says which season an entry is, not where in
+// the season it starts, so for the second part of a season it would give the episodes of the first.
+static int idsDaParte(const char *id, const char *tipo, char (*alt)[ARM_ALT_TAM], int max) {
+  char daParte[ARM_ALT_TAM], outros[ARM_COLS + 1][ARM_ALT_TAM];
+  int n = 0, k, m;
+  if (!animepar_id_episodio || max < 1 || !animepar_id_episodio(id, daParte, sizeof daParte)) return 0;
+  snprintf(alt[n++], ARM_ALT_TAM, "%s", daParte);
+  m = arm_ids_stream(daParte, tipo, outros, ARM_COLS + 1);
+  for (k = 0; k < m && n < max; k++)
+    if (!idbase_e_imdb(outros[k])) snprintf(alt[n++], ARM_ALT_TAM, "%s", outros[k]);
+  return n;
+}
+
 // Query each declared mapped namespace once; ARM returns unique alternate IDs.
 static int streamIdsExtras(Consulta *c, const AddonPedido *a, int cobreOriginal,
                            char (*out)[ARM_ALT_TAM]) {
@@ -2467,7 +2510,8 @@ static int streamIdsExtras(Consulta *c, const AddonPedido *a, int cobreOriginal,
   pthread_mutex_lock(&arm->trava);
   if (!arm->feito) {
     arm->feito = 1;
-    arm->n = arm_ids_stream(c->id, c->tipo, arm->alt, ARM_COLS + 1);
+    arm->n = idsDaParte(c->id, c->tipo, arm->alt, ARM_COLS + 1);
+    if (!arm->n) arm->n = arm_ids_stream(c->id, c->tipo, arm->alt, ARM_COLS + 1);
     if (arm->n > 0) {
       printf("[addons] ARM: %d ids do mesmo titulo para as fontes\n", arm->n);
       fflush(stdout);

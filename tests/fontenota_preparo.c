@@ -13,7 +13,7 @@ static void configure(int first, int priority) {
   char path[1024];
   snprintf(path, sizeof path, "%s/ajustes.txt", getenv("NUVIO_DADOS"));
   FILE *f = fopen(path, "w"); assert(f);
-  fprintf(f, "fonteAutoLocal %d\nfontePrioridadeLocal %d\nfonteIdiomaAudioLocal %d\n",
+  fprintf(f, "fonteAutoLocal %d\nfontePrioridadeLocal %d\nfonteIdiomaReqLocal 1\nfonteIdiomaAudioLocal %d\n",
           first, priority, 1);
   fclose(f);
   ajustes_dir(getenv("NUVIO_DADOS"));
@@ -24,8 +24,8 @@ static void language(int enabled) {
   char path[1024];
   snprintf(path, sizeof path, "%s/ajustes.txt", getenv("NUVIO_DADOS"));
   FILE *f = fopen(path, "w"); assert(f);
-  fprintf(f, "fonteAutoLocal 0\nfontePrioridadeLocal 1\nfonteIdiomaAudioLocal %d\n",
-          enabled ? 0 : 1);
+  fprintf(f, "fonteAutoLocal 0\nfontePrioridadeLocal 1\nfonteIdiomaReqLocal %d\nfonteIdiomaAudioLocal %d\n",
+          enabled ? 0 : 1, enabled ? 0 : 1);
   fclose(f);
   ajustes_dir(getenv("NUVIO_DADOS"));
   assert(ajustes_fonte_idioma_audio() == enabled);

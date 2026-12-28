@@ -20,5 +20,16 @@
 // serves the log, which comes out once per press.
 void segurar_quadro(Uint32 agora);
 int segurar_venceu(Uint32 agora, Uint32 desde, const char *tela);
+// Casa (2026-12-27): the time to arm with. `SDL_GetTicks() | 1` keeps 0 free for "not armed", but on an even tick it is 1 ms
+// in the future: a release read in the same millisecond made `now - desde` 4 billion, and a tap counted as a hold.
+static inline Uint32 segurar_desde(void) { Uint32 t = SDL_GetTicks(); return t ? t : 1u; }
+
+// Casa (2026-12-27): THE TAIL OF A HELD OK. A held OK acts while the finger is still on the button, on every screen, so
+// what it opens finds that OK down: its repeats and its release must reach nobody, or the new screen takes them as a
+// press. app.c passes every event to segurar_tecla before anyone reads it and drops those segurar_consome claims; who
+// acts on a hold (or opens something on a KEYDOWN) calls segurar_engolir.
+void segurar_tecla(const SDL_Event *e);
+void segurar_engolir(void);                 // the OK that is down now has been used (nothing when it is up)
+int  segurar_consome(const SDL_Event *e);   // 1 = that tail: nobody reads it
 
 #endif

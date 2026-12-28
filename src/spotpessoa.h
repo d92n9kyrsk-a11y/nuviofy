@@ -41,6 +41,9 @@ void spotpessoa_pedir(const char *termo, unsigned agora);
 void spotpessoa_atualizar(unsigned agora);
 // How many people there are for `termo`; -1 while there is no answer yet.
 int  spotpessoa_n(const char *termo);
+// Casa (2026-12-27): 1 while the answer for `termo` is still on its way (the typing wait included). A search that FAILED is an answer
+// too: the page waits for this one before it shows the results, and must not wait for a network that is not there.
+int  spotpessoa_pendente(const char *termo);
 int  spotpessoa_item(const char *termo, int i, SpotPessoa *out);
 // Muda quando chega resposta nova: o Spotlight remonta.
 unsigned spotpessoa_geracao(void);

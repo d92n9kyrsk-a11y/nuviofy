@@ -112,6 +112,16 @@ static void abertura(void) {
   CHECK(!inicio_abre_vencida(&g));
   g.desdeMs = INICIO_ABRE_PESADO_MS + 1;
   CHECK(inicio_abre_vencida(&g));
+  // Casa (2026-12-26): B55, an add-on preparing the video holds the playlist up to 29 s with no sign of life.
+  memset(&g, 0, sizeof g);
+  g.proximaSemPerda = 1; g.prepara = 1; g.desdeMs = 32000; g.amostrasBytes = -1;
+  CHECK(!inicio_abre_vencida(&g));
+  g.dadoChegando = 1; CHECK(!inicio_abre_vencida(&g));
+  g.desdeMs = INICIO_ABRE_PREPARA_MS + 1; CHECK(inicio_abre_vencida(&g));
+  g.pesado = 1; CHECK(!inicio_abre_vencida(&g));
+  CHECK(inicio_url_prepara("https://a/hls/t/index.m3u8?event=1") && inicio_url_prepara("http://a/x.m3u8"));
+  CHECK(!inicio_url_prepara("https://a/film.mkv") && !inicio_url_prepara("https://a/film.mkv?from=x.m3u8"));
+  CHECK(!inicio_url_prepara("") && !inicio_url_prepara(NULL));
   // Casa (2026-12-23): Inception 4K on the Mi Box. 128 MB read, nothing in the sample queue: stuck, loses at 8 s even
   // when heavy and with a worse next one.
   memset(&g, 0, sizeof g);

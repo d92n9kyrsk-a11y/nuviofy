@@ -2237,12 +2237,20 @@ void gfx_veu_base(GfxRect card, float raio, float fracao, float alfa) {
 // sub-rectangle fall where the ramp is already zero, so the rounded SDF there erases nothing, and the
 // top corners are those of the card (same radius in pixels, same edge). The pixel is the same; the
 // submitted area drops to `alcance` + radius.
+// Casa (2026-12-27): what the selection of a list leaves behind it when it goes up or down (gfx_lg_rastro.inc): where the
+// selection now being drawn is and its tails, on the screen's layout before the transforms. Full only while that
+// selection draws itself; a flat layer laid in its very box (a tint, a ring, the light on its top) is then joined with
+// them (lgRastroPlano: 1 = it drew it).
+#define LG_RASTRO_N 3
+static struct { int n; unsigned quadro; GfxRect s, c[LG_RASTRO_N]; float tondo[LG_RASTRO_N]; } lgRastro;   // tondo: how much rounder each is than the row's own corners
+static int lgRastroPlano(GfxRect r, float raio, float esp, float topo, float cr, float cg, float cb, float ca);
 void gfx_brilho_topo(GfxRect r, float raio, float alcance,
                      float cr, float cg, float cb, float ca) {
   float rpx, h2;
   GfxRect f;
   if (r.w <= 0.0f || r.h <= 0.0f || ca <= 0.001f || alcance <= 0.0f) return;
   if (alcance > 1.0f) alcance = 1.0f;
+  if (lgRastro.n && lgRastroPlano(r, raio, 0.0f, alcance, cr, cg, cb, ca)) return;   // Casa (2026-12-27)
   rpx = raio * r.h;   // o shader mede o raio pela ALTURA (ver sdf em FS_SDF)
   if (rpx < 0.0f) rpx = 0.0f;
   h2 = r.h * alcance + rpx + 1.0f;
@@ -3155,6 +3163,7 @@ void gfx_cor(GfxRect r, float raio, float cr, float cg, float cb, float ca) {
   // Casa (2026-12-12): the radius is a fraction of the height, so a thin upright bar asking for 0.5
   // came out as a splinter (two pointed ends). Half the width is the most a corner can take.
   if (r.w < r.h && r.h > 0.0f && raio > 0.5f * r.w / r.h) raio = 0.5f * r.w / r.h;
+  if (lgRastro.n && lgRastroPlano(r, raio, 0.0f, 0.0f, cr, cg, cb, ca)) return;   // Casa (2026-12-27)
   gfx_rect(r, 0, GFX_COR, 0, 0, 0, raio, cr, cg, cb, ca);
 }
 // SHADOW UNDER AN OPAQUE PANEL, WITHOUT THE CORE. The shadow (GFX_SOMBRA) of an island covers the
@@ -3749,6 +3758,7 @@ void gfx_anel_luz(GfxRect r, float raio, float esp, float ca) {
 static void anelModo(GfxRect r, float raio, float esp, float luz,
                      float cr, float cg, float cb, float ca) {
   if (r.h <= 0.0f || esp <= 0.0f) return;
+  if (lgRastro.n && luz == 0.0f && lgRastroPlano(r, raio, esp, 0.0f, cr, cg, cb, ca)) return;   // Casa (2026-12-27)
   // A ring has no fill: past max(corner, stroke) + 2 px inside the rect the
   // shader writes alpha 0. Large rings draw only the four border strips (same
   // rect, other uSub, so each fragment is identical to the whole draw). Only
@@ -5340,6 +5350,7 @@ float gfx_vidro_lente_tira(int id, int tem, GfxRect aba, float raio, float ax, f
   ajustes_acento(&cor[0], &cor[1], &cor[2]);
   return lgLenteViaja(id, tem, aba, raio, ax, ay, 0, 0.12f, cor, a, fraco, onde);
 }
+void gfx_vidro_lente_dono(int dono, GfxRect agora) { lgDono.on = 1; lgDono.id = dono + 1; lgDono.r = agora; }   // Casa (2026-12-27): see gfx.h
 // Casa (2026-12-22): a row of buttons with one lens (see vidGrp). The caller draws its row twice:
 //   if (gfx_vidro_grupo(id, 1)) { ...the row...; gfx_vidro_grupo(id, 2); }
 //   ...the row...; gfx_vidro_grupo(id, 0);
@@ -5370,6 +5381,10 @@ int gfx_vidro_grupo(int id, int fase) {
   lgFusaoFecha();   // Casa (2026-12-25)
   vidGrp.fase = 0;
   return 0;
+}
+void gfx_vidro_grupo_ancora(float ax, float ay, float a) {   // Casa (2026-12-27): see gfx.h
+  if (vidGrp.fase != 1) return;
+  vidGrp.temAnc = 1; vidGrp.ax = ax; vidGrp.ay = ay; vidGrp.aAnc = a;
 }
 // Casa (2026-12-25): THE FOCUS OF A LIST AS ONE LIQUID SELECTION. The owner, after the row of buttons of the title
 // page: "the drop movement though will have to be everywhere, also when one goes up and down through the settings and
@@ -5432,7 +5447,11 @@ void gfx_foco_grupo(int id, float ax, float ay) {
     const FocoNota *n = &focoGrp[k].alvo;
     GfxRect c;
     if (lgFocoGota(id, 1, (GfxRect){ ax + n->r.x, ay + n->r.y, n->r.w, n->r.h }, ax, ay, &c)) {
-      n->des(c, fminf(n->raioPx, 0.5f * fminf(c.w, c.h)), n->f, n->a);
+      // Casa (2026-12-26): a list's selection drawn as a bubble has the reflections of one on its way (lgBolhaReflexo).
+      lgRvAgora = lgFocoRv;
+      n->des(c, fminf(n->raioPx, 0.5f * fminf(c.w, c.h)), n->f, n->a * lgMenuFoco);   // Casa (2026-12-27): (lgMenuFoco: in a menu that is growing)
+      lgRvAgora = 0.0f;
+      lgRastroFecha();   // Casa (2026-12-27): opened by lgFocoGota: only what `des` drew is joined with the tails
       focoGrp[k].desenhou = 1;
     }
   } else lgFocoGota(id, 0, (GfxRect){ 0, 0, 0, 0 }, ax, ay, NULL);
@@ -5453,12 +5472,16 @@ int gfx_foco_viaja(GfxRect r, float raioPx, float f, float a, GfxFocoDesenho des
     for (j = 0; j < focoGrp[focoGrpAtual].nAnt; j++)
       if (focoMesma(&focoGrp[focoGrpAtual].ant[j].r, &n->r)) { n->sobe = f > focoGrp[focoGrpAtual].ant[j].f + 0.0005f; break; }
   }
+  // Casa (2026-12-27): the first frame of a list that takes over its neighbour's selection (lgFocoHerda): that one is
+  // still drawn where it was, so the row does not light up at the end of the way for one frame before it sets out.
+  if (!focoGrp[focoGrpAtual].desenhou && lgFocoVizinho(NULL, focoGrp[focoGrpAtual].id)) return 1;
   return focoGrp[focoGrpAtual].desenhou;
 }
 // A screen that already keeps one focus surface for its rows (the settings' index) only asks where it is.
 int gfx_foco_gota(int id, int tem, GfxRect alvo, float ax, float ay, GfxRect *corpo) {
   return id && lgFocoGotaOk() && lgFocoGota(id, tem, alvo, ax, ay, corpo);
 }
+void gfx_foco_gota_fim(void) { lgRastroFecha(); }   // Casa (2026-12-27): see gfx.h
 // The same pill without the press swell, for pieces clipped inside a bar (the swell would end on a hard edge).
 void gfx_vidro_botao_lente(GfxRect r, float raio, float foco, float a) { vidroBotaoFoco(r, raio, foco, a, 0, NULL); }
 // Casa (2026-12-22): THE BODY OF A GROUP OF BUTTONS (Liquid Glass UI's GlassButtonGroup: "the buttons share a single lens:
@@ -5924,8 +5947,12 @@ static GLuint smartphoneObter(void) {
 // small icons and they came back a few frames after the labels, so "Resume" showed without its play
 // triangle and the "more" button showed empty (owner photo of the Opera hero, 18/12). Now each icon
 // is read once from the local package (a 128 px PNG, about 1 ms) and kept for the whole GL context,
-// so an icon is drawn in the same frame as its label. 64 KiB of texture each; the app uses a few dozen.
-#define ICONES_FIXAS_MAX 96
+// so an icon is drawn in the same frame as its label. 64 KiB of texture each (85 with the pyramid).
+// Casa (2026-12-27): 96 -> 256. The code names 147 different icons (72 in Settings alone), so a session that walked
+// through Settings filled the table, and every icon after the 96th went back to the art cache: late and evictable,
+// the very defect this table removed. 256 holds the whole package (225 files, 19 MB with their pyramids at the
+// very worst; only the icons actually drawn are loaded). The lookup stays a linear scan of short names.
+#define ICONES_FIXAS_MAX 256
 typedef struct { char nome[40]; GLuint tex; } IconeFixa;
 static IconeFixa iconesFixas[ICONES_FIXAS_MAX];
 static int nIconesFixas;
@@ -6065,6 +6092,23 @@ void gfx_sem_recorte(void) {
   }
   glDisable(GL_SCISSOR_TEST); recorteAtivo = 0;
 }
+// Casa (2026-12-27): the same rounded cut for the Home's highlight, whose pictures slide INSIDE the card (gfx.h).
+static struct { int on; float x0, y0, x1, y1, raio; } molduraAnt;
+void gfx_moldura_abrir(GfxRect r, float raio) {
+  const float w0 = fmaxf(r.w, 1.0f);
+  memcpy(&molduraAnt, &gfxMoldura, sizeof molduraAnt);
+  if (miniAtiva) return;
+  GFX_TR_RECT(r.x, r.y, r.w, r.h);
+  if (escAtiva != 1.0f) { r.x *= escAtiva; r.y *= escAtiva; r.w *= escAtiva; r.h *= escAtiva; }
+  gfxMoldura.x0 = fmaxf(r.x, 0.0f); gfxMoldura.y0 = r.y; gfxMoldura.x1 = fminf(r.x + r.w, NV_TELA_W); gfxMoldura.y1 = r.y + r.h;
+  gfxMoldura.raio = raio * r.w / w0;
+  gfxMoldura.on = 1;
+  gfx_sem_recorte();
+}
+void gfx_moldura_fechar(void) {
+  memcpy(&gfxMoldura, &molduraAnt, sizeof molduraAnt);
+  gfx_sem_recorte();
+}
 // Casa (2026-12-22): the quad of gfx_rect, r in screen layout units, cut to the round corners of gfxMoldura.
 static void molduraDesenhar(GfxRect r) {
   const float ra = gfxMoldura.raio, y0 = gfxMoldura.y0, y1 = gfxMoldura.y1, ex = (float)telaW / NV_TELA_W, ey = (float)telaH / NV_TELA_H;
@@ -6075,7 +6119,10 @@ static void molduraDesenhar(GfxRect r) {
     return;
   }
   while (a < b) {
-    float f = a < y0 + ra ? fminf(a + 6.0f, y0 + ra) : a < y1 - ra ? y1 - ra : a + 6.0f, meio, perto, dentro = 0.0f;
+    // Casa (2026-12-27): one line at a time where the arc is nearly flat (its first 30 %): three at once left steps of
+    // several px there, seen on the corners of the Home's highlight while its picture slides.
+    const float fino = ra * 0.3f, passo = a < y0 + fino || a >= y1 - fino - 1.0f ? 1.0f : 3.0f;
+    float f = a < y0 + ra ? fminf(a + passo, y0 + ra) : a < y1 - ra ? y1 - ra : a + passo, meio, perto, dentro = 0.0f;
     int e, d, c, t;
     if (f > b) f = b;
     meio = (a + f) * 0.5f; perto = fminf(meio - y0, y1 - meio);

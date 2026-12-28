@@ -41,6 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ponteiro.h"
+#include "idadefiltro.h"   // Casa (2026-12-28): R81
 #include "rolagemtoque.h"
 #include "telefoneui.h"
 #include "regras_ui.h"   // Casa (2026-12-22): text sizes and alphas of the app
@@ -192,6 +193,17 @@ static float   dicaCx = -1.0f;   // centro da barra de "Segure OK"; <0 = tela
 static int     temCartaz;
 static GfxRect cartazRect;
 static char    cartazArte[NV_TEX_URL_MAX];
+// Casa (2026-12-27): THE CARD GOES INTO THE PANEL AND COMES BACK (owner: "why does it do this glitch?"). The panel grows out of the box
+// the card really has in this frame (shut, open on its picture, or with its panel), the card leaves as it starts and is painted once
+// (home_ctx.inc), and closing goes the same way back. cartazRect stays the card at rest: the menu lines up with it.
+static GfxRect  cartazP;           // the card as painted now
+static float    cartazRaio;
+static HomeItem cartazHi;          // zeroed for a poster of another screen (cartazFixo)
+static float    pressaoIni;        // the light of the held OK when the menu opened
+enum { VOLTA_NAO, VOLTA_VIDRO, VOLTA_POUSOU, VOLTA_DESISTE };
+static int      volta, eraAberto, morphUlt, semVolta;   // the way back; the morph was on screen in the last frame; an answer was read
+static float    voltaA;
+static Uint32   morphT;
 // A EXTENSAO DE INFORMACOES (ctxinfo.h): a mola dela (entra depois do menu), a
 // altura suavizada (o resumo chega aos poucos) e a caixa do ultimo quadro.
 static float   infoT, infoH;
@@ -202,14 +214,18 @@ static GfxRect infoCaixa, menuCaixa;
 // MIT, (c) 2026 Bilal Abdullah Gursen). GlassMenu `grow`: the poster is the control the menu grows out of, or that
 // becomes the information card. GlassMenuSubContent: what opens beside a menu already there (the extension, the menu
 // stuck to the card, the row styles). GlassDialog: what opens in the middle of the screen.
-// CLOSING keeps the owner's rule of 15/12: nothing goes back over the poster, whose focus ring it cut; the glass stays
-// where it is and fades (ctxFim).
+// Casa (2026-12-27): closing, the information card goes back into its poster (`volta` above); the rest stays where it is and fades (ctxFim).
 static GfxMenuVidro vidMenu, vidInfo;
 static GfxJanela    janMenu, janInfo, janEst, janConf, janLista;
 static void vidrosZerar(void) {
   memset(&vidMenu, 0, sizeof vidMenu); memset(&vidInfo, 0, sizeof vidInfo);
   memset(&janMenu, 0, sizeof janMenu); memset(&janInfo, 0, sizeof janInfo); memset(&janEst, 0, sizeof janEst);
   memset(&janConf, 0, sizeof janConf); memset(&janLista, 0, sizeof janLista);
+}
+static void voltaZerar(void) { volta = VOLTA_NAO; eraAberto = morphUlt = semVolta = 0; voltaA = 0.0f; }
+static float suave(float a, float b, float x) {
+  x = anim_clamp((x - a) / (b - a), 0.0f, 1.0f);
+  return x * x * (3.0f - 2.0f * x);
 }
 static float ctxFim(void) {
   float f = anim_clamp(anim * 1.4f - 0.4f, 0.0f, 1.0f);
@@ -311,8 +327,8 @@ static int  pagina, soFileira;
 // PAGINA 2: A CONFIRMACAO de "Tirar de Continuar assistindo" (dono, 02/10:
 // modal de ilha do mockup "ilha" tela 7). Tirar apaga o ponto de retomada
 // aqui e nas contas ligadas — nao se desfaz com um Voltar —, entao a acao so
-// roda depois de um OK em "Tirar da fileira". O foco nasce nele (confFoco 0);
-// Voltar e "Cancelar" (1) devolvem ao menu, com o foco na mesma opcao.
+// roda depois de um OK em "Tirar da fileira" (confFoco 0). O foco nasce em
+// "Cancelar" (1); ele e Voltar devolvem ao menu, com o foco na mesma opcao.
 static int   confFoco;
 static float confAnim[2];// A PAGINA DE ESTILOS E UM MENU CONTEXTUAL pequeno ao lado da fileira (dono,
 // 14/10/2026: "tem que ser um menu contextual, minimalista, ao lado"): nome da
@@ -637,6 +653,17 @@ static GfxRect ctxDaHome(GfxRect r) {
   float e = gfx_escala_ui();
   return (GfxRect){ r.x / e, r.y / e, r.w / e, r.h / e };
 }
+// Casa (2026-12-27): the focused card of the Home in this frame, while it is still the menu's title. 0 = it is not: what was read stays.
+static int cartazLer(void) {
+  HomeItem hi;
+  memset(&hi, 0, sizeof hi);
+  if (!home_item_focado(&hi) || !hi.naTela || hi.indice != idx || hi.rect.w <= 8.0f || hi.rect.h <= 8.0f) return 0;
+  cartazHi = hi;
+  cartazRect = ctxDaHome(hi.inteiro.w > 8.0f ? hi.inteiro : hi.rect);
+  cartazP = ctxDaHome(hi.cartao.w > 8.0f ? hi.cartao : hi.rect);
+  cartazRaio = (hi.raio > 0.5f ? hi.raio : ajustes_raio_poster_px()) / gfx_escala_ui();
+  return 1;
+}
 
 // Coloca o menu FORA do cartaz selecionado. Tenta o lado direito primeiro,
 // depois o esquerdo; se nenhum lado comporta a ilha inteira, escolhe o lado
@@ -693,10 +720,10 @@ void ctx_abrir(int indice) {
   { HomeItem hi;
     // So um CARTAZ: o destaque tambem e "item focado", mas o retangulo dele e
     // a arte de tela cheia, e ao lado dela nao ha lugar.
-    if (home_item_focado(&hi) && hi.indice == indice && hi.rect.w > 8.0f && hi.rect.h > 8.0f &&
-        hi.rect.w < 1920.0f * 0.5f && hi.rect.h < 1080.0f * 0.7f) {
+    if (home_item_focado(&hi) && hi.naTela && hi.indice == indice && hi.rect.w > 8.0f && hi.rect.h > 8.0f &&
+        hi.rect.w < 1920.0f * 0.5f && hi.rect.h < 1080.0f * 0.7f && cartazLer()) {
       temCartaz = 1;
-      cartazRect = ctxDaHome(hi.rect);
+      pressaoIni = cartazHi.pressao;
       snprintf(cartazArte, sizeof cartazArte, "%s", hi.arte ? hi.arte : "");
     }
   }
@@ -711,7 +738,9 @@ void ctx_abrir_cartaz(int indice, GfxRect r, const char *arte) {
   if (r.w > 8.0f && r.h > 8.0f && arte && arte[0]) {
     temCartaz = 1;
     cartazFixo = 1;
-    cartazRect = r;
+    cartazRect = cartazP = r;
+    cartazRaio = ajustes_raio_poster_px() / gfx_escala_ui();
+    memset(&cartazHi, 0, sizeof cartazHi); pressaoIni = 0.0f;
     snprintf(cartazArte, sizeof cartazArte, "%s", arte);
   }
 }
@@ -732,9 +761,13 @@ int ctx_pediu_titulo(int *trailer) {
   int i = pedTitulo;
   pedTitulo = -1;
   if (trailer) *trailer = pedTituloTrailer;
+  if (i >= 0) semVolta = 1;   // Casa (2026-12-27): a page opens: the panel does not go back to its card under it
   return i;
 }
-int ctx_pediu_lista(void) { int v = listaPedida; listaPedida = 0; return v; }
+// Casa (2026-12-27): 1 while something chosen in the menu waits for app.c (a page, the lists sheet): quick search, which
+// comes back when its menu closes, must not come back over it.
+int ctx_tem_pedido(void) { return pedTitulo >= 0 || pedCategoriaImdb[0] != 0; }
+int ctx_pediu_lista(void) { int v = listaPedida; listaPedida = 0; if (v) semVolta = 1; return v; }
 int ctx_lista_alterou(void) { int v = listaAlterou; listaAlterou = 0; return v; }
 
 void ctx_dispensar_retomar(int on) { dispensarPend = on ? 1 : 0; }
@@ -771,6 +804,8 @@ static void abrirComum(int indice) {
   dispensarOp = dispensarPend; dispensarPend = 0;
   retomadaOk = retomadaPend; retomadaPend = 0;
   temCartaz = 0; cartazFixo = 0;
+  memset(&cartazHi, 0, sizeof cartazHi); pressaoIni = 0.0f;
+  voltaZerar();
   pagina = soFileira ? 1 : 0;
   estPag = 0.0f; estSaindo = 0;
   estFoco = -1;               // montar() poe o foco na forma atual
@@ -836,7 +871,7 @@ void ctx_abrir_social(const CatItem *titulo, const CtxExtra *ex, int n) {
   abrirComum(-1);
 }
 
-int ctx_pediu_extra(void) { int v = extraPedido; extraPedido = -1; return v; }
+int ctx_pediu_extra(void) { int v = extraPedido; extraPedido = -1; if (v >= 0) semVolta = 1; return v; }
 
 int ctx_do_painel(void) { return aberto && doPainel; }
 void ctx_centro_dica(float cx) { dicaCx = cx; }
@@ -855,6 +890,7 @@ const char *ctx_pediu_categoria(void) {
   if (!pedCategoriaImdb[0]) return NULL;
   snprintf(s, sizeof s, "%s", pedCategoriaImdb);
   pedCategoriaImdb[0] = 0;
+  semVolta = 1;
   return s;
 }
 
@@ -1057,7 +1093,7 @@ static void aplicar(void) {
   // Tirar so depois da confirmacao: o primeiro OK abre a pagina 2, e e ela
   // que chama aplicar() de novo, com a pagina ainda em 2.
   if (acao == OP_TIRAR_CONTINUAR && pagina != 2) {
-    pagina = 2; confFoco = 0;
+    pagina = 2; confFoco = 1;   // Casa (2026-12-27): from Cancel, like every confirmation (it was on "remove")
     confAnim[0] = confAnim[1] = 0.0f;
     return;
   }
@@ -1296,9 +1332,21 @@ void ctx_evento(const SDL_Event *e) {
   if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) { aplicar(); return; }
 }
 
+// Casa (2026-12-27): the menu has just closed: back into its card, or fading where it is when something else comes over the row. Asked
+// before the Home draws, so that a card nobody is going to paint is not left out of its row for a frame.
+static void voltaDecidir(void) {
+  if (aberto) { eraAberto = 1; volta = VOLTA_NAO; return; }
+  if (!eraAberto) return;
+  eraAberto = 0;
+  if (morphUlt && vidInfo.viva && temCartaz && !cartazFixo && !doPainel && pagina == 0 && !semVolta &&
+      !ctx_tem_pedido() && !listaPedida && extraPedido < 0) volta = VOLTA_VIDRO;
+  else home_cartao_cobrir(-1, NULL, 0, 0.0f);
+}
+
 void ctx_atualizar(float dt, Uint32 agora) {
   int i;
   int atual;
+  voltaDecidir();
   if (!holdObservador) {
     SDL_AddEventWatch(observarHold, NULL);
     holdObservador = 1;
@@ -1570,7 +1618,7 @@ float ctx_menu_passo(void) { return CTX_LINHA + CTX_GAP; }
 // (24/700) e o apoio embaixo (16), 4 px depois.
 static void cabecalhoCtx(float hx, float hy, float hw, const char *nome,
                          const char *meta, float metaA, float a) {
-  TxtLinha n = txt_linha_corta(cE(TXT_R_CORPO_B, TXT_ILHA_NOME), nome, 243, 242, 239, 255, hw);
+  TxtLinha n = txt_linha_corta_crua(cE(TXT_R_CORPO_B, TXT_ILHA_NOME), nome, 243, 242, 239, 255, hw);
   TxtLinha m = txt_linha_corta(cE(TXT_R_APOIO, TXT_ILHA_APOIO), meta, 243, 242, 239, 255, hw);
   if (metaA < cA(metaA)) metaA = NV_R_TXT_A2;
   txt_desenhar_alpha(n, hx, hy, a);
@@ -1905,7 +1953,9 @@ static void desenhaLista(float a) {
 
   misturaDaLista(l, mix, sizeof mix);
   if (!mix[0]) {
-    if (l->itens >= 0) snprintf(mix, sizeof mix, "%d %s", l->itens, i18n(l->itens == 1 ? "título" : "títulos"));
+    // Casa (2026-12-28): R81: the source counts the hidden titles too.
+    if (nv_idade_ativa()) snprintf(mix, sizeof mix, "%s", carregando ? i18n("Carregando…") : " ");
+    else if (l->itens >= 0) snprintf(mix, sizeof mix, "%d %s", l->itens, i18n(l->itens == 1 ? "título" : "títulos"));
     else snprintf(mix, sizeof mix, "%s", carregando ? i18n("Carregando…") : "");
   }
   quem[0] = 0;
@@ -1921,7 +1971,7 @@ static void desenhaLista(float a) {
            l->fonte == LST_TRAKT ? "Trakt" : l->fonte == LST_SIMKL ? "Simkl" : "Nuvio");
 
   hw = CTXL_W - 2.0f * (pad + 20.0f);
-  n = txt_linha_corta(cE(TXT_R_CORPO_B, TXT_ILHA_NOME), l->titulo, 243, 242, 239, 255, hw);
+  n = txt_linha_corta_crua(cE(TXT_R_CORPO_B, TXT_ILHA_NOME), lst_nome(l), 243, 242, 239, 255, hw);
   m = txt_linha_corta(cE(TXT_R_APOIO, TXT_ILHA_APOIO), mix, 243, 242, 239, 255, hw);
   q = txt_linha_corta(cE(TXT_R_APOIO, TXT_ILHA_APOIO), quem, 243, 242, 239, 255, hw);
 
@@ -2142,6 +2192,34 @@ static int cartaoDaHome(void) {
   ESCALA_REAL_FIM();
   return ok;
 }
+// Casa (2026-12-27): the focused card painted by the menu. 0 = the Home does not have it any more; alfa 0 only asks.
+static int cartaoSopra(float alfa, int anel) {
+  int ok;
+  ESCALA_REAL_INI();
+  ok = home_cartao_sopra(idx, alfa, anel);
+  ESCALA_REAL_FIM();
+  return ok;
+}
+// The card's outline goes with the edge of the glass and leaves: the focus ring both ways, the light of the held OK only on the way in.
+static void cartazAneis(GfxRect r, float raio, float a) {
+  const float e = gfx_escala_ui(), q = raio / fmaxf(r.h, 1.0f);
+  if (a <= 0.01f) return;
+  if (aberto && pressaoIni > 0.01f) {
+    gfx_anel_fora(r, q, 11.0f / e, 5.0f / e, 1, 1, 1, 0.28f * pressaoIni * a);
+    gfx_anel_fora(r, q, 4.0f / e, 7.0f / e, 1, 1, 1, pressaoIni * a);
+  }
+  if (cartazHi.anel > 0.0f)
+    gfx_anel_fora(r, q, 0.0f, cartazHi.anel / e, cartazHi.anelCor[0], cartazHi.anelCor[1], cartazHi.anelCor[2], a);
+}
+// The poster's picture where the Home cannot paint its card (another screen's poster), or the one that stays (4:3 card): cut, never pulled.
+static void cartazImagem(GLuint t, GfxRect r, float raio, float a) {
+  if (!t || a <= 0.01f || r.h <= 1.0f) return;
+  gfx_tex_aspect_atual = tex_aspecto(cartazArte);
+  gfx_card_forcar_cover_atual = 1.0f;
+  gfx_rect(r, t, GFX_CARD, 0, 0, 0, raio / r.h, 0, 0, 0, a);
+  gfx_card_forcar_cover_atual = 0.0f;
+  gfx_tex_aspect_atual = 0.0f;
+}
 static void ctx_desenharCorpo_(Uint32 agora) {
   const CatItem *ci;
   const char *mensagem = NULL;
@@ -2152,6 +2230,10 @@ static void ctx_desenharCorpo_(Uint32 agora) {
   CtxInfoEstado est;
   (void)agora;
   infoDesenhada = 0;
+  voltaDecidir();
+  morphUlt = 0;
+  // Something covered the Home meanwhile: the way back is over.
+  if (volta && (Uint32)(SDL_GetTicks() - morphT) > 400) { volta = VOLTA_NAO; vidrosZerar(); }
   // So no painel de Salvos (dicaCx): na home o cartao pressionado ja tem a
   // propria barra (home.c), e esta, no meio da tela, era a sobra duplicada.
   if (!aberto && holdAtivo && dicaCx >= 0.0f) {
@@ -2161,10 +2243,10 @@ static void ctx_desenharCorpo_(Uint32 agora) {
     // esta (ctx_centro_dica): centrada na tela a barra ficava metade no veu,
     // metade sob o painel.
     float cx = dicaCx >= 0.0f ? dicaCx : NV_TELA_W * 0.5f;
-    float meia = cM(280.0f, 250.0f);   // Casa (2026-12-22): one plate for both sentences at 24 real px
+    float meia = cM(280.0f, 250.0f);   // Casa (2026-12-22): the plate for the sentence at 24 real px
     if (p > 1.0f) p = 1.0f;
     t = txt_linha(cE(TXT_R_APOIO, TXT_CAPTION2),
-                  p >= 1.0f ? "Solte para abrir opções" : "Segure OK para opções",
+                  "Segure OK para opções",
                   220, 224, 232, 255);
     // No painel a dica cai EM CIMA da ultima linha da lista (ela vai ate a
     // borda de baixo), e o texto dos dois se misturava: "Salvo agoraSegure
@@ -2178,7 +2260,7 @@ static void ctx_desenharCorpo_(Uint32 agora) {
     gfx_cor((GfxRect){ cx - 210.0f, NV_TELA_H - 82.0f,
                        420.0f * p, 8.0f }, 4.0f, 0.78f, 0.84f, 0.96f, 0.98f);
   }
-  if (a < 0.01f) { vidrosZerar(); return; }
+  if (a < 0.01f && volta != VOLTA_VIDRO && volta != VOLTA_DESISTE) { vidrosZerar(); volta = VOLTA_NAO; return; }
   if (modoInline() && pagina == 0) return;   // a linha do painel se abre sozinha (salvospainel.c)
   if (pagina != 2) memset(&janConf, 0, sizeof janConf);   // asked again, it opens again
   if (pagina == 1) { desenhaEstilos(); return; }
@@ -2201,11 +2283,7 @@ static void ctx_desenharCorpo_(Uint32 agora) {
 
   // O poster acompanha o cartao na home (a mola de foco ainda pode estar
   // andando quando o menu abre): o retangulo e o deste quadro.
-  if (temCartaz && !doPainel && !cartazFixo) {
-    HomeItem hi;
-    if (home_item_focado(&hi) && hi.indice == idx && hi.rect.w > 8.0f && hi.rect.h > 8.0f)
-      cartazRect = ctxDaHome(hi.rect);
-  }
+  if (temCartaz && !doPainel && !cartazFixo) cartazLer();
 
   infoOn = infoPossivel(ci);
   // The Home stays drawn underneath: one dim veil, and the glass panels frost
@@ -2239,9 +2317,12 @@ static void ctx_desenharCorpo_(Uint32 agora) {
   // O CARTAZ VIRA O CARTAO: com cartaz focado o cartao de informacoes e o
   // proprio cartaz crescido (ctxinfo_cartao_geo) e o menu fica colado a ele.
   morph = infoOn && temCartaz && !doPainel;
+  if (volta && !morph) { volta = VOLTA_NAO; vidrosZerar(); return; }
   if (morph) {
     float hAlvo, wCart;
-    grande = cartazRect.w > cartazRect.h * 1.2f && cartazRect.w < cartazRect.h * 1.5f;   // so o 4:3 (Destaque)
+    // so o 4:3 (Destaque). Casa (2026-12-27): the Home says which it is: a card half way to its picture has that shape too.
+    grande = cartazHi.cartao.w > 8.0f ? cartazHi.quadrado
+           : cartazRect.w > cartazRect.h * 1.2f && cartazRect.w < cartazRect.h * 1.5f;
     // Cartao grande LEVANTA ao abrir o menu: ~+22% de largura e de altura.
     wCart = grande ? (cartazRect.w * 1.22f < 480.0f ? 480.0f : cartazRect.w * 1.22f)
                    : (CTXI_CARTAO_W < cartazRect.w ? cartazRect.w : CTXI_CARTAO_W);
@@ -2295,39 +2376,65 @@ static void ctx_desenharCorpo_(Uint32 agora) {
   if (morph) {
     // O CARTAZ CRESCE ATE O CARTAO: the poster is the control and the card its menu (vidInfo). The art grows with the
     // glass and goes as the content comes in; the content sits at its final place, cut to the glass.
-    // Casa (2026-12-15): CLOSING NO LONGER RETRACES THE MORPH (owner, 15/12). Shrinking back onto the poster, the
-    // island passed over the card's white focus ring and cut it, a "white" edge chopped by the closing window.
-    // Now the island stays in its open box and only fades (a little faster than the spring), and the card below
-    // keeps its whole ring the entire time.
-    GfxRect P = cartazRect, C = cg.cartao, r;
-    float raioPx, ca, artA;
-    GLuint t = cartazArte[0] ? tex_obter_larg(cartazArte, P.w) : 0;
-    if (aberto) gfx_menu_vidro(&vidInfo, P, ajustes_raio_poster_px() / gfx_escala_ui(), C, CTX_ILHA_RAIO, 1);
-    vidInfo.gatilho = CTX_LINHA;
-    r = vidInfo.r; raioPx = vidInfo.raio;
-    ca = vidInfo.conteudo * fim;
-    artA = (grande ? 1.0f : 1.0f - vidInfo.conteudo) * fim;
-    if (grande && t)   // the art covers it whole: the shadow alone
-      gfx_rect((GfxRect){ r.x - 20.0f, r.y - 6.0f, r.w + 40.0f, r.h + 40.0f }, 0, GFX_SOMBRA,
-               1.0f, 0, 0, 0.5f, 0, 0, 0, 0.36f * fim * vidInfo.sai);
-    else gfx_menu_vidro_corpo(&vidInfo, fim);
-    if (artA > 0.01f && t && r.h > 1.0f) {
-      gfx_tex_aspect_atual = tex_aspecto(cartazArte);
-      gfx_card_forcar_cover_atual = 1.0f;
-      gfx_rect(r, t, GFX_CARD, 0, 0, 0, raioPx / r.h, 0, 0, 0, artA);
-      gfx_card_forcar_cover_atual = 0.0f;
-      gfx_tex_aspect_atual = 0.0f;
+    // Casa (2026-12-27): AND IT GOES BACK INTO IT. On 15/12 closing stopped retracing the way, because the glass passed over the
+    // ring of the card in the row and cut it. That card is not there any more while the glass moves: the ring is the glass's own.
+    // The card is painted at its own place and size, whole, and leaves in the first quarter of the way; the panel's picture comes
+    // in under it as it goes, so that the glass is never left empty and grey in between, and the words only once it is gone.
+    GfxRect P = cartazP, C = cg.cartao, r;
+    const int daHome = !cartazFixo && cartaoSopra(0.0f, 0);
+    GLuint t = (grande || !daHome) && cartazArte[0] ? tex_obter_larg(cartazArte, P.w) : 0;
+    float k, vai, aG = fim;
+    morphUlt = 1; morphT = SDL_GetTicks();
+    if (volta == VOLTA_VIDRO && !daHome) { volta = VOLTA_DESISTE; voltaA = 1.0f; }   // the focus went elsewhere: it fades where it is
+    if (volta == VOLTA_DESISTE) {
+      static unsigned ult;
+      voltaA = ajustes_animacoes_reduzidas() ? 0.0f : anim_mola(voltaA, 0.0f, anim_dt(&ult, SDL_GetTicks()), 18.0f);
+      if (voltaA < 0.02f) { volta = VOLTA_NAO; vidrosZerar(); return; }
+      aG = voltaA;
     }
-    if (ca > 0.01f) {
-      if (grande) {
+    vidInfo.peca = 1;
+    if (aberto) gfx_menu_vidro(&vidInfo, P, cartazRaio, C, CTX_ILHA_RAIO, 1);
+    else if (volta == VOLTA_VIDRO) {
+      aG = 1.0f;
+      if (!gfx_menu_vidro(&vidInfo, P, cartazRaio, C, CTX_ILHA_RAIO, 0)) volta = VOLTA_POUSOU;
+    }
+    vidInfo.gatilho = CTX_LINHA;
+    r = vidInfo.r;
+    k = anim_clamp(vidInfo.p[0], 0.0f, 1.0f);
+    vai = 1.0f - suave(0.0f, 0.24f, k);
+    if (volta == VOLTA_POUSOU) cartaoSopra(1.0f, 1);   // back in its place, over what is left of the veil
+    else {
+      const float ca = (grande ? suave(0.60f, 0.95f, k) : vidInfo.conteudo) * aG;
+      if (grande && t) {   // the art covers it whole: the shadow alone
+        gfx_rect((GfxRect){ r.x - 20.0f, r.y - 6.0f, r.w + 40.0f, r.h + 40.0f }, 0, GFX_SOMBRA,
+                 1.0f, 0, 0, 0.5f, 0, 0, 0, 0.36f * aG * vidInfo.sai);
+        cartazImagem(t, r, vidInfo.raio, aG);
+      } else {
+        gfx_menu_vidro_corpo(&vidInfo, aG);
+        if (!daHome) cartazImagem(t, P, cartazRaio, vai * aG);
+      }
+      if (grande && ca > 0.01f) {
         gfx_menu_vidro_linha(&vidInfo, C);
         ctxinfo_sobre_arte(ci, &est, C, CTX_ILHA_RAIO, ca);
         gfx_sem_recorte();
-      } else {
+      } else if (!grande && k > 0.05f) {
+        const float ce = vidInfo.conteudo;
+        vidInfo.conteudo = 1.0f;   // the picture is ahead of the words: let in before them
         dentro = gfx_menu_vidro_dentro(&vidInfo);
         gfx_menu_vidro_linha(&vidInfo, C);
-        ctxinfo_desenhar(ci, &est, C.x, C.y, C.w, fim, ca);
+        ctxinfo_desenhar_ate(ci, &est, C.x, C.y, C.w, suave(0.05f, 0.25f, k) * aG, ca * suave(0.22f, 0.36f, k), &r);
         gfx_menu_vidro_fora(&vidInfo, dentro);
+        vidInfo.conteudo = ce;
+      }
+      if (daHome && volta != VOLTA_DESISTE && (aberto || volta)) {
+        const float e = gfx_escala_ui();
+        const GfxRect m = { cg.menuX, y, CTX_W, alt };
+        const float x0 = fminf(r.x, C.x), y0 = fminf(r.y, C.y);
+        GfxRect q[2] = { { x0 * e, y0 * e, (fmaxf(r.x + r.w, C.x + C.w) - x0) * e, (fmaxf(r.y + r.h, C.y + C.h) - y0) * e },
+                         { m.x * e, m.y * e, m.w * e, m.h * e } };
+        if (vai > 0.004f) cartaoSopra(vai, cartazHi.anel <= 0.0f);
+        cartazAneis(r, vidInfo.raio, 1.0f - suave(0.0f, 0.35f, k));
+        home_cartao_cobrir(idx, q, 2, suave(0.0f, 0.40f, k));
       }
     }
     infoDesenhada = 1; infoLadoUlt = cg.lado;
@@ -2335,7 +2442,7 @@ static void ctx_desenharCorpo_(Uint32 agora) {
     menuCaixa = (GfxRect){ cg.menuX, y, CTX_W, alt };
     // The menu belongs to the card, not to the poster: it comes in at its edge once the card is most of the way there.
     ini = gfx_submenu_ini(&janMenu, cg.lado > 0 ? x : x + CTX_W, y + alt * 0.5f,
-                          aberto ? vidInfo.conteudo > 0.25f : janMenu.viva, &a);
+                          aberto ? vidInfo.conteudo > 0.25f : volta ? 0 : janMenu.viva, &a);
     a *= fim;
   } else
   if (temCartaz && !doPainel && !cartazFixo && cartaoDaHome()) {
@@ -2395,7 +2502,8 @@ static void ctx_desenharCorpo_(Uint32 agora) {
     if (mensagem) snprintf(meta, sizeof meta, "%s", i18n(mensagem));
     else if (infoOn) snprintf(meta, sizeof meta, "%s", ci->titulo);
     else snprintf(meta, sizeof meta, "%s%s%s", tp, tp[0] && ci->meta[0] ? " \xc2\xb7 " : "", ci->meta);
-    m = txt_linha_corta(cE(TXT_R_APOIO, TXT_ILHA_APOIO), meta, falha ? 240 : 243, falha ? 190 : 242, falha ? 130 : 239, 255, hw);
+    // Casa (2026-12-28): with the extension beside, this line is the title, not translated; a message already is.
+    m = (mensagem || infoOn ? txt_linha_corta_crua : txt_linha_corta)(cE(TXT_R_APOIO, TXT_ILHA_APOIO), meta, falha ? 240 : 243, falha ? 190 : 242, falha ? 130 : 239, 255, hw);
     if (infoOn) {
       my = hy + (CTX_CAB_CURTO - 22.0f - (float)m.h) * 0.5f;
     } else if (comLogo) {
@@ -2403,7 +2511,7 @@ static void ctx_desenharCorpo_(Uint32 agora) {
       logotitulo_desenhar(ci, ci->titulo, cE(TXT_R_CORPO_B, TXT_ILHA_NOME), hx, hy, CTX_LOGO_W, CTX_LOGO_H, hw, a);
       my = hy + CTX_LOGO_H + 6.0f;
     } else {
-      TxtLinha n = txt_linha_corta(cE(TXT_R_CORPO_B, TXT_ILHA_NOME), ci->titulo, 243, 242, 239, 255, hw);
+      TxtLinha n = txt_linha_corta_crua(cE(TXT_R_CORPO_B, TXT_ILHA_NOME), ci->titulo, 243, 242, 239, 255, hw);
       txt_desenhar_alpha(n, hx, hy, a);
       my = hy + n.h + 4.0f;
     }
@@ -2454,6 +2562,8 @@ void ctx_abrir_sessao(void) {
   aberto = 0;
   idx = -1; foco = 0;
   anim = animV = 0.0f;
+  voltaZerar();   // Casa (2026-12-27)
+  memset(&cartazHi, 0, sizeof cartazHi); pressaoIni = 0.0f;
   doPainel = doSocial = doLista = soFileira = cartazFixo = 0;
   inlineOn = inlinePend = 0;
   pagina = confFoco = 0;

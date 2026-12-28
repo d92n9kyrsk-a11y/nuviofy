@@ -207,6 +207,20 @@ int parental_e_de(const char *imdb) {
   return r;
 }
 
+// Casa (2026-12-27): 1 once the search of `imdb` is over, with rows or without: the title page keeps its badge line a
+// skeleton until then, instead of guessing with a timer. An id that is never searched is over from the start.
+int parental_pronto(const char *imdb) {
+  char id[24];
+  int r;
+  if (!imdb || imdb[0] != 't' || imdb[1] != 't') return 1;
+  snprintf(id, sizeof id, "%s", imdb);
+  { char *dp = strchr(id, ':'); if (dp) *dp = 0; }
+  pthread_mutex_lock(&trava);
+  r = strcmp(idPedido, id) || (!adiado && !fioVivo);
+  pthread_mutex_unlock(&trava);
+  return r;
+}
+
 int parental_n(void) {
   int n;
   pthread_mutex_lock(&trava);

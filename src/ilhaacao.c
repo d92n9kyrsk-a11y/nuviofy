@@ -29,6 +29,7 @@ void ilhaacao_feita(const IlhaAcao *a) {
   memset(&m, 0, sizeof m);
   snprintf(m.kicker, sizeof m.kicker, "%s", i18n("Feito"));
   snprintf(m.titulo, sizeof m.titulo, "%s", a->titulo && a->titulo[0] ? a->titulo : a->frase);
+  m.cru = a->titulo && a->titulo[0];
   if (a->titulo && a->titulo[0]) snprintf(m.linha, sizeof m.linha, "%s", a->frase);
   if (a->onde) snprintf(m.nota, sizeof m.nota, "%s", a->onde);
   if (a->arte && a->arte[0] && !tex_falhou(a->arte)) {

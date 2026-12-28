@@ -8,6 +8,7 @@
 #include "dados.h"
 #include "text.h"
 #include "idioma.h"
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,7 +62,7 @@ static void lerArquivo(void) {
       if (!*q) { k++; break; }
       *q++ = 0;
     }
-    if (k == 5 && campo[1][0]) {
+    if (k == 5 && campo[1][0] && !nv_idade_canal(campo[2], campo[4])) {   // Casa (2026-12-27): R81
       CfCanal *c = &cf[nCf++];
       memset(c, 0, sizeof *c);
       copiar(c->chave, sizeof c->chave, campo[0]); copiar(c->id, sizeof c->id, campo[1]);
@@ -166,12 +167,13 @@ void canaisfil_cartao(int i, GfxRect card, float raio, Uint32 agora) {
     const char *linha = noAr ? c->prog : c->cat;
     const float base = card.y + card.h - CF_BASE_H;
     GfxRect area = { card.x + CF_PAD, card.y + CF_PAD * 0.75f, larg, base - card.y - CF_PAD };
-    TxtLinha n = txt_linha_corta(TXT_W20_24B, c->nome, 255, 255, 255, 255, larg);
+    TxtLinha n = txt_linha_corta_crua(TXT_W20_24B, c->nome, 255, 255, 255, 255, larg);
     c->vistoEm = agora ? agora : 1u;
     guia_logo_desenhar(c->logo, c->nome, area, larg * 0.62f, area.h, 0.965f, 1.0f);
     txt_desenhar_alpha(n, card.x + CF_PAD, base + 4.0f, 1.0f);
     if (linha[0]) {
-      TxtLinha p = txt_linha_corta(TXT_V2_24, linha, 196, 199, 208, 255, larg);
+      // Casa (2026-12-28): the programme is content, the category is a text of the app.
+      TxtLinha p = txt_linha_corta_crua(TXT_V2_24, noAr ? linha : i18n(linha), 196, 199, 208, 255, larg);
       txt_desenhar_alpha(p, card.x + CF_PAD, base + 38.0f, 1.0f);
     }
     if (noAr && c->fim > c->ini) {

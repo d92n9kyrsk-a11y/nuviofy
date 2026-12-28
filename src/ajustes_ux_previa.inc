@@ -8,12 +8,12 @@
 // A linha de meta do titulo n da amostra ("Filme · 2015 · 141 min"): do
 // catalogo quando ha, senao de art/catalogo.txt (lido uma vez).
 static const char *ajMetaTitulo(int n) {
-  static char meta[40][96];
+  static char meta[40][96], tipo[40][64];   // the kind apart: it is translated on the way out (the language can change)
   static int lido;
   static char buf[160];
   const char *gen = NULL, *m = NULL;
   if (cat_n() > 0) {
-    const CatItem *c = cat_item(n % cat_n());
+    const CatItem *c = ajCatN(n);
     if (c) { gen = c->genero; m = c->meta; }
   } else {
     if (!lido && uxDirArte[0]) {
@@ -35,13 +35,17 @@ static const char *ajMetaTitulo(int n) {
           { char mm[64]; char *q, *o = mm;
             for (q = c[5]; *q && o < mm + 60; q++) { if (*q == ' ' && q[1] == ' ') continue; *o++ = *q; }
             *o = 0;
-            snprintf(meta[i], sizeof meta[i], "%s · %s", g, mm); }
+            snprintf(tipo[i], sizeof tipo[i], "%s", g);
+            snprintf(meta[i], sizeof meta[i], "%s", mm); }
         }
         i++;
       }
       if (f) fclose(f);
     }
-    return meta[n % 40];
+    // Casa (2026-12-27): "Filme"/"Série" came out in Portuguese in every language, the joined line is no key.
+    if (!tipo[n % 40][0]) return meta[n % 40];
+    snprintf(buf, sizeof buf, "%s · %s", i18n(tipo[n % 40]), meta[n % 40]);
+    return buf;
   }
   if (!gen || !gen[0]) return m ? m : "";
   { const char *pt = strstr(gen, " · ");
@@ -53,7 +57,7 @@ static const char *ajMetaTitulo(int n) {
 static const char *ajTituloN(int n) {
   static char t[40][96];
   static int lido;
-  if (cat_n() > 0) { const CatItem *c = cat_item(n % cat_n()); return c ? c->titulo : ""; }
+  if (cat_n() > 0) { const CatItem *c = ajCatN(n); return c ? c->titulo : ""; }
   if (!lido && uxDirArte[0]) {
     char cam[1100], l[2048];
     FILE *f;
@@ -146,7 +150,7 @@ static void ajMiniHome(AjMini o, float ox, float oy, float W) {
     { static const int L[4] = { 13, 15, 21, 33 };
       for (i = 0; i < 4; i++) ajImg(ajArte(AJA_FUNDO, L[i]), MR(210 + i * 428, 700, 400, 225), 14 * s, a); }
     for (i = 0; i < 7; i++) ajImg(ajArte(AJA_POSTER, AJ_POS[(i + 2) % 14]), MR(210 + i * 288, 1010, 260, 390), 14 * s, a);
-  } else if (o.lay == HOME_LAYOUT_DINAMICA) {
+  } else if (o.lay == HOME_LAYOUT_DINAMICA && (o.semHero || telefoneui_ativo())) {   // Casa (2026-12-27): with the highlight on it is drawn as the others
     const char *c = ajArte(AJA_FUNDO, o.art);
     GLuint t = c[0] ? tex_obter_larg(c, 24.0f) : 0;
     if (t) {
@@ -169,7 +173,7 @@ static void ajMiniHome(AjMini o, float ox, float oy, float W) {
   } else {
     ajImg(ajArte(AJA_FUNDO, o.art), quad, rr, a);
     gfx_rect(quad, 0, GFX_VEU, 0, 0, 0, rr / H, 0, 0, 0, a);
-    if (o.rail) {
+    if (o.rail && o.lay != HOME_LAYOUT_DINAMICA) {
       if (ajVid()) gfx_cor(MR(48, 150, 88, 560), 0.5f * 88.0f / 560.0f, 0.055f, 0.059f, 0.071f, 0.82f * a); // vidro-ok: Ajustes preview mock
       else gfx_cor(MR(48, 150, 88, 560), 0.5f * 88.0f / 560.0f, 0.082f, 0.086f, 0.102f, a); // vidro-ok: Ajustes preview mock
       for (i = 0; i < 6; i++) gfx_rect(MR(48 + 29, 190 + i * 60, 30, 30), 0, GFX_ANEL, 0, 4.0f / 30.0f, 0, 9.0f / 30.0f, 0.953f, 0.949f, 0.937f, 0.55f * a);

@@ -12,8 +12,6 @@
 #include "ilha.h"
 #include "layout.h"
 #include "perfis.h"
-#include "player.h"
-#include "posplay.h"
 #include "text.h"
 #include "tex_cache.h"
 #include "corviva.h"
@@ -52,15 +50,6 @@ static const char *const ROTULO_MSG[3] = { "Valeu pela dica!", "Escrever mensage
 #define MSG_ALFABETO "abcdefghijklmnopqrstuvwxyz0123456789 "
 
 // --- regras puras ----------------------------------------------------------------
-
-int reacao_regra_perguntar(int ehSerie, int temProximo, int proxOutraTemporada,
-                           double pos, double dur, double cred) {
-  if (dur <= 1.0) return 0;
-  if (!ehSerie) return posplay_regra_filme(pos, dur, cred);
-  // Meio da temporada: o "A seguir" manda, a pergunta espera o fim dela.
-  if (temProximo && !proxOutraTemporada) return 0;
-  return player_regra_proximo(pos, dur, cred);
-}
 
 int reacao_nota_trakt(int r) {
   return r == REACAO_GOSTEI ? 8 : r == REACAO_MAIS_MENOS ? 5 : r == REACAO_NAO ? 2 : 0;
@@ -388,13 +377,9 @@ static struct {
   float  anim, focoA[3], estrelaA, notaA;
   Uint32 desde, varredura;        // key timeout and bounded star sweep
 } c;
-static char  oferecido[24];      // title already asked about in this player session
 // THE PLAYER CLOCK (the `agora` of reacao_player_atualizar). The 8 s count and the
 // key that restarts it use the same clock that checks it.
 static Uint32 ultimoAgora;
-static double durVista, durEstavel;
-static int playerT, playerE;
-void reacao_player_episodio(int t, int e) { playerT = t; playerE = e; }
 #ifdef NV_TOUCH_UI
 static TelefoneCartao reacaoTelefone;
 static int reacaoTelefoneGeracao;
@@ -455,9 +440,6 @@ void reacao_fechar(void) {
   fecharTeclado();
   salvarNotaPendente();   // Casa (2026-12-18): the player closing the card keeps stars moved on it, like Back does
   c.aberto = 0;
-  oferecido[0] = 0;
-  durVista = durEstavel = 0.0;
-  playerT = playerE = 0;
 }
 
 static const char *const TAGS[] = {
@@ -508,6 +490,8 @@ static float notaMola(float atual, float alvo, float dt, float rigidez) {
 // the card's key hints (bottom right, where the clock lives), and the card already says "Rating saved" with its own
 // Undo. Kept outside `c`, which abrir() clears; a profile switch drops it.
 static struct { int tem; uint64_t sessao; char titulo[160]; } avisoNota;
+static Uint32 votoEm;   // Casa (2026-12-27): when the rating was saved (0 = never), see OK_TENUTO_MS
+#define OK_TENUTO_MS 400
 static void avisoNotaSoltar(void) {
   IlhaAcao acao = {0};
   if (!avisoNota.tem || c.aberto) return;
@@ -527,6 +511,7 @@ static void confirmarNota(int nota) {
   // Preserve the direct reply to a recommendation, even for an episode score.
   if (strchr(c.alvo, ':') && c.rec > 0) recresp_responder(c.rec, reacao_nota_para_reacao(nota), NULL);
   c.nota = nota; c.notaA = nota; c.varredura = 0;
+  votoEm = SDL_GetTicks() | 1u;
   avisoNota.tem = 1; avisoNota.sessao = c.sessao;
   snprintf(avisoNota.titulo, sizeof avisoNota.titulo, "%s", c.titulo);
   avisoNotaSoltar();   // right away when the card is already closed (Back, countdown, player closing)
@@ -617,10 +602,10 @@ static void responder(const char *imdb, int v, int nota) {
   fflush(stdout);
 }
 
-void reacao_player_atualizar(float dt, Uint32 agora, const CatItem *ci, int ehSerie,
-                             double pos, double dur, double cred, int temProximo,
-                             int proxOutraTemporada) {
-  char id[24];
+// Casa (2026-12-27): THE QUESTION NO LONGER RISES AS A CARD OF ITS OWN IN THE PLAYER (the owner, at the end of an episode:
+// "it is a mess, you cannot tell what is what"). Its three thumbs are now the first row of the end panel (posplay.c) and
+// what is left here is the animation of the card, which the player still shows for the message to a friend.
+void reacao_player_atualizar(float dt, Uint32 agora) {
   float alvo = c.aberto ? 1.0f : 0.0f;
   int i;
   ultimoAgora = agora;
@@ -632,62 +617,59 @@ void reacao_player_atualizar(float dt, Uint32 agora, const CatItem *ci, int ehSe
   if (c.escrevendo) { teclado_atualizar(dt, agora); c.desde = agora; }
   if (c.aberto && !perfis_sessao_atual(c.sessao)) c.aberto = 0;
   if (c.aberto && !c.modoDetalhe && agora - c.desde >= REACAO_TIMEOUT_MS) { salvarNotaPendente(); c.aberto = 0; }   // Casa (2026-12-18)
-  // STABLE DURATION, the same guard as posplay: the provisional duration of the first
-  // instant must not let "half the film" reach 15 s.
-  if (dur - durVista > 2.0 || durVista - dur > 2.0) { durVista = dur; durEstavel = 0.0; }
-  else durEstavel += dt;
-  if (!ci || !ci->imdb[0] || c.aberto || !ajustes_reacao_creditos()) return;
-  // Post-credits scene: this question would also cover the image before the end.
-  if (ci->posCreditos && pos < dur) return;
-  atividade_id_puro(id, sizeof id, ci->imdb);
-  if (strncmp(id, "tt", 2) || !strcmp(oferecido, id)) return;
-  if (durEstavel < 8.0) return;
-  // CAME FROM A FRIEND AND HAS NOT BEEN ANSWERED YET (owner, 03/10: "if I watch a
-  // series or an episode the person sent, at the end ... the msg appears saying
-  // whether I liked it or not"): asks even when the title is already rated and, in a
-  // series, at the end of ANY episode, not only at the end of the season.
-  { long long rec = recomenda_ativo() ? atividade_origem(id, NULL, 0) : 0;
-    int peloAmigo = rec > 0 && !recresp_respondida(rec);
-    int st = reacao_estado(id);
-    if (ehSerie && playerE > 0) {
-      char alvo[40]; snprintf(alvo, sizeof alvo, "%s:%d:%d", id, playerT, playerE);
-      if (reacao_nota(alvo) && !peloAmigo) return;
-      temProximo = proxOutraTemporada = 0;
-    } else if (st >= -1 && st <= 1 && !peloAmigo) return;
-    if (peloAmigo) temProximo = proxOutraTemporada = 0; }
-  if (!reacao_regra_perguntar(ehSerie, temProximo, proxOutraTemporada, pos, dur, cred)) return;
-  snprintf(oferecido, sizeof oferecido, "%s", id);
-  abrir(id, ehSerie ? "series" : "movie", ci->titulo, ci->poster, 0, agora);
-  if (ehSerie && playerE > 0) {
-    snprintf(c.alvo, sizeof c.alvo, "%s:%d:%d", id, playerT, playerE);
-    Nota *n = achaNota(c.alvo); c.tags = n ? n->tags : 0;
-  }
-  // PENDING FROM NOW ON: if the person leaves the player with the card on screen, the
-  // question stays up on the title's page.
-  marcarPendente(id, c.midia, c.titulo, c.rec, c.nome);
-  printf("[reacao] pergunta de %s em %.0fs de %.0fs%s\n", id, pos, dur,
-         c.rec ? " (veio de recomendacao)" : "");
-  fflush(stdout);
 }
 
-// Casa (2026-12-22): R30, see reacao.h. The person asked for the card, so none of the automatic guards apply
-// (already rated, end of season, half of the runtime): an episode rated before opens again to be changed.
-// No marcarPendente: a card she opened and let go is not a question waiting on the title page.
-int reacao_player_abrir(const CatItem *ci, int ehSerie, Uint32 agora) {
+// Casa (2026-12-27): THE THUMBS OF THE END PANEL. The panel owns the focus and the drawing; here is what they mean.
+int reacao_fila_alvo(const CatItem *ci, int serie, int t, int e, char *dst, size_t n) {
   char id[24];
-  if (!ci || !ci->imdb[0] || c.aberto) return 0;
+  dst[0] = 0;
+  if (!ci || !ci->imdb[0]) return 0;
   atividade_id_puro(id, sizeof id, ci->imdb);
   if (strncmp(id, "tt", 2)) return 0;
-  abrir(id, ehSerie ? "series" : "movie", ci->titulo, ci->poster, 0, agora);
-  if (ehSerie && playerE > 0) {
-    Nota *n;
-    snprintf(c.alvo, sizeof c.alvo, "%s:%d:%d", id, playerT, playerE);
-    n = achaNota(c.alvo); c.tags = n ? n->tags : 0;
+  if (!serie) snprintf(dst, n, "%s", id);
+  else if (t >= 0 && e > 0) snprintf(dst, n, "%s:%d:%d", id, t, e);
+  return dst[0] != 0;
+}
+
+int reacao_fila_nota(const char *alvo) {
+  int nota = reacao_nota(alvo);
+  return nota <= 0 ? -1 : nota <= 5 ? 0 : nota <= 8 ? 1 : 2;   // the same bands as the thumbs of the title page (detail.c)
+}
+
+// A film whose thumbs were on screen and got no answer keeps the question on its page, as the card did.
+void reacao_fila_pendente(const CatItem *ci) {
+  char id[24], nome[64];
+  long long rec;
+  if (!reacao_fila_alvo(ci, 0, 0, 0, id, sizeof id)) return;
+  rec = atividade_origem(id, nome, sizeof nome);
+  marcarPendente(id, "movie", ci->titulo, rec, nome);
+}
+
+int reacao_fila_votar(const CatItem *ci, const char *alvo, int i) {
+  char id[24], nome[64] = "";
+  const int ep = strchr(alvo, ':') != NULL, tira = reacao_fila_nota(alvo) == i;
+  const char *tipo = ep ? "series" : "movie";
+  long long rec;
+  int peloAmigo;
+  if (!ci || i < 0 || i > 2 || !alvo[0]) return 0;
+  atividade_id_puro(id, sizeof id, alvo);
+  if (tira) { reacao_polegar(alvo, tipo, ci->titulo, 0); return 0; }
+  rec = recomenda_ativo() ? atividade_origem(id, nome, sizeof nome) : 0;
+  peloAmigo = rec > 0 && !recresp_respondida(rec);
+  // The answer to who recommended it leaves with the rating: responder() does it from the title's line, an episode by itself.
+  if (rec > 0 && !ep) {
+    Reacao *r = linhaDe(id);
+    r->rec = rec;
+    snprintf(r->nome, sizeof r->nome, "%s", nome);
+    semTab(r->nome);
   }
-  snprintf(oferecido, sizeof oferecido, "%s", id);
-  ultimoAgora = agora;
-  printf("[reacao] pergunta de %s pelo botao Avaliar\n", c.alvo);
-  fflush(stdout);
+  reacao_polegar(alvo, tipo, ci->titulo, NOTA_BOTAO[i]);
+  if (peloAmigo && ep) recresp_responder(rec, reacao_nota_para_reacao(NOTA_BOTAO[i]), NULL);
+  if (!peloAmigo || !nome[0]) return 0;
+  // Came from a friend: the card goes on from its second step, "send a message?".
+  abrir(id, tipo, ci->titulo, ci->poster, 0, ultimoAgora);
+  snprintf(c.alvo, sizeof c.alvo, "%s", alvo);
+  c.passo = 1; c.foco = 0;
   return 1;
 }
 
@@ -756,8 +738,16 @@ int reacao_evento(const SDL_Event *e, int controlesVisiveis) {
       }
       if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && c.notaPend) { salvarNotaPendente(); return 1; }
       if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
-        if (c.desfazerFoco) ilhaacao_botao(1);
+        // Casa (2026-12-27): the OK that rated, still held, must not undo the rating: the focus is already on "Undo". Some
+        // firmwares repeat with repeat = 0, so the time catches those (same rule as posplay_ok_tenuto).
+        Uint32 t = SDL_GetTicks();
+        if (votoEm && (Sint32)(t - votoEm) < OK_TENUTO_MS) { votoEm = t | 1u; return 1; }
+        // Casa (2026-12-27): "Undo" did not undo the rating. Its undo is registered with the pill, and the pill waits for
+        // the card to close (avisoNota), so the button found nothing, or undid the PREVIOUS action (list, watched).
+        // Close, register, then undo: "Undone" takes the pill's place in the same frame.
+        int desfaz = c.desfazerFoco && avisoNota.tem;
         c.aberto = 0;
+        if (desfaz) { avisoNotaSoltar(); ilhaacao_botao(1); }
       }
       return 1;
     }
@@ -956,8 +946,9 @@ static void corNota(float *r, float *g, float *b) {
 
 static void estrelasDesenhar(float x, float y, float a) {
   const float t = 47.0f, g = 7.0f;
-  int reg = c.aberto && a > .99f && a < 1.01f;
   const int saved = c.passo == 2 && !strchr(c.alvo, ':');
+  // Casa (2026-12-27): on the saved card a click on a star is not a click on "Undo": the click ends in OK, and OK there undoes.
+  int reg = c.aberto && !saved && a > .99f && a < 1.01f;
   float v = c.nota ? notaVisivel() : reacao_nota(c.alvo);
   int i;
   c.estrelaA = notaMola(c.estrelaA, c.estrelas ? 1 : 0, 1.f / 60, NV_MOLA_FOCO);
@@ -1068,7 +1059,7 @@ static void ilhaNotaDesenhar(float baseY, float a) {
     snprintf(te, sizeof te, i18n("T%dE%d"), t, e);
     snprintf(title, sizeof title, "%s · %s", c.titulo, te); }
   else snprintf(title, sizeof title, "%s", c.titulo);
-  TxtLinha name = txt_linha_corta(TXT_ILHA_SUB, title, 182, 178, 174, 255, 545);
+  TxtLinha name = txt_linha_corta_crua(TXT_ILHA_SUB, title, 182, 178, 174, 255, 545);
   txt_desenhar_alpha(name, tx + 83, ty + 76, a);
   ty += ep ? 152 : 124;
   if (salvo && !ep) {
@@ -1226,7 +1217,7 @@ static void reacao_desenharCorpo_(Uint32 agora, float baseY) {
   hp = txt_bloco_corta(TXT_ILHA_PERGUNTA, perg, 0, 0, 0, -4000.0f, -4000.0f, w - 72.0f, lead, 0.0f, 2);
   h = 66.0f + (orig[0] ? 30.0f + 12.0f : 0.0f) + hp + 28.0f + 56.0f + 28.0f + 22.0f + 30.0f + (c.passo == 0 ? ESTRELA_LINHA : 0.0f);
   x = NV_TELA_W - RX_MARGEM - w;
-  y = baseY - h;
+  y = fmaxf(24.0f, baseY - h);   // Casa (2026-12-27): above the taller end panel, but never out of a bigger interface's screen
   if (c.modoPainel) {
     // Over the panel: centered on it and at the screen's height, like the poster menu
     // opened from the panel (ctx_centro_dica).
@@ -1280,7 +1271,7 @@ static void reacao_desenharCorpo_(Uint32 agora, float baseY) {
 // --- title page --------------------------------------------------------------
 
 int reacao_detalhe_pendente(const CatItem *ci) {
-  if (!ci || !ci->imdb[0] || !ajustes_reacao_creditos()) return 0;
+  if (!ci || !ci->imdb[0] || !ajustes_reacao_creditos(!strcmp(ci->tipo, "series"))) return 0;
   return reacao_estado(ci->imdb) == REACAO_PENDENTE;
 }
 

@@ -659,7 +659,9 @@ void legsync_passo(const char *url, double pos, double folga, int sensivel, unsi
     // A PAUSED read on purpose (short seek/buffer, slow network: C9 12/10 with 2-12 s of buffer) is not a stopped step: the cap only runs
     // while it actually reads.
     int pausada = L.refPedido && (sensivel || (folga >= 0.0 && folga < LS_FOLGA_MIN));
-    if (!L.autoDesde || marca != L.autoMarca || pausada) { L.autoDesde = agora | 1u; L.autoMarca = marca; }
+    // Casa (2026-12-27): not `agora | 1u`: on an even millisecond it is 1 ms ahead, and a second pass in that same millisecond
+    // made the unsigned difference huge: the cap fired at once and the automatic sync gave up.
+    if (!L.autoDesde || marca != L.autoMarca || pausada) { L.autoDesde = agora ? agora : 1u; L.autoMarca = marca; }
     else if (agora - L.autoDesde > LS_AUTO_TETO_MS) {
       printf("[legsync] automatico: %u s sem progresso (etapa %d, fase %d, ref=%d, pedido=%d); a legenda fica como esta\n",
              LS_AUTO_TETO_MS / 1000u, L.autoEtapa, L.primFase, L.refDoc != NULL, (int)L.refPedido);
@@ -690,7 +692,7 @@ void legsync_passo(const char *url, double pos, double folga, int sensivel, unsi
     L.calmoDesde = 0;
     if (e.estado == AUTOSYNC_ANALYSING) { autosync_cancelar(L.sync, 0); L.reenviar = 1; }
   } else {
-    if (!L.calmoDesde) L.calmoDesde = agora | 1u;
+    if (!L.calmoDesde) L.calmoDesde = agora ? agora : 1u;   // Casa (2026-12-27): `| 1` could be ahead of agora, and the wait below was skipped
     if (L.audUltimo) {
       if (L.reenviar && L.audRef && agora - L.calmoDesde >= LS_CALMO_MS && dona()) solicitarAudio();
     } else if ((L.reenviar || L.querModo >= 0) && L.refDoc && agora - L.calmoDesde >= LS_CALMO_MS && dona())

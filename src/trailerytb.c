@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <ctype.h>
 #include <time.h>
 #ifdef NV_ANDROID
@@ -131,6 +132,9 @@ static void ytPlayerLocale(char *hl, unsigned hlN, char *gl, unsigned glN) {
   if (!strncmp(iso, "pt", 2) && (iso[2] == '-' || iso[2] == '_') &&
       (iso[3] | 32) == 'p' && (iso[4] | 32) == 't') {
     snprintf(hl, hlN, "pt"); snprintf(gl, glN, "PT"); return;
+  }
+  if (!strcasecmp(iso, "es-419")) {   // Casa (2026-12-27): Latin American Spanish, for YouTube too
+    snprintf(hl, hlN, "es-419"); snprintf(gl, glN, "MX"); return;
   }
   if (!strncmp(iso, "zh", 2) && (iso[2] == '-' || iso[2] == '_') &&
       (iso[3] | 32) == 't') {

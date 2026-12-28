@@ -130,7 +130,10 @@ static const char *const SEG_DENTRO[] = {
   "[queda", "[seek", "[abrir-diag", "[tocar-diag", "[atualizacao", "[login", "[p2p", "[extplayer",
   "[logrede",
   // Casa (2026-12-23): why Android says the previous process died (ANR, low memory, native crash) and its trace.
-  "[android] saida anterior", "[vigia", NULL
+  "[android] saida anterior", "[vigia",
+  // Casa (2026-12-26): issue #31. App and window lifecycle (hidden, back, GL context lost): without these the
+  // report could not tell whether the C loop stopped before going to the Home or on the way back.
+  "[ciclo]", NULL
 };
 // "HTTP 404", "http=503", "status 500", "code 401": an HTTP error code next to one of those words.
 static int segHttpErro(const char *b) {

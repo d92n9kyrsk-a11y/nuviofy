@@ -16,6 +16,7 @@
 #include "layout.h"
 #include "anim.h"
 #include "revela.h"
+#include "sagoma.h"
 #include "ajustes.h"
 #include "menu.h"
 #include "plrui.h"
@@ -93,6 +94,11 @@ static int toqueNasAbas;
 #endif
 static char  titulo[96];
 static const ColFolder *collection;
+static int devolver, pedTitulo;          // see vertudo_devolver_ao_titulo
+static void fecharVoltando(void);
+static int vitN, vitFR, vitFC, vitMexeu;   // the Showcase: rows and focus (defined with the rest of it, below)
+static GfxRect vitFocoRect;              // its focused card as last drawn: where the held-OK menu is born
+static CatItem *vitItem(int r, int c);
 static void vitCancelar(void);
 static void vitManualLiberarSlot(void);
 static int source, tabFocus, tabCursor, timeline, ranked;
@@ -154,6 +160,7 @@ static float vtCardLargura(void) {
 static float vtCardAltura(void) { return timeline ? VT_LINHA_H : VT_CARD_W * 1.5f; }
 static float tabAnim[COL_SOURCE_MAX];
 static int order[VT_MAX], orderN=-1;
+static char tipoPedido[16];   // the type of a "Ver tudo" without a folder
 static char catalogId[96];
 
 // --- COLLECTION DISPLAY ------------------------------------------------------
@@ -280,8 +287,16 @@ static int ordenaPorAno(void) {
 static RevelaArte revArte[VT_MAX];
 static Uint32 ondaEm;
 static int ondaArmada;
+// Casa (2026-12-27): THE DISPLAYS SORTED BY YEAR (or regrouped, the Fileiras) CHANGE PLACES AT EVERY PAGE that arrives: a
+// folder of 300 titles used to reshuffle three times under the eyes. They wait, as skeletons, for the complete list; a
+// catalog slower than VT_ANO_MS shows what it has in ONE order and stays still: what arrives later comes in at a key press,
+// with the title in focus kept where it is on the screen (anoLibera).
+#define VT_ANO_MS 3000u
+static Uint32 anoDesde;
+static int anoIntero, anoMostrati;   // the whole list is on screen / how many titles the still order holds
 static void armarOnda(void) {
   ondaArmada = 1; ondaEm = 0;
+  anoDesde = 0; anoIntero = anoMostrati = 0;
   memset(revArte, 0, sizeof revArte);
 }
 // The chosen source does NOT HAVE AN ADDRESS yet: its addon is not installed on this TV, or the manifest probe has not answered yet. See openSource.
@@ -379,9 +394,10 @@ static int yearOf(const CatItem *it) {
   return a ? a : 9999;
 }
 static int nItens(void);
+static int nTutti(void);   // Casa (2026-12-27): everything received, also what the still order does not show yet
 static int itemDaLista(int i, CatItem *out) {
   if (vitTudo && vitTudoFiltro) {
-    if (i < 0 || i >= nItens()) return 0;
+    if (i < 0 || i >= nTutti()) return 0;
     i = vitTudoIdx[i];
   }
   return desc_vertudo_item(i, out);
@@ -427,7 +443,7 @@ static int atualizarGrade(void);
 #define VT_ESC_MAX 160
 static const char *arquivoEscolha(void) {
   static char nome[48];
-  snprintf(nome, sizeof nome, "colecao-exibicao-p%d.txt", salvos_perfil_atual());
+  snprintf(nome, sizeof nome, VT_ARQUIVO_ESCOLHA, salvos_perfil_atual());
   return nome;
 }
 static void chavePasta(const ColFolder *f, char *dst, size_t n) {
@@ -598,7 +614,7 @@ static float menuCobre;   // Casa (2026-12-26): 1 = the app menu is open over th
 void vertudo_colecao(const ColFolder *folder) {
   int i;
   if(!folder||!folder->nSources)return;
-  vitTudo = 0; vitTudoTecla = 0;
+  vitTudo = 0; vitTudoTecla = 0; devolver = pedTitulo = 0;
   menuCobre = 0.0f;   // Casa (2026-12-26): a folder never opens with its header faded
   vitCancelar();
   memset(tabAnim, 0, sizeof tabAnim);
@@ -617,7 +633,7 @@ void vertudo_colecao(const ColFolder *folder) {
 
 void vertudo_abrir(const char *base, const char *tipo, const char *catId,
                    const char *tit) {
-  vitTudo = 0; vitTudoTecla = 0;
+  vitTudo = 0; vitTudoTecla = 0; devolver = pedTitulo = 0;
   menuCobre = 0.0f;   // Casa (2026-12-26): see vertudo_colecao
   vitCancelar();
   aberta = 1; foco = 0; scrollY = 0.0f; velY = 0.0f; pedAbrir = -1;
@@ -638,6 +654,7 @@ void vertudo_abrir(const char *base, const char *tipo, const char *catId,
     snprintf(titulo,sizeof titulo,"%s",collection->title);
   }
   snprintf(catalogId,sizeof catalogId,"%s",catId);
+  snprintf(tipoPedido,sizeof tipoPedido,"%s",tipo?tipo:"");
   ranked=strstr(catId,"top100")||strstr(catId,"top250")||strstr(catId,"top10");
   armarOnda();
   // With no folder (the "Ver tudo" of a catalog row) the screen is the usual grid: the choice of display belongs to the collection.
@@ -646,14 +663,20 @@ void vertudo_abrir(const char *base, const char *tipo, const char *catId,
 }
 
 int vertudo_aberta(void) { return aberta; }
+void vertudo_devolver_ao_titulo(void) { devolver = 1; }
+int vertudo_pediu_titulo(void) { int v = pedTitulo; pedTitulo = 0; return v; }
+static void fecharVoltando(void) {
+  vitCancelar(); aberta = 0;
+  pedTitulo = devolver; devolver = 0;
+}
 int vertudo_foco(void) { return foco; }
-void vertudo_fechar_seco(void) { vitTudo = 0; vitTudoTecla = 0; vitCancelar(); aberta = 0; anim = 0.0f; }
+void vertudo_fechar_seco(void) { vitTudo = 0; vitTudoTecla = 0; vitCancelar(); aberta = 0; anim = 0.0f; devolver = pedTitulo = 0; }
 int vertudo_pediu_abrir(void) { int v = pedAbrir; pedAbrir = -1; return v; }
 // LEFT on column 0 of the grid (or on the collection's first tab): the side bar opens ON TOP of the list (owner, 03/10). Before, column 0 went back to the last one of the row above. app.c reads it in the same event.
 static int pedMenu;
 int vertudo_pediu_menu(void) { int v = pedMenu; pedMenu = 0; return v; }
 
-static int nItens(void) {
+static int nTutti(void) {
   int n = desc_vertudo_n();
   if (!vitTudo || !vitTudoFiltro) return n;
   unsigned rev = desc_vertudo_revisao();
@@ -668,11 +691,49 @@ static int nItens(void) {
   }
   return vitTudoN;
 }
+// Casa (2026-12-27): nothing more will arrive by itself (see VT_ANO_MS).
+static int etaAttesa;   // Casa (2026-12-28): kids profile: the ages of some titles of the list are still missing (anoPasso)
+static int anoN;        // and how many titles the whole list had when it was sorted
+static int listaIntera(void) {
+  if (etaAttesa) return 0;
+  int bruto = desc_vertudo_n_bruto();
+  if (desc_vertudo_fim() || desc_vertudo_erro() || bruto >= VT_MAX) return 1;
+  return vitTudo && vitTudoFiltro && !desc_vertudo_carregando() && bruto == vitTudoMaisBruto;
+}
+static int nItens(void) {
+  int n = nTutti();
+  if (!ordenaPorAno() || anoIntero) return n;
+  if (anoMostrati) return n < anoMostrati ? n : anoMostrati;
+  return listaIntera() ? n : 0;
+}
+static void anoPasso(Uint32 agora) {
+  static IdadeAttesa eta;
+  // The rest is over for the other layouts too; here only this list counts, not what the Home is asking.
+  etaAttesa = nv_idade_ativa() && !desc_vertudo_erro() &&
+              nv_idade_attesa(&eta, desc_vertudo_carregando(), agora) && desc_vertudo_n_espera() > 0;
+  if (!ordenaPorAno() || semFonte) { anoIntero = anoMostrati = 0; return; }   // the clock stays: coming back does not wait again
+  if (!anoDesde) anoDesde = agora ? agora : 1u;
+  if (anoIntero) {
+    // An age that came after everything else: its title comes in at a key press, like a late page.
+    if (nv_idade_ativa() && nTutti() > anoN) { anoIntero = 0; anoMostrati = anoN; if (anoN) return; }
+    if (listaIntera()) { anoIntero = 1; anoN = nTutti(); return; }
+    anoIntero = 0; anoMostrati = nTutti();   // asked again after a failure: still, as above
+  } else if (!anoMostrati) {
+    if (listaIntera()) { anoIntero = 1; anoN = nTutti(); }
+    else if (agora - anoDesde >= VT_ANO_MS) anoMostrati = nTutti();
+  }
+}
+// The page is waiting for its first titles: skeletons in every place, no text about loading.
+static int vtAspetta(void) {
+  return !semFonte && !desc_vertudo_erro() && !nItens() &&
+         (desc_vertudo_carregando() || etaAttesa || (ordenaPorAno() && nTutti() > 0));
+}
 // A page with no members is not yet an empty row. It continues through the normal cursor, but does not repeat automatically if the reader stops growing.
 static void vitTudoAvancar(int n) {
   int bruto = desc_vertudo_n_bruto();
+  // Casa (2026-12-27): sorted by year it wants every page, also while nothing is shown (n = 0 would ask anyway).
   if (vitTudo && vitTudoFiltro && bruto < VT_MAX && bruto != vitTudoMaisBruto &&
-      vertudo_quer_mais(0, n, foco, VT_MAX, desc_vertudo_carregando(),
+      vertudo_quer_mais(ordenaPorAno(), n, foco, VT_MAX, desc_vertudo_carregando(),
                         desc_vertudo_fim(), desc_vertudo_erro())) {
     vitTudoMaisBruto = bruto;
     desc_vertudo_mais();
@@ -684,8 +745,8 @@ static int vitTemMaisVistos(void);
 static void vitFocarMais(void);
 static int temMaisVistos(void) {
   if (lay == VT_LAY_VITRINE) return vitTemMaisVistos();
-  return ajustes_ocultar_filmes_vistos() &&
-         !semFonte && (lay == VT_LAY_VITRINE ? vitTemMaisVistos() : !nItens()) && desc_vertudo_n_bruto() > 0 &&
+  return desc_oculta_algo() && !etaAttesa &&
+         !semFonte && (lay == VT_LAY_VITRINE ? vitTemMaisVistos() : !nTutti()) && desc_vertudo_n_bruto() > 0 &&
          !desc_vertudo_fim() && !desc_vertudo_erro() && !desc_vertudo_carregando();
 }
 static void ponteiroMaisVistos(int a, int b) {
@@ -709,6 +770,7 @@ static CtxHold hold;
 static void abrirItem(const CatItem *src);
 static void abrirFocado(void) {
   CatItem it;
+  if (lay == VT_LAY_VITRINE) { const CatItem *v = vitItem(vitFR, vitFC); vitMexeu = 1; if (v) { it = *v; abrirItem(&it); } return; }
   if (viewItem(foco, &it)) abrirItem(&it);
 }
 
@@ -734,20 +796,26 @@ static int menuNoFocado(void) {
   GfxRect r;
   const char *arte = "";
   int idx;
-  if (!viewItem(foco, &it)) return 0;
+  if (lay == VT_LAY_VITRINE) {
+    const CatItem *v = vitItem(vitFR, vitFC);
+    if (!v) return 0;
+    it = *v;
+  } else if (!viewItem(foco, &it)) return 0;
   if (!strncmp(it.imdb, "tmdb:", 5)) idx = ctxlista_indice(it.imdb, it.tmdb);
   else {
     idx = it.imdb[0] ? cat_indice_por_imdb(it.imdb) : -1;
     if (idx < 0 && it.imdb[0]) idx = cat_acrescentar(&it);
   }
-  r = celulaRect(foco, &it, &arte);
+  if (lay == VT_LAY_VITRINE) { r = vitFocoRect; arte = posterprov_card_addon(it.origem, it.imdb, it.tmdb, it.tipo, it.poster); }
+  else r = celulaRect(foco, &it, &arte);
   return ctxlista_abrir(idx, r, arte);
 }
 
 static int celulaAceitaMenu(void) {
   CatItem it;
   if (collection && tabFocus) return 0;
-  if (lay == VT_LAY_VITRINE) return 0;   // a Vitrine trata o OK sozinha (vitEvento)
+  // Casa (2026-12-27): the Showcase's posters open the menu too. Its other stops ("See all", the view button) keep the OK of vitEvento.
+  if (lay == VT_LAY_VITRINE) return !tabFocus && !exibAberta && !ddAberto && vitFR < vitN && vitItem(vitFR, vitFC) != NULL;
   if (nItens() < 1 || desc_vertudo_erro()) return 0;
   return viewItem(foco, &it);
 }
@@ -881,7 +949,9 @@ static void agrupar(int n) {
 // The chronological order (Timeline, Saga, Decades). Stable insertion: two titles from the same year stay in the order the catalog gave them.
 static void ordenar(int n) {
   static int years[VT_MAX];
-  int old = orderN > 0 && foco < orderN ? order[foco] : (orderN < 0 ? -1 : foco);
+  // Casa (2026-12-27): coming from the skeletons (orderN 0) nothing was chosen yet: the first of the order, not wherever
+  // the catalog's first title ended up.
+  int old = orderN > 0 && foco < orderN ? order[foco] : (orderN <= 0 ? -1 : foco);
   // Keep the displayed prefix intact until the catalog reaches its end.
   if (lay == VT_LAY_FLUXO && !desc_vertudo_fim() && !desc_vertudo_erro()) {
     if (orderN > 0) {
@@ -907,17 +977,28 @@ static void ordenar(int n) {
   if (tabFocus) foco = 0;
   else if (old >= 0) for (int i = 0; i < n; i++) if (order[i] == old) { foco = i; break; }
 }
+static int celFinta;   // Casa (2026-12-27): the table is being built for the skeletons, there are no titles to read
 static int decadaDe(int i) {
   CatItem it;
+  if (celFinta) return 0;
   int y = viewItem(i, &it) ? yearOf(&it) : 9999;
   return y == 9999 ? 0 : y / 10 * 10;
 }
 // BUILDS the table of the current display. Cheap (one pass over the items), and it only runs when the number of items or the display changes: never per frame.
+// Casa (2026-12-27): split in two (montar orders, montarCelulas places), so the skeletons stand in the very same cells.
+static void montarCelulas(int n);
 static void montar(int n) {
-  int i;
   if (n > VT_MAX) n = VT_MAX;
-  celFim = 0.0f; decN = 0;
   if (ordenaPorAno() && n != orderN) ordenar(n);
+  montarCelulas(n);
+  if (lay == VT_LAY_SAGA || listaDePessoa()) { contarVistos(n); vistosEm = SDL_GetTicks(); }
+}
+static int tipoDeCanal(const char *t) {
+  return !strcmp(t, "tv") || !strcmp(t, "channel") || !strcmp(t, "channels") || !strcmp(t, "live") || !strcmp(t, "iptv");
+}
+static void montarCelulas(int n) {
+  int i;
+  celFim = 0.0f; decN = 0;
   switch (lay) {
     case VT_LAY_FLUXO:
       // One row only: left/right move through time, up goes to the tabs.
@@ -1025,9 +1106,8 @@ static void montar(int n) {
     default: {  // GRADE: preserva o recuo da rail fixa (#359).
       int cols = VT_COLS;
       CatItem first;
-      int channel = n > 0 && viewItem(0, &first) &&
-        (!strcmp(first.tipo, "tv") || !strcmp(first.tipo, "channel") ||
-         !strcmp(first.tipo, "channels") || !strcmp(first.tipo, "live") || !strcmp(first.tipo, "iptv"));
+      int channel = celFinta ? tipoDeCanal(collection && source < collection->nSources ? collection->sources[source].type : tipoPedido)
+                             : n > 0 && viewItem(0, &first) && tipoDeCanal(first.tipo);
       float w = VT_CARD_W;
       // Casa (2026-12-21): Reddit R26, "more titles per row": two more columns in the SAME width the usual ones take
       // (never under the detail panel), so the posters shrink. Off by default; posters only, not channel cards or phones.
@@ -1046,7 +1126,6 @@ static void montar(int n) {
   celDensa = ajustes_grade_densa();
   celTelefone = vtTelefone(); celAreaW = vtFim() - vtInicio(); celTelaH = NV_TELA_H;
   if (foco >= n) foco = n ? n - 1 : 0;
-  if (lay == VT_LAY_SAGA || listaDePessoa()) { contarVistos(n); vistosEm = SDL_GetTicks(); }
 }
 static int precisaMontar(int n);
 static int atualizarGrade(void) {
@@ -1086,6 +1165,25 @@ static int atualizarGrade(void) {
   gradeRevisao = revisao; gradeRevisaoValida = 1;
   lembrarFoco();
   return n;
+}
+// Casa (2026-12-27): the titles that arrived after the first drawing come in here, on a key press (see VT_ANO_MS). The
+// title in focus keeps its place on the screen: the scroll moves by what its cell moved.
+static void anoLibera(void) {
+  if (!ordenaPorAno() || !anoMostrati || anoIntero) return;
+  int tutti = nTutti(), v = foco, l;
+  if (listaIntera()) { anoIntero = 1; anoMostrati = 0; anoN = tutti; }
+  else if (foco >= anoMostrati - 5 && tutti > anoMostrati) anoMostrati = tutti;
+  else return;
+  int prima = celLay == lay && v >= 0 && v < celN && !tabFocus;
+  float y = prima ? celY[v] : 0.0f, x = prima ? celX[v] : 0.0f, off = 0.0f, alvo = 0.0f;
+  if (prima && lay == VT_LAY_FILEIRAS && (l = celLin[v]) >= 0 && l < VT_FIL_MAX) { off = filOff[l]; alvo = filAlvo[l]; }
+  atualizarGrade();
+  if (!prima || foco < 0 || foco >= celN) return;
+  scrollY += celY[foco] - y;
+  if (lay == VT_LAY_FILEIRAS && (l = celLin[foco]) >= 0 && l < VT_FIL_MAX) {
+    filOff[l] = fmaxf(0.0f, off + celX[foco] - x); filAlvo[l] = fmaxf(0.0f, alvo + celX[foco] - x);
+  }
+  if (foco != v) { float t = tlFoco[v]; tlFoco[v] = 0.0f; tlFoco[foco] = t; }
 }
 // The neighbour in row `lin` (above or below) with the centre nearest the centre of the focused item. The rows are contiguous in index in every display.
 static int precisaMontar(int n) {
@@ -1239,9 +1337,15 @@ static CatItem *vitBuf;
 // Keeps the original first row. If it has watched films, it keeps up to another row of candidates already received to fill the visible slots. The extra reserve is only allocated where there are slots; it never triggers a new request.
 static CatItem **vitExtra;
 static short (*vitVis)[VIT_ITENS];
+// Casa (2026-12-27): R81: same reserve for the titles hidden from a kids profile. One whose age is not known yet needs a
+// stand-in and may be one: the projection decides again when the answer comes.
+static int vitFalta(const CatItem *it) { return desc_filme_visto(it) || nv_idade_oculta(it); }
+static int vitReserva(const CatItem *it) { return !desc_filme_visto(it) && (!nv_idade_oculta(it) || nv_idade_espera(it)); }
 static unsigned vitRevisao;
 static int vitOcultar = -1, vitProjetoSujo;
 static VtChave vitFocoChave;
+static Uint32 vitUnicoDesde;   // Casa (2026-12-27): when the rows made from one catalog started to wait (see vitCarregar)
+static int vitTecla;           // a key was pressed since the catalog is complete
 static int vitN, vitMulti, vitCarga, vitFR, vitFC, vitMexeu, vitUnicoN = -1;
 static int *vitColLemb;
 static Uint32 vitNomeEm, vitReleEm;
@@ -1287,11 +1391,37 @@ static void vitManualLiberarSlot(void) {
   }
 }
 
+// Casa (2026-12-26): Reddit R26, "See all should stay in the Showcase". On the TV, OK on "Ver tudo" no longer changes
+// to the grid: the row itself grows with the whole catalog (the page reader of the grid, from the beginning), one row
+// at a time because there is one reader. The grid is still there through "Exibição"; the phone keeps opening it.
+// The titles are not copied: a small ring over the reader serves the cards in view, however long the row gets.
+#define VIT_LONGA_ANEL 32
+#define VIT_CHAVE_PASSO (VT_MAX + 1)   // row * step + column: a grown row goes past VIT_ITENS
+#define VIT_LONGA_VAZIAS 5   // pages in a row without one new title before leaving the next one to the person
+static int vitLonga = -1, vitLongaViva, vitLongaN;   // row, 1 = the reader is what is drawn, titles it has for the row
+static int vitLongaBruto, vitLongaPagina, vitLongaVazias;
+static unsigned vitLongaGeracao, vitLongaRev;
+static short vitLongaIdx[VT_MAX];   // one source only: the reader's index of each title of this group
+static struct { int c; CatItem it; } *vitLongaAnel;
+static void vitLongaEsvaziar(void) {
+  for (int i = 0; vitLongaAnel && i < VIT_LONGA_ANEL; i++) vitLongaAnel[i].c = -1;
+}
+// Back to the preview: vitVis only covers it, so the row is empty until the next projection.
+static void vitLongaFechar(void) {
+  int r = vitLonga;
+  if (r < 0) return;
+  vitLonga = -1;
+  if (vitLongaViva) { vitLin[r].n = 0; vitColLemb[r] = 0; vitSx[r] = vitSv[r] = 0.0f; }
+  vitLongaViva = vitLongaN = 0;
+  vitProjetoSujo = 1;
+}
+
 static void vitPedidoSoltar(VitPedido *p) {
   if (p && __atomic_sub_fetch(&p->refs, 1, __ATOMIC_ACQ_REL) == 0) free(p);
 }
 static void vitCancelar(void) {
   vitGeracao++;
+  vitLongaFechar();
   vitManualFonte = -1;
   if (vitLinCap) memset(vitManualPendente, 0, (size_t)vitLinCap * sizeof *vitManualPendente);
   vitManualLiberarSlot();
@@ -1346,6 +1476,7 @@ static int vitManualLargar(int r, Uint32 agora) {
   vitManualCopia = vitFontes[r];
   snprintf(vitManualBase, sizeof vitManualBase, "%s", vitBases[r]);
   vitManualDesde = agora ? agora : 1u;
+  vitLongaFechar();   // it takes the reader
   source = r; carregarFonte(); vitLin[r].estado = VIT_CARREGANDO;
   return 1;
 }
@@ -1374,11 +1505,24 @@ static void vitPonteiroInvalidar(int reiniciarRolagem) {
 
 static CatItem *vitItem(int r, int c) {
   if (!vitBuf || r < 0 || r >= vitN || c < 0 || c >= vitLin[r].n) return NULL;
+  if (r == vitLonga && vitLongaViva) {
+    int k = c % VIT_LONGA_ANEL;
+    if (vitLongaAnel[k].c != c) {
+      vitLongaAnel[k].c = -1;
+      if (!desc_vertudo_item(vitMulti ? c : vitLongaIdx[c], &vitLongaAnel[k].it)) return NULL;
+      vitLongaAnel[k].c = c;
+    }
+    return &vitLongaAnel[k].it;
+  }
   int i = vitVis[r][c];
   return i < vitCap ? &vitBuf[(r % VIT_LIN_MAX) * vitCap + i] : &vitExtra[r][i - vitCap];
 }
-static CatItem *vitChave(int k) { return k < 0 ? NULL : vitItem(k / vitCap, k % vitCap); }
-static int vitTemVerTudo(int r) { return r >= 0 && r < vitN && vitLin[r].n > 0 && !vitLin[r].semFonte; }
+static CatItem *vitChave(int k) { return k < 0 ? NULL : vitItem(k / VIT_CHAVE_PASSO, k % VIT_CHAVE_PASSO); }
+// The last card: "Ver tudo", or in a grown row what the reader is doing, until the catalog ends.
+static int vitTemVerTudo(int r) {
+  return r >= 0 && r < vitN && vitLin[r].n > 0 && !vitLin[r].semFonte &&
+         !(r == vitLonga && vitLongaViva && desc_vertudo_fim() && !desc_vertudo_erro());
+}
 static int vitColunas(int r) { return vitLin[r].n + vitTemVerTudo(r); }
 static int vitPaginaFonte(void) {
   return lay == VT_LAY_VITRINE && vitMulti ? vitLin[source].pagina :
@@ -1396,6 +1540,7 @@ static int vitTemMaisVistos(void) {
 }
 static void vitPedirMais(void) {
   if (vitFR >= vitN || !vitLin[vitFR].mais) return;
+  vitTecla = 1;   // Casa (2026-12-27): asked for by hand: what arrives comes in at once
   vitLin[vitFR].mais = 0;
   if (vitMulti) {
     vitManualPendente[vitFR] = 1;
@@ -1418,20 +1563,113 @@ static int vitLinhaVizinha(int r, int d) {
         (vitMulti && (vitLin[r].estado == VIT_PEND || vitLin[r].estado == VIT_CARREGANDO))) return r;
   return -1;
 }
+static void vitProjetar(void);
 static void vitFocoInicial(void) {
   if (vitFR < vitN && vitLin[vitFR].mais && !vitLin[vitFR].n) return;
   if (vitLin[vitFR < vitN ? vitFR : 0].n > 0 && vitFR < vitN) return;
   for (int r = 0; r < vitN; r++) if (vitLin[r].n > 0) { vitFR = r; vitFC = 0; return; }
 }
 static void vitLembrarFoco(void) { guardarChave(&vitFocoChave, vitItem(vitFR, vitFC)); }
+// Follows the reader. New pages only lengthen the row, and the focus keeps its column: on the last card it lands on the
+// first new title. Until the reader has as much as the preview, the preview stays.
+static void vitLongaMedir(void) {
+  if (vitLonga < 0) return;
+  // Somebody else took the reader (a list, the search), or the screen became a phone.
+  if (vtTelefone() || desc_vertudo_geracao() != vitLongaGeracao) { vitLongaFechar(); return; }
+  VitLin *l = &vitLin[vitLonga];
+  unsigned rev = desc_vertudo_revisao();
+  int fim = desc_vertudo_fim();
+  if (rev != vitLongaRev || vitLongaN < 0) {
+    int n = desc_vertudo_n();
+    if (n > VT_MAX) n = VT_MAX;
+    vitLongaRev = rev; vitLongaN = 0;
+    vitLongaEsvaziar();
+    if (vitMulti) vitLongaN = n;
+    else for (int i = 0; i < n; i++) {
+      CatItem it;
+      if (desc_vertudo_item(i, &it) &&
+          (l->porTipo ? !strcmp(it.tipo, "series") : nv_ano_meta(it.meta) / 10 * 10) == l->grupo)
+        vitLongaIdx[vitLongaN++] = (short)i;
+    }
+  } else if (vitLongaViva && l->n == vitLongaN) {
+    // The end of the catalog only takes the last card away.
+    if (vitFR == vitLonga && vitFC >= vitColunas(vitLonga)) { vitFC = l->n - 1; vitLembrarFoco(); }
+    if (vitColLemb[vitLonga] >= vitColunas(vitLonga)) vitColLemb[vitLonga] = l->n - 1;
+    return;
+  }
+  if (!vitLongaViva) {
+    if (vitLongaN < 1) {
+      // The catalog ended without a title for this row: back to the preview, or "Loading…" would stay for good.
+      if (fim && !desc_vertudo_erro() && !desc_vertudo_carregando()) vitLongaFechar();
+      return;
+    }
+    if (vitLongaN < l->n && !fim) return;
+    vitLongaViva = 1;
+  }
+  if (vitLongaN < 1) { vitLongaFechar(); return; }   // every title of the row got hidden
+  l->n = vitLongaN;
+  if (vitColLemb[vitLonga] >= vitColunas(vitLonga)) vitColLemb[vitLonga] = l->n - 1;
+  if (vitFR != vitLonga) return;
+  // The projection can also lose titles ("Ocultar vistos"): the focus follows its title.
+  CatItem *it = vitItem(vitLonga, vitFC);
+  if (vitFocoChave.tipo[0] && !(it && mesmaChave(&vitFocoChave, it)))
+    for (int c = 0; c < l->n; c++)
+      if ((it = vitItem(vitLonga, c)) && mesmaChave(&vitFocoChave, it)) { vitFC = c; break; }
+  if (vitFC >= vitColunas(vitLonga)) vitFC = l->n - 1;
+  vitLembrarFoco();
+}
+static int vitLongaAbrir(int r) {
+  if (vtTelefone() || !vitTemVerTudo(r) || !collection || col_revisao() != vitColecoesRev ||
+      !nv_perfil_sessao_atual(vitSessao)) return 0;
+  if (vitMulti && (r >= collection->nSources || memcmp(&vitFontes[r], &collection->sources[r], sizeof(ColSource)) ||
+                   strcmp(vitBases[r], baseDaFonte(&collection->sources[r])))) return 0;
+  if (!vitLongaAnel && !(vitLongaAnel = calloc(VIT_LONGA_ANEL, sizeof *vitLongaAnel))) return 0;
+  vitLongaFechar();
+  if (vitMulti) {
+    // The reader changes source: a continuation asked for with the button goes back to its button.
+    for (int i = 0; i < vitN; i++)
+      if (vitManualFonte == i || vitManualPendente[i]) {
+        vitManualPendente[i] = 0; vitLin[i].mais = 1; vitLin[i].estado = VIT_PRONTA;
+      }
+    vitManualFonte = -1;
+    if (vitFontes[r].prov[0]) desc_vertudo_fonte_desde(&vitFontes[r], 1);
+    else desc_vertudo_filtro_desde(vitBases[r], vitFontes[r].type, vitFontes[r].catId, vitFontes[r].genre, 0);
+  }
+  vitLonga = r; vitLongaN = -1;
+  vitLongaBruto = vitLongaPagina = -1; vitLongaVazias = 0;
+  vitLongaGeracao = desc_vertudo_geracao();
+  vitProjetar();
+  return 1;
+}
+// The next page when the focus gets near the end. A page can bring nothing for this row (another decade, a title not
+// released yet): it goes on by itself a few times, then the last card asks.
+static void vitLongaAvancar(void) {
+  if (vitLonga < 0 || vitFR != vitLonga || desc_vertudo_carregando() || desc_vertudo_fim() || desc_vertudo_erro() ||
+      (vitLongaViva && vitFC + 10 < vitLin[vitLonga].n)) return;
+  int bruto = desc_vertudo_n_bruto(), pagina = desc_vertudo_pagina();
+  if (bruto >= VT_MAX || pagina == vitLongaPagina) return;
+  if (bruto != vitLongaBruto) vitLongaVazias = 0;
+  else if (vitLongaVazias >= VIT_LONGA_VAZIAS) return;
+  else vitLongaVazias++;
+  vitLongaBruto = bruto; vitLongaPagina = pagina;
+  desc_vertudo_mais();
+}
+static const char *vitRotuloFim(int r) {
+  if (r != vitLonga) return i18n("Ver tudo");
+  if (desc_vertudo_erro() && !desc_vertudo_carregando()) return i18n("Tentar de novo");
+  if (desc_vertudo_carregando() || (r == vitFR && vitLongaVazias < VIT_LONGA_VAZIAS)) return i18n("Carregando…");
+  return i18n("Carregar mais");
+}
 static void vitProjetar(void) {
-  int ocultar = ajustes_ocultar_filmes_vistos();
-  unsigned revisao = cat_revisao_itens();
+  vitLongaMedir();
+  int ocultar = desc_oculta_algo();
+  unsigned revisao = desc_oculta_revisao();
   if (!vitProjetoSujo && ocultar == vitOcultar && (!ocultar || revisao == vitRevisao)) return;
   int linha = vitFR, coluna = vitFC;
   int noTudo = vitTemVerTudo(linha) && coluna == vitLin[linha].n;
   for (int r = 0; r < vitN; r++) {
     VitLin *l = &vitLin[r];
+    if (r == vitLonga && vitLongaViva) continue;   // Casa (2026-12-26): vitLongaMedir already did it
     int antesN = l->n;
     short antesVis[VIT_ITENS];
     memcpy(antesVis, vitVis[r], sizeof antesVis);
@@ -1441,7 +1679,7 @@ static void vitProjetar(void) {
     for (int i = 0; i < l->brutoN + (ocultar ? l->extraN : 0) && l->n < vitCap; i++) {
       int bruto = i < l->brutoN ? i : vitCap + i - l->brutoN;
       CatItem *it = bruto < vitCap ? &vitBuf[(r % VIT_LIN_MAX) * vitCap + bruto] : &vitExtra[r][bruto - vitCap];
-      if (ocultar && desc_filme_visto(it)) continue;
+      if (ocultar && desc_oculta(it)) continue;
       vitVis[r][l->n] = (short)bruto;
       if (bruto == lembrado) vitColLemb[r] = l->n;
       l->n++;
@@ -1452,16 +1690,19 @@ static void vitProjetar(void) {
     int manter = vtTelefone() && l->n >= antesN;
     for (int i = 0; manter && i < antesN; i++)
       if (antesVis[i] != vitVis[r][i]) manter = 0;
-    if (!manter) vitSx[r] = vitSv[r] = 0.0f;
+    if (!manter && r != vitLonga) vitSx[r] = vitSv[r] = 0.0f;
   }
   vitFR = linha < vitN ? linha : (vitN ? vitN - 1 : 0);
   vitFC = coluna;
   // Searches the same row first: distinct catalogs can repeat the work.
   int achou = 0;
+  { CatItem *it = vitItem(vitFR, vitFC);   // Casa (2026-12-26): still there, no search (a grown row has hundreds)
+    if (it && mesmaChave(&vitFocoChave, it)) achou = 1; }
   for (int passo = 0; !noTudo && passo < vitN && !achou; passo++) {
     int r = (vitFR + passo) % vitN;
     for (int c = 0; c < vitLin[r].n; c++)
-      if (mesmaChave(&vitFocoChave, vitItem(r, c))) { vitFR = r; vitFC = c; achou = 1; break; }
+      { CatItem *it = vitItem(r, c);
+        if (it && mesmaChave(&vitFocoChave, it)) { vitFR = r; vitFC = c; achou = 1; break; } }
   }
   if (vitN && !vitLin[vitFR].n && !vitLin[vitFR].mais &&
       !(vitMulti && (vitLin[vitFR].estado == VIT_PEND || vitLin[vitFR].estado == VIT_CARREGANDO))) {
@@ -1561,7 +1802,7 @@ static void vitIniciar(void) {
   vitOcultar = -1; vitProjetoSujo = 1;
   memset(vitColLemb, 0, (size_t)vitLinCap * sizeof *vitColLemb);
   memset(vitSx, 0, (size_t)vitLinCap * sizeof *vitSx); memset(vitSv, 0, (size_t)vitLinCap * sizeof *vitSv);
-  vitN = 0; vitCarga = 0; vitFR = vitFC = 0; vitMexeu = 0; vitUnicoN = -1;
+  vitN = 0; vitCarga = 0; vitFR = vitFC = 0; vitMexeu = 0; vitUnicoN = -1; vitUnicoDesde = 0; vitTecla = 0;
   vitScroll = vitScrollV = 0.0f;
   vitHeroAtual = vitHeroAnt = vitHeroDes = -1; vitHeroEntra = 1.0f;
   vitNomeEm = vitReleEm = 0;
@@ -1592,12 +1833,12 @@ static void vitGuardarPagina(int r) {
       if (desc_vertudo_item_bruto(skip, &vitBuf[(r % VIT_LIN_MAX) * vitCap + k])) k++;
     vitLin[r].brutoN = k;
   }
-  for (int i = 0; i < k; i++) vistos += desc_filme_visto(&vitBuf[(r % VIT_LIN_MAX) * vitCap + i]);
+  for (int i = 0; i < k; i++) vistos += vitFalta(&vitBuf[(r % VIT_LIN_MAX) * vitCap + i]);
   if (vistos && n > skip && !vitExtra[r]) vitExtra[r] = calloc((size_t)vitCap, sizeof(CatItem));
   if (vistos && vitExtra[r]) {
     CatItem it;
     for (int i = skip; i < n && vitLin[r].extraN < vitCap; i++)
-      if (desc_vertudo_item_bruto(i, &it) && !desc_filme_visto(&it)) {
+      if (desc_vertudo_item_bruto(i, &it) && vitReserva(&it)) {
         int j;
         for (j = 0; j < k; j++)
           if (it.imdb[0] && !strcmp(it.imdb, vitBuf[(r % VIT_LIN_MAX) * vitCap + j].imdb) &&
@@ -1643,7 +1884,15 @@ static void vitAgrupar(int n) {
   static short chave[VT_MAX];
   static CatItem tmp;
   int chaves[VIT_LIN_MAX + 1], nc = 0, filmes = 0, series = 0;
-  int focoTudo = vitTemVerTudo(vitFR) && vitFC == vitLin[vitFR].n;
+  // Casa (2026-12-26): the grown row keeps its column, titles come in under the last card.
+  if (vtTelefone()) vitLongaFechar();
+  int longa = vitLonga, focoLonga = longa >= 0 && vitFR == longa, longaGrupo = 0, longaTipo = 0, longaCol = 0;
+  float longaSx = 0.0f, longaSv = 0.0f;
+  if (longa >= 0) {
+    longaGrupo = vitLin[longa].grupo; longaTipo = vitLin[longa].porTipo; longaCol = vitColLemb[longa];
+    longaSx = vitSx[longa]; longaSv = vitSv[longa];
+  }
+  int focoTudo = !focoLonga && vitTemVerTudo(vitFR) && vitFC == vitLin[vitFR].n;
   char focoNome[96] = "";
   if (focoTudo) snprintf(focoNome, sizeof focoNome, "%s", vitLin[vitFR].nome);
 #ifdef NV_TOUCH_UI
@@ -1701,14 +1950,25 @@ static void vitAgrupar(int n) {
     for (int i = 0; i < n; i++) {
       if (chave[i] != chaves[r] || !desc_vertudo_item_bruto(i, &tmp)) continue;
       if (l->brutoN < vitCap) {
-        vistos += desc_filme_visto(&tmp);
+        vistos += vitFalta(&tmp);
         vitBuf[(r % VIT_LIN_MAX) * vitCap + l->brutoN++] = tmp;
-      } else if (vistos && l->extraN < vitCap && !desc_filme_visto(&tmp)) {
+      } else if (vistos && l->extraN < vitCap && vitReserva(&tmp)) {
         if (!vitExtra[r]) vitExtra[r] = calloc((size_t)vitCap, sizeof(CatItem));
         if (vitExtra[r]) vitExtra[r][l->extraN++] = tmp;
       }
     }
     l->estado = VIT_PRONTA;
+  }
+  if (longa >= 0) {
+    int r = 0;
+    while (r < vitN && (vitLin[r].grupo != longaGrupo || vitLin[r].porTipo != longaTipo)) r++;
+    if (r < vitN) {
+      vitLonga = r; vitLongaN = -1;
+      // Until the reader takes over again in vitLongaMedir, right below, the row is its preview.
+      vitLin[r].n = vitLongaViva ? 1 : vitLin[r].brutoN;
+      vitSx[r] = longaSx; vitSv[r] = longaSv; vitColLemb[r] = longaCol;
+      if (focoLonga) vitFR = r;
+    } else { vitLonga = -1; vitLongaViva = vitLongaN = 0; }
   }
   vitProjetoSujo = 1;
   vitProjetar();
@@ -1756,7 +2016,24 @@ static void vitCarregar(Uint32 agora) {
   if (!vitBuf) return;
   if (!vitMulti) {
     int n = desc_vertudo_n_bruto();
-    if (n != vitUnicoN) { vitUnicoN = n; if (n > 0) vitAgrupar(n); }
+    // Casa (2026-12-26): with a grown row the pages are for that row; the others are divided again when it closes.
+    // Casa (2026-12-27): the rows (films and series, or the decades) are made ONCE, when the pages needed are here: at
+    // every page a decade came in above and pushed the others. If the catalog is slow they are made with what there is and
+    // completed at the first key pressed afterwards, the title in focus staying where it is on the screen.
+    int pronta = semFonte || n >= 300 || desc_vertudo_fim() || desc_vertudo_erro();
+    if (!vitUnicoDesde) vitUnicoDesde = agora ? agora : 1u;
+    if (!pronta) vitTecla = 0;
+    if (n != vitUnicoN && (vitLonga < 0 || vitUnicoN < 300) &&
+        (vitN ? pronta && vitTecla : pronta || agora - vitUnicoDesde >= VT_ANO_MS)) {
+      int tinha = vitN, r0 = vitFR, tel = vtTelefone();
+      float sx = r0 < vitN ? vitSx[r0] : 0.0f, sv = r0 < vitN ? vitSv[r0] : 0.0f;
+      vitUnicoN = n; vitTecla = 0;
+      if (n > 0) vitAgrupar(n);
+      if (tinha && !tel && vitFR < vitN) {
+        vitScroll += (vitFR - r0) * vitPasso();
+        if (vitFR != vitLonga) { vitSx[vitFR] = sx; vitSv[vitFR] = sv; }
+      }
+    }
     for (int r = 0; r < vitN; r++)
       vitLin[r].mais = !semFonte && !desc_vertudo_carregando() &&
                        !desc_vertudo_fim() && !desc_vertudo_erro();
@@ -1896,7 +2173,9 @@ static void vitCarregar(Uint32 agora) {
   // Keeps the indicator of the first pending row, without serializing the queue.
   for (vitCarga = 0; vitCarga < vitN; vitCarga++)
     if (vitLin[vitCarga].estado == VIT_PEND || vitLin[vitCarga].estado == VIT_CARREGANDO) break;
-
+  // Casa (2026-12-26): the row lost its source (removed, turned off, out of the window of 12): nothing left to grow.
+  if (vitLonga >= 0 && (vitLonga >= vitN || vitLin[vitLonga].estado != VIT_PRONTA || !vitLin[vitLonga].brutoN))
+    vitLongaFechar();
 }
 
 // OPENING A TITLE (the grid and the Showcase). The item is NOT in the global catalog: it came from a page that only this screen read. It goes in through cat_acrescentar so the title screen can open it by index, which is how the whole app works.
@@ -1921,6 +2200,7 @@ static int vitAbrirTudo(int r) {
   int snapshot = vitMulti ? r : 0;
   if (memcmp(&vitFontes[snapshot], &collection->sources[f], sizeof(ColSource)) ||
       strcmp(vitBases[snapshot], baseDaFonte(&collection->sources[f]))) return 0;
+  if (vitLonga >= 0) { vitLongaFechar(); vitProjetar(); }   // the grid takes the reader
   vitTudoOrigem = collection; vitTudoPasta = *collection;
   vitTudoFonte = collection->sources[f];
   snprintf(vitTudoBase, sizeof vitTudoBase, "%s", baseDaFonte(&vitTudoFonte));
@@ -1954,7 +2234,7 @@ static int vitVoltarTudo(void) {
     }
   }
   vitTudo = 0; vitTudoTecla = 0;
-  if (!f || !f->nSources) { vitCancelar(); aberta = 0; return 1; }
+  if (!f || !f->nSources) { fecharVoltando(); return 1; }
   collection = f; source = vitTudoFonteAntes < f->nSources ? vitTudoFonteAntes : 0;
   layEscolha = vitTudoEscolha; semVitrineAuto = vitTudoSemAuto;
   resolverLayout(); celLay = orderN = -1; tabFocus = exibAberta = ddAberto = 0;
@@ -2035,7 +2315,7 @@ static void vitEvento(int k) {
   int enter = k == SDLK_RETURN || k == SDLK_KP_ENTER;
   VitLin *l;
   vitProjetar();
-  vitMexeu = 1;
+  vitMexeu = vitTecla = 1;
   if (tabFocus) {   // the "Exibição" button, above the highlight
     if (k == SDLK_LEFT) { if (tabCursor > cabN()) tabCursor--; else pedMenu = 1; }
     else if (k == SDLK_UP) { if (ajustes_menu_topo()) pedMenu = 1; }
@@ -2061,7 +2341,9 @@ static void vitEvento(int k) {
     const CatItem *it = vitItem(vitFR, vitFC);
     if (it) abrirItem(it);
     else if (vitFC == l->n && vitTemVerTudo(vitFR)) {
-      if (vitAbrirTudo(vitFR)) vitTudoTecla = k;
+      if (vitFR == vitLonga) {
+        if (!desc_vertudo_carregando() && !desc_vertudo_fim()) { vitLongaVazias = 0; desc_vertudo_mais(); }
+      } else if (vitLongaAbrir(vitFR) || vitAbrirTudo(vitFR)) vitTudoTecla = k;
       return;
     }
     else if (l->mais) carregarMaisVistos(vitFR, 0);
@@ -2101,10 +2383,11 @@ static void vitAtualizar(float dt, Uint32 agora) {
   float w, h, passo, rot, alvo;
   vitCarregar(agora);
   vitProjetar();
+  vitLongaAvancar();
   if (!vitMexeu) vitFocoInicial();
   vitLembrarFoco();
   // Highlight: the item under the focus; it only changes after 140 ms at rest and with the new art decoded (or after a 700 ms wait), and the new art comes in within 250 ms.
-  { int des = !vitItem(vitFR, vitFC) ? -1 : vitFR * vitCap + vitFC;
+  { int des = !vitItem(vitFR, vitFC) ? -1 : vitFR * VIT_CHAVE_PASSO + vitFC;
     CatItem *it = vitChave(des);
     if (des != vitHeroDes) { vitHeroDes = des; vitHeroDesde = agora; }
     if (it && des != vitHeroAtual) {
@@ -2136,9 +2419,12 @@ static void vitAtualizar(float dt, Uint32 agora) {
     if (vitToqueX[r].livre) vitSx[r] = anim_clamp(vitSx[r], 0.0f, vitToqueMaxX(r));
     else
 #endif
-    if (r == vitFR)
-      vitSx[r] = anim_mola2(&vitSv[r], vitSx[r], vitFC > 1 ? (vitFC - 1) * passo : 0.0f,
-                            dt, NV_MOLA2_SCROLL);
+    if (r == vitFR) {
+      float alvoX = vitFC > 1 ? (vitFC - 1) * passo : 0.0f;
+      // Casa (2026-12-26): Back from the 300th title must not fly over (and decode) all the posters in between.
+      vitSx[r] = anim_clamp(vitSx[r], alvoX - 10.0f * passo, alvoX + 10.0f * passo);
+      vitSx[r] = anim_mola2(&vitSv[r], vitSx[r], alvoX, dt, NV_MOLA2_SCROLL);
+    }
   }
 }
 
@@ -2181,7 +2467,7 @@ static void abrirVitrineTudo(int r, int geracao) {
 static void vitFocoTv(int i, int b) {
   (void)b;
   vitProjetar();
-  int r = i / VIT_ITENS, c = i % VIT_ITENS;
+  int r = i / VIT_CHAVE_PASSO, c = i % VIT_CHAVE_PASSO;
   if (r < 0 || r >= vitN || c < 0 || c >= vitLin[r].n) return;
   tabFocus = 0; vitFR = r; vitFC = vitColLemb[r] = c; vitMexeu = 1;
 }
@@ -2199,7 +2485,7 @@ static void vitRegistraAlvoTv(int r, int c, float left, float right,
                         clipTopo, NV_TELA_H, vitTudoFocoTv, NULL, r, 0);
   else
     ponteiro_alvo_faixa(left, top, right - left, bottom - top,
-                        clipTopo, NV_TELA_H, vitFocoTv, NULL, r * VIT_ITENS + c, 0);
+                        clipTopo, NV_TELA_H, vitFocoTv, NULL, r * VIT_CHAVE_PASSO + c, 0);
 }
 #ifdef NV_TOUCH_UI
 static int toqueVitrineRolar(const PonteiroRolagem *e) {
@@ -2302,7 +2588,10 @@ void vertudo_evento(const SDL_Event *e) {
     if (e->type == SDL_KEYUP) vitTudoTecla = 0;
     return;
   }
-  if (lay != VT_LAY_VITRINE) n = atualizarGrade();
+  if (lay != VT_LAY_VITRINE) {
+    if (e->type == SDL_KEYDOWN) anoLibera();
+    n = atualizarGrade();
+  }
 #ifdef NV_TOUCH_UI
   if (toquerol_navegacao(e)) toquerol_limpar(&toqueAbas);
   if (e->type == SDL_KEYDOWN) {
@@ -2324,7 +2613,16 @@ void vertudo_evento(const SDL_Event *e) {
     if (ddAberto) { ddAberto = 0; return; }   // Back closes the list, not the page
     if (exibAberta) { exibAberta = 0; return; }   // e recolhe o seletor
     if (vitVoltarTudo()) return;
-    vitCancelar(); aberta = 0; return;
+    // Casa (2026-12-26): Reddit R26: Back first returns to the beginning of the row, and only then leaves the folder.
+    if (lay == VT_LAY_VITRINE && !tabFocus && !vtTelefone() && vitFR < vitN && vitFC > 0) {
+      vitFC = 0; vitMexeu = 1; vitLembrarFoco(); return;
+    }
+    // Casa (2026-12-27): from down in the grid Back first goes to the top, as on the Home, and only then leaves.
+    if (lay != VT_LAY_VITRINE && !tabFocus && !vtTelefone() && n > 0) {
+      if (precisaMontar(n)) montar(n);
+      if (foco > 0 && foco < n && celLin[foco] > celLin[0]) { foco = 0; lembrarFoco(); return; }
+    }
+    fecharVoltando(); return;
   }
   if (n > VT_MAX) n = VT_MAX;
   exibAberta = exibAberta && tabFocus && tabCursor == cabN();   // o ponteiro tirou o foco
@@ -2385,8 +2683,8 @@ void vertudo_evento(const SDL_Event *e) {
   else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) abrirFocado();
   lembrarFoco();
   // Near the end, it asks for the next page. Before the owner sees the empty space, and not when he is already looking at it.
-  if (vitTudo && vitTudoFiltro) vitTudoAvancar(n);
-  else if (vertudo_quer_mais(ordenaPorAno(), n, foco, 600, desc_vertudo_carregando(),
+  if (vitTudo && vitTudoFiltro) vitTudoAvancar(nTutti());
+  else if (vertudo_quer_mais(ordenaPorAno(), nTutti(), foco, 600, desc_vertudo_carregando(),
                         desc_vertudo_fim(), desc_vertudo_erro())) desc_vertudo_mais();
 }
 
@@ -2405,13 +2703,14 @@ void vertudo_atualizar(float dt, Uint32 agora) {
   anim = anim_mola(anim, aberta ? 1.0f : 0.0f, dt, NV_MOLA_TELA);
   if (!aberta) { ctxhold_cancelar(&hold); return; }
   if (vitTudo && !nv_perfil_sessao_atual(vitSessao)) { vitTudo = 0; vitCancelar(); aberta = 0; return; }
+  anoPasso(agora);
   if (lay != VT_LAY_VITRINE) n = atualizarGrade();
   // HOLDING OK ON A CARD UP TO THE THRESHOLD: the poster's menu, with the finger still on the button (ctxlista.h).
   if (ctxhold_passo(&hold, agora, 1) && menuNoFocado()) ctxhold_cancelar(&hold);
   if (n > VT_MAX) n = VT_MAX;
-  vitTudoAvancar(n);
+  vitTudoAvancar(nTutti());
   // The chronological screen requests all the pages without waiting for the focus to go down.
-  if (!(vitTudo && vitTudoFiltro) && ordenaPorAno() && vertudo_quer_mais(1, n, foco, VT_MAX, desc_vertudo_carregando(),
+  if (!(vitTudo && vitTudoFiltro) && ordenaPorAno() && vertudo_quer_mais(1, nTutti(), foco, VT_MAX, desc_vertudo_carregando(),
                                           desc_vertudo_fim(), desc_vertudo_erro()))
     desc_vertudo_mais();
   // THE PROBE CAN ARRIVE AFTER THE SCREEN. While the source has no address, re-checking per frame costs a scan of a few strings (addons_n is in the tens, not thousands) and ONLY happens in the error state: this way the collection fills itself when the manifest answers, instead of requiring a leave and re-enter.
@@ -2504,6 +2803,27 @@ static float painelCredito(const char *rot, const char *val, float y, float a) {
   y += r.h + 4.0f;
   return y + txt_bloco_corta(TXT_DET_META2, val, 226, 230, 238, VT_PAN_X, y, VT_PAN_W, 30.0f, a, 2) + 14.0f;
 }
+#define VT_PAN_NOME_H 132.0f   // the name (three lines of the smaller size) or the logo, in a sheet without the poster
+// Casa (2026-12-27): the sheet while the titles are coming, line by line where painel() writes them.
+static void painelSagoma(float a) {
+  float x = VT_PAN_X, y = VT_PAN_Y, ld = sinopse_entrelinha(TXT_DET_META2, 32.0f);
+  int cartaz = painelComCartaz();
+  if (cartaz) {
+    sagoma_caixa((GfxRect){ x, y, VT_PAN_ART_W, VT_PAN_ART_H }, ajustes_raio_poster_px() / VT_PAN_ART_H, a);
+    y += VT_PAN_ART_H + 20.0f;
+    sagoma_linha(x, y, 250.0f, 38.0f, a);
+    y += 38.0f + 18.0f;
+  } else {
+    y += 8.0f;
+    sagoma_caixa((GfxRect){ x, y + VT_PAN_NOME_H - 84.0f, 250.0f, 84.0f }, 0.14f, a);
+    y += VT_PAN_NOME_H + 16.0f;
+  }
+  sagoma_linha(x, y, 190.0f, BADGE_H, a); y += BADGE_H + 12.0f;
+  sagoma_linha(x, y, 240.0f, 28.0f, a);   y += 28.0f + 14.0f;
+  sagoma_linha(x, y, 110.0f, BADGE_H, a); y += BADGE_H + 26.0f;
+  for (int k = 0; k < (cartaz ? 5 : 7) && y + ld <= NV_TELA_H - NV_ILHA_MARGEM_D; k++, y += ld)
+    sagoma_linha(x, y, VT_PAN_W * (k == (cartaz ? 4 : 6) ? 0.55f : k & 1 ? 0.94f : 1.0f), ld, a);
+}
 static void painel(float a) {
   CatItem it;
   // The base stays the same distance from the edge as the right side (that of the island).
@@ -2519,12 +2839,14 @@ static void painel(float a) {
                                               it.poster[0] ? it.poster : it.backdrop);
     float raio = ajustes_raio_poster_px() / VT_PAN_ART_H;   // o raio de cartaz do app
     GLuint t = arte[0] ? tex_obter_larg(arte, VT_PAN_ART_W) : 0;
-    gfx_cor(r, raio, 1, 1, 1, 0.05f * a);
+    // Casa (2026-12-27): "Sem pôster" was written also over a poster on its way. Skeleton while it comes, then it fades in.
+    float rev = sagoma_revela(arte, t != 0, SDL_GetTicks());
+    if (!t || rev < 0.999f) sagoma_arte(arte, r, raio, a);
     if (t) {
       gfx_tex_aspect_atual = tex_aspecto(arte);
-      gfx_rect(r, t, GFX_CARD, 0, 0, 0, raio, 0, 0, 0, a);
+      gfx_rect(r, t, GFX_CARD, 0, 0, 0, raio, 0, 0, 0, a * rev);
       gfx_tex_aspect_atual = 0.0f;
-    } else {
+    } else if (!sagoma_vem(arte)) {
       TxtLinha falta = txt_linha_corta(TXT_HERO_META, "Sem pôster", 185, 191, 204, 255, r.w-24);
       txt_desenhar_alpha(falta, r.x+(r.w-falta.w)*.5f, r.y+(r.h-falta.h)*.5f, a);
     }
@@ -2532,26 +2854,33 @@ static void painel(float a) {
   } else y += 8.0f;
 
   // LOGO only when the sheet does NOT have the poster: with the poster beside it the name is written out in the interface font (owner, 14/10: "when there is a poster in the info do not put the logo"). Without the poster it grows and is the anchor of the sheet.
-  { float maxW = VT_PAN_W, maxH = cartaz ? 82.0f : 128.0f;
+  // Casa (2026-12-27): without the poster the name has a box of its own (VT_PAN_NOME_H), standing on its foot: the name in
+  // letters used to give way to the logo a moment later, and everything below went up or down by the difference.
+  { float maxW = VT_PAN_W, maxH = cartaz ? 82.0f : 128.0f, y0 = y;
     GLuint tl = !cartaz && it.logo[0] ? tex_obter_logo_larg(it.logo, maxW) : 0;
-    float ap = tl ? tex_aspecto(it.logo) : 0.0f;
-    if (tl && ap > 0.0f) {
+    float ap = tl ? tex_aspecto(it.logo) : 0.0f, rev = cartaz ? 1.0f : sagoma_revela(it.logo, tl && ap > 0.0f, SDL_GetTicks());
+    if (!cartaz && !(tl && ap > 0.0f) && sagoma_vem(it.logo)) {
+      sagoma_caixa((GfxRect){ VT_PAN_X, y + VT_PAN_NOME_H - 84.0f, 250.0f, 84.0f }, 0.14f, a);
+    } else if (tl && ap > 0.0f) {
       float wL = maxW, hL = wL / ap;
       if (hL > maxH) { hL = maxH; wL = hL * ap; }
-      { GfxRect rl = { VT_PAN_X, y, wL, hL };
+      { GfxRect rl = { VT_PAN_X, y + VT_PAN_NOME_H - hL, wL, hL };
         GfxModo m = tex_marca_escura(it.logo) ? GFX_MARCA : GFX_TEXTO;
         gfx_tex_aspect_atual = 0.0f;
-        gfx_rect(rl, tl, m, 0, 0, 0, 0.0f, 1, 1, 1, a); }
-      y += hL + 16.0f;
+        gfx_rect(rl, tl, m, 0, 0, 0, 0.0f, 1, 1, 1, a * rev); }
     } else {
       // A long title does not get cut on the 2nd line ("The Beat of the..."): it drops one step of the scale and gets the 3rd.
       TxtEstilo es = cartaz ? TXT_HEADLINE : TXT_TITULO2;
       float ld = cartaz ? 38.0f : 58.0f;
       int nl = 2;
-      if (txt_bloco(es, it.titulo, 0, 0, 0, 0, 0, VT_PAN_W, ld, 0.0f, 0) > 2.0f * ld + 1.0f) {
-        es = cartaz ? TXT_CALLOUT : TXT_HEADLINE; ld = cartaz ? 34.0f : 44.0f; nl = 3; }
-      y += txt_bloco_corta(es, it.titulo, 245, 245, 245, VT_PAN_X, y, VT_PAN_W, ld, a, nl) + 18.0f;
-    } }
+      float alto = txt_bloco_crua(es, it.titulo, 0, 0, 0, 0, 0, VT_PAN_W, ld, 0.0f, 0);
+      if (alto > 2.0f * ld + 1.0f) {
+        es = cartaz ? TXT_CALLOUT : TXT_HEADLINE; ld = cartaz ? 34.0f : 44.0f; nl = 3;
+        alto = fminf(nl * ld, txt_bloco_crua(es, it.titulo, 0, 0, 0, 0, 0, VT_PAN_W, ld, 0.0f, 0)); }
+      if (!cartaz) y += fmaxf(0.0f, VT_PAN_NOME_H - alto);
+      y += txt_bloco_corta_crua(es, it.titulo, 245, 245, 245, VT_PAN_X, y, VT_PAN_W, ld, a, nl) + 18.0f;
+    }
+    if (!cartaz) y = y0 + VT_PAN_NOME_H + 16.0f; }
 
   // Year · duration (or seasons) and the rating badge on the same line.
   { float x = VT_PAN_X;
@@ -2572,7 +2901,8 @@ static void painel(float a) {
     float x = VT_PAN_X, w = badge_imdb(x, y, nota, 0, a);
     if (w > 0) x += w + 18.0f;
     w = badges_desenhar(badges_provedor(it.provNome), x, y, VT_PAN_X + VT_PAN_W - x, BADGE_H, a);
-    if (x > VT_PAN_X || w > 0) y += BADGE_H + 20.0f; }
+    // Casa (2026-12-27): the rating can be asked for and arrive later: its row is there for every title that can have one.
+    if (it.imdb[0] || x > VT_PAN_X || w > 0) y += BADGE_H + 20.0f; }
 
   // The credits stay at the base; the synopsis takes what is left between the two.
   for (int k = 0, m = 0; k < it.nElenco && k < 3; k++)
@@ -2602,8 +2932,10 @@ static void fundoColecao(float a) {
                               ?collection->detailHero:col_banner(collection)):"";
   int modo=fundo_modo()==FUNDO_FROST?FUNDO_FROST:FUNDO_BORRADA;
   if(art&&art[0])t=tex_obter_hero(art);   /* a Borrada desfoca esta textura */
-  if(modo==FUNDO_BORRADA&&!t)modo=FUNDO_FROST;
-  fundo_desenhar_modo(modo,tela,0.0f,art,a);
+  // Casa (2026-12-27): the art comes in OVER the Frost instead of taking its place from one frame to the next.
+  float rev=art&&art[0]?sagoma_revela_chave(sagoma_hash(art)^1u,t!=0,SDL_GetTicks()):0.0f;
+  if(modo==FUNDO_FROST||!t||rev<0.999f)fundo_desenhar_modo(FUNDO_FROST,tela,0.0f,art,a);
+  if(modo==FUNDO_BORRADA&&t)fundo_desenhar_modo(FUNDO_BORRADA,tela,0.0f,art,a*rev);
 }
 static void themeBackground(float a) {
   fundoColecao(a);
@@ -2619,7 +2951,9 @@ static void themeBackground(float a) {
         header.w=fminf(telaW,header.h*aspect);header.h=header.w/aspect;
         header.x=telaW-header.w;
       }
-      if(art)gfx_rect(header,art,collection->editorial==2?GFX_EDITORIAL:GFX_TEXTO,0,0,0,0,1,1,1,a);
+      if(art)gfx_rect(header,art,collection->editorial==2?GFX_EDITORIAL:GFX_TEXTO,0,0,0,0,1,1,1,
+                       a*sagoma_revela(collection->detailHero,1,SDL_GetTicks()));
+      else (void)sagoma_revela(collection->detailHero,0,SDL_GetTicks());   // Casa (2026-12-27): it was waited for, it fades in
       return;
     }
   }
@@ -2651,14 +2985,15 @@ static void ponteiroCartaz(int i, int b) {
 #endif
   tabFocus = 0; foco = i; ddAberto = 0;
   lembrarFoco();
-  if (vitTudo && vitTudoFiltro) vitTudoAvancar(nItens());
+  if (vitTudo && vitTudoFiltro) vitTudoAvancar(nTutti());
   else if (foco >= nItens() - VT_COLS * 2) desc_vertudo_mais();
 }
 
 // Streaming with the list ready: the count "organised by service" only cluttered the header under the wordmark. Loading/error/no source still say their piece.
 static int legendaOculta(void) {
   // Casa (2026-12-22): the ready-made folders keep the line, it names the source of the data.
-  return grupo("Streaming")&&!prontas_pasta(collection)&&nItens()>0&&!semFonte&&!desc_vertudo_erro();
+  // Casa (2026-12-27): nor while the titles are coming: "Carregando titulos" appeared and then vanished for good.
+  return grupo("Streaming")&&!prontas_pasta(collection)&&(nItens()>0||vtAspetta())&&!semFonte&&!desc_vertudo_erro();
 }
 #define VT_ABA_FADE 72.0f
 // TAB LABELS, IN THE CATALOG'S ORDER (sources[0..n]). TAB NAME (01/10, the Netflix folder showed "streaming_netflix_movies · Movies"): the readable name of the source (the account's title, otherwise the manifest's, #76) and NEVER the raw id. With no name, or with the same name as the folder ("Netflix" in the Netflix folder), only the type: "Filmes" / "Séries". The type only comes along when two tabs would have the same text.
@@ -2957,22 +3292,26 @@ static void themeHeader(float a,float x0) {
   TxtLinha eyebrow=vtTelefone()
     ?txt_linha_corta(TXT_HERO_META,rotuloGrupo(),197,202,211,255,vtCabecalhoLargura(x0,960))
     :txt_linha(TXT_HERO_META,rotuloGrupo(),197,202,211,255);
-  float ey=NV_ILHA_Y+(NV_ILHA_H-eyebrow.h)*.5f,fim;
+  float ey=NV_ILHA_Y+(NV_ILHA_H-eyebrow.h)*.5f,fim=0;
   float aSob=a*(1.0f-menuCobre);   // Casa (2026-12-26): what sits under the menu bar fades while it is open
   if(!grupo("Streaming"))txt_desenhar_alpha(eyebrow,x0,ey,aSob);
   cabEb=(GfxRect){x0,ey,eyebrow.w,eyebrow.h};
   int ehDiretor=collection&&!strcasecmp(collection->group,"Directors");
   // The wordmark of a directors' collection may contain a head or a composed lettering. In the filmography header, the textual name and the clean portrait keep the identity readable without duplicating the same visual information.
   const char *wm=grupo("Streaming")?wordmarkServico():collection?collection->logo:"";
-  GLuint logo=!ehDiretor&&collection&&!collection->editorial&&wm[0]
-             ?tex_obter_logo_larg(wm,560):0;
+  int comLogo=!ehDiretor&&collection&&!collection->editorial&&wm[0];
+  GLuint logo=comLogo?tex_obter_logo_larg(wm,560):0;
   float aspect=logo?tex_aspecto(wm):0;
-  if(logo&&aspect>0) {
+  // Casa (2026-12-27): the wordmark has its box (108 high) from the first frame: a skeleton while it comes, then the mark
+  // fades in there. It used to be the name in letters, replaced later, with the caption and the ring going down.
+  float logoRev=comLogo?sagoma_revela(wm,logo&&aspect>0,SDL_GetTicks()):0.0f,logoY=grupo("Streaming")?56.0f:83.0f;
+  if(comLogo&&!(logo&&aspect>0)&&sagoma_vem(wm))
+    sagoma_caixa((GfxRect){x0,logoY+12,fminf(300.0f,vtCabecalhoLargura(x0,560)),84},.14f,logoY<NV_ILHA_Y+NV_ILHA_H?aSob:a);
+  else if(logo&&aspect>0) {
     // Official wordmark, large enough to read at a distance. The transparent PNG is imported at up to 800px, so 560px does not upscale or lose the brand's original silhouette.
-    float w=vtCabecalhoLargura(x0,560),h=w/aspect,y=grupo("Streaming")?56:83;if(h>108){h=108;w=h*aspect;}
+    float w=vtCabecalhoLargura(x0,560),h=w/aspect,y=logoY;if(h>108){h=108;w=h*aspect;}
     gfx_rect((GfxRect){x0,y,w,h},logo,tex_marca_escura(wm)?GFX_MARCA:GFX_TEXTO,0,0,0,0,.96f,.97f,.98f,
-             y<NV_ILHA_Y+NV_ILHA_H?aSob:a);
-    fim=y+h;
+             (y<NV_ILHA_Y+NV_ILHA_H?aSob:a)*logoRev);
   } else {
     // Name at 76; what does not fit drops to 56, in up to two lines (only one with tabs: their row sits right below).
     float lw=vtCabecalhoLargura(x0,940);
@@ -2985,6 +3324,7 @@ static void themeHeader(float a,float x0) {
       cabTt=(GfxRect){x0,86,lw,h};fim=86+h;
     }
   }
+  if(comLogo)fim=logoY+108.0f;
   cabCy=fmaxf(218.0f,fim+40.0f);
   if(nAbas())cabCy=fminf(cabCy,VT_AB_Y-NV_CTRL_H*.5f-6.0f);   // above the row of tabs
   char caption[180];int n=nItens();
@@ -3001,7 +3341,14 @@ static void themeHeader(float a,float x0) {
     snprintf(vis,sizeof vis,i18n("%d de %d assistidos"),sagaVistos,n>VT_MAX?VT_MAX:n);
     snprintf(caption+k,sizeof caption-k,"  ·  %s",vis);
   }
-  if(listaDePessoa()&&vcTotal>0&&!semFonte&&!desc_vertudo_erro()&&!vtTelefone()) linhaVistos(x0,cabCy,a);
+  if(vtAspetta()) {   // Casa (2026-12-27): the caption (or the ring with its two lines) in its place, still to be written
+    if(listaDePessoa()&&!vtTelefone()) {
+      sagoma_caixa((GfxRect){x0,cabCy-30,60,60},.5f,a);
+      sagoma_linha(x0+84,cabCy-33,230,32,a);sagoma_linha(x0+84,cabCy+3,320,28,a);
+      cabFim=fmaxf(cabFim,cabCy+31);
+    } else if(!legendaOculta())sagoma_linha(x0,cabCy-14,260,28,a);
+  }
+  else if(listaDePessoa()&&vcTotal>0&&!semFonte&&!desc_vertudo_erro()&&!vtTelefone()) linhaVistos(x0,cabCy,a);
   else if(!legendaOculta()){TxtLinha sub=txt_linha_corta(TXT_DET_META2,caption,196,202,213,255,vtTelefone()?fminf(960.0f,NV_TELA_W-x0-48.0f):semFonte?940.0f:760.0f);txt_desenhar_alpha(sub,x0,cabCy-sub.h*.5f,a);}
   if(collection&&collection->nSources>1) {
     // TABS IN THE APP'S STANDARD (19/09/2026, "make it more like the rest"). Before: a fixed 304x58 pill with a ring, an underline and scale on focus, three signs the rest of the app had already dropped (see NV_COR_FOCO in layout.h and the tabs of the Saved panel). Now it is the same grammar as the Saved panel's tabs: width from the text, 52 high, FOCUS = fill in the graded highlight colour, with contrasting ink and no ring; OPEN without focus keeps a lower mark of the same family; the others stay almost transparent. `tabAnim` crosses between rest and focus instead of scaling.
@@ -3186,18 +3533,19 @@ static void timelineCard(int i,float cy,float a,float x0) {
   // THE ART FILLS THE 16:9 FRAME (cover). With no backdrop: the blurred poster fills and the sharp poster stays in the middle; never a grey frame.
   const char *art=posterprov_card_formato(it.origem,it.imdb,it.tmdb,it.tipo,it.backdrop[0]?it.backdrop:it.poster,1);GLuint tex=art[0]?tex_obter_larg(art,390):0;
   GLuint fundo=tex&&!it.backdrop[0]?gfx_desfocado(tex,art):tex;
+  float rev=sagoma_revela(art,fundo!=0,SDL_GetTicks());   // Casa (2026-12-27): skeleton while it comes, then it fades in
+  if(!fundo||rev<.999f)sagoma_arte(art,artRect,ra,a);
   if(fundo){gfx_card_forcar_cover_atual=1;gfx_tex_aspect_atual=tex_aspecto(art);
-    gfx_rect(artRect,fundo,GFX_CARD,0,0,0,ra,0,0,0,a);gfx_card_forcar_cover_atual=0;gfx_tex_aspect_atual=0;}
-  else gfx_cor(artRect,ra,NV_COR_ESQUELETO_R,NV_COR_ESQUELETO_G,NV_COR_ESQUELETO_B,a);
+    gfx_rect(artRect,fundo,GFX_CARD,0,0,0,ra,0,0,0,a*rev);gfx_card_forcar_cover_atual=0;gfx_tex_aspect_atual=0;}
   if(tex&&!it.backdrop[0]){float pw=artRect.h*fminf(1.0f,tex_aspecto(art));
-    gfx_cor(artRect,ra,0,0,0,.25f*a);
+    gfx_cor(artRect,ra,0,0,0,.25f*a*rev);
     gfx_tex_aspect_atual=tex_aspecto(art);
-    gfx_rect((GfxRect){artRect.x+(artRect.w-pw)*.5f,artRect.y,pw,artRect.h},tex,GFX_CARD,0,0,0,ra,0,0,0,a);
+    gfx_rect((GfxRect){artRect.x+(artRect.w-pw)*.5f,artRect.y,pw,artRect.h},tex,GFX_CARD,0,0,0,ra,0,0,0,a*rev);
     gfx_tex_aspect_atual=0;}
-  else if(!tex){TxtLinha sa=txt_linha(TXT_MINI,"Sem arte",184,188,198,255);
+  else if(!tex&&!sagoma_vem(art)){TxtLinha sa=txt_linha_corta(TXT_R_APOIO,"Sem arte",184,188,198,255,artRect.w-24.0f);   // Casa (2026-12-28): 24 px, it was 15
     txt_desenhar_alpha(sa,artRect.x+(artRect.w-sa.w)*.5f,artRect.y+(artRect.h-sa.h)*.5f,a*.9f);}
   marcaEstado(artRect,&it,a);
-  TxtLinha name=txt_linha_corta(TXT_CW_TITULO,it.titulo,242,243,247,255,tw);txt_desenhar_alpha(name,tx,cy+22,a);
+  TxtLinha name=txt_linha_corta_crua(TXT_CW_TITULO,it.titulo,242,243,247,255,tw);txt_desenhar_alpha(name,tx,cy+22,a);
   TxtLinha genre=txt_linha_corta(TXT_HERO_META,it.genero,187,194,207,255,tw);txt_desenhar_alpha(genre,tx,cy+64,a);
   char est[80];estadoLinha(&it,visto,est,sizeof est);
   if(est[0]){
@@ -3228,8 +3576,7 @@ static GfxRect cartaoArte(int i, GfxRect r0, const char *arte, float ac, Uint32 
   // Reveal state belongs to the poster, even after the final chronological sort.
   int arteIdx = (lay == VT_LAY_FLUXO || lay == VT_LAY_FILEIRAS) && i < orderN ? order[i] : i;   // Casa (2026-12-18): Fileiras regroups too
   aArte = arteIdx < VT_MAX ? revela_arte(&revArte[arteIdx], t != 0, agora) : 1.0f;
-  if (!t || aArte < 0.999f)
-    gfx_cor(r, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, ac);
+  if (!t || aArte < 0.999f) sagoma_arte(arte, r, raio, ac);
   if (t) {
     gfx_tex_aspect_atual = tex_aspecto(arte);
     gfx_rect(r, t, GFX_CARD, sel ? 1.0f : 0.0f, 0, 0, raio, 0, 0, 0, ac * aArte);
@@ -3301,13 +3648,17 @@ static void fluxoInfo(float a, float x0) {
   GLuint tl;
   if (!viewItem(foco, &it)) return;
   tl = it.logo[0] ? tex_obter_logo_larg(it.logo, 360.0f) : 0;
-  if (tl && tex_aspecto(it.logo) > 0.0f) {
+  // Casa (2026-12-27): the name and the logo share one box 52 high, and the logo that is on its way has its skeleton there.
+  float rev = sagoma_revela(it.logo, tl && tex_aspecto(it.logo) > 0.0f, SDL_GetTicks());
+  if (!(tl && tex_aspecto(it.logo) > 0.0f) && sagoma_vem(it.logo))
+    sagoma_caixa((GfxRect){ x, y + 4.0f, 230.0f, 44.0f }, 0.18f, a);
+  else if (tl && tex_aspecto(it.logo) > 0.0f) {
     float ap = tex_aspecto(it.logo), hL = 52.0f, wL = hL * ap;
     if (wL > 360.0f) { wL = 360.0f; hL = wL / ap; }
-    gfx_rect((GfxRect){ x, y, wL, hL }, tl, tex_marca_escura(it.logo) ? GFX_MARCA : GFX_TEXTO,
-             0, 0, 0, 0.0f, 1, 1, 1, a);
-    y += hL + 10.0f;
-  } else y += txt_bloco_corta(TXT_HEADLINE, it.titulo, 245, 245, 245, x, y, w, 38.0f, a, 1) + 10.0f;
+    gfx_rect((GfxRect){ x, y + (52.0f - hL) * 0.5f, wL, hL }, tl, tex_marca_escura(it.logo) ? GFX_MARCA : GFX_TEXTO,
+             0, 0, 0, 0.0f, 1, 1, 1, a * rev);
+  } else txt_bloco_corta_crua(TXT_HEADLINE, it.titulo, 245, 245, 245, x, y + 7.0f, w, 38.0f, a, 1);
+  y += 52.0f + 10.0f;
   if (it.meta[0]) {
     TxtLinha t = txt_linha_corta(TXT_DET_META2, it.meta, 240, 241, 244, 255, 260.0f);
     txt_desenhar_alpha(t, x, y + (BADGE_H - t.h) * 0.5f, a);
@@ -3350,8 +3701,7 @@ static void cartazGrade(int i, const CatItem *it, float cx, float cy, float w, f
     }
     t = arteCard[0] ? tex_obter_larg(arteCard, w) : 0;
     aArte = i < VT_MAX ? revela_arte(&revArte[i], t != 0, agora) : 1.0f;
-    if (!t || aArte < 0.999f)
-      gfx_cor(r, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, ac);
+    if (!t || aArte < 0.999f) sagoma_arte(arteCard, r, raio, ac);
     if (t) {
       gfx_tex_aspect_atual = tex_aspecto(arteCard);
       gfx_rect(r, t, GFX_CARD, sel ? 1.0f : 0.0f, 0, 0, raio, 0, 0, 0, ac * aArte);
@@ -3359,7 +3709,7 @@ static void cartazGrade(int i, const CatItem *it, float cx, float cy, float w, f
     }
   } else cartaoArte(i, (GfxRect){ cx, cy, w, h }, artePoster(it), ac, agora, sel);
   marcaEstado((GfxRect){ cx, cy, w, h }, it, ac);
-  if (lay != VT_LAY_GRADE || vtTelefone()) { TxtLinha l = txt_linha_corta(TXT_DET_META2, it->titulo, c, c, c, 255, w);
+  if (lay != VT_LAY_GRADE || vtTelefone()) { TxtLinha l = txt_linha_corta_crua(TXT_DET_META2, it->titulo, c, c, c, 255, w);
     txt_desenhar_alpha(l, cx, cy + h + 10.0f, ac * (sel ? 1.0f : 0.86f)); }
   if (ranked && lay == VT_LAY_GRADE) {
     char rank[8];snprintf(rank,sizeof rank,"%d",it->ranking > 0 ? it->ranking : i+1);
@@ -3371,11 +3721,10 @@ static void cartazGrade(int i, const CatItem *it, float cx, float cy, float w, f
 }
 
 // RANKING: large numeral in the gap on the left, the poster over its tip (the Dinamica's Top 10, full page). Casa: glass cipher, as on the home.
-static void rankingCard(int i, const CatItem *it, float cx, float cy, float w, float h,
-                        float ac, Uint32 agora, int sel) {
+static void rankingNumero(int posto, float cx, float cy, float w, float h, float ac) {
   char num[8];
   TxtLinha nu;
-  snprintf(num, sizeof num, "%d", it->ranking > 0 ? it->ranking : i + 1);
+  snprintf(num, sizeof num, "%d", posto);
   nu = txt_linha(TXT_RANK_GRANDE, num, 255, 255, 255, 255);
   if (nu.tex && nu.w > 0) {
     // It fits in the gap (100 px) plus the part the poster covers; "100" shrinks.
@@ -3385,10 +3734,14 @@ static void rankingCard(int i, const CatItem *it, float cx, float cy, float w, f
     gfx_texto_vidro((GfxRect){ cx + 0.22f * w - nw, cy + h - nh * NV_TOP10_NUM_BASE, nw, nh },
                     nu.tex, 1.6f, ac);
   }
+}
+static void rankingCard(int i, const CatItem *it, float cx, float cy, float w, float h,
+                        float ac, Uint32 agora, int sel) {
+  rankingNumero(it->ranking > 0 ? it->ranking : i + 1, cx, cy, w, h, ac);
   cartaoArte(i, (GfxRect){ cx, cy, w, h }, artePoster(it), ac, agora, sel);
   marcaEstado((GfxRect){ cx, cy, w, h }, it, ac);
   { int c = sel ? 255 : 214;
-    TxtLinha l = txt_linha_corta(TXT_DET_META2, it->titulo, c, c, c, 255, w);
+    TxtLinha l = txt_linha_corta_crua(TXT_DET_META2, it->titulo, c, c, c, 255, w);
     txt_desenhar_alpha(l, cx, cy + h + 10.0f, ac * (sel ? 1.0f : 0.86f)); }
 }
 
@@ -3424,7 +3777,7 @@ static void sagaCard(int i, const CatItem *it, float cx, float cy, float w, floa
   snprintf(cap, sizeof cap, i18n("Capítulo %d"), i + 1);
   { TxtLinha e = txt_linha(TXT_MINI, cap, 170, 176, 188, 255);
     int c = sel ? 255 : 226;
-    TxtLinha t = txt_linha_corta(TXT_CW_TITULO, it->titulo, c, c, c, 255, w);
+    TxtLinha t = txt_linha_corta_crua(TXT_CW_TITULO, it->titulo, c, c, c, 255, w);
     char ano[16]; int y = yearOf(it);
     txt_desenhar_alpha(e, cx, cy + h + 12.0f, ac * 0.9f);
     txt_desenhar_alpha(t, cx, cy + h + 12.0f + e.h + 4.0f, ac);
@@ -3453,10 +3806,14 @@ static void muralTile(int i, const CatItem *it, float cx, float cy, float w, flo
       float wl = vtTelefone() ? fminf(320.0f, r.w - 2 * pad) : 320.0f, hl = wl / ap;
       if (hl > 96.0f) { hl = 96.0f; wl = hl * ap; }
       gfx_rect((GfxRect){ r.x + pad, yb - hl, wl, hl }, tl,
-               tex_marca_escura(it->logo) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, 1, 1, 1, ac);
+               tex_marca_escura(it->logo) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, 1, 1, 1,
+               ac * sagoma_revela(it->logo, 1, agora));
+    } else if (grande && sagoma_vem(it->logo)) {   // Casa (2026-12-27): the logo is coming: not the name first
+      (void)sagoma_revela(it->logo, 0, agora);
+      sagoma_caixa((GfxRect){ r.x + pad, yb - 72.0f, fminf(240.0f, r.w - 2 * pad), 72.0f }, 0.16f, ac);
     } else {
       int c = sel ? 255 : 236;
-      TxtLinha t = txt_linha_corta(grande ? TXT_TITULO2 : TXT_DET_META2, it->titulo, c, c, c, 255,
+      TxtLinha t = txt_linha_corta_crua(grande ? TXT_TITULO2 : TXT_DET_META2, it->titulo, c, c, c, 255,
                                    r.w - 2 * pad);
       txt_desenhar_alpha(t, r.x + pad, yb - t.h, ac);
     } }
@@ -3551,6 +3908,93 @@ static void botaoExibicao(float a, float cy) {
   }
 }
 
+// Casa (2026-12-27): THE PAGE BEFORE ITS TITLES, in the cells the titles will take (montarCelulas, the same table), piece by
+// piece for each display. There was one row of six plates, the same for every display, and then everything moved.
+static void sagomaPagina(float a, float x0) {
+  const int nf = 40;
+  float topo = VT_TOPO - scrollY, desl = pgSlide * 72.0f;
+  a *= 1.0f - 0.8f * fminf(1.0f, fabsf(pgSlide));
+  int filAntes = filN;
+  if (lay == VT_LAY_FILEIRAS) { filN = 3; filQtd[0] = filQtd[1] = filQtd[2] = 12; }
+  celFinta = 1; montarCelulas(nf); celFinta = 0;
+  if (lay == VT_LAY_FLUXO) {
+    float ax = x0, aw = fluxoFim() - x0, ly = fluxoLinhaY(), y = fluxoInfoY(), sombra;
+    int vizinhos = ptv_gpu_fraca_atual() || gfx_efeitos_leves() ? 2 : 6;
+    fluxoPos = 0.0f;
+    gfx_recorte(ax - 24.0f, VT_TOPO - 12.0f, aw + 48.0f, NV_TELA_H - VT_TOPO + 12.0f);
+    for (int k = vizinhos; k >= 0; k--) {
+      GfxRect r = fluxoRect(k, x0, &sombra);
+      float raio = raioCard(r.w, r.h);
+      sagoma_caixa(r, raio, a);
+      if (sombra > 0.01f) gfx_cor(r, raio, 0.0f, 0.0f, 0.0f, a * sombra);
+    }
+    gfx_cor((GfxRect){ ax, ly, aw, 2 }, 0, .48f, .47f, .46f, a * .45f);
+    for (int k = 0; k <= vizinhos; k++) {
+      GfxRect r = fluxoRect(k, x0, &sombra);
+      float tx = r.x + r.w * 0.5f, wa = k ? 46.0f : 96.0f;
+      if (tx > ax + aw) break;
+      gfx_cor((GfxRect){ tx - 1.0f, ly - 6.0f, 2, 14 }, 0, .62f, .61f, .60f, a * (1.0f - sombra));
+      sagoma_linha(tx - wa * 0.5f, ly + (k ? 18.0f : 14.0f), wa, k ? 26.0f : 48.0f, a * (1.0f - sombra * 0.5f));
+    }
+    gfx_sem_recorte();
+    if (!vtTelefone()) {
+      sagoma_caixa((GfxRect){ x0, y + 4.0f, 230.0f, 44.0f }, 0.18f, a); y += 62.0f;
+      sagoma_linha(x0, y, 420.0f, BADGE_H, a); y += BADGE_H + 8.0f;
+      sagoma_linha(x0, y, fminf(1000.0f, aw), 30.0f, a);
+      sagoma_linha(x0, y + 30.0f, fminf(1000.0f, aw) * 0.62f, 30.0f, a);
+    }
+  } else {
+    if (lay == VT_LAY_FILEIRAS) gfx_recorte(x0 - 24.0f, VT_TOPO - 12.0f, vtFim() - x0 + 24.0f, NV_TELA_H - VT_TOPO + 12.0f);
+    else gfx_recorte(0.0f, VT_TOPO - 12.0f, NV_TELA_W, NV_TELA_H - VT_TOPO + 12.0f);
+    if (lay == VT_LAY_DECADAS) sagoma_linha(x0 + 22.0f, topo + 8.0f, 230.0f, 56.0f, a);
+    for (int r = 0; lay == VT_LAY_FILEIRAS && r < filN; r++) sagoma_linha(x0 + 22.0f, topo + filY[r] + 8.0f, 230.0f, 56.0f, a);
+    for (int i = 0; i < nf; i++) {
+      float cx = x0 + celX[i] + desl, cy = topo + celY[i], w = celW[i], h = celH[i], raio = raioCard(w, h);
+      if (cy > NV_TELA_H || cx > NV_TELA_W || (lay == VT_LAY_FILEIRAS && cx > vtFim())) continue;
+      switch (lay) {
+        case VT_LAY_LINHA: {   // the rail with its dot, the year, the plate with art and lines (timelineCard)
+          float rx = x0 + desl + (vtTimelineRetrato() ? 64.0f : 109.0f), pc = cy + VT_TL_PONTO;
+          GfxRect card = vtTimelineCard(cy);
+          card.x += desl;
+          GfxRect art = vtTimelineArte(card);
+          float rp = ajustes_raio_poster_px(), rc = (rp + 12.0f) / card.h, tx = art.x + art.w + 24.0f;
+          float tw = fmaxf(1.0f, card.x + card.w - tx - (vtTelefone() ? 24.0f : 32.0f)), ac = tabFocus ? a : a * (i ? 0.70f : 1.0f);
+          gfx_cor((GfxRect){ rx, cy - VT_TL_GAP * 0.5f, 2, VT_LINHA_H + VT_TL_GAP }, 0, .48f, .47f, .46f, a * .45f);
+          gfx_cor((GfxRect){ rx - 7.0f, pc - 8.0f, 16, 16 }, .5f, .30f, .30f, .32f, a);
+          if (vtTimelineRetrato()) sagoma_linha(x0 + desl, cy + 14.0f, 50.0f, 28.0f, a);
+          else sagoma_linha(rx - 74.0f, pc - 14.0f, 52.0f, 28.0f, a);
+          if (ajustes_vidro()) gfx_vidro_painel(card, rc, .55f, ac);
+          else gfx_cor(card, rc, .09f, .095f, .105f, ac);
+          sagoma_caixa(art, rp / art.h, ac);
+          sagoma_linha(tx, cy + 22.0f, tw * 0.55f, 36.0f, ac);
+          sagoma_linha(tx, cy + 64.0f, tw * 0.34f, 28.0f, ac);
+          for (int k = 0; k < 3; k++) sagoma_linha(tx, cy + 106.0f + k * 30.0f, tw * (k == 2 ? 0.6f : 1.0f), 30.0f, ac);
+          break; }
+        case VT_LAY_SAGA: {   // the trail, the chapter lying down, its two lines
+          float ty = cy - VT_SAGA_TRILHA * 0.5f - 2.0f;
+          if (i + 1 < nf && celLin[i + 1] == celLin[i])
+            gfx_cor((GfxRect){ cx + w * 0.5f, ty - 1.0f, celX[i + 1] - celX[i], 2.0f }, 0.5f, 1, 1, 1, a * 0.20f);
+          gfx_cor((GfxRect){ cx + w * 0.5f - 8.0f, ty - 8.0f, 16.0f, 16.0f }, 0.5f, 0.30f, 0.30f, 0.32f, a);
+          sagoma_caixa((GfxRect){ cx, cy, w, h }, raio, a);
+          sagoma_linha(cx, cy + h + 12.0f, 120.0f, 24.0f, a);
+          sagoma_linha(cx, cy + h + 40.0f, w * 0.7f, 34.0f, a);
+          break; }
+        case VT_LAY_RANKING:
+          rankingNumero(i + 1, cx, cy, w, h, a);
+          // fall through
+        default:
+          if (lay == VT_LAY_GRADE) raio = ajustes_raio_poster_px() / VT_CARD_W;
+          sagoma_caixa((GfxRect){ cx, cy, w, h }, raio, a);
+          if (lay != VT_LAY_MURAL && (lay != VT_LAY_GRADE || vtTelefone())) sagoma_linha(cx, cy + h + 10.0f, w * 0.72f, 28.0f, a);
+      }
+    }
+    gfx_sem_recorte();
+  }
+  // The table goes back to what montar() left for an empty list.
+  filN = filAntes;
+  montarCelulas(0);
+}
+
 static void botaoMaisVistos(float a, float x0, float y, int linha) {
   if (!temMaisVistos()) return;
   float f = !tabFocus && (lay != VT_LAY_VITRINE || (vitFR < vitN && vitLin[vitFR].mais)) ? 1.0f : 0.0f, h = 60.0f;
@@ -3565,11 +4009,52 @@ static void botaoMaisVistos(float a, float x0, float y, int linha) {
                 ponteiroMaisVistos, carregarMaisVistos, linha, 0);
 }
 
+// Casa (2026-12-27): the Showcase has nothing to show yet in its rows / in the block of the title in focus.
+static int vitAspettaRighe(void) {
+  return !vitN && !vitMulti && !semFonte && !desc_vertudo_erro() && (desc_vertudo_carregando() || desc_vertudo_n_bruto() > 0);
+}
+static int vitAspettaHero(void) {
+  if (!vitN) return vitAspettaRighe();
+  const VitLin *l = &vitLin[vitFR < vitN ? vitFR : 0];
+  return !l->n && !l->mais && (l->estado == VIT_PEND || l->estado == VIT_CARREGANDO);
+}
+static void vitSagomaFila(float x0, float cy, float w, float h, float passo, int redonda, float a) {
+  for (int c = 0; c < 12; c++) {
+    GfxRect e = { x0 + c * passo, cy, w, h };
+    if (e.x > NV_TELA_W) break;
+    sagoma_caixa(e, redonda ? 0.5f : ajustes_raio_poster_px() / h, a);
+  }
+}
+// The block of the title (home_vitrine_texto), from its foot up: synopsis, meta line, logo.
+static void vitSagomaHero(float topo, float teto, float a) {
+  int hl = home_vitrine_layout();
+  float logoH = (hl == HOME_LAYOUT_PADRAO ? NV_PAD_LOGO_H : hl == HOME_LAYOUT_DINAMICA ? NV_DIN_LOGO_H : 150.0f) * ajustes_hero_escala_logo();
+  float w = (hl == HOME_LAYOUT_MODERNA ? NV_HERO_SIN_W : 760.0f) * ajustes_hero_escala_info(), x = ajustes_conteudo_x();
+  float y = topo - NV_HERO_COPY_GAP - 24.0f;
+  w = fminf(w, NV_TELA_W - x - 48.0f);
+  for (int k = 0; k < 3 && y - 34.0f >= teto; k++) {
+    y -= 34.0f;
+    sagoma_linha(x, y, w * (k ? 1.0f : 0.6f), 34.0f, a);
+  }
+  y -= 48.0f;
+  if (y >= teto) sagoma_linha(x, y, w * 0.55f, 32.0f, a);
+  y -= 22.0f;
+  logoH = fminf(logoH, y - teto);
+  if (logoH > 40.0f) { float hs = fminf(logoH, 104.0f);
+    sagoma_caixa((GfxRect){ x, y - hs, fminf(360.0f, w), hs }, 0.12f, a); }
+}
 static void vitDesenhar(float a, float x0) {
   vitProjetar();
   float w, h, passo, rot, pas = vitPasso(), topo = vitTopo();
-  CatItem *hero = vitChave(vitHeroAtual), *ant = vitChave(vitHeroAnt);
+  CatItem *hero = vitChave(vitHeroAtual), *ant = NULL;
+  if (vitHeroAnt >= 0 && (ant = vitChave(vitHeroAnt))) {
+    // Casa (2026-12-26): in a grown row both can sit on the same slot of the ring (Back from far away).
+    static CatItem copia;
+    copia = *ant; ant = &copia; hero = vitChave(vitHeroAtual);
+  }
   int arte = 0;
+  // Casa (2026-12-27): the first picture of the page fades in over the folder's background, as the following ones do.
+  float rev = hero && !ant ? sagoma_revela_chave(sagoma_hash(hero->imdb) ^ 5u, home_vitrine_arte_pronta(hero), SDL_GetTicks()) : 1.0f;
   const int redonda = vitRedonda();
   home_vitrine_medida(&w, &h, &passo, &rot, redonda);
 #ifdef NV_TOUCH_UI
@@ -3586,18 +4071,20 @@ static void vitDesenhar(float a, float x0) {
   // The whole screen is already painted by the highlight's art (and the frame's clear): only the opening/exit, with the Home underneath, needs the dark background.
   if (a < 0.99f) { GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
     gfx_cor(tela, 0.0f, NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, a); }
+  if (rev < 0.999f) fundoColecao(a);
   if (hero) {
     if (ant && vitHeroEntra < 1.0f) arte |= home_vitrine_arte(ant, a);
-    arte |= home_vitrine_arte(hero, a * (ant ? vitHeroEntra : 1.0f));
+    arte |= home_vitrine_arte(hero, a * (ant ? vitHeroEntra : rev));
   }
-  if (!arte) fundoColecao(a);
+  if (!arte && rev >= 0.999f) fundoColecao(a);
   // Casa (2026-12-21): Reddit, red tint on the Streaming folders' Escaparate. Over the sharp hero art the 0.78 brand
   // gradient covered almost the whole image (all of it in Dinamica); with art on screen it stays as a light veil (the
   // layout veil already keeps the header text readable), full strength only over the art-less background.
-  degradeMarca(arte ? a * 0.3f : a, home_vitrine_layout() == HOME_LAYOUT_DINAMICA ? NV_TELA_H : NV_SHELF_TOP);
+  degradeMarca(arte ? a * (1.0f - 0.7f * rev) : a, home_vitrine_layout() == HOME_LAYOUT_DINAMICA ? NV_TELA_H : NV_SHELF_TOP);
   // The highlight block starts below the header (ring and caption go down to ~34 px from the centre of the line), with slack: a wide logo, tall or a name in text.
   cabCy = NV_ILHA_Y + NV_ILHA_H + 14.0f + NV_CTRL_H * 0.5f;
   if (hero) vitHeroTopo = home_vitrine_texto(hero, topo, cabCy + 34.0f + VIT_CAB_FOLGA, a);
+  else if (vitAspettaHero()) vitSagomaHero(topo, cabCy + 34.0f + VIT_CAB_FOLGA, a);
 
   // The rows, clipped below the highlight's text.
   gfx_recorte(0.0f, topo - 8.0f, NV_TELA_W, NV_TELA_H - topo + 8.0f);
@@ -3608,8 +4095,11 @@ static void vitDesenhar(float a, float x0) {
     TxtLinha tt;
     if (y > NV_TELA_H) break;
     if (y + pas < topo - 8.0f) continue;
-    tt = txt_linha_corta(TXT_ROW_TITULO, l->nome[0] ? l->nome : "—", 245, 246, 249, 255, 900);
-    txt_desenhar_alpha(tt, x0, y, ac);
+    if (!l->nome[0] && (l->estado == VIT_PEND || l->estado == VIT_CARREGANDO)) sagoma_linha(x0, y, 240.0f, 36.0f, ac);
+    else {
+      tt = txt_linha_corta(TXT_ROW_TITULO, l->nome[0] ? l->nome : "—", 245, 246, 249, 255, 900);
+      txt_desenhar_alpha(tt, x0, y, ac);
+    }
     if (l->n > 0) {
 #ifdef NV_TOUCH_UI
       if (vtTelefone()) {
@@ -3635,12 +4125,17 @@ static void vitDesenhar(float a, float x0) {
           float raio = ajustes_raio_poster_px() / h;
           gfx_cor(card, raio, 1, 1, 1, ac * (sel ? .16f : .06f));
           gfx_rect(card, 0, GFX_ANEL, 0, 2.0f / h, 0, raio, 1, 1, 1, ac * (sel ? .82f : .12f));
-          TxtLinha seta = txt_linha(TXT_TITULO2, "→", 236, 237, 242, 255);
-          TxtLinha rotulo = txt_linha_corta(TXT_ROW_TITULO, i18n("Ver tudo"), 238, 240, 245, 255, w - 24.0f);
+          TxtLinha seta = txt_linha(TXT_TITULO2, r == vitLonga ? "…" : "→", 236, 237, 242, 255);
+          TxtLinha rotulo = txt_linha_corta(TXT_ROW_TITULO, vitRotuloFim(r), 238, 240, 245, 255, w - 24.0f);
           float by = card.y + (card.h - seta.h - 14.0f - rotulo.h) * .5f;
           txt_desenhar_alpha(seta, card.x + (card.w - seta.w) * .5f, by, ac);
           txt_desenhar_alpha(rotulo, card.x + (card.w - rotulo.w) * .5f, by + seta.h + 14.0f, ac);
-        } else home_vitrine_cartao(vitItem(r, c), base, card, ac, redonda, sel ? 1.0f : 0.0f);
+        } else {
+          const CatItem *it = vitItem(r, c);   // NULL: the reader lost it between the projection and here
+          if (!it) continue;
+          home_vitrine_cartao(it, base, card, ac, redonda, sel ? 1.0f : 0.0f);
+          if (sel) vitFocoRect = card;
+        }
 #ifdef NV_TOUCH_UI
         if (vtTelefone() && right > left && base.y + base.h > NV_SHELF_TOP - 8.0f && base.y < NV_TELA_H) {
             if (c == l->n) {
@@ -3671,19 +4166,21 @@ static void vitDesenhar(float a, float x0) {
       if (l->mais) botaoMaisVistos(ac, x0, cy + 60.0f, r);
     } else {
       // Skeleton while the row waits its turn or the network.
-      for (int c = 0; c < 8; c++) {
-        GfxRect e = { x0 + c * passo, cy, w, h };
-        if (e.x > NV_TELA_W) break;
-        gfx_cor(e, ajustes_raio_poster_px() / h, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G,
-                NV_COR_ESQUELETO_B, ac * 0.7f);
-      }
+      vitSagomaFila(x0, cy, w, h, passo, redonda, ac);
     }
   }
-  if (!vitN) {   // nothing to split into rows yet: says why
+  if (vitAspettaRighe()) {   // Casa (2026-12-27): the first rows, in their places
+    for (int r = 0; r < 3; r++) {
+      float y = topo + r * pas - vitScroll;
+      if (y > NV_TELA_H) break;
+      sagoma_linha(x0, y, 200.0f, 36.0f, a * (r ? 0.78f : 1.0f));
+      vitSagomaFila(x0, y + VIT_TITULO_H, w, h, passo, redonda, a * (r ? 0.78f : 1.0f));
+    }
+  } else if (!vitN) {   // nothing to split into rows yet: says why
     const char *msg = semFonte
       ? mensagemSemFonte(collection && source < collection->nSources ? &collection->sources[source] : NULL)
       : desc_vertudo_erro() ? "Não foi possível carregar. OK para tentar novamente."
-      : desc_vertudo_carregando() ? "Carregando títulos…" : "Nenhum título nesta lista.";
+      : "Nenhum título nesta lista.";
     txt_desenhar_alpha(txt_linha_corta(TXT_DET_META2, msg, 196, 202, 213, 255, 1200),
                        x0, topo + 20.0f, a);
   }
@@ -3698,7 +4195,10 @@ static void vitDesenhar(float a, float x0) {
       float wl = 420.0f, hl = wl / ap;
       if (hl > NV_ILHA_H) { hl = NV_ILHA_H; wl = hl * ap; }
       gfx_rect((GfxRect){ x0, NV_ILHA_Y, wl, hl }, tl, tex_marca_escura(wm) ? GFX_MARCA : GFX_TEXTO,
-               0, 0, 0, 0, .96f, .97f, .98f, a);
+               0, 0, 0, 0, .96f, .97f, .98f, a * sagoma_revela(wm, 1, SDL_GetTicks()));
+    } else if (sagoma_vem(wm)) {   // Casa (2026-12-27): the mark is coming: not the name in letters first
+      (void)sagoma_revela(wm, 0, SDL_GetTicks());
+      sagoma_caixa((GfxRect){ x0, NV_ILHA_Y + 6.0f, 220.0f, NV_ILHA_H - 12.0f }, 0.2f, a);
     } else {
       // ONE LINE ONLY (owner, 14/10): supertitle and name side by side, on the same baseline, centred on the clock island; the name cuts off before it.
       float ex = grupo("Streaming") ? x0 : x0 + eb.w + 20.0f;
@@ -3741,6 +4241,9 @@ void vertudo_desenhar(Uint32 agora) {
   }
   n = atualizarGrade();
   x0Atual = x0;
+  // Casa (2026-12-27): behind skeletons there is no wave: each poster takes the place of its skeleton, still.
+  const int aspetta = vtAspetta();
+  if (aspetta) ondaArmada = 0;
   if (ondaArmada && n > 0) { ondaEm = agora ? agora : 1u; ondaArmada = 0; }
   if (ondaEm && revela_onda_fim(ondaEm, agora)) ondaEm = 0;
   { GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
@@ -3814,13 +4317,9 @@ void vertudo_desenhar(Uint32 agora) {
     }
   }
   if (!n) botaoMaisVistos(a, x0, VT_TOPO + 32.0f, 0);
-  if(!n&&desc_vertudo_carregando())for(int i=0;i<VT_COLS;i++) {
-    float w=vtTelefone()&&!timeline?VT_CARD_W:248.0f;
-    float h=vtTelefone()&&!timeline?VT_CARD_H:372.0f;
-    gfx_cor((GfxRect){x0+i*(w+VT_GAP_X),VT_TOPO,w,h},.06f,.12f,.13f,.15f,a);
-  }
+  if (aspetta) sagomaPagina(a, x0);
   // What passes the base fades into the background, it is not cut dead at the edge of the screen. The panel comes after and sits on top.
-  if (n > 0 && lay != VT_LAY_FLUXO)
+  if ((n > 0 || aspetta) && lay != VT_LAY_FLUXO)
     gfx_rect((GfxRect){ 0, NV_TELA_H - 120.0f, NV_TELA_W, 120.0f }, 0, GFX_VEU_BAIXO,
              0, 0, 0, 0, NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, 0.92f * a);
   gfx_sem_recorte();
@@ -3830,5 +4329,6 @@ void vertudo_desenhar(Uint32 agora) {
   if (collection) botaoExibicao(a, cabCy);
 
   if (n > 0 && !vtTelefone()) { if (lay == VT_LAY_FLUXO) fluxoInfo(a, x0); else painel(a); }
+  else if (aspetta && !vtTelefone() && lay != VT_LAY_FLUXO) painelSagoma(a);
   gfx_escala_sair(escalaAnterior);
 }

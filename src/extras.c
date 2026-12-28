@@ -14,6 +14,7 @@
 #include "js.h"
 #include "descoberta.h"
 #include "ajustes.h"
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
 #include "agenda.h"
 #include "comentordem.h"
 #include "idiomacod.h"
@@ -370,6 +371,8 @@ static void alvoDeVideo(const char *idioma, const char *original, char *dst, siz
   else if (!strcmp(p, "pt") && idioma && !strncasecmp(idioma, "pt-", 3)) snprintf(dst, cap, "%s", idioma);
   else if (!strcmp(p, "pt")) snprintf(dst, cap, "pt-BR");
   else snprintf(dst, cap, "%s", p);
+  // Casa (2026-12-27): "es-419" is no country, and TMDB tags the Latin American trailers with one: Mexico, nearly always.
+  if (!strcasecmp(dst, "es-419") || !strcasecmp(dst, "es-la")) snprintf(dst, cap, "es-MX");
 }
 
 void extras_trailer_audio_iso(char *dst) {
@@ -1978,7 +1981,8 @@ int extras_comentarios_ep_carregando(void) { pthread_mutex_lock(&trava); int n=e
 int extras_carregando(void) {
   int v;
   pthread_mutex_lock(&trava);
-  v = fioVivo;
+  // Casa (2026-12-27): G609, a title without an id asks for nothing: the thread still running belongs to the title before it.
+  v = fioVivo && idPedido[0];
   pthread_mutex_unlock(&trava);
   return v;
 }
@@ -1986,7 +1990,7 @@ int extras_carregando(void) {
 int extras_notas_prontas(void) {
   int v;
   pthread_mutex_lock(&trava);
-  v = notasFeitas == 3 || !fioVivo;
+  v = notasFeitas == 3 || !fioVivo || !idPedido[0];
   pthread_mutex_unlock(&trava);
   return v;
 }
@@ -2055,12 +2059,26 @@ static void normalizarHeroId(const char *imdb, char *dst, size_t cap) {
   size_t n;
   if (!dst || !cap) return;
   dst[0] = 0;
-  if (!imdb || imdb[0] != 't' || !strncmp(imdb, "tmdb:", 5)) return;
-  p = strchr(imdb, ':');
+  if (!imdb || imdb[0] != 't') return;
+  // Casa (2026-12-26): B58. "tmdb:123" (Simkl, TMDB lists) used to be refused here, so YouTube was never asked for
+  // those titles. The prefix stays in the id; only the episode after it (":2:5") is cut.
+  p = strchr(!strncmp(imdb, "tmdb:", 5) ? imdb + 5 : imdb, ':');
   n = p ? (size_t)(p - imdb) : strlen(imdb);
   if (n >= cap) n = cap - 1;
   memcpy(dst, imdb, n);
   dst[n] = 0;
+}
+
+// Casa (2026-12-26): B58. The TMDB number inside "tmdb:123", "tmdb:m123" or "tmdb:t123" (0 = not that kind of id).
+// The letter, when there is one, also says film or series.
+static long tmdbDoHeroId(const char *id, int *serie) {
+  const char *p;
+  long n;
+  if (strncmp(id, "tmdb:", 5)) return 0;
+  p = id + 5;
+  if (*p == 'm' || *p == 't') { *serie = *p == 't'; p++; }
+  n = atol(p);
+  return n > 0 ? n : 0;
 }
 
 // The answer is the same selection (and the same order) used by the page extras: parsearVideos. The hero only keeps the id.
@@ -2088,6 +2106,17 @@ void extras_teste_publicar_hero(const char *id, const char *corpo, const char *i
   nHeroTrailer = parsearHeroVideos(corpo, 0, idioma, heroTrailer);
   heroTrailerVivo = 0;
   heroTrailerExecutada = heroTrailerGer;
+}
+// Casa (2026-12-26): B58. The request still running, and what a "tmdb:" id asks for.
+void extras_teste_hero_pendente(const char *id) {
+  snprintf(heroTrailerPedido, sizeof heroTrailerPedido, "%s", id);
+  nHeroTrailer = 0;
+  heroTrailerVivo = 1;
+}
+long extras_teste_tmdb_do_id(const char *imdb, int *serie) {
+  char id[24];
+  normalizarHeroId(imdb, id, sizeof id);
+  return tmdbDoHeroId(id, serie);
 }
 int extras_hero_trailer_parse(const char *corpo, char *dst, unsigned cap) {
   HeroTrailer encontrados[EX_TRAILER_MAX];
@@ -2249,6 +2278,12 @@ void extras_hero_trailer_pedir(const char *imdb, int serie, long tmdbId) {
   time_t agora = time(NULL);
   normalizarHeroId(imdb, id, sizeof id);
   if (!id[0] || !desc_chave_tmdb()[0] || !ajustes_tmdb_trailers()) return;
+  if (!strncmp(id, "tmdb:", 5)) {
+    // The id itself is the TMDB number, there is nothing to look up (/find only knows IMDb ids).
+    long n = tmdbDoHeroId(id, &serie);
+    if (n > 0) tmdbId = n;
+    if (tmdbId <= 0) return;
+  }
   pthread_mutex_lock(&heroTrailerTrava);
   if (!strcmp(heroTrailerPedido, id) && heroTrailerSerie == serie &&
       heroTrailerTmdb == tmdbId && !strcmp(heroTrailerAudio, PREF_AUDIO())) {
@@ -2281,6 +2316,20 @@ void extras_hero_trailer_pedir(const char *imdb, int serie, long tmdbId) {
   }
   pthread_cond_signal(&heroTrailerCv);
   pthread_mutex_unlock(&heroTrailerTrava);
+}
+
+// Casa (2026-12-26): B58. 0 only while the TMDB request of THIS title is still running. With the trailers in English
+// idioma_preferido says 0 from the start, so home could not tell "still asking" from "no trailer": when Apple and IMDb
+// had already said no, it gave up and the YouTube trailer that arrived a moment later was never used.
+int extras_hero_trailer_respondeu(const char *imdb) {
+  char id[24];
+  int r;
+  normalizarHeroId(imdb, id, sizeof id);
+  if (!id[0]) return 1;
+  pthread_mutex_lock(&heroTrailerTrava);
+  r = !(heroTrailerVivo && !strcmp(heroTrailerPedido, id));
+  pthread_mutex_unlock(&heroTrailerTrava);
+  return r;
 }
 
 int extras_hero_trailer_obter(const char *imdb, char *dst, unsigned cap) {
@@ -2354,24 +2403,39 @@ void extras_trailer_abrir(int i) {
 }
 
 const char *extras_colecao_nome(void) { return colNome; }
-int extras_n_colecao(void) { return nCol; }
+// Casa (2026-12-27): R81: as relMapa below: in a kids profile only the films of the saga it may see.
+static int colMapa[EX_COL_MAX], colMapaN;
+static int colDe(int i) {
+  if (nv_idade_ativa()) return i >= 0 && i < colMapaN && colMapa[i] < nCol ? colMapa[i] : -1;
+  return i >= 0 && i < nCol ? i : -1;
+}
+int extras_n_colecao(void) {
+  int i, k = 0;
+  char id[32];
+  if (!nv_idade_ativa()) return nCol;
+  for (i = 0; i < nCol && i < EX_COL_MAX; i++) {
+    snprintf(id, sizeof id, "tmdb:%ld", col[i].tmdb);
+    if (!nv_idade_oculta_id(id, 0)) colMapa[k++] = i;
+  }
+  return colMapaN = k;
+}
 const char *extras_colecao_titulo(int i) {
-  return (i >= 0 && i < nCol) ? col[i].titulo : "";
+  return (i = colDe(i)) >= 0 ? col[i].titulo : "";
 }
 const char *extras_colecao_ano(int i) {
-  return (i >= 0 && i < nCol) ? col[i].ano : "";
+  return (i = colDe(i)) >= 0 ? col[i].ano : "";
 }
-long extras_colecao_tmdb(int i) { return (i >= 0 && i < nCol) ? col[i].tmdb : 0; }
+long extras_colecao_tmdb(int i) { return (i = colDe(i)) >= 0 ? col[i].tmdb : 0; }
 const char *extras_colecao_capa(void) { return colCapa; }
 const char *extras_colecao_fundo(void) { return colFundo; }
 const char *extras_colecao_sinopse(void) { return colSinopse; }
 const char *extras_colecao_poster(int i) {
-  return (i >= 0 && i < nCol) ? posterprov_card(NULL, col[i].tmdb, "movie", col[i].poster) : "";
+  return (i = colDe(i)) >= 0 ? posterprov_card(NULL, col[i].tmdb, "movie", col[i].poster) : "";
 }
 const char *extras_colecao_sinopse_parte(int i) {
-  return (i >= 0 && i < nCol) ? col[i].sinopse : "";
+  return (i = colDe(i)) >= 0 ? col[i].sinopse : "";
 }
-int extras_colecao_nota(int i) { return (i >= 0 && i < nCol) ? col[i].nota : 0; }
+int extras_colecao_nota(int i) { return (i = colDe(i)) >= 0 ? col[i].nota : 0; }
 
 // PRODUTORAS/REDES — ver a declaracao de `estudio` la em cima.
 int extras_n_estudios(void) { return nEstudio; }
@@ -2403,19 +2467,42 @@ int extras_ep_nota(int t, int i) {
   return (t >= 0 && t < nTemps && i >= 0 && i < temps[t].nEps) ? temps[t].eps[i].nota : 0;
 }
 
-int extras_n_relacionados(void) { return nRel; }
-const char *extras_relacionado_titulo(int i) {
-  return (i >= 0 && i < nRel) ? rel[i].titulo : "";
+// Casa (2026-12-27): R81: in a kids profile the similar titles are the ones it may see. The map is made when the count is asked for,
+// which every screen does before it reads one.
+static int relMapa[EX_REL_MAX], relMapaN;
+static int relDe(int i) {
+  if (nv_idade_ativa()) return i >= 0 && i < relMapaN && relMapa[i] < nRel ? relMapa[i] : -1;
+  return i >= 0 && i < nRel ? i : -1;
 }
-const char *extras_relacionado_ano(int i) {
-  return (i >= 0 && i < nRel) ? rel[i].ano : "";
+int extras_n_relacionados(void) {
+  // Casa (2026-12-28): one whose age comes later goes after the ones already in the row, or it would change the poster in focus.
+  static char de[sizeof idPedido];
+  unsigned char dentro[EX_REL_MAX] = { 0 };
+  int i, k = 0;
+  if (!nv_idade_ativa()) return nRel;
+  if (strcmp(de, idPedido)) { snprintf(de, sizeof de, "%s", idPedido); relMapaN = 0; }
+  for (int j = 0; j < relMapaN; j++) {
+    i = relMapa[j];
+    if (i < nRel && !nv_idade_oculta_id(rel[i].imdb, seriePedido)) { dentro[i] = 1; relMapa[k++] = i; }
+  }
+  for (i = 0; i < nRel && i < EX_REL_MAX; i++)
+    if (!dentro[i] && !nv_idade_oculta_id(rel[i].imdb, seriePedido)) relMapa[k++] = i;
+  return relMapaN = k;
 }
-const char *extras_relacionado_imdb(int i) {
-  return (i >= 0 && i < nRel) ? rel[i].imdb : "";
+// Casa (2026-12-28): the page keeps the skeleton of the two rows until the ages are known, or it would take them away and bring them back.
+int extras_idade_espera(void) {
+  char id[32];
+  for (int i = 0; i < nRel && i < EX_REL_MAX; i++) if (nv_idade_espera_id(rel[i].imdb, seriePedido)) return 1;
+  for (int i = 0; i < nCol && i < EX_COL_MAX; i++) {
+    snprintf(id, sizeof id, "tmdb:%ld", col[i].tmdb);
+    if (nv_idade_espera_id(id, 0)) return 1;
+  }
+  return 0;
 }
-const char *extras_relacionado_poster(int i) {
-  return (i >= 0 && i < nRel) ? rel[i].poster : "";
-}
+const char *extras_relacionado_titulo(int i) { return (i = relDe(i)) >= 0 ? rel[i].titulo : ""; }
+const char *extras_relacionado_ano(int i) { return (i = relDe(i)) >= 0 ? rel[i].ano : ""; }
+const char *extras_relacionado_imdb(int i) { return (i = relDe(i)) >= 0 ? rel[i].imdb : ""; }
+const char *extras_relacionado_poster(int i) { return (i = relDe(i)) >= 0 ? rel[i].poster : ""; }
 
 int extras_ep_visto(int temporada, int episodio) {
   char id[sizeof idPedido];

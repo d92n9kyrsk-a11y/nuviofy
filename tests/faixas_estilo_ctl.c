@@ -54,7 +54,8 @@ int main(void) {
   assert(estilo.tamanho == 300);                                      // clamps, no wrap
   assert(alturaEstilo() == h0);
   assert(tecla(SDLK_ESCAPE, 0) == 1 && ctl == -1);                    // Back closes the slider...
-  assert(tecla(SDLK_ESCAPE, 0) == 0);                                 // ...then the panel
+  assert(tecla(SDLK_ESCAPE, 0) == 1 && coluna == 1);                  // ...then goes to the subtitle list (Casa 2026-12-27)
+  coluna = FX_COL_ESTILO;
 
   // Atraso: 0,1 s per tap, 0,5 s while held, +-60 s.
   irPara(7);

@@ -15,6 +15,7 @@
 #include "catalogo.h"
 #include "agenda.h"
 #include "ajustes.h"
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
 #include "idioma.h"
 #include "app.h"
 #endif
@@ -64,7 +65,8 @@ static unsigned sorteio(unsigned *e) { *e = *e * 1664525u + 1013904223u; return 
 
 static int itemServe(int i, int fonte) {
   const CatItem *c = cat_item(i);
-  return c && descanso_item_serve(c->backdrop[0] != 0, c->titulo[0] != 0, c->naLista,
+  return c && !nv_idade_oculta(c) &&   // Casa (2026-12-27): R81
+         descanso_item_serve(c->backdrop[0] != 0, c->titulo[0] != 0, c->naLista,
                                   c->progresso, fonte);
 }
 
@@ -272,7 +274,9 @@ static void metaDe(const CatItem *c, char *dst, size_t n) {
     while (*p == ' ') p++;
     z = strlen(p);
     while (z > 0 && p[z - 1] == ' ') p[--z] = 0;
-    if (!*p || !strcmp(p, "Programa de TV") || !strcmp(p, "Filme") || !strcmp(p, "S\xc3\xa9rie")) continue;
+    // Casa (2026-12-27): the catalog stores the type already translated, so outside Portuguese it was never dropped.
+    if (!*p || !strcmp(p, "Programa de TV") || !strcmp(p, "Filme") || !strcmp(p, "S\xc3\xa9rie")
+        || !strcmp(p, i18n("Programa de TV")) || !strcmp(p, i18n("Filme")) || !strcmp(p, i18n("S\xc3\xa9rie"))) continue;
     if (dst[0]) strncat(dst, " \xc2\xb7 ", n - strlen(dst) - 1);
     strncat(dst, i18n(p), n - strlen(dst) - 1);
     k++;
@@ -363,7 +367,7 @@ static void desenharVitrine(unsigned agora, float a) {
         gfx_rect((GfxRect){ DESC_X, y + (1.0f - k[1]) * 14.0f, w, h }, texLogo, m,
                  0, 0, 0, 0.0f, 1, 1, 1, k[1]); }
     } else {
-      TxtLinha lt = txt_linha_corta(TXT_TITULO1, c->titulo, 255, 255, 255, 255, DESC_TEXTO_W);
+      TxtLinha lt = txt_linha_corta_crua(TXT_TITULO1, c->titulo, 255, 255, 255, 255, DESC_TEXTO_W);
       y -= (float)lt.h;
       txt_desenhar_alpha(lt, DESC_X, y + (1.0f - k[1]) * 14.0f, k[1]);
     }

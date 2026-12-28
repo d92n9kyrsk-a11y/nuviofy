@@ -187,6 +187,10 @@ static _Thread_local int redeLateral;
 #endif
 static unsigned long redeAgoraMs(void);
 
+// Casa (2026-12-27): B66, see rede.h. The "was cancelled" mark is cleared both ways: left on, every later request of the
+// thread would skip its Android fallback.
+void rede_cancelar_com(volatile int *cancela) { redeCancelLocal = cancela; redeCancelouLocal = 0; }
+
 static long redeLimiteAtual(void) {
   if (redeLimiteLocal > 0) return redeLimiteLocal;
   return rede_teto > 0 ? rede_teto : 0;
@@ -2553,7 +2557,9 @@ static char *rede_baixar_interno3(const char *url, int segundos, long *tam,
     if (http == 401 && aviso401) aviso401(url);
     // Casa (2026-12-22): a refused certificate is not an unreachable host. Counting it would pause TMDB and the next
     // requests would never reach the Android fallback (certDepois), which notes the real outcome itself.
-    if (!certRecusado(r) || !hostVerificado(url)) negcache_nota(url, r, (int)http, (long)time(NULL));
+    // Casa (2026-12-27): B66, a request WE abandoned says nothing about the host: counted as a failure, a search word
+    // dropped while typing would keep Cinemeta or TMDB paused for 30 s and more.
+    if (!redeCancelouLocal && (!certRecusado(r) || !hostVerificado(url))) negcache_nota(url, r, (int)http, (long)time(NULL));
     if (!r && http >= 400 && !status) {
       if (lista) { curl_setopt(c, OPT_HTTPHEADER, (void *)0); if (slist_free) slist_free(lista); }
       soltarHandleDesde(c, r, url, primeiraMs);

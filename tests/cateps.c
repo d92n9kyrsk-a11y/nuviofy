@@ -89,6 +89,7 @@ int homeestado_identidade_geracao(unsigned g, char *d, unsigned z, int *p) {
   return 1;
 }
 int arte_reserva_episodios(const char *imdb, const char *corpo) { (void)imdb; (void)corpo; return 0; }
+int arte_reserva_foto_episodio(const char *url, const char *imdb, int t, int e, const char *alt) { (void)url; (void)imdb; (void)t; (void)e; (void)alt; return 0; }
 // Context in parts (homeestado.h, 1.4.5): constant here, so nothing changes in the middle
 // of the assembly and its end follows the usual path.
 void homeestado_contexto(HomeContexto *c) { *c = (HomeContexto){0}; c->perfil = 1; }

@@ -24,17 +24,21 @@ const char *i18n(const char *s) { return s; }
 int ajustes_relogio_ligado(void) { return 1; }
 int ajustes_animacoes_reduzidas(void) { return 1; }
 int ajustes_relogio_12h(void) { return 0; }
+int ajustes_relogio_data(void) { return 0; }   // Casa (2026-12-27): R85
 int gfx_efeitos_minimos(void) { return 0; }
 int gfx_efeitos_leves(void) { return 0; }
 // Text and texture: the island only needs the MEASUREMENTS (the pill grows and shrinks
 // with them); nothing is rasterized here.
 int txt_largura(TxtEstilo e, const char *s) { (void)e; return (int)(8 * strlen(s)); }
+// Casa (2026-12-28): titles and names are drawn by the _crua twins (text.h).
+int txt_largura_crua(TxtEstilo e, const char *s) { return txt_largura(e, s); }
 TxtLinha txt_linha(TxtEstilo e, const char *s, int r, int g, int b, int a) {
   TxtLinha l; (void)e; (void)r; (void)g; (void)b; (void)a;
   memset(&l, 0, sizeof l);
   l.w = (int)(8 * strlen(s)); l.h = 40;
   return l;
 }
+TxtLinha txt_linha_crua(TxtEstilo e, const char *s, int r, int g, int b, int a) { return txt_linha(e, s, r, g, b, a); }
 float txt_tracking(TxtEstilo e, const char *s, int r, int g, int b,
                    float x, float y, float a, float tr) {
   (void)e; (void)r; (void)g; (void)b; (void)x; (void)y; (void)a; (void)tr;
@@ -71,10 +75,12 @@ float txt_bloco_corta(TxtEstilo e, const char *s, int r, int g, int b,
   (void)e; (void)r; (void)g; (void)b; (void)x; (void)y; (void)a; (void)max;
   return lead + 8.0f * (float)strlen(s) + l * 0.0f;
 }
+float txt_bloco_corta_crua(TxtEstilo e, const char *s, int r, int g, int b, float x, float y, float l, float lead, float a, int max) { return txt_bloco_corta(e, s, r, g, b, x, y, l, lead, a, max); }
 TxtLinha txt_linha_corta(TxtEstilo e, const char *s, int r, int g, int b, int a, float maxW) {
   TxtLinha l; (void)e; (void)r; (void)g; (void)b; (void)a; (void)maxW;
   memset(&l, 0, sizeof l); l.w = (int)(8 * strlen(s)); l.h = 40; return l;
 }
+TxtLinha txt_linha_corta_crua(TxtEstilo e, const char *s, int r, int g, int b, int a, float maxW) { return txt_linha_corta(e, s, r, g, b, a, maxW); }
 int ajustes_vidro(void) { return 0; }
 int tex_marca_escura(const char *c) { (void)c; return 0; }
 float botao_largura(const char *r, const char *i, int p) { (void)r; (void)i; (void)p; return 120.0f; }

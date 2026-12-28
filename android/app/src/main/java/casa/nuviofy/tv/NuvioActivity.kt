@@ -202,6 +202,24 @@ class NuvioActivity : SDLActivity() {
 
     // Writes one line into nuvio.log (and logcat) from any thread, without waiting for the C loop (android.c).
     external fun nativeRegistrar(linha: String)
+    // Casa (2026-12-26): where the C thread is stuck (ondeparado.c): kernel state, system call, stack sample.
+    external fun nativeOndeParado(): String
+    // Casa (2026-12-26): the Java side of the same thread. A C thread blocked inside a call into Kotlin (a lock,
+    // a wait) shows it here; one blocked in C or in the driver only shows SDL's nativeRunMain. Written Class#method#line:
+    // "Class.method:123" would look like a host and port to the published report's masking (logpublica_limpar).
+    fun pilhaJavaSdl(): String = try {
+        val t = mSDLThread
+        val pilha = t?.stackTrace?.take(10)?.joinToString(" < ") { "${it.className.substringAfterLast('.')}#${it.methodName}#${it.lineNumber}" }
+        "[vigia] java sdl state=${t?.state} stack=${pilha ?: "none"}"
+    } catch (e: Throwable) { "[vigia] java sdl: $e" }
+    // Casa (2026-12-26): SDL says RESUMED, so the C thread is stuck elsewhere and no SDL transition can wake it.
+    fun sdlRetomado() = mCurrentNativeState == SDLActivity.NativeState.RESUMED
+    // Casa (2026-12-26): "Restart" in the stuck dialog. A stuck C thread cannot be revived: a new process, as if
+    // launched again, is the only way back without Settings > Force stop (what Confident_Area had to do).
+    fun reiniciarPeloVigia() {
+        try { despedida().writeText("fim\n") } catch (_: Exception) {}
+        reabrirEmProcessoNovo()
+    }
     // The file reaches logcat through the C's mirror (android.c, espelho): Log only when the C cannot write.
     private fun registrar(linha: String) {
         if (!mBrokenLibraries) try { nativeRegistrar(linha); return } catch (_: UnsatisfiedLinkError) {}
@@ -441,6 +459,8 @@ class NuvioActivity : SDLActivity() {
     // A new route, relevant capabilities or link properties invalidate the
     // diagnostic immediately. Values stay process-local and are never logged.
     private external fun nativeRedeAlterou(sequencia: Long, conhecida: Boolean)
+    // Casa (2026-12-27): the same network after a restart, for the remembered speed (redevel.h). See redeChave().
+    private external fun nativeRedeIdentidade(sequencia: Long, chave: Long, aConsumo: Boolean)
 
     // The system warns when memory is tight (RUNNING_MODERATE/LOW/CRITICAL in the foreground,
     // UI_HIDDEN and BACKGROUND outside it). The C core lowers the texture-cache ceiling for 30 s
@@ -486,7 +506,30 @@ class NuvioActivity : SDLActivity() {
             redeCap?.let { (it and 3) == 3 } == true && !redeBloqueada
         // The passive StreamFit meter tags its windows with the same epoch.
         PassivoMedidor.redeGlobal = if (conhecida) redeSequencia else 0L
+        // Before the epoch: whoever reads the new epoch already finds whose it is.
+        nativeRedeIdentidade(redeSequencia, if (conhecida) redeChave() else 0L, (redeCap ?: 0) and 4 == 0)
         nativeRedeAlterou(redeSequencia, conhecida)
+    }
+
+    // Casa (2026-12-27): transport + router + IPv4 network, as one number. The IPv6 prefix stays out: many providers change
+    // it every day. Only the hash reaches the C and the disk, never the addresses, never a log.
+    private fun redeChave(): Long {
+        val link = redeLink ?: return 0L
+        val porta = link.routes.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }
+            ?: link.routes.firstOrNull { it.isDefaultRoute }
+        val rede = link.linkAddresses.firstOrNull { it.address is java.net.Inet4Address }
+        val base = StringBuilder().append((redeCap ?: 0) shr 4).append('|').append(porta?.gateway?.hostAddress ?: "")
+        if (rede != null) {
+            val b = rede.address.address
+            for (i in b.indices) {
+                val bits = (rede.prefixLength - i * 8).coerceIn(0, 8)
+                base.append('.').append((b[i].toInt() and 0xff) and (0xff shl (8 - bits)))
+            }
+            base.append('/').append(rede.prefixLength)
+        }
+        var h = -3750763034362895579L // FNV-1a, 64 bits
+        for (c in base) { h = h xor c.code.toLong(); h *= 1099511628211L }
+        return if (h == 0L) 1L else h
     }
 
     private fun observarRede() {
@@ -907,7 +950,7 @@ class NuvioActivity : SDLActivity() {
         super.onDestroy()
         // The C core keeps global state: leaving the app kills the process, so the next opening is born
         // clean (SDL already asked to finish when main returned).
-        if (saindo) { aplicarIconePendente(); Process.killProcess(Process.myPid()) }
+        if (saindo) { aplicarIconePendente(); if (Build.VERSION.SDK_INT >= 26) CanaisTv.terminar(); Process.killProcess(Process.myPid()) }
     }
 
     // Variables that the C reads (Android port contract). They must run before super.onCreate:
@@ -959,6 +1002,8 @@ class NuvioActivity : SDLActivity() {
         env("NUVIO_LOG_ANTERIOR", File(logs, "nuvio-anterior.log").path)
         env("HOME", dados.path)
         env("NUVIO_ARTE", File(res, "art").path)
+        // Casa (2026-12-28): documented by Amazon to recognize a Fire TV (ajustes.c fireTv).
+        env("NUVIO_FIRE_TV", if (packageManager.hasSystemFeature("amazon.hardware.fire_tv")) "1" else "0")
         env("NUVIO_LOCALE", java.util.Locale.getDefault().toLanguageTag())
         env("NUVIO_TV_INFO", "${Build.MANUFACTURER} ${Build.MODEL}|${Build.VERSION.SDK_INT}|${Build.VERSION.RELEASE}|$versao")
         // SDL may expose only the 1080p graphics plane on a 4K television.
@@ -1492,8 +1537,8 @@ class NuvioActivity : SDLActivity() {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY,
             KeyEvent.KEYCODE_MEDIA_PAUSE -> KeyEvent.KEYCODE_BREAK
             KeyEvent.KEYCODE_MEDIA_STOP -> KeyEvent.KEYCODE_BACK
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT -> KeyEvent.KEYCODE_DPAD_RIGHT
-            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> KeyEvent.KEYCODE_DPAD_LEFT
+            // Casa (2026-12-27): fast forward/rewind and next/previous reach SDL as themselves: app.c turns them into
+            // arrows on every screen but the player, where they always seek (as arrows they moved between the buttons).
             // Guide/Menu open the full TV guide, including during live playback.
             KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_MENU -> KeyEvent.KEYCODE_F10
             KeyEvent.KEYCODE_PROG_BLUE, KeyEvent.KEYCODE_BOOKMARK -> KeyEvent.KEYCODE_S

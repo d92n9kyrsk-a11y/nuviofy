@@ -11,24 +11,28 @@
 #define RG_VERM  0.898f, 0.325f, 0.294f
 
 // Geometria (o CSS do mockup).
-#define RP_X   48.0f
-#define RP_Y  112.0f
+// Casa (2026-12-27): the page of the other help screens (assistenza_ui.h): title 56 over a solid page, list and side
+// panel from 208 px down, hints on the row of commands. The lines are 24 px and 40 high (were 18 and 32).
+#include "assistenza_ui.h"
+#define RP_X   96.0f
+#define RP_Y  AS_TOPO
 // UI SIZE (escala.h): the panel is an enlarged layer and measures by the virtual screen. The
 // list keeps what is left of the inspector (518) and, when it would have less than 840 for it
 // (150%), the inspector LEAVES and the list goes out to the edge. At 100% these are the
 // mockup's numbers: 1290, 928 and 1362.
 #define RG_SEM_INSP (NV_TELA_W - 630.0f < 840.0f)
-#define RP_W (RG_SEM_INSP ? NV_TELA_W - 88.0f : NV_TELA_W - 630.0f)
-#define RP_H (NV_TELA_H - 152.0f)
-#define RI_X (NV_TELA_W - 558.0f)
-#define RI_W  518.0f
-#define RL_TOPO   208.0f   // lghead: 26 + 56 + 14
-#define RL_BASE   (NV_TELA_H - 143.0f)   // 937 at 1080: above the "seguindo" (30) and the footer (72 + hairline)
-#define RL_X       66.0f   // lgw: 18 of setback on the island
+#define RP_W (RG_SEM_INSP ? NV_TELA_W - 2 * RP_X : NV_TELA_W - 2 * RP_X - 24.0f - RI_W)
+#define RP_H AS_CORPO_H
+#define RI_X (NV_TELA_W - RP_X - RI_W)
+#define RI_W 552.0f
+#define RL_TOPO (RP_Y + 24.0f + 56.0f + 20.0f)
+#define RL_BASE (RP_Y + RP_H - 22.0f)
+#define RL_X (RP_X + 18.0f)
 #define RL_W     (RP_W - 36.0f)   // 1254 em 1080
-#define RL_H       32.0f
+#define RL_H 40.0f
+#define RL_CENTRO 6   // the focused line stays this many lines from the top
 #define RL_AREA_X (RL_X + 26.0f)
-#define RL_MSG_X  (RL_AREA_X + 136.0f)
+#define RL_MSG_X  (RL_AREA_X + 152.0f)
 #define RL_MSG_W  (RL_X + RL_W - 20.0f - RL_MSG_X)
 
 static int rgVid(void) { return ajustes_vidro(); }
@@ -147,12 +151,12 @@ static float rgDicas(const RgDica *d, int n, float x, float y, float gap) {
   int i;
   float x0 = x;
   for (i = 0; i < n; i++) {
-    TxtLinha k = rgT(TXT_AJ_KBD, d[i].k), l = rgT(TXT_AJ_ESTADO, d[i].l);
-    float kw = k.w + 18.0f < 34.0f ? 34.0f : k.w + 18.0f;
-    rgNeutro((GfxRect){ x, y, kw, 30 }, 15, 0.09f, RG_CHIP_SOL, 1);
-    txt_desenhar_alpha(k, x + (kw - k.w) * 0.5f, y + (30 - k.h) * 0.5f, 0.82f);
-    txt_desenhar_alpha(l, x + kw + 9, y + (30 - l.h) * 0.5f, 0.5f);
-    x += kw + 9 + l.w + gap;
+    TxtLinha k = rgT(TXT_R_APOIO_B, d[i].k), l = rgT(TXT_R_APOIO, d[i].l);
+    float kw = k.w + 28.0f < 44.0f ? 44.0f : k.w + 28.0f;
+    rgNeutro((GfxRect){ x, y, kw, 40 }, 20, 0.09f, RG_CHIP_SOL, 1);
+    txt_desenhar_alpha(k, x + (kw - k.w) * 0.5f, y + (40 - k.h) * 0.5f, 0.82f);
+    txt_desenhar_alpha(l, x + kw + 12, y + (40 - l.h) * 0.5f, 0.72f);
+    x += kw + 12 + l.w + gap;
   }
   return x - x0 - gap;
 }
@@ -167,8 +171,8 @@ static float rgSeg(int comNumeros, float x, float yc) {
   for (i = 0; i < RG_N; i++) {
     int ac = i == area && segEd;
     snprintf(num[i], sizeof num[i], "%d", cont[i]);
-    t[i] = ac ? rgTT(TXT_AJ_SEG, AREA_NOME[i]) : rgT(TXT_AJ_SEG, AREA_NOME[i]);
-    q[i] = comNumeros ? (ac ? rgTT(TXT_ILHA_GENERO, num[i]) : rgT(TXT_ILHA_GENERO, num[i])) : (TxtLinha){ 0 };
+    t[i] = ac ? rgTT(TXT_R_APOIO_B, AREA_NOME[i]) : rgT(TXT_R_APOIO_B, AREA_NOME[i]);
+    q[i] = comNumeros ? (ac ? rgTT(TXT_R_APOIO, num[i]) : rgT(TXT_R_APOIO, num[i])) : (TxtLinha){ 0 };
     w += t[i].w + 40.0f + (i ? 4.0f : 0.0f) + (comNumeros ? 9.0f + q[i].w : 0.0f);
   }
 #ifdef NV_TOUCH_UI
@@ -202,7 +206,7 @@ static float rgSeg(int comNumeros, float x, float yc) {
   x += 5.0f;
   for (i = 0; i < RG_N; i++) {
     int ac = i == area && segEd;
-    float iw = t[i].w + 40.0f + (comNumeros ? 9.0f + q[i].w : 0.0f), al = 0.55f;
+    float iw = t[i].w + 40.0f + (comNumeros ? 9.0f + q[i].w : 0.0f), al = 0.72f;
 #ifdef NV_TOUCH_UI
     if (telefoneui_ativo()) {
       float esquerda = fmaxf(x, x0), direita = fminf(x + iw, x0 + limite);
@@ -233,7 +237,7 @@ static RgCor rgCorMsg(const RegLinha *L, int ctx, int focada) {
 static RgCor rgCorArea(const RegLinha *L, int ctx, int focada) {
   if (L->sev == 2 && !ctx) return (RgCor){ 242, 161, 150, 0.62f };
   if (L->sev == 1 && !ctx) return (RgCor){ 226, 186, 110, 0.66f };
-  return (RgCor){ RG_TX, focada ? 0.6f : ctx ? 0.24f : 0.36f };
+  return (RgCor){ RG_TX, focada ? 0.6f : ctx ? 0.34f : 0.55f };
 }
 // Draws a piece and returns the width. maxW > 0 cuts with an ellipsis. The text line does not
 // measure the space at the END ("memória " came out stuck to the number): the trailing spaces
@@ -257,7 +261,7 @@ static float rgPedaco(TxtEstilo e, const char *s, RgCor c, float x, float y, flo
   snprintf(b, sizeof b, "%.*s", (int)(fim - ini), s + ini);
   // MONO: cuts by CHARACTER, like the mockup's text-overflow ("addon-b.exe…"), and not by word:
   // in a log line the word is the whole URL.
-  if (maxW > 0 && e >= TXT_MONO18 && e <= TXT_MONO19 && txt_largura(e, b) > maxW - antes) {
+  if (maxW > 0 && ((e >= TXT_MONO18 && e <= TXT_MONO19) || e == TXT_MONO24 || e == TXT_MONO24B) && txt_largura(e, b) > maxW - antes) {
     float cw = (float)txt_largura(e, "0000000000") / 10.0f;
     int cabe = (int)((maxW - antes) / (cw > 1 ? cw : 1)) - 1, k = 0;
     char *p = b;
@@ -298,11 +302,6 @@ static float rgLinhaFpsE(const RegLinha *L, float x, float y, float al, TxtEstil
   DT();
   PC(en, i18n("pior"), n); PC(en, " ", n); rgNum(v, sizeof v, f.pior, 1); PC(eb, v, b); PC(en, " ms", n);
   DT();
-  snprintf(v, sizeof v, "%d", f.janks); PC(eb, v, b); PC(en, " janks", n);
-  DT();
-  PC(en, i18n("texturas na tela"), n); PC(en, " ", n); snprintf(v, sizeof v, "%d", f.tela); PC(eb, v, b);
-  PC(en, " · ", n); snprintf(v, sizeof v, "%.0f", f.telaMb); PC(eb, v, b); PC(en, " MB", n);
-  DT();
   PC(en, i18n("memória"), n); PC(en, " ", n); snprintf(v, sizeof v, "%.0f", f.rss); PC(eb, v, b); PC(en, " MB", n);
 #undef PC
 #undef DT
@@ -317,7 +316,7 @@ static float rgLinhaFpsE(const RegLinha *L, float x, float y, float al, TxtEstil
   return x - x0;
 }
 static float rgLinhaFps(const RegLinha *L, float x, float y, float al) {
-  return rgLinhaFpsE(L, x, y, al, TXT_MONO18, TXT_MONO18B, 9.9f, RL_MSG_W);
+  return rgLinhaFpsE(L, x, y, al, TXT_MONO24, TXT_MONO24B, 12.0f, RL_MSG_W);
 }
 // Line text in pieces: the "/…" of a cut URL comes out faded (36%).
 static void rgMensagem(TxtEstilo e, const char *s, RgCor c, float x, float y, float al, float maxW) {
@@ -361,7 +360,7 @@ static int rgQuebra(const char *s, int porLinha, int *ini, int max) {
 }
 static float rgCharW(void) {
   static float w;
-  if (w <= 0) w = (float)txt_largura(TXT_MONO18, "0000000000") / 10.0f;
+  if (w <= 0) w = (float)txt_largura(TXT_MONO24, "0000000000") / 10.0f;
   return w > 1 ? w : 10.8f;
 }
 
@@ -380,19 +379,23 @@ static void rgApoioDetalhe(int k, char *d, size_t tam) {
     snprintf(d, tam, i18n("Linha %d de %d  ·  %s  ·  %dª vez nesta sessão (a 1ª na linha %d)  ·  OK fecha"),
              vis[k] + 1, nLin, tag, ord, primeira + 1);
   } else snprintf(d, tam, i18n("Linha %d de %d  ·  %s  ·  OK fecha"), vis[k] + 1, nLin, tag);
+  // Casa (2026-12-28): the last piece ("OK closes") is already in the hints at the bottom, and it was what pushed
+  // this line out of the row.
+  { char *p = d, *u = NULL; while ((p = strstr(p, "·")) != NULL) { u = p; p += strlen("·"); }
+    if (u) { while (u > d && u[-1] == ' ') u--; *u = 0; } }
 }
 static float rgAlturaFoco(int k) {
   const RegLinha *L = &lin[vis[k]];
   int ini[16];
   int n = rgQuebra(L->fps ? L->t : L->t + L->msg, (int)(RL_MSG_W / rgCharW()), ini, 16);
-  return 12 + n * RL_H + 6 + 24 + 12;
+  return 12 + n * RL_H + 6 + 32 + 14;
 }
 // Desenha a linha `k` de vis com topo em y; devolve a altura.
 static float rgDesenhaLinha(int k, float y, float al, int focada) {
   const RegLinha *L = &lin[vis[k]];
   int ctx = visCtx[k];
   RgCor cm = rgCorMsg(L, ctx, focada && detalhe), ca = rgCorArea(L, ctx, focada && detalhe);
-  float h = RL_H, ty = y + 2.5f;
+  float h = RL_H, ty = y + 4.0f;
   if (focada && detalhe) {
     int ini[16], n, i;
     const char *s = L->fps ? L->t : L->t + L->msg;
@@ -401,29 +404,29 @@ static float rgDesenhaLinha(int k, float y, float al, int focada) {
     rgFocoLinha((GfxRect){ RL_X, y, RL_W, h }, 14);
     if (L->sev) {
       float r = L->sev == 2 ? 0.898f : 0.851f, g = L->sev == 2 ? 0.325f : 0.651f, b = L->sev == 2 ? 0.294f : 0.251f;
-      gfx_cor((GfxRect){ RL_X + 10, y + 22, 4, 12 }, 2.0f / 12.0f, r, g, b, al);
+      gfx_cor((GfxRect){ RL_X + 8, y + 24, 6, 18 }, 3.0f / 18.0f, r, g, b, al);
     }
-    rgPedaco(TXT_MONO16, L->fps ? "quadros" : L->area, ca, RL_AREA_X, y + 12 + 4.5f, al, 130);
+    rgPedaco(TXT_MONO24, L->fps ? "quadros" : L->area, ca, RL_AREA_X, y + 12 + 4.0f, al, 146);
     n = rgQuebra(s, (int)(RL_MSG_W / rgCharW()), ini, 16);
     for (i = 0; i < n; i++) {
       char b[REG_COL];
       int fim = i + 1 < n ? ini[i + 1] : (int)strlen(s);
       snprintf(b, sizeof b, "%.*s", fim - ini[i], s + ini[i]);
-      rgMensagem(TXT_MONO18, b, cm, RL_MSG_X, y + 12 + 2.5f + i * RL_H, al, RL_MSG_W);
+      rgMensagem(TXT_MONO24, b, cm, RL_MSG_X, y + 12 + 4.0f + i * RL_H, al, RL_MSG_W);
     }
     rgApoioDetalhe(k, ap, sizeof ap);
-    { TxtLinha t = rgTC(TXT_ILHA_APOIO, ap, RL_MSG_W);
-      txt_desenhar_alpha(t, RL_MSG_X, y + 12 + n * RL_H + 6 + (24 - t.h) * 0.5f, 0.5f * al); }
+    { TxtLinha t = rgTC(TXT_R_APOIO, ap, RL_MSG_W);
+      txt_desenhar_alpha(t, RL_MSG_X, y + 12 + n * RL_H + 6 + (32 - t.h) * 0.5f, 0.72f * al); }
     return h;
   }
   if (focada) rgFocoLinha((GfxRect){ RL_X, y, RL_W, h }, 14);
   if (L->sev && !ctx) {
     float r = L->sev == 2 ? 0.898f : 0.851f, g = L->sev == 2 ? 0.325f : 0.651f, b = L->sev == 2 ? 0.294f : 0.251f;
-    gfx_cor((GfxRect){ RL_X + 10, y + 10, 4, 12 }, 2.0f / 12.0f, r, g, b, al);
+    gfx_cor((GfxRect){ RL_X + 8, y + 11, 6, 18 }, 3.0f / 18.0f, r, g, b, al);
   }
-  rgPedaco(TXT_MONO16, L->area, ca, RL_AREA_X, ty + 2.0f, al, 130);
+  rgPedaco(TXT_MONO24, L->area, ca, RL_AREA_X, ty, al, 146);
   if (L->fps && !(L->sev == 2)) rgLinhaFps(L, RL_MSG_X, ty, al);
-  else rgMensagem(TXT_MONO18, L->t + L->msg, cm, RL_MSG_X, ty, al, RL_MSG_W);
+  else rgMensagem(TXT_MONO24, L->t + L->msg, cm, RL_MSG_X, ty, al, RL_MSG_W);
   return h;
 }
 
@@ -443,7 +446,7 @@ static void desenhaLista(void) {
   float total = nVis * RL_H + extra;
   if (!toqueRegistro.livre) {
     if (pausado && foco >= 0) {
-      int ini = foco - 11;
+      int ini = foco - RL_CENTRO;
       if (ini > nVis - cabem + 2) ini = nVis - cabem + 2;
       toqueRegistroOffset = fmaxf(0.0f, ini * RL_H);
     } else toqueRegistroOffset = fmaxf(0.0f, total - (RL_BASE - RL_TOPO));
@@ -471,9 +474,15 @@ static void desenhaLista(void) {
 #endif
   if (pausado && foco >= 0) {
     // "topo": a linha em foco a ~11 linhas do topo, as pontas somem em 70.
-    int ini = foco - 11, kmax;
+    int ini = foco - RL_CENTRO, kmax;
     float y = RL_TOPO + 4;
     if (ini > nVis - cabem + 2) ini = nVis - cabem + 2;
+    // Casa (2026-12-27): an open line is taller: the list moves up as much as needed to show it whole.
+    if (detalhe) {
+      int m = (int)((RL_BASE - RL_TOPO - 4.0f - rgAlturaFoco(foco)) / RL_H);
+      if (m < 0) m = 0;
+      if (ini < foco - m) ini = foco - m;
+    }
     if (ini < 0) ini = 0;
     kmax = nVis;
     for (k = ini; k < kmax && y < RL_BASE; k++) {
@@ -768,7 +777,7 @@ static void rgAparelho(char *tit, size_t nt, char *sub, size_t ns, char *tvLinha
   if (modelo[0] && strcmp(modelo, "-")) snprintf(tit, nt, "%s%s%s", marca, marca[0] ? " " : "", modelo);
   else snprintf(tit, nt, "%s", marca[0] ? marca : "TV");
   if (dot[0] && strcmp(dot, "-")) snprintf(sub, ns, "%s · .NET Core %s · %s", os, dot, tela);
-  else snprintf(sub, ns, "%s · Nuvio %s · %s", os, NV_VERSAO NV_VERSAO_PRE, tela);
+  else snprintf(sub, ns, "%s · Nuviofy %s · %s", os, NV_VERSAO NV_VERSAO_PRE, tela);
 }
 static float rgDevCard(float x, float y) {
   char t[96], s[160];
@@ -796,8 +805,7 @@ static GfxRect rgInspR(void) { return (GfxRect){ RI_X, RP_Y, RI_W, RP_H }; }
 #define RI_CW (RI_W - 64.0f)
 #define RI_BASE (RP_Y + RP_H - 30.0f)
 
-// Frame chart: one bar every 3 s (the FPS= lines of the log), amber below 45 fps, dashed at
-// the cut.
+// The FPS= lines of the log, oldest first.
 static int rgSerieFps(float *v, int max, RgFps *ult) {
   int i, n = 0, k;
   float tmp[REG_MAX];
@@ -807,143 +815,49 @@ static int rgSerieFps(float *v, int max, RgFps *ult) {
   for (i = k; i < n; i++) v[i - k] = tmp[i];
   return n - k;
 }
-static void rgGraficoFps(float x, float y, float w, float h, const float *v, int n) {
-  float pw = w / 36.0f, ly = y + h * (1 - 45.0f / 72.0f), dx;
-  int i;
-  for (i = 0; i < n; i++) {
-    float t = v[i] / 72.0f, hh, bx = x + w - (n - i) * pw;
-    int baixo = v[i] < 45.0f;
-    if (t > 1) t = 1;
-    hh = h * t; if (hh < 3) hh = 3;
-    if (baixo) gfx_cor((GfxRect){ bx, y + h - hh, pw - 2, hh }, 0, RG_AMBAR, 0.5f);
-    else gfx_cor((GfxRect){ bx, y + h - hh, pw - 2, hh }, 0, 0.953f, 0.949f, 0.937f, 0.09f);
-    if (baixo) gfx_cor((GfxRect){ bx, y + h - hh, pw - 2, 2.5f }, 0, RG_AMBAR, 1);
-    else gfx_cor((GfxRect){ bx, y + h - hh, pw - 2, 2.5f }, 0, 0.953f, 0.949f, 0.937f, 0.55f);
-  }
-  for (dx = 0; dx < w; dx += 10) gfx_cor((GfxRect){ x + dx, ly, 4, 1 }, 0, 1, 1, 1, 0.28f);
-}
 
-static void inspSessao(void) {
+// Casa (2026-12-27): THE SIDE PANEL at couch size: 36 for what it is, 29 for what it says. It answers in words
+// ("what happened", "how often"); the counters nobody can act on (frame chart, textures, magic bytes) went away.
+static float rgTestaInsp(const char *s, float *x, float *w) {
   GfxRect ir = rgInspR();
-  float x = RI_CX, w = RI_CW, y = ir.y + 34;
+  gfx_cor(ir, NV_R_RAIO_PAINEL / ir.h, 1, 1, 1, 0.07f);
+  *x = RI_CX; *w = RI_CW;
+  return ir.y + 40.0f + as_secao(s, *x, ir.y + 40.0f, *w);
+}
+static void inspSessao(void) {
+  float x, w, y = rgTestaInsp("Esta sessão", &x, &w);
   char v[160], a[64];
-  AvisosEnvio env;
-  rgIlha(ir, 36, 0.80f, 0.055f, 0.059f, 0.071f);
-  rgKicker("Esta sessão", x, y);
-  y += 18 + 18;
-  y += rgDevCard(x, y) + 22;
-  { long s = (long)(SDL_GetTicks() / 1000);
-    if (s < 60) snprintf(v, sizeof v, i18n("%ld s"), s); else snprintf(v, sizeof v, i18n("%ld min"), s / 60);
-    y += rgStat(i18n("Aberta há"), v, x, y, w); }
-  snprintf(v, sizeof v, i18n("%d das últimas %d"), nLin, nLidas);
-  y += rgStat(i18n("Linhas no painel"), v, x, y, w);
-  // Problems: "● 3 erros  ● 6 avisos", each number with the dot of its colour.
-  { TxtLinha lk = rgT(TXT_AJ_ESTADO, "Problemas"), le, la;
-    char e[48], av[48];
-    snprintf(e, sizeof e, nErros == 1 ? i18n("%d erro") : i18n("%d erros"), nErros);
-    snprintf(av, sizeof av, nAvisos == 1 ? i18n("%d aviso") : i18n("%d avisos"), nAvisos);
-    le = rgT(TXT_AJ_ESTADO, e); la = rgT(TXT_AJ_ESTADO, av);
-    gfx_cor((GfxRect){ x, y, w, 1 }, 0, 1, 1, 1, 0.07f);
-    txt_desenhar_alpha(lk, x, y + 12, 0.45f);
-    txt_desenhar_alpha(la, x + w - la.w, y + 12, 0.88f);
-    rgPonto(x + w - la.w - 8 - 8, y + 12 + la.h * 0.5f, 8, 0.851f, 0.651f, 0.251f);
-    txt_desenhar_alpha(le, x + w - la.w - 16 - 14 - le.w, y + 12, 0.88f);
-    rgPonto(x + w - la.w - 16 - 14 - le.w - 16, y + 12 + le.h * 0.5f, 8, RG_VERM);
-    y += 1 + 11 + 20.6f + 11; }
-  { float serie[36];
-    RgFps u;
-    int n = rgSerieFps(serie, 36, &u);
-    if (n > 0) {
-      y += 26;
-      rgKicker("Quadros", x, y);
-      { TxtLinha l = rgT(TXT_ILHA_APOIO, "uma barra a cada 3 s"); txt_desenhar_alpha(l, x + w - l.w, y, 0.45f); }
-      y += 18 + 10;
-      rgNum(v, sizeof v, u.fps, 1);
-      { TxtLinha nn = rgT(TXT_LOG_N44, v);
-        char p[64];
-        TxtLinha s;
-        txt_desenhar(nn, x, y);
-        rgNum(a, sizeof a, u.pior, 0);
-        snprintf(p, sizeof p, i18n("fps · pior %s ms"), a);
-        s = rgT(TXT_AJ_18, p);
-        txt_desenhar_alpha(s, x + nn.w + 10, y + nn.h * 0.78f - s.h * 0.78f, 0.55f);
-        y += 53 + 12; }
-      gfx_cor((GfxRect){ x, y, w, 108 }, 12.0f / 108, 0, 0, 0, 0.18f);
-      rgGraficoFps(x + 10, y + 10, w - 20, 92, serie, n);
-      y += 108 + 7;
-      { char ha[48];
-        TxtLinha l1, l2, l3;
-        rgHa(ha, sizeof ha, (long)n * 3);
-        l1 = rgT(TXT_AJ_MINI14, ha); l2 = rgT(TXT_AJ_MINI14, "tracejado = 45 fps"); l3 = rgT(TXT_AJ_MINI14, "agora");
-        txt_desenhar_alpha(l1, x, y, 0.4f);
-        txt_desenhar_alpha(l2, x + (w - l2.w) * 0.5f, y, 0.4f);
-        txt_desenhar_alpha(l3, x + w - l3.w, y, 0.4f);
-        y += 17; }
-      // Memoria: o app (rss da ultima FPS=) e as imagens contra o teto.
-      { int itens, pend, quentes; long bytes, bytesQ, teto = tex_orcamento_bytes();
-        float fr;
-        tex_estatisticas(&itens, &pend, &bytes, &quentes, &bytesQ);
-        y += 24;
-        rgKicker("Memória", x, y);
-        snprintf(v, sizeof v, i18n("app %.0f MB · imagens %ld / %ld MB"), u.rss, bytes >> 20, teto >> 20);
-        { TxtLinha l = rgTC(TXT_AJ_ESTADO, v, w - 140); txt_desenhar_alpha(l, x + w - l.w, y - 1, 0.85f); }
-        y += 18 + 12;
-        fr = teto > 0 ? (float)bytes / (float)teto : 0;
-        if (fr > 1) fr = 1;
-        gfx_cor((GfxRect){ x, y, w, 8 }, 0.5f, 1, 1, 1, 0.07f);
-        if (fr > 0.005f) gfx_cor((GfxRect){ x, y, w * fr, 8 }, 0.5f, RG_VERDE, 0.75f); }
-    } }
-  // O envio automatico, no pe.
-  avisos_envio_info(&env);
-  { const char *txt;
-    char t[300];
-    float th, ch, cy;
-    int lig = ajustes_envio_auto();
-    if (!env.disponivel) txt = i18n("Esta versão não tem servidor de registros.");
-    else {
-      char ha[48];
-      if (lig && env.autoQuando) {
-        rgHa(ha, sizeof ha, (long)(time(NULL) - env.autoQuando));
-        snprintf(t, sizeof t, i18n("Último envio sozinho %s. Endereços aparecem só até o host: o caminho pode levar chave."), ha);
-      } else if (lig) snprintf(t, sizeof t, "%s", i18n("Nenhum envio sozinho nesta sessão ainda. Endereços aparecem só até o host: o caminho pode levar chave."));
-      else snprintf(t, sizeof t, "%s", i18n("Desligado: o registro só sai quando você mandar. Endereços aparecem só até o host: o caminho pode levar chave."));
-      txt = t;
-    }
-    th = rgBlocoAltura(TXT_ILHA_GENERO, txt, w - 44, 23.2f, 4);
-    ch = 20 + 26 + 10 + th + (env.disponivel ? 16 + 50 : 0) + 20;
-    cy = RI_BASE - ch;
-    rgCart((GfxRect){ x, cy, w, ch });
-    rgIcone("aj_cloud", x + 22, cy + 22, 22, 0.7f);
-    { TxtLinha l = rgT(TXT_AJ_SEG, "Envio automático"); txt_desenhar(l, x + 22 + 34, cy + 33 - l.h * 0.5f); }
-    { float ar, ag, ab, xd = x + w - 22;
-      TxtLinha l;
-      ajustes_acento(&ar, &ag, &ab);
-      if (lig) {
-        float cw;
-        l = txt_linha(TXT_G16B, "Ligado", (int)(ar * 255), (int)(ag * 255), (int)(ab * 255), 255);
-        cw = 14 + 8 + 8 + l.w + 14;
-        gfx_cor((GfxRect){ xd - cw, cy + 33 - 17, cw, 34 }, 0.5f, ar, ag, ab, 0.22f);
-        gfx_cor((GfxRect){ xd - cw + 14, cy + 33 - 4, 8, 8 }, 0.5f, ar, ag, ab, 1);
-        txt_desenhar(l, xd - cw + 30, cy + 33 - l.h * 0.5f);
-      } else {
-        float cw;
-        l = rgT(TXT_G16B, "Desligado");
-        cw = 14 + l.w + 14;
-        rgNeutro((GfxRect){ xd - cw, cy + 33 - 17, cw, 34 }, 17, 0.07f, RG_CHIP_SOL, 1);
-        txt_desenhar_alpha(l, xd - cw + 14, cy + 33 - l.h * 0.5f, 0.5f);
-      } }
-    rgBloco(TXT_ILHA_GENERO, txt, x + 22, cy + 20 + 26 + 10, w - 44, 23.2f, 0.52f, 4);
+  RgFps u;
+  float serie[36];
+  long s = (long)(SDL_GetTicks() / 1000);
+  int k = 0;
+  rgAparelho(v, sizeof v, a, sizeof a, NULL, 0);
+  y += as_linha("TV", v, AS_NEUTRO, x, y, w, k++);
+  y += as_linha("Versão", NV_VERSAO NV_VERSAO_PRE, AS_NEUTRO, x, y, w, k++);
+  if (s < 60) snprintf(v, sizeof v, i18n("%ld s"), s); else snprintf(v, sizeof v, i18n("%ld min"), s / 60);
+  y += as_linha("Aberta há", v, AS_NEUTRO, x, y, w, k++);
+  snprintf(v, sizeof v, "%d", nErros);
+  y += as_linha("Erros", v, nErros ? AS_ERRO : AS_BOM, x, y, w, k++);
+  snprintf(v, sizeof v, "%d", nAvisos);
+  y += as_linha("Avisos", v, nAvisos ? AS_ATENCAO : AS_BOM, x, y, w, k++);
+  if (rgSerieFps(serie, 36, &u) > 0) {
+    rgNum(a, sizeof a, u.fps, 0);
+    snprintf(v, sizeof v, i18n("%s por segundo"), a);
+    y += as_linha("Imagens", v, u.fps < 45.0f ? AS_ATENCAO : AS_NEUTRO, x, y, w, k++);
+    snprintf(v, sizeof v, "%.0f MB", u.rss);
+    y += as_linha("Memória", v, AS_NEUTRO, x, y, w, k++);
+  }
+#ifndef NV_NUVIOFY
+  // The automatic send only exists where there is a log server; Nuviofy has none (avisos.c), so nothing is said about it.
+  { AvisosEnvio env;
+    avisos_envio_info(&env);
     if (env.disponivel) {
-      float by = cy + 20 + 26 + 10 + th + 16;
-      TxtLinha l = focoEnviar ? rgTT(TXT_LOG_19B, "Enviar agora") : rgT(TXT_LOG_19B, "Enviar agora");
-      float bw = 22 + 20 + 10 + l.w + 22;
 #ifdef NV_TOUCH_UI
-      ponteiro_alvo(x + 22, by, bw, 50, toqueRegEnviar, NULL, 0, 0);
+      ponteiro_alvo(x, RI_BASE - 72, 300, 72, toqueRegEnviar, NULL, 0, 0);
 #endif
-      if (focoEnviar) { rgPilulaAcento((GfxRect){ x + 22, by, bw, 50 }, 25, 1); rgIconeT("aj_send", x + 44, by + 15, 20, 1); }
-      else { rgNeutro((GfxRect){ x + 22, by, bw, 50 }, 25, 0.08f, RG_CHIP_SOL, 1); rgIcone("aj_send", x + 44, by + 15, 20, 0.85f); }
-      txt_desenhar_alpha(l, x + 22 + 52, by + (50 - l.h) * 0.5f, focoEnviar ? 1.0f : 0.85f);
+      as_botao("Enviar agora", x, RI_BASE - 72, focoEnviar);
     } }
+#endif
 }
 
 // What a known line means, in plain everyday Portuguese.
@@ -1014,36 +928,21 @@ static void rgExplicar(const RegLinha *L, RgExpl *x) {
     }
   }
 }
-static const char *rgGrupoNome(int g) {
-  static const char *const N[RG_N] = { "tudo", "problemas", "vídeo", "rede", "fontes", "imagens", "sistema" };
-  return N[g];
-}
 static void inspLinha(void) {
-  GfxRect ir = rgInspR();
   const RegLinha *L = &lin[vis[foco]];
-  float x = RI_CX, w = RI_CW, y = ir.y + 34;
   RgExpl e;
-  char k[120], v[160];
-  int i, vezes = 0, primeira = -1;
-  rgIlha(ir, 36, 0.80f, 0.055f, 0.059f, 0.071f);
+  char v[160];
+  int i, vezes = 0, r, g, b, tom = L->sev == 2 ? AS_ERRO : L->sev ? AS_ATENCAO : AS_NEUTRO;
+  float x, w, y = rgTestaInsp(L->sev == 2 ? "Erro" : L->sev ? "Aviso" : "Linha do registro", &x, &w);
   rgExplicar(L, &e);
-  snprintf(k, sizeof k, "%s · %s", i18n("Linha em foco"), i18n(rgGrupoNome(L->grupo)));
-  if (L->sev) { if (L->sev == 2) rgPonto(x, y + 9, 9, RG_VERM); else rgPonto(x, y + 9, 9, 0.851f, 0.651f, 0.251f); }
-  rgKicker(k, x + (L->sev ? 19 : 0), y);
-  y += 18 + 12;
-  y += rgBloco(TXT_AJ_INSP, e.titulo ? e.titulo : "Linha do registro", x, y, w, 38.4f, 1, 3) + 14;
-  if (e.texto[0]) y += rgBloco(TXT_AJ_SUB, e.texto, x, y, w, 28.5f, 0.62f, 7) + 20;
-  else y += 6;
-  snprintf(v, sizeof v, "[%s] · %s", L->area[0] ? L->area : "-", i18n(rgGrupoNome(L->grupo)));
-  y += rgStat(i18n("Área"), v, x, y, w);
-  for (i = 0; i < e.n; i++) y += rgStat(e.k[i], e.v[i], x, y, w);
-  for (i = 0; i < nLin; i++)
-    if (!strcmp(lin[i].t + lin[i].msg, L->t + L->msg)) { vezes++; if (primeira < 0) primeira = i; }
-  if (vezes > 1) snprintf(v, sizeof v, i18n("%d vezes · a 1ª na linha %d"), vezes, primeira + 1);
-  else snprintf(v, sizeof v, "%s", i18n("1 vez"));
-  rgStat(i18n("Nesta sessão"), v, x, y, w);
-  rgCartNota("aj_info", "A explicação só aparece para formatos que o app conhece (decode, HTTP, corte, conexão caiu). As outras linhas abrem só o texto inteiro.",
-             x, RI_BASE, w);
+  as_tom(tom, &r, &g, &b);
+  if (L->sev) gfx_cor((GfxRect){ x, y - 8, w, 4 }, 0.5f, r / 255.0f, g / 255.0f, b / 255.0f, 1);
+  y += 12;
+  y += as_bloco(TXT_R_CORPO_B, e.titulo ? e.titulo : "Sem explicação para esta linha", x, y, w, 1, 3) + 12;
+  y += as_bloco(TXT_R_CORPO, e.texto[0] ? e.texto : "Só diz o que o app fez. Quem recebe o relatório sabe lê-la.", x, y, w, 0.86f, 8) + 20;
+  for (i = 0; i < nLin; i++) vezes += !strcmp(lin[i].t + lin[i].msg, L->t + L->msg);
+  snprintf(v, sizeof v, "%d", vezes);
+  if (y + AS_LINHA < RI_BASE) as_linha("Vezes nesta sessão", v, AS_NEUTRO, x, y, w, 1);
 }
 
 // Os problemas agrupados por tipo: o que o suporte quer ver primeiro numa foto.
@@ -1053,7 +952,7 @@ static void rgTipoDe(const RegLinha *L, char *t, size_t tam) {
   int h = httpErro(L->t);
   if (strstr(m, "decode falh")) snprintf(t, tam, "%s", i18n("Imagem não decodificou"));
   else if (strstr(m, "sem resposta")) snprintf(t, tam, "%s", i18n("Addon demorou ou não respondeu"));
-  else if (h) snprintf(t, tam, "HTTP %d", h);
+  else if (h) snprintf(t, tam, i18n("Erro %d do servidor"), h);
   else if (strstr(m, "conexao caiu")) snprintf(t, tam, "%s", i18n("Conexão do vídeo caiu e voltou"));
   else if (strstr(m, "nao se despediu")) snprintf(t, tam, "%s", i18n("Sessão anterior não se despediu"));
   else if (!strncmp(m, "corte ", 6)) snprintf(t, tam, "%s", i18n("Download cortado"));
@@ -1062,12 +961,11 @@ static void rgTipoDe(const RegLinha *L, char *t, size_t tam) {
   else snprintf(t, tam, "%s", L->sev == 2 ? i18n("Outras falhas") : i18n("Outros avisos"));
 }
 static void inspProblemas(void) {
-  GfxRect ir = rgInspR();
-  float x = RI_CX, w = RI_CW, y = ir.y + 34;
+  const float alta = AS_LINHA + 40.0f, fimLista = RI_BASE - 128.0f - NV_R_ESP_2;
+  float x, w, y;
   RgTipo tp[12];
   int nt = 0, i, j;
   char v[96], e[48], a[48];
-  rgIlha(ir, 36, 0.80f, 0.055f, 0.059f, 0.071f);
   for (i = 0; i < nLin; i++) {
     char t[64], tag[28];
     if (!lin[i].sev) continue;
@@ -1084,81 +982,51 @@ static void inspProblemas(void) {
   }
   // erros primeiro, depois por quantidade
   for (i = 1; i < nt; i++) for (j = i; j > 0 && (tp[j].sev > tp[j - 1].sev || (tp[j].sev == tp[j - 1].sev && tp[j].n > tp[j - 1].n)); j--) { RgTipo s = tp[j]; tp[j] = tp[j - 1]; tp[j - 1] = s; }
-  rgKicker("Problemas nesta sessão", x, y);
-  y += 18 + 12;
-  snprintf(v, sizeof v, "%d", nErros + nAvisos);
-  { TxtLinha n = rgT(TXT_AJ_NUM58, v), s;
-    snprintf(e, sizeof e, nErros == 1 ? i18n("%d erro") : i18n("%d erros"), nErros);
-    snprintf(a, sizeof a, nAvisos == 1 ? i18n("%d aviso") : i18n("%d avisos"), nAvisos);
-    snprintf(v, sizeof v, "%s · %s", e, a);
-    s = rgT(TXT_AJ_SUB, v);
-    txt_desenhar(n, x, y);
-    txt_desenhar_alpha(s, x + n.w + 12, y + n.h * 0.78f - s.h * 0.8f, 0.55f);
-    y += 70 + 22; }
-  for (i = 0; i < nt && y < RI_BASE - 190; i++) {
-    TxtLinha t = rgTC(TXT_AJ_SUB, tp[i].titulo, w - 70), c;
-    snprintf(v, sizeof v, "%d", tp[i].n);
-    c = rgT(TXT_LOG_19B, v);
-    if (tp[i].sev == 2) rgPonto(x, y + t.h * 0.5f, 8, RG_VERM); else rgPonto(x, y + t.h * 0.5f, 8, 0.851f, 0.651f, 0.251f);
-    txt_desenhar_alpha(t, x + 18, y, 0.86f);
-    txt_desenhar(c, x + w - c.w, y + 1);
-    { TxtLinha g = txt_linha(TXT_MONO13, tp[i].tags, RG_TX, 255); txt_desenhar_alpha(g, x + 18, y + t.h + 3, 0.36f); }
-    y += t.h + 3 + 17 + 16;
+  snprintf(e, sizeof e, nErros == 1 ? i18n("%d erro") : i18n("%d erros"), nErros);
+  snprintf(a, sizeof a, nAvisos == 1 ? i18n("%d aviso") : i18n("%d avisos"), nAvisos);
+  snprintf(v, sizeof v, "%s · %s", e, a);
+  y = rgTestaInsp(v, &x, &w);
+  // Casa (2026-12-28): the note takes up to four lines (German) and a problem's name up to two: both were cut.
+  for (i = 0; i < nt && y + alta < fimLista; i++) {
+    // Casa (2026-12-27): when the kinds do not all fit, the last row says how many are left and counts them too.
+    char tit[96];
+    int q = tp[i].n;
+    TxtLinha tn;
+    float wn, h;
+    snprintf(tit, sizeof tit, "%s", tp[i].titulo);
+    snprintf(v, sizeof v, "%d", q);
+    tn = as_tom_t(TXT_R_CORPO_B, v, AS_NEUTRO, w);
+    h = txt_largura(TXT_R_CORPO, tit) <= w - tn.w - 32.0f ? AS_LINHA : alta;
+    if (i + 1 < nt && y + h + alta >= fimLista) {
+      snprintf(tit, sizeof tit, i18n("%s e mais %d"), tp[i].titulo, nt - i - 1);
+      for (j = i + 1; j < nt; j++) q += tp[j].n;
+    }
+    snprintf(v, sizeof v, "%d", q);
+    tn = as_tom_t(TXT_R_CORPO_B, v, tp[i].sev == 2 ? AS_ERRO : AS_ATENCAO, w);
+    wn = w - tn.w - 32.0f;
+    if (txt_largura(TXT_R_CORPO, tit) <= wn) { y += as_linha(tit, v, tp[i].sev == 2 ? AS_ERRO : AS_ATENCAO, x, y, w, i > 0); continue; }
+    if (i) gfx_cor((GfxRect){ x, y, w, 1 }, 0, AS_BRANCO, 0.08f);
+    as_bloco(TXT_R_CORPO, tit, x, y + 16.0f, wn, 0.72f, 2);
+    txt_desenhar(tn, x + w - tn.w, y + (alta - tn.h) * 0.5f);
+    y += alta;
   }
-  rgCartNota(NULL, "Erro = o que o app já marcava em vermelho (falha, erro, <<<). Aviso = sem resposta, HTTP 4xx ou 5xx, caiu, corte, recusou.", x, RI_BASE, w);
+  if (!nt) as_bloco(TXT_R_CORPO, "Nenhum problema nesta sessão.", x, y + 12, w, 0.86f, 2);
+  as_bloco(TXT_R_APOIO, "Vermelho: algo não funcionou. Amarelo: resposta lenta ou recusada. Se acontece sempre, use “Relatar um problema”.",
+           x, RI_BASE - 128.0f, w, 0.72f, 4);
 }
 
 static void inspRede(void) {
-  GfxRect ir = rgInspR();
-  float x = RI_CX, w = RI_CW, y = ir.y + 34;
   RedeHost h[REDE_HOSTS_MAX];
-  int n = rede_hosts_ler(h, REDE_HOSTS_MAX), i, maxP = 1, off = rede_saude_offline();
-  rgIlha(ir, 36, 0.80f, 0.055f, 0.059f, 0.071f);
-  rgKicker("Rede nesta sessão", x, y);
-  y += 18 + 14;
-  { TxtLinha t = off ? txt_linha(TXT_G21B, "Sem internet", 233, 194, 122, 255) : txt_linha(TXT_G21B, "Com internet", 76, 195, 138, 255);
-    TxtLinha s = rgT(TXT_ILHA_APOIO, off ? "a TV não alcança nenhum servidor" : "nenhuma queda geral");
-    if (off) rgPonto(x, y + 14, 9, RG_AMBAR); else rgPonto(x, y + 14, 9, RG_VERDE);
-    txt_desenhar(t, x + 17, y + 14 - t.h * 0.5f);
-    txt_desenhar_alpha(s, x + 17 + t.w + 12, y + 14 - s.h * 0.5f + 1, 0.45f);
-    y += 28 + 26; }
-  rgCaps(TXT_AJ_MINI14, "Host", 1.4f, x, y, RG_TX, 0.38f);
-  { float tw = rgCaps(TXT_AJ_MINI14, "pedidos · falhas · típico", 1.4f, -1, y, RG_TX, 0.38f);
-    rgCaps(TXT_AJ_MINI14, "pedidos · falhas · típico", 1.4f, x + w - tw, y, RG_TX, 0.38f); }
-  y += 17 + 8;
-  for (i = 0; i < n; i++) if (h[i].pedidos > maxP) maxP = h[i].pedidos;
-  if (!n) { TxtLinha t = rgT(TXT_AJ_ESTADO, "Nenhum pedido terminou ainda."); txt_desenhar_alpha(t, x, y + 12, 0.5f); }
-  for (i = 0; i < n && i < 7 && y < RI_BASE - 160; i++) {
-    int pior = h[i].falhas >= 3;
-    char v[64], t[24], f[16], p[16];
-    TxtLinha lh = pior ? txt_linha_corta(TXT_MONO16, h[i].host, 233, 194, 122, 255, w * 0.55f) : rgTC(TXT_MONO16, h[i].host, w * 0.55f);
-    float xd = x + w;
-    gfx_cor((GfxRect){ x, y, w, 1 }, 0, 1, 1, 1, 0.07f);
-    txt_desenhar_alpha(lh, x, y + 12, pior ? 1.0f : 0.85f);
-    if (!h[i].tipicoMs) snprintf(t, sizeof t, "–");
-    else if (h[i].tipicoMs >= 1000) { rgNum(v, sizeof v, h[i].tipicoMs / 1000.0, 1); snprintf(t, sizeof t, "%s s", v); }
-    else snprintf(t, sizeof t, "%u ms", h[i].tipicoMs);
-    snprintf(f, sizeof f, "%d", h[i].falhas);
-    snprintf(p, sizeof p, "%d · ", h[i].pedidos);
-    { char cauda[40];
-      RgCor cn = { RG_TX, 0.6f }, cf = h[i].falhas ? (pior ? (RgCor){ 233, 184, 74, 1.0f } : (RgCor){ RG_TX, 0.85f }) : (RgCor){ RG_TX, 0.4f };
-      TxtEstilo ef = h[i].falhas ? TXT_G16B : TXT_ILHA_APOIO;
-      float wc, wb, wa;
-      snprintf(cauda, sizeof cauda, " · %s", t);
-      wc = rgPedaco(TXT_ILHA_APOIO, cauda, cn, -4000, -4000, 0, 0);
-      wb = (float)txt_largura(ef, f);
-      wa = rgPedaco(TXT_ILHA_APOIO, p, cn, -4000, -4000, 0, 0);
-      xd -= wc; rgPedaco(TXT_ILHA_APOIO, cauda, cn, xd, y + 13, 1, 0);
-      xd -= wb; rgPedaco(ef, f, cf, xd, y + 13, 1, 0);
-      xd -= wa; rgPedaco(TXT_ILHA_APOIO, p, cn, xd, y + 13, 1, 0); }
-    { float by = y + 12 + 20 + 8, fp = (float)h[i].pedidos / maxP, ff = (float)h[i].falhas / maxP * 6;
-      gfx_cor((GfxRect){ x, by, w, 6 }, 0.5f, 1, 1, 1, 0.07f);
-      if (pior) gfx_cor((GfxRect){ x, by, w * fp, 6 }, 0.5f, RG_AMBAR, 1);
-      else gfx_cor((GfxRect){ x, by, w * fp, 6 }, 0.5f, 0.953f, 0.949f, 0.937f, 0.4f);
-      if (h[i].falhas) { if (fp + ff > 1) ff = 1 - fp; if (ff > 0.004f) gfx_cor((GfxRect){ x + w * fp, by, w * ff, 6 }, 0.5f, RG_VERM, 0.8f); }
-      y = by + 6 + 12; }
+  int n = rede_hosts_ler(h, REDE_HOSTS_MAX), i, off = rede_saude_offline();
+  float x, w, y = rgTestaInsp(off ? "Sem internet" : "Com internet", &x, &w);
+  y += as_bloco(TXT_R_CORPO, off ? "A TV não alcança nenhum servidor." : "Pedidos que falharam, por servidor.", x, y, w, 0.86f, 2) + 12;
+  if (!n) as_bloco(TXT_R_CORPO, "Nenhum pedido terminou ainda.", x, y + 12, w, 0.72f, 2);
+  for (i = 0; i < n && y + AS_LINHA < RI_BASE; i++) {
+    char v[48];
+    if (h[i].falhas) snprintf(v, sizeof v, i18n("%d de %d"), h[i].falhas, h[i].pedidos);
+    else snprintf(v, sizeof v, "0");
+    y += as_linha(h[i].host, v, h[i].falhas >= 3 ? AS_ATENCAO : AS_NEUTRO, x, y, w, 1);
   }
-  rgCartNota(NULL, "Só o host: o caminho do endereço é cortado antes de qualquer conta, porque nele viaja a chave do debrid.", x, RI_BASE, w);
 }
 
 static void inspAparelho(void) {
@@ -1231,46 +1099,17 @@ static void inspVazio(void) {
 }
 
 // --- O PAINEL --------------------------------------------------------------------
-static void rgCabecalho(const char *sub) {
-  TxtLinha t = rgT(TXT_LOG_T31, "Registro do app"), s = rgTC(TXT_AJ_18, sub, NV_TELA_W - 250 - t.w - 80);
-  gfx_rect((GfxRect){ 250 - 30, 64 - 40, t.w + 20 + s.w + 60, 80 }, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f, 0, 0, 0, 0.30f);
-  txt_desenhar(t, 250, 64 - t.h * 0.5f);
-  txt_desenhar_alpha(s, 250 + t.w + 20, 64 - s.h * 0.5f + 2, 0.62f);
-}
-static void rgSeguindo(const char *s) {
-  TxtLinha t = rgT(TXT_ILHA_APOIO, s);
-  float cx = RP_X + RP_W * 0.5f, yc = RL_BASE + 10 + 9;
-  float x0 = RP_X + 26, x1 = RP_X + RP_W - 26;
-#ifdef NV_TOUCH_UI
-  ponteiro_alvo(x0, RL_BASE + 4, x1 - x0, 30, NULL, toqueRegSeguir, 0, 0);
-#endif
-  gfx_cor((GfxRect){ x0, yc, cx - t.w * 0.5f - 12 - x0, 1 }, 0, 1, 1, 1, 0.07f);
-  gfx_cor((GfxRect){ cx + t.w * 0.5f + 12, yc, x1 - (cx + t.w * 0.5f + 12), 1 }, 0, 1, 1, 1, 0.07f);
-  txt_desenhar_alpha(t, cx - t.w * 0.5f, yc - t.h * 0.5f, 0.42f);
-}
+static void rgCabecalho(const char *sub) { as_testa("Ver o que deu errado", sub); }
+// Hints on the row of commands, outside the panels; on their right what the list is showing.
 static void rgRodape(const RgDica *d, int n, const char *dir) {
-  float y = RP_Y + RP_H - 26 - 30;
-  gfx_cor((GfxRect){ RP_X, RP_Y + RP_H - 73, RP_W, 1 }, 0, 1, 1, 1, 0.07f);
-  rgDicas(d, n, RP_X + 34, y, 22);
-  if (dir && dir[0]) { TxtLinha t = rgTC(TXT_AJ_ESTADO, dir, 640); txt_desenhar_alpha(t, RP_X + RP_W - 34 - t.w, y + (30 - t.h) * 0.5f, 0.38f); }
-}
-// The labels the area shows, most frequent first (the "filtro:").
-static void rgFiltroTags(char *d, size_t tam) {
-  char tags[8][24];
-  int nn[8], nt = 0, i, j;
-  for (i = 0; i < nVis; i++) {
-    const char *a = lin[vis[i]].area;
-    if (!a[0]) continue;
-    for (j = 0; j < nt; j++) if (!strcmp(tags[j], a)) break;
-    if (j == nt) { if (nt == 8) continue; snprintf(tags[nt], 24, "%s", a); nn[nt++] = 0; }
-    nn[j]++;
+  float y = AS_CMD_Y + (NV_R_ALT_COMANDO - 40.0f) * 0.5f, w = rgDicas(d, n, RP_X, y, 28);
+  if (dir && dir[0]) {
+    TxtLinha t = rgTC(TXT_R_APOIO, dir, NV_TELA_W - 2 * RP_X - w - 48);
+    txt_desenhar_alpha(t, NV_TELA_W - RP_X - t.w, y + (40 - t.h) * 0.5f, 0.72f);
+#ifdef NV_TOUCH_UI
+    if (pausado) ponteiro_alvo(NV_TELA_W - RP_X - t.w, y, t.w, 40, NULL, toqueRegSeguir, 0, 0);
+#endif
   }
-  for (i = 1; i < nt; i++) for (j = i; j > 0 && nn[j] > nn[j - 1]; j--) {
-    char t[24]; int q = nn[j]; nn[j] = nn[j - 1]; nn[j - 1] = q;
-    memcpy(t, tags[j], 24); memcpy(tags[j], tags[j - 1], 24); memcpy(tags[j - 1], t, 24);
-  }
-  snprintf(d, tam, "%s", i18n("filtro:"));
-  for (i = 0; i < nt && i < 4; i++) { size_t l = strlen(d); snprintf(d + l, tam - l, " [%s]", tags[i]); }
 }
 
 static void desenhaVazio(void) {
@@ -1288,7 +1127,7 @@ static void desenhaVazio(void) {
 #endif
   }
   th = txt ? rgBlocoAltura(TXT_DET_META2, txt, 760, 31.5f, 4) : 0;
-  y = RL_TOPO + (RP_Y + RP_H - 73 - RL_TOPO - 60) * 0.5f - (96 + 28 + 41 + (txt ? 12 + th : 0) + (semFonte ? 26 + 56 + 44 + 21 : 0)) * 0.5f;
+  y = RL_TOPO + (RP_Y + RP_H - RL_TOPO) * 0.5f - (96 + 28 + 41 + (txt ? 12 + th : 0) + (semFonte ? 26 + 56 + 44 + 21 : 0)) * 0.5f;
   rgNeutro((GfxRect){ cx - 48, y, 96, 96 }, 30, 0.07f, RG_CHIP_SOL, 1);
   rgIcone("aj_scroll-text", cx - 22, y + 26, 44, 0.7f);
   y += 96 + 28;
@@ -1333,25 +1172,18 @@ static void desenhaPainel(void) {
   int etap = temEtapas(), vazio = semFonte || !nLin;
   float segFim;
   char t[160];
-  // The veil over the frozen screen (DESIGN.md §2): 30% glass, 42% solid.
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0, 0, 0, 0, rgVid() ? 0.30f : 0.42f);
+  // Casa (2026-12-27): a page of its own, solid. With the veil the frozen screen showed through and its top bar crossed
+  // this page's title.
+  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0, 0.043f, 0.043f, 0.051f, 1);
   if (etap) {
     char a[96], s[160];
     rgAparelho(a, sizeof a, s, sizeof s, NULL, 0);
     { char *p = strstr(s, " · "); if (p) { char *q = strstr(p + 3, " · "); if (q) *q = 0; } }
     snprintf(t, sizeof t, "%s · %s · .tpk 4/5", strncmp(a, "Samsung", 7) ? a : "Samsung", s);
     rgCabecalho(t);
-  } else rgCabecalho(i18n("O que o app fez nesta sessão"));
-  // THE GAP BETWEEN THE TWO PANELS MUST NOT LET THE BACK SCREEN THROUGH (M sweep, 04/10/2026:
-  // loose Ajustes letters, "n", "lly", "c", "e", appeared at x~1340 on the owner's TV). The
-  // 30%/42% veil and the frozen screen stay whole behind, and only the gap has no panel on top.
-  // An opaque dark channel, 2 px below each panel and stopping at the straight edges (the rounded
-  // corners of the panels stay out): it reads like the groove between two islands.
-  if (!RG_SEM_INSP)
-    gfx_cor((GfxRect){ RP_X + RP_W - 2.0f, RP_Y + 18.0f, RI_X - (RP_X + RP_W) + 4.0f, RP_H - 36.0f },
-            0.0f, 0.030f, 0.032f, 0.040f, 0.97f);
-  rgIlha((GfxRect){ RP_X, RP_Y, RP_W, RP_H }, 36, 0.88f, 0.051f, 0.055f, 0.067f);
-  segFim = RP_X + 30 + rgSeg(!vazio, RP_X + 30, RP_Y + 26 + 28);
+  } else rgCabecalho("O que o app fez desde que está aberto. O que falhou fica em vermelho.");
+  gfx_cor((GfxRect){ RP_X, RP_Y, RP_W, RP_H }, NV_R_RAIO_PAINEL / RP_H, 1, 1, 1, 0.07f);
+  segFim = RP_X + 24 + rgSeg(0, RP_X + 24, RP_Y + 24 + 28);
   if (vazio) {
     RgDica d[2] = { { "OK", "Ler de novo" }, { "Voltar", "Fechar" } };
     desenhaVazio();
@@ -1361,15 +1193,14 @@ static void desenhaPainel(void) {
   }
   // State on the right of the segmented control: "Ao vivo" + the pause disc, or the pill
   // "Pausado · N novas" in the accent (it is a state).
-  { float xd = RP_X + RP_W - 30, yc = RP_Y + 26 + 28, ar, ag, ab;
+  { float xd = RP_X + RP_W - 24, yc = RP_Y + 24 + 28, ar, ag, ab;
     ajustes_acento(&ar, &ag, &ab);
     if (pausado) {
       char p[64];
       TxtLinha l;
       float pw;
-      if (novas > 0) snprintf(p, sizeof p, i18n("Pausado · %d novas"), novas);
-      else snprintf(p, sizeof p, "%s", i18n("Pausado"));
-      l = txt_linha(TXT_AJ_CHIP, p, (int)(ar * 255), (int)(ag * 255), (int)(ab * 255), 255);
+      snprintf(p, sizeof p, "%s", i18n("Pausado"));   // the same place as "Live": the count of new lines pushed it out of the panel
+      l = txt_linha(TXT_R_APOIO_B, p, (int)(ar * 255), (int)(ag * 255), (int)(ab * 255), 255);
       pw = 16 + 18 + 10 + l.w + 16;
       // Never on top of the area tabs: when it does not fit to their right it
       // moves to the header row (right end, clear of the clock island).
@@ -1383,30 +1214,26 @@ static void desenhaPainel(void) {
       rgIconeCor("aj_pause", xd - pw + 16, yc - 9, 18, ar, ag, ab, 1);
       txt_desenhar(l, xd - pw + 16 + 28, yc - l.h * 0.5f);
     } else {
-      TxtLinha l = rgT(TXT_AJ_CHIP, "Ao vivo");
-      if (!etap) {
+      TxtLinha l = rgT(TXT_R_APOIO_B, "Ao vivo");
+      // Casa (2026-12-28): "Live" sat on top of the last area at the couch sizes. The disc gives way first (the hint
+      // below already says how to pause), then the word: the dot alone always fits.
+      float pal = 16 + l.w + 20 + 16;
+      if (!etap && xd - 56 - 14 - pal >= segFim) {
         rgNeutro((GfxRect){ xd - 56, yc - 28, 56, 56 }, 28, 0.08f, RG_CHIP_SOL, 1);
         rgIcone("aj_pause", xd - 28 - 11, yc - 11, 22, 0.85f);
         xd -= 56 + 14;
       }
-      txt_desenhar_alpha(l, xd - 16 - l.w, yc - l.h * 0.5f, 0.72f);
-      rgRespira(xd - 16 - l.w - 10 - 10, yc, ar, ag, ab);
+      if (xd - pal < segFim) rgRespira(xd - 16, yc, ar, ag, ab);
+      else {
+        txt_desenhar_alpha(l, xd - 16 - l.w, yc - l.h * 0.5f, 0.72f);
+        rgRespira(xd - 16 - l.w - 10 - 10, yc, ar, ag, ab);
+      }
     } }
   if (etap) desenhaEtapas();
   else desenhaLista();
-  // O fio de "seguindo" e o rodape de dicas, pelo estado.
-  if (!etap) {
-    if (pausado) rgSeguindo(i18n("↓ até o fim volta a seguir"));
-    else if (area == RG_PROB) {
-      int np = 0, i;
-      for (i = 0; i < nVis; i++) if (!visCtx[i]) np++;
-      snprintf(t, sizeof t, i18n("%d de %d linhas · as apagadas são contexto"), np, nLidas);
-      rgSeguindo(t);
-    } else rgSeguindo(i18n("seguindo o fim · lê o arquivo a cada segundo"));
-  }
   if (focoEnviar) {
     RgDica d[3] = { { "OK", "Enviar" }, { "←", "Área" }, { "Voltar", "Fechar" } };
-    snprintf(t, sizeof t, i18n("%d linhas do fim do registro"), nLin);
+    snprintf(t, sizeof t, i18n("últimas %d linhas"), nLin);
     rgRodape(d, 3, t);
   } else if (etap) {
     RgDica d[4] = { { "↑ ↓", "Etapa" }, { "← →", "Área" }, { "OK", "Linha crua" }, { "Voltar", "Fechar" } };
@@ -1414,9 +1241,9 @@ static void desenhaPainel(void) {
     rgRodape(d, 4, t);
   } else if (segEd) {
     RgDica d[4] = { { "← →", "Área" }, { "↓", "Ir para a lista" }, { "OK", "Fixar" }, { "Voltar", "Fechar" } };
-    if (area == RG_PROB) snprintf(t, sizeof t, "%s", i18n("filtro: erros e avisos"));
-    else if (area == RG_TUDO) snprintf(t, sizeof t, i18n("%d linhas do fim do registro"), nLin);
-    else rgFiltroTags(t, sizeof t);
+    if (area == RG_PROB) t[0] = 0;
+    else if (area == RG_TUDO) snprintf(t, sizeof t, i18n("últimas %d linhas"), nLin);
+    else t[0] = 0;
     rgRodape(d, 4, t);
   } else if (pausado) {
     RgDica d[4] = { { "↑ ↓", "Linha" }, { "← →", "Página" }, { "OK", detalhe ? "Fechar detalhe" : "Detalhe da linha" }, { "Voltar", "Fechar" } };
@@ -1424,9 +1251,9 @@ static void desenhaPainel(void) {
     rgRodape(d, 4, t);
   } else {
     RgDica d[4] = { { "↑ ↓", "Rolar e pausar" }, { "← →", "Área" }, { "OK", "Detalhe da linha" }, { "Voltar", "Fechar" } };
-    if (area == RG_TUDO) snprintf(t, sizeof t, i18n("%d linhas do fim do registro"), nLin);
-    else if (area == RG_PROB) snprintf(t, sizeof t, "%s", i18n("filtro: erros e avisos"));
-    else rgFiltroTags(t, sizeof t);
+    if (area == RG_TUDO) snprintf(t, sizeof t, i18n("últimas %d linhas"), nLin);
+    else if (area == RG_PROB) t[0] = 0;
+    else t[0] = 0;
     rgRodape(d, 4, t);
   }
   // O inspetor pelo estado.
@@ -1507,8 +1334,8 @@ static void desenhaAviso(void) {
 #ifdef NV_TOUCH_UI
   float apoioMobileH = 0;
   if (telefoneui_ativo()) {
-    RgRun r[3] = { { "Sem a fileira de cores? Ajustes › Sobre e ajuda ›", TXT_AJ_ESTADO, 0.6f },
-                   { "Ver o registro na tela", TXT_LOG_18B, 0.9f }, { ".", TXT_AJ_ESTADO, 0.6f } };
+    RgRun r[3] = { { "Sem a fileira de cores? Ajustes › Sistema › Algum problema? ›", TXT_AJ_ESTADO, 0.6f },
+                   { "Ver o que deu errado", TXT_LOG_18B, 0.9f }, { ".", TXT_AJ_ESTADO, 0.6f } };
     w = telefoneui_largura(w, NV_TELA_W, 24);
     x = (NV_TELA_W - w) * 0.5f; cx = x + 36; cw = w - 72;
     // Measure the same translated, mixed-weight runs before drawing the card.
@@ -1538,8 +1365,8 @@ static void desenhaAviso(void) {
   { TxtLinha t = rgTC(TXT_LOG_T34, titulo, cw); txt_desenhar(t, cx, y); y += 41 + 14; }
   y += rgBloco(TXT_AJ_TEXTO, frase, cx, y, cw, 30, 0.62f, 5) + 26;
   { float ch = teclas ? 107 : 64, kx = cx + 24, ky = y + 20;
-    RgRun r[3] = { { "Sem a fileira de cores? Ajustes › Sobre e ajuda ›", TXT_AJ_ESTADO, 0.6f },
-                   { "Ver o registro na tela", TXT_LOG_18B, 0.9f }, { ".", TXT_AJ_ESTADO, 0.6f } };
+    RgRun r[3] = { { "Sem a fileira de cores? Ajustes › Sistema › Algum problema? ›", TXT_AJ_ESTADO, 0.6f },
+                   { "Ver o que deu errado", TXT_LOG_18B, 0.9f }, { ".", TXT_AJ_ESTADO, 0.6f } };
 #ifdef NV_TOUCH_UI
     if (telefoneui_ativo()) ch = apoioMobileH;
 #endif

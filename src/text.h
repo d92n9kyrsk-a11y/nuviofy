@@ -217,6 +217,11 @@ typedef enum {
   TXT_R_APOIO_B,   // 24 / 700
   TXT_R_PAINEL,    // Casa (2026-12-22): main text of panels and windows, 29 real px at least, body 34 or more / 500
   TXT_R_PAINEL_B,  // the same / 700
+  TXT_MONO24,      // Casa (2026-12-27): the log lines at the size of the rules, 24 / 400
+  TXT_MONO24B,     // the same / 600
+  // Casa (2026-12-27): the new sources screen, sizes of the approved design, always drawn in real px (ESCALA_REAL).
+  TXT_FN_28, TXT_FN_28B, TXT_FN_35B, TXT_FN_37, TXT_FN_38, TXT_FN_38B, TXT_FN_40B, TXT_FN_42B,
+  TXT_FN_32, TXT_FN_33B, TXT_FN_39B, TXT_FN_44B, TXT_FN_46B, TXT_FN_50B, TXT_FN_52B, TXT_FN_62B,
   TXT_NFONTES
 } TxtEstilo;
 
@@ -319,6 +324,9 @@ void txt_encerrar(void);
 // Resets the frame's rasterisation budget. Call it once per frame, before
 // drawing; without it the budget runs out and the text disappears.
 void txt_novo_quadro(void);
+// Casa (2026-12-27): the burst. A screen that was still and asks for more new lines than the frame's ceiling gets `quadros`
+// frames in a row with the ceiling raised to `ms` of text and `linhas` lines. quadros = 0 (the default) keeps the old ceiling.
+void txt_rajada_config(int quadros, double ms, int linhas);
 
 TxtLinha txt_linha(TxtEstilo estilo, const char *s, int r, int g, int b, int a);
 
@@ -336,6 +344,15 @@ TxtLinha txt_linha_corta(TxtEstilo estilo, const char *s, int r, int g, int b,
                          int a, float maxW);
 TxtLinha txt_linha_corta_familia(TxtEstilo estilo, const char *s, int r, int g,
                                  int b, int a, float maxW, TxtFamilia familia);
+
+// Casa (2026-12-27): THE TEXT AS IT IS. Every function above looks the string up in the translations, which is right for a
+// caption and wrong for a key or for what the user typed: the "J" of the keyboard is also the short name of a day of the
+// week, and came out as "G" in Italian and "P" in most languages (and "TV" or "ou" typed in a field could change too).
+// Letters of a keyboard, codes and typed text go through these.
+TxtLinha txt_linha_crua(TxtEstilo estilo, const char *s, int r, int g, int b, int a);
+TxtLinha txt_linha_corta_crua(TxtEstilo estilo, const char *s, int r, int g, int b,
+                              int a, float maxW);
+int txt_largura_crua(TxtEstilo estilo, const char *s);
 
 // EMPHASIS, only for the ASS caption. Bold and italic here are SYNTHETIC (the
 // package does not ship an italic face); see the long note in linhaFamilia, in
@@ -399,6 +416,14 @@ float txt_bloco(TxtEstilo estilo, const char *s, int r, int g, int b,
 float txt_bloco_corta(TxtEstilo estilo, const char *s, int r, int g, int b,
                       float x, float y, float larg, float leading,
                       float alpha, int maxLinhas);
+
+// Casa (2026-12-28): the same blocks for the title of a film, a series or an episode, the name of a person, a channel or a
+// collection: never looked up in the translations (see txt_linha_crua). tools/titoli-crudi.py lists the calls that need them.
+float txt_bloco_crua(TxtEstilo estilo, const char *s, int r, int g, int b,
+                     float x, float y, float larg, float leading, float alpha, int maxLinhas);
+float txt_bloco_corta_crua(TxtEstilo estilo, const char *s, int r, int g, int b,
+                           float x, float y, float larg, float leading,
+                           float alpha, int maxLinhas);
 
 // Same block, but RIGHT-ALIGNED: each line ends at `xDir`. The credits in the
 // bottom-right corner need this: left-aligned, they come out with a jagged edge

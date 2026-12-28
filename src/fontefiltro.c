@@ -54,9 +54,21 @@ static int tokenAudio(const char *s, const char *t) {
   }
   return 0;
 }
-static int tokenCanal(const char *s, const char *canal) {
+// Casa (2026-12-27): "6.1 Mbps" and "5.1 GB" are a speed and a size, not channels: add-ons write both in the same text.
+static int canalSolto(const char *s, const char *canal) {
+  size_t n = strlen(canal);
+  for (const char *p = s; *p; p++) {
+    const char *q = p + n;
+    if ((p != s && isalnum((unsigned char)p[-1])) || strncmp(p,canal,n) || isalnum((unsigned char)*q)) continue;
+    while (*q == ' ' || *q == '\t' || !strncmp(q,"\xc2\xa0",2)) q += *q == ' ' || *q == '\t' ? 1 : 2;
+    if (strchr("kKmMgGtT",*q) && *q && (q[1] == 'b' || q[1] == 'B' || !strncasecmp(q+1,"ib",2))) continue;
+    return 1;
+  }
+  return 0;
+}
+static int tokenCanal(const char *s, const char *canal, int tela) {
   static const char *const prefixos[] = {"ddp","dd+","dd","eac3","e-ac3","ac3","ac-3","aac","dts","truehd"};
-  if (token(s,canal)) return 1;
+  if (tela ? canalSolto(s,canal) : token(s,canal)) return 1;
   for (size_t i = 0; i < sizeof prefixos / sizeof prefixos[0]; i++) {
     char combinado[32];
     snprintf(combinado,sizeof combinado,"%s%s",prefixos[i],canal);
@@ -79,7 +91,7 @@ static int tokenEspanhol(const char *s) {
 }
 static uint64_t bit(int i) { return UINT64_C(1) << i; }
 
-uint64_t fontefiltro_valores(int c, const char *s) {
+static uint64_t valoresDe(int c, const char *s, int tela) {
   uint64_t v = 0;
   if (!s || !*s) return 0;
   switch (c) {
@@ -148,10 +160,10 @@ uint64_t fontefiltro_valores(int c, const char *s) {
       return v;
     }
     case FONTEFILTRO_CANAIS:
-      if (tokenCanal(s,"7.1") || token(s,"8ch")) v |= bit(0);
-      if (tokenCanal(s,"6.1") || token(s,"7ch")) v |= bit(1);
-      if (tokenCanal(s,"5.1") || token(s,"6ch")) v |= bit(2);
-      if (tokenCanal(s,"2.0") || token(s,"2ch") || token(s,"stereo")) v |= bit(3);
+      if (tokenCanal(s,"7.1",tela) || token(s,"8ch")) v |= bit(0);
+      if (tokenCanal(s,"6.1",tela) || token(s,"7ch")) v |= bit(1);
+      if (tokenCanal(s,"5.1",tela) || token(s,"6ch")) v |= bit(2);
+      if (tokenCanal(s,"2.0",tela) || token(s,"2ch") || token(s,"stereo")) v |= bit(3);
       return v;
     case FONTEFILTRO_ENCODE:
       if (token(s,"av1")) return bit(0);
@@ -185,6 +197,8 @@ uint64_t fontefiltro_valores(int c, const char *s) {
     default: return 0;
   }
 }
+uint64_t fontefiltro_valores(int c, const char *s) { return valoresDe(c,s,0); }
+uint64_t fontefiltro_valores_tela(int c, const char *s) { return valoresDe(c,s,1); }
 
 static int grupoChar(unsigned char c) { return isalnum(c) && c < 128 ? 1 : c == '.' || c == '_' || c == '-' || c == '+'; }
 int fontefiltro_grupos_normalizar(const char *csv, char *saida, unsigned n) {
@@ -233,9 +247,15 @@ int fontefiltro_config_validar(const FonteFiltroConfig *cfg) {
   return fontefiltro_grupos_normalizar(cfg->grupos,grupos,sizeof grupos);
 }
 
+static int nomeTecnico(const char *s);
+static int temSub(const char *s) {
+  return token(s,"subtitle") || token(s,"subtitles") || token(s,"legendas") || token(s,"legenda") || token(s,"subs") || token(s,"sub");
+}
 /* Metadata text only: URLs and subtitles are not audio track tags.
-   Bounded copies avoid depending on the size of an add-on's fields. */
-static void textoSeguro(const char *s, char *dst, size_t n) {
+   Bounded copies avoid depending on the size of an add-on's fields.
+   Casa (2026-12-27): with `comNomes` a release name that also lists its subtitles stays ("... AC3 Sub iTA EnG"): the
+   whole line is dropped otherwise, and with it the format of its audio, its picture and its group. Sources screen only. */
+static void textoSeguro(const char *s, char *dst, size_t n, int comNomes) {
   size_t u = 0;
   dst[0] = 0;
   if (!s) return;
@@ -243,7 +263,7 @@ static void textoSeguro(const char *s, char *dst, size_t n) {
     char linha[2048]; size_t k = 0;
     while (*s && *s != '\n') { if (k + 1 < sizeof linha) linha[k++] = *s; s++; }
     linha[k] = 0; if (*s) s++;
-    if (strstr(linha,"://") || token(linha,"subtitle") || token(linha,"subtitles") || token(linha,"legendas") || token(linha,"legenda") || token(linha,"subs") || token(linha,"sub")) continue;
+    if (strstr(linha,"://") || (temSub(linha) && !(comNomes && nomeTecnico(linha)))) continue;
     if (u) dst[u++] = '\n';
     size_t z = strlen(linha); if (z > n-u-1) z = n-u-1;
     memcpy(dst+u,linha,z); u += z; dst[u] = 0;
@@ -433,49 +453,173 @@ static uint64_t linguasDeclaradas(const char *s) {
   return v;
 }
 
-void fontefiltro_classificar(const FonteFiltroEntrada *e, FonteFiltroDados *d) {
-  char nome[4096], texto[8192], busca[12290];
-  if (!d) return;
-  memset(d,0,sizeof *d);
-  if (!e) return;
-  textoSeguro(e->filename,nome,sizeof nome); textoSeguro(e->texto,texto,sizeof texto);
+/* Casa (2026-12-27): THE LANGUAGES WRITTEN IN A RELEASE NAME, for the sources screen. linguasNome() above starts at the
+   first technical tag, and names put them before it as often as after ("Film.2026.iTA-ENG.Bluray.2160p"); it also gives up
+   on every name that lists its subtitles. Here the words are read one by one:
+   - after the first technical tag every code counts;
+   - before it, only codes of three letters and more, in a run that touches the year or that tag: "S01E02.The.Italian.Job"
+     is a title;
+   - what follows "Sub" belongs to the subtitles. "Eng Sub" too, when nothing follows: that code is not the audio. */
+enum { NP_NADA, NP_ANO, NP_EPISODIO, NP_TECNICA, NP_SUB, NP_LINGUA };
+static int palavraNome(const char *w, uint32_t *l) {
+  static const char *const tags[] = {"4k","uhd","fhd","remux","bluray","blu","bd","bdrip","brrip","bdremux","bdmux","web","webdl","webrip",
+    "webmux","dlmux","hdrip","hdtv","dvdrip","dvd","hevc","h265","x265","avc","h264","x264","av1","xvid","divx","h","x"};
+  size_t n = strlen(w);
+  *l = 0;
+  if (n == 4 && strspn(w,"0123456789") == 4 && (!strncmp(w,"19",2) || !strncmp(w,"20",2))) return NP_ANO;
+  if ((w[0] == 's' || w[0] == 'S') && n > 1 && strspn(w+1,"0123456789eE") == n-1) return NP_EPISODIO;
+  if (n >= 3 && n <= 6 && isdigit((unsigned char)w[0]) && strcspn(w,"xX") < n && strspn(w,"0123456789xX") == n) return NP_EPISODIO;
+  if (temSub(w) || !strcasecmp(w,"subbed") || !strcasecmp(w,"softsub") || !strcasecmp(w,"softsubs")) return NP_SUB;
+  for (size_t i = 0; i < sizeof tags / sizeof tags[0]; i++) if (!strcasecmp(w,tags[i])) return NP_TECNICA;
+  if (n >= 4 && isdigit((unsigned char)w[0]) && fontefiltro_valores(FONTEFILTRO_RESOLUCAO,w)) return NP_TECNICA;
+  /* "la" and "hi" are words of their own in a name (an article, "hearing impaired"). */
+  if (!strcasecmp(w,"la") || !strcasecmp(w,"hi")) return NP_NADA;
+  *l = (uint32_t)fontefiltro_valores(FONTEFILTRO_LINGUAS,w);
+  return *l ? NP_LINGUA : NP_NADA;
+}
+uint32_t fontefiltro_linguas_nome(const char *nome, uint32_t *legendas) {
+  enum { MAX = 96 };
+  struct { char w[24]; uint32_t l; unsigned char tipo, resto; } p[MAX];   /* resto: letters outside a-z, not a code */
+  const uint32_t asia = 1u<<1 | 1u<<10 | 1u<<11 | 1u<<12, multi = 1u<<13;
+  uint32_t audio = 0, leg = 0;
+  int n = 0, tec = -1, ano = -1, fimEp = -1;
+  const char *s = nome, *b;
+  if (legendas) *legendas = 0;
+  if (!s) return 0;
+  if ((b = strrchr(s,'/'))) s = b+1;
+  while (*s && n < MAX) {
+    size_t k = 0;
+    while (*s && !isalnum((unsigned char)*s) && (unsigned char)*s < 0x80) s++;
+    if (!*s) break;
+    p[n].resto = 0;
+    while (*s && (isalnum((unsigned char)*s) || (unsigned char)*s >= 0x80)) {
+      if ((unsigned char)*s >= 0x80) p[n].resto = 1;
+      if (k+1 < sizeof p[n].w) p[n].w[k++] = *s;
+      s++;
+    }
+    p[n].w[k] = 0; p[n].l = 0;
+    p[n].tipo = (unsigned char)(p[n].resto ? NP_NADA : palavraNome(p[n].w,&p[n].l));
+    if (p[n].tipo == NP_ANO && !n) p[n].tipo = NP_NADA;      /* "1917" is a film */
+    if (tec < 0 && n && p[n].tipo == NP_TECNICA && p[n].w[1]) tec = n;
+    if (tec < 0) { if (p[n].tipo == NP_ANO) ano = n; else if (p[n].tipo == NP_EPISODIO) fimEp = n; }
+    n++;
+  }
+  if (tec < 0 && ano < 0 && fimEp < 0) return 0;
+  const int inicio = ano > fimEp ? ano : fimEp >= 0 ? fimEp : tec;
+  for (int i = inicio+1; i < n;) {
+    int f = i, codigos = 0;
+    uint32_t seq = 0;
+    if (p[i].tipo == NP_SUB) {                               /* "Sub ITA ENG", "Subs forced ita" */
+      for (f = i+1; f < n; f++) {
+        if (p[f].tipo == NP_LINGUA) leg |= p[f].l;
+        else if (p[f].tipo != NP_SUB && strcasecmp(p[f].w,"forced") && strcasecmp(p[f].w,"full") && strcasecmp(p[f].w,"e")) break;
+      }
+      i = f; continue;
+    }
+    if (p[i].tipo != NP_LINGUA) { i++; continue; }
+    int curta = 0;
+    while (f < n && p[f].tipo == NP_LINGUA) { seq |= p[f].l; codigos++; if (!p[f].w[2]) curta = 1; f++; }
+    if (tec < 0 || i < tec) {
+      const int cola = f < n && (p[f].tipo == NP_TECNICA || p[f].tipo == NP_SUB || p[f].tipo == NP_ANO);
+      if (curta || !(cola || f == n || (i == inicio+1 && inicio == ano))) { i = f; continue; }
+    }
+    if (f < n && p[f].tipo == NP_SUB && !(f+1 < n && (p[f+1].tipo == NP_LINGUA || !strcasecmp(p[f+1].w,"forced")))) {
+      /* "Eng Sub", "Multi Subs", "JPN ENG SUB": the code next to it names the subtitles. Two European ones in a row
+         ("ITA.ENG.SUBS") are the audio of a dubbed release far more often. */
+      const uint32_t ultima = p[f-1].l;
+      if (codigos == 1 || (codigos == 2 && (p[i].l & asia))) { leg |= ultima; seq = codigos == 1 ? 0 : p[i].l; }
+    }
+    audio |= seq;
+    i = f;
+  }
+  if (legendas) *legendas = leg & ~multi;
+  return audio & ~multi;
+}
+/* A line made of nothing but upper-case codes ("ITA", "ITA ENG"): IlCorsaroViola writes the audio that way. */
+static uint32_t linguasLinhaCodigos(const char *s) {
+  uint32_t v = 0;
+  while (*s) {
+    char w[8]; size_t k = 0;
+    while (*s == ' ' || *s == '\t' || *s == ',' || *s == '/' || *s == '|' || *s == '-' || *s == '+') s++;
+    if (!*s) break;
+    while (*s >= 'A' && *s <= 'Z') { if (k+1 >= sizeof w) return 0; w[k++] = *s++; }
+    w[k] = 0;
+    if (k < 3 || (*s && !strchr(" \t,/|-+",*s))) return 0;
+    uint32_t m = (uint32_t)fontefiltro_valores(FONTEFILTRO_LINGUAS,w);
+    if (!m) return 0;
+    v |= m;
+  }
+  return v & ~(1u<<13);
+}
+static void linguasDaTela(const FonteFiltroEntrada *e, FonteFiltroDados *d) {
+  const char *s = e->texto;
+  d->linguasNome = fontefiltro_linguas_nome(e->filename,&d->legendasNome);
+  while (s && *s) {
+    char linha[2048]; size_t n = 0; uint32_t leg = 0;
+    while (*s && *s != '\n') { if (n+1 < sizeof linha) linha[n++] = *s; s++; }
+    while (n && isspace((unsigned char)linha[n-1])) n--;
+    linha[n] = 0; if (*s) s++;
+    if (strstr(linha,"://")) continue;
+    d->linguasNome |= linguasLinhaCodigos(linha);
+    if (nomeTecnico(linha)) { d->linguasNome |= fontefiltro_linguas_nome(linha,&leg); d->legendasNome |= leg; }
+  }
+}
+
+static void lerCategorias(const FonteFiltroEntrada *e, const char *nome, const char *texto, int tela, uint64_t v[FONTEFILTRO_N]) {
+  char busca[12290];
   snprintf(busca,sizeof busca,"%s\n%s",nome,texto);
   const char *campos[FONTEFILTRO_N] = {e->resolucao,e->qualidade,e->visual,e->audio,e->canais,e->encode,e->linguas};
   for (int c = 0; c < FONTEFILTRO_N; c++) {
-    d->valores[c] = c == FONTEFILTRO_LINGUAS ? linguasDeclaradas(campos[c]) :
-                    fontefiltro_valores(c,campos[c]);
+    v[c] = c == FONTEFILTRO_LINGUAS ? linguasDeclaradas(campos[c]) :
+                    valoresDe(c,campos[c],tela);
     if (c == FONTEFILTRO_VISUAL || c == FONTEFILTRO_AUDIO || c == FONTEFILTRO_CANAIS) {
-      d->valores[c] |= fontefiltro_valores(c,busca);
+      v[c] |= valoresDe(c,busca,tela);
       /* Recalcula exclusivos/combinado sobre o conjunto anunciado. */
       if (c == FONTEFILTRO_VISUAL) {
-        int dv = (d->valores[c] & bit(5)) != 0, hdr = (d->valores[c] & bit(6)) != 0;
-        d->valores[c] &= ~(bit(0)|bit(1)|bit(2));
-        if (dv && hdr) d->valores[c] |= bit(0);
-        if (dv && !hdr) d->valores[c] |= bit(1);
-        if (hdr && !dv) d->valores[c] |= bit(2);
+        int dv = (v[c] & bit(5)) != 0, hdr = (v[c] & bit(6)) != 0;
+        v[c] &= ~(bit(0)|bit(1)|bit(2));
+        if (dv && hdr) v[c] |= bit(0);
+        if (dv && !hdr) v[c] |= bit(1);
+        if (hdr && !dv) v[c] |= bit(2);
       }
       continue;
     }
-    if (!d->valores[c] && !(campos[c] && (token(campos[c],"unknown") || token(campos[c],"desconhecido"))))
-      d->valores[c] = c == FONTEFILTRO_LINGUAS ? linguasNome(nome) | linguasTexto(texto) :
-                      c == FONTEFILTRO_QUALIDADE ? qualidadeFallback(busca) : fontefiltro_valores(c,busca);
+    if (!v[c] && !(campos[c] && (token(campos[c],"unknown") || token(campos[c],"desconhecido"))))
+      v[c] = c == FONTEFILTRO_LINGUAS ? linguasNome(nome) | linguasTexto(texto) :
+                      c == FONTEFILTRO_QUALIDADE ? qualidadeFallback(busca) : valoresDe(c,busca,tela);
   }
+}
+static void grupoDoTexto(const char *nome, const char *texto, char *grupo) {
+  grupoNome(nome,grupo);
+  for (const char *p = texto; *p && !grupo[0];) {
+    char linha[2048]; size_t k = 0;
+    while (*p && *p != '\n') { if (k+1 < sizeof linha) linha[k++] = *p; p++; }
+    linha[k] = 0; if (*p) p++;
+    if (nomeTecnico(linha)) grupoNome(linha,grupo);
+  }
+}
+/* Casa (2026-12-27): TWO READINGS. valores[] and grupo decide what the automatic choice may play and what the person's
+   exclusions leave out: they stay exactly as they were. tela[] and grupoTela are what the sources screen SAYS: they also read
+   a release name that lists its subtitles, and never take "6.1 Mbps" for channels. */
+void fontefiltro_classificar(const FonteFiltroEntrada *e, FonteFiltroDados *d) {
+  char nome[4096], texto[8192], nomes[4096], textos[8192];
+  if (!d) return;
+  memset(d,0,sizeof *d);
+  if (!e) return;
+  textoSeguro(e->filename,nome,sizeof nome,0); textoSeguro(e->texto,texto,sizeof texto,0);
+  textoSeguro(e->filename,nomes,sizeof nomes,1); textoSeguro(e->texto,textos,sizeof textos,1);
+  lerCategorias(e,nome,texto,0,d->valores);
+  lerCategorias(e,nomes,textos,1,d->tela);
+  linguasDaTela(e,d);
   d->tamanhoBytes = e->tamanhoBytes;
   if (e->grupo && *e->grupo && strlen(e->grupo) < sizeof d->grupo) {
     size_t n = strlen(e->grupo); int ok = 1;
     for (size_t i = 0; i < n; i++) if (!grupoChar((unsigned char)e->grupo[i])) ok = 0;
     if (ok) memcpy(d->grupo,e->grupo,n+1);
   }
-  if (!d->grupo[0]) grupoNome(nome,d->grupo);
-  if (!d->grupo[0]) {
-    const char *p = texto;
-    while (*p && !d->grupo[0]) {
-      char linha[2048]; size_t k = 0;
-      while (*p && *p != '\n') { if (k+1 < sizeof linha) linha[k++] = *p; p++; }
-      linha[k] = 0; if (*p) p++;
-      if (nomeTecnico(linha)) grupoNome(linha,d->grupo);
-    }
-  }
+  memcpy(d->grupoTela,d->grupo,sizeof d->grupo);
+  if (!d->grupo[0]) grupoDoTexto(nome,texto,d->grupo);
+  if (!d->grupoTela[0]) grupoDoTexto(nomes,textos,d->grupoTela);
 }
 
 int fontefiltro_permite(const FonteFiltroConfig *cfg, const FonteFiltroDados *d) {

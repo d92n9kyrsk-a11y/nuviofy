@@ -4,6 +4,7 @@
 #include "dados.h"
 #include "idioma.h"
 #include "ajustes.h"
+#include "ondever.h"   // Casa (2026-12-27): R84, ondever_pais
 #include "extras.h"
 #include "catordem.h"
 #include "cotacat.h"
@@ -37,6 +38,7 @@
 #include "artereserva.h"
 #include "artefontes.h"
 #include "idbase.h"
+#include "animepar.h"
 #include "cwfrente.h"
 #include "servidores.h"
 #include "descdebounce.h"
@@ -767,12 +769,23 @@ static void fotosDoElenco(CatItem *d, const char *imdbSerie, int serie, int mant
 
   // Where to watch. The provLogo/provNome fields existed in CatItem and were NEVER
   // filled in the dynamic path, so the streaming badge stayed empty on every title.
-  // TMDB answers per region; BR is the owner's.
+  // TMDB answers per region. Casa (2026-12-27): R84, the person's country (ondever_pais), it was Brazil for everyone.
   snprintf(url, sizeof url, "%s/%s/%ld/watch/providers?api_key=%s",
            TMDB, serie ? "tv" : "movie", idTmdb, chave);
   corpo = rede_baixar(url, 20);
   if (corpo) {
-    const char *br = strstr(corpo, "\"BR\"");
+    char marca[8], pais[3] = "US";
+    const char *br;
+    ondever_pais(pais, sizeof pais);
+    snprintf(marca, sizeof marca, "\"%s\"", pais);
+    br = strstr(corpo, marca);
+    // Casa (2026-12-27): R84, `d` starts from the copy in the catalog: after a change of country the service of the old
+    // one stayed on. A real answer clears it first; the cards of the friends keep there what the friend did (socialAcao).
+    if (strstr(corpo, "\"results\"") && !d->socialAcao[0]) {
+      d->provNome[0] = d->provLogo[0] = 0;
+      d->alugNome[0] = d->alugLogo[0] = 0;
+      d->compNome[0] = d->compLogo[0] = 0;
+    }
     if (br) {
       const char *brObj = strchr(br, '{');
       const char *brFim = brObj ? js_fim(brObj) : NULL;
@@ -942,7 +955,12 @@ static void urlEscapar(const char *s, char *dst, size_t tam) {
 // all catalogs", because it really was not.
 #define BUSCA_ALVOS  16
 #define BUSCA_POR_ALVO DESC_BUSCA_POR_ALVO
-#define BUSCA_FIOS    3            // how many targets in flight at the same time
+// Casa (2026-12-27): B66, 3 -> 6. One add-on that does not answer holds BOTH its catalogs (movies and
+// series) for the whole 6 s, so with 3 workers it left a single one for everybody else.
+#define BUSCA_FIOS    6            // how many targets in flight at the same time
+// Workers of the current word PLUS the ones still leaving the previous word (see buscaLargar): the
+// ceiling for memory (one batch of BUSCA_POR_ALVO items each) and for open connections.
+#define BUSCA_FIOS_TOTAL 10
 
 // DOES THE REQUEST TO AN ADDON FIT IN THE BUFFER? `w` is the return value of the
 // snprintf that built it (addonurl.h). A cut request is not sent: the addon would
@@ -999,10 +1017,46 @@ static NvPerfilSessao buscaSessao;
 static int  geracao;            // sobe a cada termo novo
 static int  respGeracao = -1;   // geracao da ultima resposta aceita (desc_busca_chegou)
 static int  proximoAlvo;        // fila de trabalho: proximo indice a consultar
-static int  fiosVivos;
+static int  fiosVivos;          // workers of the current word
+
+// Casa (2026-12-27): B66, SEARCH FELT SLOW (u/Qwedf231). A new word used to wait for the requests of the
+// previous one: the workers were only reused when their download ended, up to 6 s each on an add-on
+// that does not answer, and typing "dune" slowly searches "du", "dun" and "dune". Now the new word
+// tells the old workers to drop their request (rede_cancelar_com) and starts its own right away.
+// An old worker that comes back while the new word still has catalogs to ask joins it instead of ending.
+typedef struct { volatile int cancela; int emUso; } BuscaFio;
+static BuscaFio buscaFios[BUSCA_FIOS_TOTAL];
+static int  fiosVelhos;         // workers still leaving an abandoned word
+
+// #385 pattern: rede.c defines it; weak for the tests that swap rede.c for a stub.
+__attribute__((weak)) void rede_cancelar_com(volatile int *cancela) { (void)cancela; }
+
+// The three below are called with buscaTrava held. `f` is NULL when a test runs the worker by hand.
+static void buscaLargar(void) {
+  int i;
+  for (i = 0; i < BUSCA_FIOS_TOTAL; i++)
+    if (buscaFios[i].emUso && !buscaFios[i].cancela) {
+      buscaFios[i].cancela = 1; fiosVivos--; fiosVelhos++;
+    }
+}
+static void buscaFioSai(BuscaFio *f) {
+  if (f && f->cancela) fiosVelhos--; else fiosVivos--;
+  if (f) f->emUso = f->cancela = 0;
+}
+// 1 = there is a target for this worker; 0 = it has already been counted out and must end.
+static int buscaFioSegue(BuscaFio *f) {
+  int velho = f && f->cancela;
+  if (proximoAlvo >= nAlvos || !buscaPedido[0] || (velho && fiosVivos >= BUSCA_FIOS)) {
+    buscaFioSai(f);
+    return 0;
+  }
+  if (velho) { f->cancela = 0; fiosVelhos--; fiosVivos++; }
+  return 1;
+}
 
 void desc_alvos_busca_zerar(void) {
   pthread_mutex_lock(&buscaTrava);
+  buscaLargar();
   // The Nuvio catalog is ALWAYS entered, and first (Cinemeta only answers for it, when
   // it fails): it is the source that does not depend on any addon, so search keeps
   // working on a clean install.
@@ -1054,9 +1108,24 @@ void desc_alvo_busca(const char *base, const char *tipo, const char *id,
   pthread_mutex_unlock(&buscaTrava);
 }
 
+// The Nuvio and Cinemeta download, which `ctx` (the worker's cancel flag, or NULL) can cut short.
+// 499 is what an abandoned request answers: with 0, metaprov.c would take it for a network failure and
+// put the Nuvio catalog on pause for everyone.
+static char *buscaRede(const char *url, int seg, int *st, void *ctx) {
+  volatile int *cancela = (volatile int *)ctx;
+  char *c = NULL;
+  if (!cancela || !*cancela) {
+    rede_cancelar_com(cancela);
+    c = metaprov_get_rede(url, seg, st, NULL);
+    rede_cancelar_com(NULL);
+  }
+  if (cancela && *cancela) { free(c); c = NULL; *st = 499; }
+  return c;
+}
+
 // Consulta UM alvo. Devolve quantos itens leu.
-static int consultarAlvo(const AlvoBusca *a, const char *termo,
-                         CatItem *saida, int max) {
+static int consultarAlvoCom(const AlvoBusca *a, const char *termo,
+                            CatItem *saida, int max, volatile int *cancela) {
   char url[NV_ADDON_PEDIDO_MAX], esc[300], extra[320];
   char *corpo;
   const char *p;
@@ -1073,14 +1142,17 @@ static int consultarAlvo(const AlvoBusca *a, const char *termo,
   if (a->nuvio) {
     corpo = metaprov_busca_com(a->tipo, termo, METAPROV_NUVIO_S,
                                ajustes_busca_cinemeta() ? 6 : -1,
-                               metaprov_get_rede, NULL, NULL);
+                               buscaRede, (void *)cancela, NULL);
   } else {
     urlEscapar(termo, esc, sizeof esc);
     if (addons_base_desligada(a->base)) return 0;
     snprintf(extra, sizeof extra, "search=%s", esc);
     if (!descPedidoCoube(a->base, catalogoUrl(url, sizeof url, a->base,
                                            a->tipo, a->id, extra), sizeof url)) return 0;
+    if (cancela && *cancela) return 0;
+    rede_cancelar_com(cancela);
     corpo = rede_baixar(url, 6);
+    rede_cancelar_com(NULL);
   }
   if (!corpo) return 0;
   p = js_array(corpo, NULL, "metas");
@@ -1091,7 +1163,7 @@ static int consultarAlvo(const AlvoBusca *a, const char *termo,
     // response and moves the exact-title matches to the front (stable).
     CatItem *it = malloc(sizeof *it);
     int exatos = 0, espera = 4;
-    while (it && p) {
+    while (it && p && !(cancela && *cancela)) {   // the title lookup below may wait on the network
       const char *f = js_fim(p);
       if (deMeta(p, f, a->tipo, it)) {
         tituloComFonte(it, &espera);
@@ -1109,6 +1181,9 @@ static int consultarAlvo(const AlvoBusca *a, const char *termo,
     free(it); }
   free(corpo);
   return n;
+}
+static int consultarAlvo(const AlvoBusca *a, const char *termo, CatItem *saida, int max) {
+  return consultarAlvoCom(a, termo, saida, max, NULL);
 }
 
 // Casa (2026-12-22): R38, ONE SEARCH OUTSIDE THE SEARCH SCREEN. The Sport screen asks the user's own
@@ -1149,10 +1224,10 @@ static void *fioBusca(void *arg) {
   // The batch fits the search's limited memory, without consuming almost all of the
   // 512 KiB stack of a thread on macOS. Reused until the queue empties.
   CatItem *achados = malloc(sizeof(CatItem) * BUSCA_POR_ALVO);
-  (void)arg;
+  BuscaFio *fio = (BuscaFio *)arg;
   if (!achados) {
     pthread_mutex_lock(&buscaTrava);
-    fiosVivos--;
+    buscaFioSai(fio);
     pthread_mutex_unlock(&buscaTrava);
     return NULL;
   }
@@ -1163,8 +1238,7 @@ static void *fioBusca(void *arg) {
     int n;
 
     pthread_mutex_lock(&buscaTrava);
-    if (proximoAlvo >= nAlvos || !buscaPedido[0]) {
-      fiosVivos--;
+    if (!buscaFioSegue(fio)) {
       pthread_mutex_unlock(&buscaTrava);
       free(achados);
       return NULL;
@@ -1177,7 +1251,7 @@ static void *fioBusca(void *arg) {
     pthread_mutex_unlock(&buscaTrava);
 
     if (!termo[0] || !descSessaoVincular(sessao)) continue;
-    n = consultarAlvo(&a, termo, achados, BUSCA_POR_ALVO);
+    n = consultarAlvoCom(&a, termo, achados, BUSCA_POR_ALVO, fio ? &fio->cancela : NULL);
 
     pthread_mutex_lock(&buscaTrava);
     // Old generation = the owner typed something else while this was coming back. The
@@ -1196,7 +1270,8 @@ static void *fioBusca(void *arg) {
 static int cinemetaVisto = 1;   // ultimo valor de ajustes_busca_cinemeta()/_nuvio() visto aqui (#311: junta os dois)
 
 void desc_buscar(const char *termo) {
-  int k, faltam;
+  BuscaFio *novos[BUSCA_FIOS];
+  int k, faltam = 0;
   if (!termo) return;
   pthread_mutex_lock(&buscaTrava);
   // Changing "Search in Cinemeta" with the same word still stored must not return the
@@ -1211,16 +1286,22 @@ void desc_buscar(const char *termo) {
   // Resets the count, not the items: the screen may be drawing the current frame, and
   // reading an item half-written would be worse than one row fewer.
   for (k = 0; k < BUSCA_ALVOS; k++) resAlvo[k].n = 0;
-  faltam = BUSCA_FIOS - fiosVivos;
+  // On-demand threads, in the free slots: the old ones keep theirs until they come back, and then
+  // pick up what is left of this word (buscaFioSegue). Not limited to nAlvos: right after
+  // desc_alvos_busca_zerar the add-ons may still be joining the list.
+  buscaLargar();
+  if (termo[0])
+    for (k = 0; k < BUSCA_FIOS_TOTAL && faltam < BUSCA_FIOS; k++)
+      if (!buscaFios[k].emUso) {
+        buscaFios[k].emUso = 1; buscaFios[k].cancela = 0;
+        novos[faltam++] = &buscaFios[k]; fiosVivos++;
+      }
   pthread_mutex_unlock(&buscaTrava);
 
-  // On-demand threads: the ones already alive pick up the new targets on their own,
-  // because they read `proximoAlvo` under the lock on each turn.
   for (k = 0; k < faltam; k++) {
     pthread_t t;
-    pthread_mutex_lock(&buscaTrava); fiosVivos++; pthread_mutex_unlock(&buscaTrava);
-    if (pthread_create(&t, NULL, fioBusca, NULL) != 0) {
-      pthread_mutex_lock(&buscaTrava); fiosVivos--; pthread_mutex_unlock(&buscaTrava);
+    if (pthread_create(&t, NULL, fioBusca, novos[k]) != 0) {
+      pthread_mutex_lock(&buscaTrava); buscaFioSai(novos[k]); pthread_mutex_unlock(&buscaTrava);
     } else {
       pthread_detach(t);
     }
@@ -1296,7 +1377,7 @@ int desc_busca_alvo_item(int alvo, int i, CatItem *dst) {
     ok = 1;
   }
   pthread_mutex_unlock(&buscaTrava);
-  return ok;
+  return ok && !nv_idade_oculta(dst);   // Casa (2026-12-27): R81
 }
 
 // Compatibility for whoever still asks "how many in total".
@@ -1386,7 +1467,8 @@ static int epItem = -1, epTemp, fioEpVivo;
 int desc_buscando(void) {
   int v;
   pthread_mutex_lock(&buscaTrava);
-  v = (fiosVivos > 0);
+  // Casa (2026-12-27): B66, every slot may still be leaving the previous word: this one is waiting, not done.
+  v = fiosVivos > 0 || (fiosVelhos > 0 && buscaPedido[0] && proximoAlvo < nAlvos);
   pthread_mutex_unlock(&buscaTrava);
   return v;
 }
@@ -3399,8 +3481,10 @@ static int nAjustados;
 static void ajustarASeguir(CatItem *it) {
   char serie[sizeof it->imdb], velho[sizeof it->imdb];
   int t = it->temporada, e = it->episodio;
-  snprintf(serie, sizeof serie, "%s", it->imdb);
-  { char *dp = strchr(serie, ':'); if (dp) *dp = 0; }
+  // Casa (2026-12-28): IMDb ids only. The id is rewritten below as "<series>:<season>:<episode>", a shape that an anime
+  // entry ("kitsu:41370:5") does not have; the cut at the first ':' turned it into "kitsu:1:5", another anime (AN2).
+  if (!idbase_e_imdb(it->imdb)) return;
+  idbase_copiar(it->imdb, serie, sizeof serie);
   if (!recuarPelaDesmarcacao(serie, &t, &e, it->retomadoMs)) return;
   snprintf(velho, sizeof velho, "%s", it->imdb);
   it->temporada = t; it->episodio = e;
@@ -8279,7 +8363,8 @@ int desc_tmdb_notas_temporada_ex(const char *json, CatEp *eps, int n,
           if ((textos & DESC_EPT_NOME) &&
               js_texto(p, f, "name", nome, sizeof nome) && nome[0] &&
               !desc_nome_episodio_generico(nome, num) &&
-              strcmp(nome, eps[i].nome) && (!soVazio || !eps[i].nome[0])) {
+              // Casa (2026-12-27): "Puntata 4" from the addon is as good as no name: a real one takes its place.
+              strcmp(nome, eps[i].nome) && (!soVazio || desc_nome_episodio_generico(eps[i].nome, num))) {
             snprintf(eps[i].nome, sizeof eps[i].nome, "%s", nome);
             mudou = 1;
           }
@@ -8495,6 +8580,7 @@ static int parsearEpisodios(const char *corpo, CatEp *eps, int max) {
       e->tvdbEp = tvdb;
       { double rating = js_num(p, f, "imdbRating", 0.0);
         // Cinemeta videos use `rating`; other metadata providers use `imdbRating`.
+        // Casa (2026-12-26): neither is IMDb's own figure (R78): it is not shown under the IMDb mark (ajustes_nota_episodio).
         if (rating<=0) rating=js_num(p,f,"rating",0.0);
         if (rating > 0.0 && rating <= 10.0)
           e->notaImdb = (int)(rating * 10.0 + 0.5); }
@@ -8602,14 +8688,80 @@ static unsigned epGeracao;
 //  - Readers on the draw thread take epEstadoTrava ALONE and call nothing with it held (the catalog copy is made before, outside).
 // The generation (epGeracao) and the writes in the catalog stay under epPedidoTrava exactly as before.
 static pthread_mutex_t epEstadoTrava = PTHREAD_MUTEX_INITIALIZER;
+// Casa (2026-12-27): THE CAST HAS AN END OF ITS OWN. A request publishes twice: first the sheet with the bare names (3 of
+// them on the Mi Box), and fioEpVivo is released there; then, up to a second later, the whole cast with its photos. The title
+// page took the first list for the final one, so the row was born short and grew under the eyes. epElencoVivo stays up until
+// the second publication (or the end of the thread, whatever the way out). The generation says whose it is: the tail of an
+// older request can still be running when the next title asks. Under epEstadoTrava, like the two fields above.
+static char epElencoId[sizeof epPedidoId];
+static unsigned epElencoGer;
+static int epElencoVivo;
+static void epElencoConcluir(unsigned geracao) {
+  pthread_mutex_lock(&epEstadoTrava);
+  if (epElencoGer == geracao) epElencoVivo = 0;
+  pthread_mutex_unlock(&epEstadoTrava);
+}
+static int epElencoVivoDe(const char *imdb) {
+  int vivo;
+  pthread_mutex_lock(&epEstadoTrava);
+  vivo = epElencoVivo && (!imdb || !strcmp(epElencoId, imdb));
+  pthread_mutex_unlock(&epEstadoTrava);
+  return vivo;
+}
+// Casa (2026-12-27): THE TEXT OF ONE SEASON IS FINAL. The list is published up to four times (Cinemeta, the Nuvio sheet, the
+// addon's, TMDB's translation), and each one rewrote names, minutes and synopses on cards already on screen. The page now asks
+// desc_ep_pronto before showing a card. epTextoVivo stands from the request to the last publication that can change a text;
+// epTextoT lists the seasons that are final before that, so the one on screen does not wait for the other seventeen.
+static char epTextoId[sizeof epPedidoId];
+static unsigned epTextoGer;
+static int epTextoVivo, epTextoN, epTextoT[CAT_TEMP_MAX];
+// The season the page shows (-1 = none yet): TMDB's pass translates it first.
+static volatile int epTempVista = -1;
+void desc_ep_temporada_vista(int temporada) { epTempVista = temporada; }
+static int epTextoPronta(int temporada) {   // caller holds epEstadoTrava
+  int i;
+  for (i = 0; i < epTextoN; i++) if (epTextoT[i] == temporada) return 1;
+  return 0;
+}
+static void epTextoMarcar(unsigned geracao, int temporada) {
+  pthread_mutex_lock(&epEstadoTrava);
+  if (epTextoGer == geracao && !epTextoPronta(temporada) && epTextoN < CAT_TEMP_MAX) epTextoT[epTextoN++] = temporada;
+  pthread_mutex_unlock(&epEstadoTrava);
+}
+static void epTextoConcluir(unsigned geracao) {
+  pthread_mutex_lock(&epEstadoTrava);
+  if (epTextoGer == geracao) epTextoVivo = 0;
+  pthread_mutex_unlock(&epEstadoTrava);
+}
 // Caller holds epPedidoTrava. id NULL = keep the id (only the flag changes).
 static void epVivoDefinir(int vivo, const char *id) {
   pthread_mutex_lock(&epEstadoTrava);
   if (id) snprintf(epPedidoId, sizeof epPedidoId, "%s", id);
   fioEpVivo = vivo;
+  if (vivo && id) { snprintf(epElencoId, sizeof epElencoId, "%s", id); epElencoGer = epGeracao; epElencoVivo = 1;
+                    snprintf(epTextoId, sizeof epTextoId, "%s", id); epTextoGer = epGeracao; epTextoVivo = 1; epTextoN = 0; }
   pthread_mutex_unlock(&epEstadoTrava);
 }
 // imdb NULL = "is any request alive?"; otherwise "is the request alive AND for this title?".
+// Casa (2026-12-27): THE TITLE LEFT HALFWAY. Once the list is published, opening another title drops the rest of the work of this
+// one (cast photos, TMDB's texts for the other seasons). Coming back, the list was there and nobody asked for the rest any more.
+// The id is kept here and the next opening asks again: the sheet comes from the cache.
+static char epMeta[16][sizeof epPedidoId];
+static int epMetaVaga;
+static void epMetaSegnare(const char *id) {
+  int i;
+  pthread_mutex_lock(&epEstadoTrava);
+  for (i = 0; i < 16 && strcmp(epMeta[i], id); i++) ;
+  if (i == 16) { snprintf(epMeta[epMetaVaga], sizeof epMeta[0], "%s", id); epMetaVaga = (epMetaVaga + 1) % 16; }
+  pthread_mutex_unlock(&epEstadoTrava);
+}
+static int epMetaPrendere(const char *id) {   // 1 = it was left halfway; the mark is taken away
+  int i;
+  pthread_mutex_lock(&epEstadoTrava);
+  for (i = 0; i < 16; i++) if (epMeta[i][0] && !strcmp(epMeta[i], id)) { epMeta[i][0] = 0; break; }
+  pthread_mutex_unlock(&epEstadoTrava);
+  return i < 16;
+}
 static int epVivoDe(const char *imdb) {
   int vivo;
   pthread_mutex_lock(&epEstadoTrava);
@@ -8658,6 +8810,63 @@ static int epAlvo(int alvoItem) {
   return epAlvoDe(alvoItem, p ? p->id : epAlvoId);
 }
 
+// Casa (2026-12-27): THE BEST PHOTO OF THE TWO SOURCES (owner's video of MasterChef Italia: the card changed picture when the second
+// list landed). The list that owns the topology kept its own photo url whatever it was, even one that is only the same picture on
+// every episode, or one behind the addon's own image server while the other source had the direct one. Here the real, direct photo
+// is chosen, and the one that loses is not thrown away: arte_reserva_foto_episodio keeps it for when the first does not download.
+static int epFotoGenerica(const CatEp *v, int n, int i, const CatItem *ci) {
+  const char *u = v[i].thumb;
+  if (!u[0]) return 1;
+  if (ci && (!strcmp(u, ci->backdrop) || !strcmp(u, ci->poster))) return 1;
+  // The same picture on a neighbour is the picture of the series, not of the episode.
+  return (i > 0 && !strcmp(u, v[i - 1].thumb)) || (i + 1 < n && !strcmp(u, v[i + 1].thumb));
+}
+static int epFotoIndireta(const char *u) { return strstr(u, "fallback") != NULL; }
+static int epJaExibido(const CatEp *e) {
+  char hoje[16];
+  time_t t = time(NULL);
+  struct tm tm;
+  if (!e->dataIso[0] || !gmtime_r(&t, &tm)) return 0;
+  strftime(hoje, sizeof hoje, "%Y-%m-%d", &tm);
+  return strncmp(e->dataIso, hoje, 10) <= 0;
+}
+// `outro` (optional) sorted like `v`, both by parsearEpisodios; before desc_mesclar_episodios, which would hide where a photo came from.
+static void epFotosEscolher(CatEp *v, int n, const CatEp *outro, int no, const CatItem *ci) {
+  const char *imdb = ci ? ci->imdb : "";
+  unsigned char *gen = malloc((size_t)(n > 0 ? n : 1)), *genO = no > 0 ? malloc((size_t)no) : NULL;
+  int i, j = 0;
+  if (!gen || (no > 0 && !genO)) { free(gen); free(genO); return; }
+  for (i = 0; i < n; i++) gen[i] = (unsigned char)epFotoGenerica(v, n, i, ci);
+  for (i = 0; i < no; i++) genO[i] = (unsigned char)epFotoGenerica(outro, no, i, ci);
+  for (i = 0; i < n; i++) {
+    char alt[sizeof v[0].thumb] = "";
+    int semFoto = gen[i];
+    while (j < no && (outro[j].temporada < v[i].temporada ||
+                      (outro[j].temporada == v[i].temporada && outro[j].episodio < v[i].episodio))) j++;
+    if (j < no && outro[j].temporada == v[i].temporada && outro[j].episodio == v[i].episodio && outro[j].thumb[0]) {
+      const int trocar = !v[i].thumb[0] || (gen[i] && !genO[j]) ||
+                         (!genO[j] && epFotoIndireta(v[i].thumb) && !epFotoIndireta(outro[j].thumb));
+      if (trocar) {
+        snprintf(alt, sizeof alt, "%s", v[i].thumb);
+        snprintf(v[i].thumb, sizeof v[i].thumb, "%s", outro[j].thumb);
+        semFoto = genO[j];
+      } else if (!genO[j]) snprintf(alt, sizeof alt, "%s", outro[j].thumb);
+    }
+    // No list has a real one: metahub keeps the photos of the aired episodes by id (and TMDB's still is its reserve), whatever
+    // list the title came from. The generic picture stays behind them as the last choice.
+    if (semFoto && v[i].episodio > 0 && idbase_e_imdb(imdb) && epJaExibido(&v[i])) {
+      char tt[24];
+      if (v[i].thumb[0]) snprintf(alt, sizeof alt, "%s", v[i].thumb);
+      semFoto = 0;
+      idbase_copiar(imdb, tt, sizeof tt);
+      snprintf(v[i].thumb, sizeof v[i].thumb, "https://episodes.metahub.space/%s/%d/%d/w780.jpg", tt, v[i].temporada, v[i].episodio);
+    }
+    if (v[i].thumb[0] && (alt[0] || (!semFoto && !strstr(v[i].thumb, "episodes.metahub.space"))))
+      arte_reserva_foto_episodio(v[i].thumb, imdb, v[i].temporada, v[i].episodio, alt);
+  }
+  free(gen); free(genO);
+}
+
 // The generation and the writes use the same lock; network and parse stay outside. It returns with epPedidoTrava acquired, including when the target left.
 static int epPublicacaoIniciar(int alvoItem) {
   EpPedido *p = epPedidoAtual();
@@ -8687,8 +8896,10 @@ static void temporadasDosEps(const CatEp *eps, int n, TempsPub *tp) {
   }
 }
 
+// Casa (2026-12-27): `foto` (optional) is the other source when it gives only its photos: without the "prefer the addon" setting a
+// longer addon list goes in with its own text, but its pictures still have Cinemeta's behind them.
 static int publicarEpisodiosEscolhidos(const char *corpo, int alvoItem,
-                                       const char *titulo, const char *sobre,
+                                       const char *titulo, const char *sobre, const char *foto,
                                        int modo, TempsPub *tp, int cedo,
                                        int substituir, int pendente) {
   CatEp *eps = malloc(sizeof(CatEp) * VIDEOS_MAX);
@@ -8696,13 +8907,13 @@ static int publicarEpisodiosEscolhidos(const char *corpo, int alvoItem,
   if (!eps) return 0;
   n = parsearEpisodios(corpo, eps, VIDEOS_MAX);
   if (tp && n) temporadasDosEps(eps, n, tp);
-  if (sobre && n) {
-    CatEp *o = malloc(sizeof(CatEp) * VIDEOS_MAX);
-    if (o) {
-      int no = parsearEpisodios(sobre, o, VIDEOS_MAX);
-      desc_mesclar_episodios(eps, n, o, no, modo);
-      free(o);
-    }
+  if (n) {
+    EpPedido *ped = epPedidoAtual();
+    CatEp *o = sobre || foto ? malloc(sizeof(CatEp) * VIDEOS_MAX) : NULL;
+    int no = o ? parsearEpisodios(sobre ? sobre : foto, o, VIDEOS_MAX) : 0;
+    epFotosEscolher(eps, n, o, no, ped ? &ped->base : NULL);
+    if (o && sobre) desc_mesclar_episodios(eps, n, o, no, modo);
+    free(o);
   }
   alvoItem = epPublicacaoIniciar(alvoItem);
   if (n && alvoItem >= 0 && (!cedo || !cat_n_episodios(alvoItem))) {
@@ -8791,7 +9002,7 @@ static int publicarEpisodiosEscolhidos(const char *corpo, int alvoItem,
 
 static int publicarEpisodiosEx(const char *corpo, int alvoItem, const char *titulo,
                                const char *sobre, int modo, TempsPub *tp, int cedo) {
-  return publicarEpisodiosEscolhidos(corpo, alvoItem, titulo, sobre, modo, tp,
+  return publicarEpisodiosEscolhidos(corpo, alvoItem, titulo, sobre, NULL, modo, tp,
                                      cedo, 0, 0);
 }
 
@@ -8804,9 +9015,9 @@ static int publicarEpisodios(const char *corpo, int alvoItem, const char *titulo
 // distinct from ordinary enrichment: merging the old numeric pairs would keep
 // both S1E13 and S2E1 when two providers number the same episode differently.
 static int publicarEpisodiosSubstituir(const char *corpo, int alvoItem,
-                                       const char *titulo, const char *sobre,
+                                       const char *titulo, const char *sobre, const char *foto,
                                        int modo, TempsPub *tp) {
-  return publicarEpisodiosEscolhidos(corpo, alvoItem, titulo, sobre, modo, tp,
+  return publicarEpisodiosEscolhidos(corpo, alvoItem, titulo, sobre, foto, modo, tp,
                                      0, 1, 0);
 }
 
@@ -8814,7 +9025,7 @@ static int publicarEpisodiosSubstituir(const char *corpo, int alvoItem,
 // addon selection ends (cleared with the basic meta below).
 static int publicarEpisodiosPendentes(const char *corpo, int alvoItem,
                                       const char *titulo, TempsPub *tp) {
-  return publicarEpisodiosEscolhidos(corpo, alvoItem, titulo, NULL, 0, tp,
+  return publicarEpisodiosEscolhidos(corpo, alvoItem, titulo, NULL, NULL, 0, tp,
                                      0, 0, 1);
 }
 
@@ -8869,7 +9080,7 @@ static int episodiosDoAddon(int alvoItem, const char *serie, const char *titulo,
            "usando a lista do addon com os nomes do Cinemeta\n",
            titulo, melhorNome, melhor, nCine);
     fflush(stdout);
-    publicarEpisodiosSubstituir(melhorCorpo, alvoItem, titulo, corpoCine,
+    publicarEpisodiosSubstituir(melhorCorpo, alvoItem, titulo, corpoCine, NULL,
                                 DESC_MESCLA_TEXTO, tp);
     arte_reserva_episodios(serie, melhorCorpo);
   } else if (melhor > nCine || (aplicar && melhor >= nCine)) {
@@ -8877,7 +9088,7 @@ static int episodiosDoAddon(int alvoItem, const char *serie, const char *titulo,
            titulo, melhorNome, melhor, nCine);
     fflush(stdout);
     publicarEpisodiosSubstituir(melhorCorpo, alvoItem, titulo,
-                                aplicar ? corpoCine : NULL,
+                                aplicar ? corpoCine : NULL, corpoCine,
                                 DESC_MESCLA_VAZIOS, tp);
     arte_reserva_episodios(serie, melhorCorpo);
     usouTexto = aplicar;
@@ -9226,6 +9437,84 @@ static void *epCineBuscar(void *u) {
   pthread_setspecific(epPedidoKey, NULL);
   return NULL;
 }
+static int tipoJaVisto(const char *chave);
+static void tipoMarcarVisto(const char *chave);
+static int tipoFalhaRecente(void);
+static void tipoFalhou(void);
+// Casa (2026-12-28): B71. The Apothecary Diaries opened from AniSync's "MAL Watchlist" showed a single "Season 1" with 12
+// episodes that are really season 3: the anime sites have one entry per season, and the add-on's sheet, which is only
+// that, ended the search. Here the entry is matched by date against the whole series of Cinemeta (animepar.h) and, when
+// the match is certain, the series enters the catalog and the pair is recorded; app.c then swaps the page
+// (desc_anime_serie). The sheet of the entry is published as always, whatever happens here.
+// Remembered for the session: "a<id>" = not a certain match, "A<id>" = confirmed. A failed request is neither.
+static void animeSerieInteira(const CatItem *orig, const char *corpo) {
+  char id[64], chave[24], tt[24] = "";
+  AnimePar p;
+  MetaprovCineResult rs = METAPROV_CINE_RETRY;
+  char *inteira;
+  int sabida, ok, r;
+  if (!animepar_casar || !animepar_midia_extra || !animepar_guardar || !animepar_da_parte || !corpo) return;
+  idbase_copiar(orig->imdb, id, sizeof id);
+  if (strlen(id) >= sizeof chave - 1 || !arm_id_anime(id) || !strcmp(orig->tipo, "movie") ||
+      idbase_tem_episodio(orig->imdb)) return;
+  snprintf(chave, sizeof chave, "a%.22s", id);
+  if (tipoJaVisto(chave)) return;
+  sabida = animepar_da_parte(id, &p);
+  // A known pair is matched again once per session (the series can be renumbered) and when the number of episodes
+  // changed (an entry still airing grows).
+  chave[0] = 'A';
+  if (sabida && tipoJaVisto(chave) && p.n == desc_meta_n_episodios(corpo) && cat_indice_por_imdb_tipo(p.tt, "series") >= 0) return;
+  chave[0] = 'a';
+  if (tipoFalhaRecente()) return;
+  if (sabida) snprintf(tt, sizeof tt, "%s", p.tt);
+  else {
+    // ARM has to know the entry as part of the series: the sheet alone gives the "tt" of the series to its shorts too.
+    ArmIds arm;
+    metaImdbDaFicha(corpo, tt, sizeof tt);
+    if (!arm_consultar(id, orig->tipo, &arm) || !idbase_e_imdb(arm.imdb) || animepar_midia_extra(arm.midia) ||
+        (tt[0] && strcmp(tt, arm.imdb))) return;   // ARM keeps its own memory of the answer and of a failure
+    snprintf(tt, sizeof tt, "%.23s", arm.imdb);
+  }
+  inteira = metaprov_meta_cinemeta_com("series", tt, 3, NULL, NULL, &rs);
+  if (rs == METAPROV_CINE_RETRY) { free(inteira); tipoFalhou(); return; }
+  memset(&p, 0, sizeof p);
+  r = inteira && rs == METAPROV_CINE_FOUND ? animepar_casar(corpo, inteira, &p.temp, &p.ini, &p.n) : -1;
+  ok = r == 1;
+  // Forgotten only on a real "no". A sheet that cannot say (another add-on's, without dates) leaves the pair for later.
+  if (sabida && r == 0 && animepar_esquecer) animepar_esquecer(id);
+  if (sabida && r < 0) { free(inteira); return; }
+  if (ok && cat_indice_por_imdb_tipo(tt, "series") < 0) {
+    const char *m = strstr(inteira, "\"meta\"");
+    CatItem *it = calloc(1, sizeof *it);
+    ok = it && m && deMeta(m, NULL, "series", it) && (!it->imdb[0] || !strcmp(it->imdb, tt));
+    if (ok) {
+      int espera = 1;
+      snprintf(it->imdb, sizeof it->imdb, "%s", tt);
+      tituloComFonte(it, &espera);
+      ok = descCatAcrescentar(it) >= 0;
+    }
+    free(it);
+  }
+  free(inteira);
+  if (ok) {
+    snprintf(p.de, sizeof p.de, "%s", id);
+    snprintf(p.tt, sizeof p.tt, "%s", tt);
+    animepar_guardar(&p);
+    chave[0] = 'A';
+    printf("[desc] %s e' la stagione %d di %s, dall'episodio %d (%d episodi)\n", id, p.temp, tt, p.ini, p.n);
+    fflush(stdout);
+  }
+  if (!tipoJaVisto(chave)) tipoMarcarVisto(chave);
+}
+int desc_anime_serie(const char *id) {
+  char chave[24];
+  AnimePar p;
+  if (!animepar_da_parte || !id || !id[0] || idbase_e_imdb(id) || strlen(id) >= sizeof chave - 1 ||
+      !arm_id_anime(id) || idbase_tem_episodio(id)) return -1;
+  snprintf(chave, sizeof chave, "A%.22s", id);
+  if (!tipoJaVisto(chave) || !animepar_da_parte(id, &p)) return -1;
+  return cat_indice_por_imdb_tipo(p.tt, "series");
+}
 static int metaCatalogoResolver(const CatItem *orig, MetaFontes *mf, int indice) {
   char id[64];
   int origem = addonDaOrigem(orig->origem), i, n = addons_n(), extras = 0;
@@ -9246,6 +9535,8 @@ static int metaCatalogoResolver(const CatItem *orig, MetaFontes *mf, int indice)
     epPublicarCedo(orig, mf->corpo[0], indice);
     indice = epAlvo(indice);
     if (indice >= 0) metaPublicarPrimario(orig, mf->corpo[0], indice);
+    animeSerieInteira(orig, mf->corpo[0]);   // Casa (2026-12-28): B71, after: it may wait for the network
+    indice = epAlvo(indice);
   }
   // b) other metadata addons, in the user's order
   for (i = 0; i < n && !epPedidoSaiu() && extras < 2 && (!mf->n || !metaCompleta(mf->corpo[0])); i++) {
@@ -9272,6 +9563,7 @@ static int metaCatalogoResolver(const CatItem *orig, MetaFontes *mf, int indice)
             epPublicarCedo(orig, mf->corpo[0], alvo);
             metaPublicarPrimario(orig, mf->corpo[0], alvo);
           }
+          animeSerieInteira(orig, mf->corpo[0]);   // Casa (2026-12-28): B71
         }
         extras++;
       }
@@ -9391,12 +9683,136 @@ static int episodiosDoCatalogo(int alvoItem, const char *titulo, const char *ser
   }
   // A file list that was kept (it knows more episodes): its name is a file name, so Cinemeta's goes over the top on the episodes both have.
   publicarEpisodiosSubstituir(mf->corpo[fonte], alvoItem, titulo,
-                              outro >= 0 ? mf->corpo[outro] : NULL,
+                              outro >= 0 ? mf->corpo[outro] : NULL, NULL,
                               modo, tp);
   arte_reserva_episodios(serie, mf->corpo[fonte]);
   // A file list is not "the addon's text" (as in episodiosDoAddon): with 1 TMDB would only fill empties and the leftover file names would stay.
   return (!mf->cine[fonte] && !arq[fonte]) ||
          (outro >= 0 && !mf->cine[outro] && !arq[outro]);
+}
+
+// Casa (2026-12-26): G600. A "tt" id is ONE title on IMDb, but the type that reaches the page comes from whoever
+// listed it, and that can be wrong. The Mandalorian (tt8111088) opened as a movie on a profile whose account had a
+// progress row without season/episode (read back as "movie"), and Cinemeta itself serves a bogus movie record for
+// that id ("Francis Cabrel - La tournee des Bodegas"): the page asked the addons for a movie, none had one, and the
+// series' episodes never showed. Only Cinemeta's SERIES record with episodes proves a type (a movie record proves
+// nothing, as this id shows), so:
+//   declared movie  -> Cinemeta series record WITH episodes  => series;
+//   declared series -> Cinemeta says the series is absent ("meta":{}) AND its movie record is a valid movie
+//                      => movie. A series record WITHOUT episodes is not enough: a freshly announced series, or
+//                      a late "videos" list, must not turn a real series into a bogus movie record like this one.
+// Cinemeta only (not metaprov_meta): the Nuvio catalogue can hold the page 2-5 s. A network error, a timeout or a
+// "meta":null answer is never proof (METAPROV_CINE_RETRY), so a real movie never changes type because the
+// network failed. Ids already checked without a change are remembered for the session: an ordinary movie pays the
+// extra request once, not on every opening. After a failed request the check is skipped for two minutes, so a
+// slow or missing network does not delay every page by the request's timeout (3 s).
+#define TIPO_VISTO_MAX 64
+static time_t tipoFalhaAte;
+static char tipoVisto[TIPO_VISTO_MAX][24];
+static int tipoVistoN;
+static pthread_mutex_t tipoVistoTrava = PTHREAD_MUTEX_INITIALIZER;
+
+static int tipoJaVisto(const char *chave) {
+  int i, achou = 0;
+  pthread_mutex_lock(&tipoVistoTrava);
+  for (i = 0; i < TIPO_VISTO_MAX && !achou; i++) achou = tipoVisto[i][0] && !strcmp(tipoVisto[i], chave);
+  pthread_mutex_unlock(&tipoVistoTrava);
+  return achou;
+}
+
+static void tipoMarcarVisto(const char *chave) {
+  pthread_mutex_lock(&tipoVistoTrava);
+  snprintf(tipoVisto[tipoVistoN % TIPO_VISTO_MAX], sizeof tipoVisto[0], "%s", chave);
+  tipoVistoN++;
+  pthread_mutex_unlock(&tipoVistoTrava);
+}
+
+static int tipoFalhaRecente(void) {
+  int r;
+  pthread_mutex_lock(&tipoVistoTrava);
+  r = tipoFalhaAte && time(NULL) < tipoFalhaAte;
+  pthread_mutex_unlock(&tipoVistoTrava);
+  return r;
+}
+static void tipoFalhou(void) {
+  pthread_mutex_lock(&tipoVistoTrava);
+  tipoFalhaAte = time(NULL) + 120;
+  pthread_mutex_unlock(&tipoVistoTrava);
+}
+
+// 1 with the proven type in `certo` when it differs from `declarado` ("movie"/"series"); 0 keeps the declared one.
+static int tipoImdbCorrigido(const char *tt, const char *declarado, char *certo, size_t n) {
+  char chave[24];
+  MetaprovCineResult rs = METAPROV_CINE_RETRY, rm = METAPROV_CINE_RETRY;
+  char *ser, *fil;
+  int muda = 0, serie = !strcmp(declarado, "series"), definitivo;
+  if (n) certo[0] = 0;
+  snprintf(chave, sizeof chave, "%c%s", serie ? 's' : 'm', tt);
+  if (tipoJaVisto(chave)) return 0;
+  pthread_mutex_lock(&tipoVistoTrava);
+  definitivo = tipoFalhaAte && time(NULL) < tipoFalhaAte;
+  pthread_mutex_unlock(&tipoVistoTrava);
+  if (definitivo) return 0;
+  ser = metaprov_meta_cinemeta_com("series", tt, 3, NULL, NULL, &rs);
+  if (!serie) {
+    muda = ser && rs == METAPROV_CINE_FOUND && desc_meta_tem_temporadas(ser) && desc_meta_n_episodios(ser) > 0;
+    definitivo = muda || rs != METAPROV_CINE_RETRY;
+    if (muda) snprintf(certo, n, "series");
+  } else {
+    int semEps = rs == METAPROV_CINE_ABSENT;
+    definitivo = rs != METAPROV_CINE_RETRY;
+    if (semEps) {
+      char tp[16] = "";
+      fil = metaprov_meta_cinemeta_com("movie", tt, 3, NULL, NULL, &rm);
+      if (fil && rm == METAPROV_CINE_FOUND && metaValida(fil)) metaTipoProprio(fil, tp, sizeof tp);
+      muda = !strcmp(tp, "movie");
+      if (rm == METAPROV_CINE_RETRY && !muda) definitivo = 0;
+      if (muda) snprintf(certo, n, "movie");
+      free(fil);
+    }
+  }
+  free(ser);
+  // Only a definitive "no change" is remembered: a failed request is asked again at the next opening.
+  if (!muda && definitivo) tipoMarcarVisto(chave);
+  if (!definitivo) {
+    pthread_mutex_lock(&tipoVistoTrava);
+    tipoFalhaAte = time(NULL) + 120;
+    pthread_mutex_unlock(&tipoVistoTrava);
+  }
+  if (muda) {
+    printf("[desc] %s: tipo '%s' desmentido pelo Cinemeta, reabre como '%s'\n", tt, declarado, certo);
+    fflush(stdout);
+  }
+  return muda;
+}
+
+// The page cannot be turned into the other type in place: the catalog refuses a movie item becoming a series
+// (cat_atualizar_item compares tipo_base) and detail.c already laid it out. The main thread reopens the title with
+// the right type instead (desc_reabrir_pegar -> desc_pedir_titulo_tipo), a separate catalog item, which is what
+// the catalog already allows for one id with two types (cat_indice_por_imdb_tipo).
+static char reabrirId[24], reabrirTipo[8];
+static NvPerfilSessao reabrirSessao;
+static pthread_mutex_t reabrirTrava = PTHREAD_MUTEX_INITIALIZER;
+
+static void reabrirPedir(const char *id, const char *tipo) {
+  pthread_mutex_lock(&reabrirTrava);
+  snprintf(reabrirId, sizeof reabrirId, "%s", id);
+  snprintf(reabrirTipo, sizeof reabrirTipo, "%s", tipo);
+  reabrirSessao = nv_perfil_sessao_ler();
+  pthread_mutex_unlock(&reabrirTrava);
+}
+
+int desc_reabrir_pegar(char *id, size_t nid, char *tipo, size_t ntipo) {
+  int ok;
+  pthread_mutex_lock(&reabrirTrava);
+  ok = reabrirId[0] && nv_perfil_sessao_atual(reabrirSessao);
+  if (ok) {
+    snprintf(id, nid, "%s", reabrirId);
+    snprintf(tipo, ntipo, "%s", reabrirTipo);
+  }
+  reabrirId[0] = 0;
+  pthread_mutex_unlock(&reabrirTrava);
+  return ok;
 }
 
 // Each new title invalidates the previous request. The network in flight may finish and feed the cache, but it neither publishes nor holds the current title.
@@ -9406,6 +9822,110 @@ static int preCede(const char *id) {
   printf("[desc] pedido de %s cedeu ao titulo em cena\n", id);
   fflush(stdout);
   return 1;
+}
+
+// Casa (2026-12-27): with the addon's text TMDB only fills the empty fields (DESC_EPT_SO_VAZIO): a season with every name and every
+// synopsis in place is final already, and its cards need not wait for TMDB at all.
+static void epTextoSemBuracos(unsigned geracao, int alvoItem) {
+  CatItem it;
+  int i, t, n = cat_n_episodios(alvoItem);
+  if (!cat_copiar_item(alvoItem, &it)) return;
+  for (t = 0; t < it.nTemporadas; t++) {
+    int buraco = 0;
+    for (i = 0; i < n && !buraco; i++) {
+      const CatEp *e = cat_episodio(alvoItem, i);
+      buraco = e && e->temporada == it.temporadas[t] &&
+               (!e->nome[0] || !e->sinopse[0] || !e->duracao[0] || desc_nome_episodio_generico(e->nome, e->episodio));
+    }
+    if (!buraco) epTextoMarcar(geracao, it.temporadas[t]);
+  }
+}
+
+// Casa (2026-12-27): TMDB'S PASS OVER THE SEASONS, on its own and in the order of who is looking. It ran after the cast photos and
+// published once, when the last of the seasons had answered: on a series of seventeen the season on screen got its synopses
+// seconds late, over cards already read. The season on screen is asked first and published at once; `soVista` stops there (the
+// cast photos go next), a second call does the others, and turning the page to another season moves that one to the front.
+// Casa (2026-12-28): `reserva` is the id the catalog brought. It can belong to another title, so for an IMDb series /find speaks first and this one only
+// serves when /find answered without knowing the series: texts of the wrong series, once written, stay (DESC_EPT_SO_VAZIO never replaces them).
+// With no answer at all the first pass writes nothing, and the second one uses the id left by the cast's own /find (the catalog's, if that failed too).
+typedef struct { long id, reserva; int procurado, nFeitas, feitas[CAT_TEMP_MAX * 2], postas; } EpTmdb;
+static int epTmdbFeita(const EpTmdb *c, int s) {
+  int i;
+  for (i = 0; i < c->nFeitas; i++) if (c->feitas[i] == s) return 1;
+  return 0;
+}
+static int epTmdbProxima(const EpTmdb *c, const CatEp *v, int n, int soVista) {
+  int i, vista = epTempVista, prima = -1;
+  for (i = 0; i < n; i++) {
+    if (epTmdbFeita(c, v[i].temporada)) continue;
+    if (v[i].temporada == vista) return vista;
+    if (prima < 0) prima = v[i].temporada;
+  }
+  return soVista ? -1 : prima;
+}
+static void epTmdbPassar(EpTmdb *c, int alvoItem, const char *serie, const char *titulo, int epsDoAddon, int soVista) {
+  const char *chave = desc_chave_tmdb();
+  EpPedido *p = epPedidoAtual();
+  CatEp *tmp;
+  int neps, i, s, sujas = 0, mudou = 0, cheio = 0;
+  // Synopsis always (#150). The NAME only in a language other than English (#176): in English Cinemeta's already is TMDB's. With the addon's text in the list, TMDB only
+  // fills what was left empty.
+  int textos = ajustes_tmdb_basico() ? DESC_EPT_SINOPSE | (idiomaNaoIngles() ? DESC_EPT_NOME : 0) |
+               (epsDoAddon ? DESC_EPT_SO_VAZIO : 0) : 0;
+  if (c->id <= 0 && !strncmp(serie, "tmdb:", 5)) c->id = strtol(serie + 5, NULL, 10);
+  if (c->id <= 0 && !c->procurado && idbase_e_imdb(serie)) {
+    char u2[400];
+    char *c3;
+    c->procurado = 1;
+    snprintf(u2, sizeof u2, "%s/find/%s?api_key=%s&external_source=imdb_id", TMDB, serie, chave);
+    c3 = rede_baixar(u2, 20);
+    if (c3) {
+      const char *p3 = js_array(c3, NULL, "tv_results");
+      if (p3) c->id = (long)js_num(p3, js_fim(p3), "id", 0.0);
+      free(c3);
+      if (c->id <= 0) c->id = c->reserva;
+    }
+  }
+  if (c->id <= 0 && p) epTextoConcluir(p->geracao);   // Casa (2026-12-27): TMDB does not know the series: no text is coming
+  if (c->id <= 0 || alvoItem < 0 || (alvoItem = epAlvo(alvoItem)) < 0) return;
+  neps = cat_n_episodios(alvoItem);
+  if (neps <= 0 || !(tmp = malloc(sizeof(CatEp) * (size_t)neps))) return;
+  for (i = 0; i < neps; i++) {
+    const CatEp *e0 = cat_episodio(alvoItem, i);
+    if (e0) tmp[i] = *e0; else memset(&tmp[i], 0, sizeof tmp[i]);
+  }
+  for (;;) {
+    char u3[400];
+    char *c4;
+    int vista;
+    s = cheio || epPedidoSaiu() ? -1 : epTmdbProxima(c, tmp, neps, soVista);
+    if (s >= 0) {
+      snprintf(u3, sizeof u3, "%s/tv/%ld/season/%d?api_key=%s&language=%s", TMDB, c->id, s, chave, desc_tmdb_idioma());
+      c4 = rede_baixar(u3, 15);
+      if (c4) {
+        int m = desc_tmdb_notas_temporada_ex(c4, tmp, neps, s, textos);
+        c->postas += m; mudou += m;
+        free(c4);
+      }
+      if (c->nFeitas < (int)(sizeof c->feitas / sizeof c->feitas[0])) c->feitas[c->nFeitas++] = s;
+      else cheio = 1;   // more seasons than the page can show: enough
+      sujas = 1;
+    }
+    vista = epTempVista;
+    // Published when it is the season on screen (also one fetched before and only now chosen), and once at the end.
+    if (sujas && (s < 0 || s == vista || epTmdbFeita(c, vista))) {
+      int alvo;
+      for (i = 0; i < neps; i++) if (tmp[i].tmdbE > 0 && tmp[i].tmdbSerie != c->id) { tmp[i].tmdbSerie = c->id; mudou++; }
+      alvo = epPublicacaoIniciar(alvoItem);
+      if (mudou && alvo >= 0 && cat_n_episodios(alvo) == neps) descCatEpisodios(alvo, tmp, neps);
+      pthread_mutex_unlock(&epPedidoTrava);
+      sujas = mudou = 0;
+      if (p) for (i = 0; i < c->nFeitas; i++) epTextoMarcar(p->geracao, c->feitas[i]);
+    }
+    if (s < 0) break;
+  }
+  if (!soVista) { printf("[desc] %s: nota/sinopse TMDB em %d episodios\n", titulo, c->postas); fflush(stdout); }
+  free(tmp);
 }
 
 static void *buscarEps(void *u) {
@@ -9463,6 +9983,17 @@ static void *buscarEps(void *u) {
   // became the cache key of ALL of them, the same leak as #37.
   // CATALOG FIRST (metaCatalogo, logo above): the sheet of the addon that PUBLISHED the item, with Cinemeta only as a complement. Returns 0 when there is
   // nothing useful, then the usual path: Cinemeta for "tt", nothing for the rest.
+  // Casa (2026-12-26): G600, see tipoImdbCorrigido. Before the catalog's sheet: once the type is proven wrong, the
+  // sheet of whoever listed it (and its synopsis) belongs to another title and must not be published.
+  if (!strncmp(orig->imdb, "tt", 2) && (!strcmp(orig->tipo, "movie") || !strcmp(orig->tipo, "series"))) {
+    char tt[24], certo[8];
+    idbase_copiar(orig->imdb, tt, sizeof tt);
+    if (tipoImdbCorrigido(tt, orig->tipo, certo, sizeof certo)) {
+      if (!preCede(meuId)) reabrirPedir(tt, certo);
+      epConcluir(); return NULL;
+    }
+    if (preCede(meuId)) { epConcluir(); return NULL; }
+  }
   if (catalogoPrimeiro(orig)) viaCatalogo = metaCatalogoResolver(orig, &mf, alvoItem);
   if (epPedidoSaiu()) { metaFontesLiberar(&mf); epConcluir(); return NULL; }
   if (!viaCatalogo && strncmp(orig->imdb, "tt", 2) && strncmp(orig->imdb, "tmdb:", 5)) {
@@ -9553,6 +10084,13 @@ static void *buscarEps(void *u) {
     // the ceiling "knew more" only because it was not cut.
     if (nCine >= VIDEOS_MAX) nCine = desc_meta_n_episodios(corpo);
     epsDoAddon = episodiosDoAddon(alvoItem, serie, it->titulo, corpo, nCine, aplicar, &tp);
+  }
+  // Casa (2026-12-27): from here on only TMDB's pass can still change a text (see epTextoVivo).
+  int tmdbEps = !ehFilme && (ajustes_tmdb_basico() || ajustes_nota_episodio(EX_TMDB)) && desc_chave_tmdb()[0] &&
+                (idbase_e_imdb(serie) || !strncmp(serie, "tmdb:", 5));
+  if (pedido) {
+    if (!tmdbEps || !ajustes_tmdb_basico()) epTextoConcluir(pedido->geracao);
+    else if (epsDoAddon && epAlvo(alvoItem) >= 0) epTextoSemBuracos(pedido->geracao, epAlvo(alvoItem));
   }
   // THE WATCHED-EPISODES MAP IS NOT REQUESTED HERE, and this line exists to say why: extras.c ALREADY downloads /shows/<id>/progress/watched when the title opens,
   // and now feeds vistoep from there. A version of this file once requested it again: two identical requests per title, the second overwriting the first with the same data.
@@ -9659,6 +10197,15 @@ static void *buscarEps(void *u) {
     // its sheet request stored in pendItem until the whole tail finished: the page open and empty. The tail writes by the id stored in meuId (epAlvoDe), not by the global.
     solto = 1;
     epConcluir();
+    // Casa (2026-12-27): the season on screen first. The page says which one a frame after the list lands.
+    EpTmdb passe = {0};
+    passe.reserva = edit.tmdb;
+    if (!idbase_e_imdb(serie)) passe.id = edit.tmdb;
+    if (tmdbEps) {
+      int voltas;
+      for (voltas = 0; voltas < 6 && epTempVista < 0; voltas++) SDL_Delay(10);
+      epTmdbPassar(&passe, alvoItem, serie, edit.titulo, epsDoAddon, 1);
+    }
     { char idBase[24];
       const char *dp;
       snprintf(idBase, sizeof idBase, "%s", it->imdb);
@@ -9692,82 +10239,19 @@ static void *buscarEps(void *u) {
     alvoItem = epPublicacaoIniciar(alvoItem);
     if (alvoItem >= 0) descCatAtualizar(cat_atualizar_item_sem_abas, alvoItem, &edit);
     pthread_mutex_unlock(&epPedidoTrava);
+    { EpPedido *p = epPedidoAtual(); if (p) epElencoConcluir(p->geracao); }   // Casa (2026-12-27): the cast is the final one now
     printf("[desc] %s: %d atores, dir='%s', %d temporadas\n",
            edit.titulo, edit.nElenco, edit.direcao, edit.nTemporadas);
     fflush(stdout);
 
     // TMDB episode scores: one request per season, independent of optional
     // title/synopsis translation. Cinemeta's `rating` remains the IMDb score.
-    if (!ehFilme && (ajustes_tmdb_basico() || ajustes_nota_episodio(EX_TMDB)) &&
-        (idbase_e_imdb(serie) || !strncmp(serie,"tmdb:",5))) {
-      const char *chave2 = desc_chave_tmdb();
-      long tmdbId = edit.tmdb;
-      if (tmdbId<=0 && !strncmp(serie,"tmdb:",5)) tmdbId=strtol(serie+5,NULL,10);
-      if (chave2[0] && tmdbId <= 0 && idbase_e_imdb(serie)) {
-        char u2[400];
-        char *c3;
-        snprintf(u2, sizeof u2,
-                 "%s/find/%s?api_key=%s&external_source=imdb_id",
-                 TMDB, serie, chave2);
-        c3 = rede_baixar(u2, 20);
-        if (c3) {
-          const char *p3 = js_array(c3, NULL, "tv_results");
-          if (p3) tmdbId = (long)js_num(p3, js_fim(p3), "id", 0.0);
-          free(c3);
-        }
-      }
-      if (chave2[0] && tmdbId > 0 && alvoItem >= 0 && (alvoItem = epAlvo(alvoItem)) >= 0) {
-        int neps = cat_n_episodios(alvoItem);
-        if (neps > 0) {
-          CatEp *tmp = malloc(sizeof(CatEp) * (size_t)neps);
-          if (tmp) {
-            int preenchidas = 0, i2;
-            // Synopsis always (#150). The NAME only in a language other than English (#176): in English Cinemeta's already is TMDB's. With the addon's text in the list, TMDB only
-            // fills what was left empty.
-            int textosEp = ajustes_tmdb_basico() ? DESC_EPT_SINOPSE | (idiomaNaoIngles() ? DESC_EPT_NOME : 0) |
-                           (epsDoAddon ? DESC_EPT_SO_VAZIO : 0) : 0;
-            for (i2 = 0; i2 < neps; i2++) {
-              const CatEp *e0 = cat_episodio(alvoItem, i2);
-              if (e0) tmp[i2] = *e0; else memset(&tmp[i2], 0, sizeof tmp[i2]);
-            }
-            for (i2 = 0; i2 < neps; i2++) {
-              int s = tmp[i2].temporada, j2, jaFoi = 0;
-              for (j2 = 0; j2 < i2; j2++)
-                if (tmp[j2].temporada == s) { jaFoi = 1; break; }
-              if (jaFoi) continue;
-              { char u3[400];
-                char *c4;
-                snprintf(u3, sizeof u3,
-                         "%s/tv/%ld/season/%d?api_key=%s&language=%s",
-                         TMDB, tmdbId, s, chave2, desc_tmdb_idioma());
-                c4 = rede_baixar(u3, 15);
-                if (c4) {
-                  preenchidas += desc_tmdb_notas_temporada_ex(c4, tmp, neps, s, textosEp);
-                  free(c4);
-                } }
-            }
-            { int marcados = 0;
-              for (i2 = 0; i2 < neps; i2++)
-                if (tmp[i2].tmdbE > 0) {
-                  const CatEp *e0 = cat_episodio(alvoItem, i2);
-                  tmp[i2].tmdbSerie = tmdbId;
-                  if (e0 && (e0->tmdbSerie != tmdbId || e0->tmdbE != tmp[i2].tmdbE)) marcados++;
-                }
-              if (marcados > 0 && preenchidas == 0) preenchidas = -marcados; }
-            alvoItem = epPublicacaoIniciar(alvoItem);
-            if (preenchidas != 0 && alvoItem >= 0 &&
-                cat_n_episodios(alvoItem) == neps) {
-              descCatEpisodios(alvoItem, tmp, neps);
-              printf("[desc] %s: nota/sinopse TMDB em %d episodios\n",
-                     edit.titulo, preenchidas);
-              fflush(stdout);
-            }
-            pthread_mutex_unlock(&epPedidoTrava);
-            free(tmp);
-          }
-        }
-      }
+    // Casa (2026-12-27): the seasons not on screen, see epTmdbPassar.
+    if (tmdbEps) {
+      if (passe.id <= 0) passe.id = edit.tmdb;
+      epTmdbPassar(&passe, alvoItem, serie, edit.titulo, epsDoAddon, 0);
     }
+    if (!ehFilme && epPedidoSaiu()) epMetaSegnare(meuId);
   }
 
   free(corpo);
@@ -9781,6 +10265,8 @@ static void *buscarEpsPedido(void *u) {
   pthread_setspecific(epPedidoKey, u);
   buscarEps(NULL);
   pthread_setspecific(epPedidoKey, NULL);
+  epElencoConcluir(((EpPedido *)u)->geracao);   // Casa (2026-12-27): every early exit of buscarEps ends the waits too
+  epTextoConcluir(((EpPedido *)u)->geracao);
   free(u);
   return NULL;
 }
@@ -9823,20 +10309,31 @@ static int vtTitulosComFonte(void) {   // Casa (2026-12-23): see tituloVarrer
 
 // #366: the filter is a PROJECTION of the list received, never a removal from it. Turning the setting off or unchecking a movie returns the same title, in the addon's order,
 // with no other network trip. vtN/skip/limits keep counting the raw list; a page full of watched items must not be mistaken for the end of the catalog.
-static int vtVisiveis[VT_MAX], vtNVisiveis;
+static int vtVisiveis[VT_MAX], vtNVisiveis, vtNEspera;   // Casa (2026-12-27): R81, vtNEspera = hidden only until their age is known
 static int vtProjN = -1, vtProjOcultar;
 static unsigned vtProjGeracao, vtProjItens, vtProjRevisao;
 
 // Called under vtTrava. History and progress use the same sources as the poster badge; uncertain types, series and channels never enter the MOVIES filter.
 static int vtProjetar(void) {
-  int ocultar = ajustes_ocultar_filmes_vistos();
-  unsigned itens = cat_revisao_itens();
+  int ocultar = desc_oculta_algo();
+  unsigned itens = desc_oculta_revisao();
   if (vtProjN == vtN && vtProjGeracao == vtGeracao &&
       vtProjOcultar == ocultar && (!ocultar || vtProjItens == itens)) return vtNVisiveis;
-  vtNVisiveis = 0;
+  // Casa (2026-12-28): in a kids profile a title comes in when its age is known: after the ones already in the list, or every
+  // answer would push the grid under the eyes. The others keep the addon's order.
+  static unsigned char dentro[VT_MAX];
+  int restam = nv_idade_ativa() && vtProjGeracao == vtGeracao && vtProjOcultar == ocultar && vtProjN <= vtN ? vtNVisiveis : 0;
+  memset(dentro, 0, sizeof dentro);
+  vtNVisiveis = vtNEspera = 0;
+  for (int k = 0; k < restam; k++) {
+    int i = vtVisiveis[k];
+    if (i < vtN && !desc_oculta(&vtItens[i])) { dentro[i] = 1; vtVisiveis[vtNVisiveis++] = i; }
+  }
   for (int i = 0; i < vtN; i++)
-    if (!ocultar || !desc_filme_visto(&vtItens[i]))
+    if (dentro[i]) continue;
+    else if (!ocultar || !desc_oculta(&vtItens[i]))
       vtVisiveis[vtNVisiveis++] = i;
+    else if (nv_idade_espera(&vtItens[i])) vtNEspera++;
   vtProjN = vtN; vtProjGeracao = vtGeracao; vtProjOcultar = ocultar;
   vtProjItens = itens;
   vtProjRevisao++;
@@ -9847,8 +10344,8 @@ static int vtProjetar(void) {
 // skip; duplicates and the raw limits still end the reading.
 #define VT_VISTOS_PAGINAS_MAX 3
 static int vtPaginaSoDeVistos(int antes, int adicionados, int paginas) {
-  return ajustes_ocultar_filmes_vistos() && adicionados > 0 && !vtFim &&
-         !vtErro && paginas < VT_VISTOS_PAGINAS_MAX && vtProjetar() == antes;
+  return desc_oculta_algo() && adicionados > 0 && !vtFim &&
+         !vtErro && paginas < VT_VISTOS_PAGINAS_MAX && vtProjetar() == antes && !vtNEspera;
 }
 
 // A TMDB result item (results[], items[], cast[], crew[], parts[]) becomes a CatItem. The id stays "tmdb:<n>"; it is not imdb, and whoever opens it resolves it
@@ -10160,7 +10657,7 @@ int desc_colecao_inicial(const ColSource *fonte, const char *base,
   if (!ids) { r.erro = 1; *resultado = r; return nv_perfil_sessao_atual(sessao); }
   teto = colecaoTeto(f.catId);
   if (!nv_perfil_sessao_travar(sessao)) { free(ids); return 0; }
-  ocultar = ajustes_ocultar_filmes_vistos();
+  ocultar = desc_oculta_algo();
   nv_perfil_sessao_destravar();
 
   for (pagina = 1; pagina <= VT_VISTOS_PAGINAS_MAX; pagina++) {
@@ -10240,6 +10737,9 @@ int desc_colecao_inicial(const ColSource *fonte, const char *base,
       if (!prov) origemDaBase(origem, item.origem, sizeof item.origem);
       visto = desc_filme_visto(&item);
       nv_perfil_sessao_destravar();
+      // Casa (2026-12-27): R81: a title still waiting for its age goes in and counts as seen by the eye: the drawing hides it until then.
+      const int espera = nv_idade_espera(&item);
+      if (nv_idade_oculta(&item)) visto = 1;
       if (!prov) tituloComFonte(&item, NULL);
       aceitos++;
       for (int j = 0; item.imdb[0] && j < nIds; j++)
@@ -10250,11 +10750,11 @@ int desc_colecao_inicial(const ColSource *fonte, const char *base,
         snprintf(ids[nIds++].tipo, sizeof ids[0].tipo, "%s", item.tipo);
       }
       total++; novos++;
-      if (!visto) visiveis++;
+      if (!visto || espera) visiveis++;
       if (r.n < limite) {
         itens[r.n++] = item;
         prefixoVistos += visto;
-      } else if (prefixoVistos && !visto && r.extraN < limite) itens[limite + r.extraN++] = item;
+      } else if (prefixoVistos && (!visto || espera) && r.extraN < limite) itens[limite + r.extraN++] = item;
     }
     if (!prov) colecaoLog(f.title, origem, f.type, f.catId, f.genre, skip, status, aceitos,
                            !raw ? "empty_page" : !novos ? "no_new_items" : "ok");
@@ -10470,7 +10970,7 @@ void desc_vertudo_filtro_desde(const char *base, const char *tipo, const char *c
   if (!vtProvedor && !strcmp(vtBase, base) && !strcmp(vtTipo, tipo) && !strcmp(vtCat, catId)
       && !strcmp(vtGenre,genre?genre:"") && vtN > 0) {
     // Reopening is an explicit request: if the previous limited batch only had watched items, it lets the search continue through more pages without an endless automatic cycle.
-    int preencher = ajustes_ocultar_filmes_vistos() && !vtProjetar() && !vtFim && !vtErro;
+    int preencher = desc_oculta_algo() && !vtProjetar() && !vtNEspera && !vtFim && !vtErro;
     pthread_mutex_unlock(&vtTrava);
     if (preencher) vtDisparar();
     return;
@@ -10496,7 +10996,7 @@ void desc_vertudo_fonte_desde(const ColSource *s, int pagina) {
   memset(&copia, 0, sizeof copia); copia = *s;
   pthread_mutex_lock(&vtTrava);
   if (vtProvedor && !memcmp(&vtFonte, &copia, sizeof copia) && vtN > 0) {
-    int preencher = ajustes_ocultar_filmes_vistos() && !vtProjetar() && !vtFim && !vtErro;
+    int preencher = desc_oculta_algo() && !vtProjetar() && !vtNEspera && !vtFim && !vtErro;
     pthread_mutex_unlock(&vtTrava);
     if (preencher) vtDisparar();
     return;
@@ -10513,7 +11013,10 @@ int desc_vertudo_pagina(void) { pthread_mutex_lock(&vtTrava); int p=vtPagina; pt
 void desc_vertudo_mais(void) { vtDisparar(); }
 int  desc_vertudo_n(void) { pthread_mutex_lock(&vtTrava);int n=vtProjetar();pthread_mutex_unlock(&vtTrava);return n; }
 int  desc_vertudo_n_bruto(void) { pthread_mutex_lock(&vtTrava);int n=vtN;pthread_mutex_unlock(&vtTrava);return n; }
+int  desc_vertudo_n_espera(void) { pthread_mutex_lock(&vtTrava);vtProjetar();int n=vtNEspera;pthread_mutex_unlock(&vtTrava);return n; }
 unsigned desc_vertudo_revisao(void) { pthread_mutex_lock(&vtTrava);vtProjetar();unsigned r=vtProjRevisao;pthread_mutex_unlock(&vtTrava);return r; }
+// Casa (2026-12-26): changes when the reader is given another catalog; the Showcase's grown row (vertudo.c) lets go then.
+unsigned desc_vertudo_geracao(void) { pthread_mutex_lock(&vtTrava);unsigned g=vtGeracao;pthread_mutex_unlock(&vtTrava);return g; }
 int  desc_vertudo_carregando(void) { pthread_mutex_lock(&vtTrava);int n=vtFioVivo;pthread_mutex_unlock(&vtTrava);return n; }
 int  desc_vertudo_fim(void) { pthread_mutex_lock(&vtTrava);int n=vtFim;pthread_mutex_unlock(&vtTrava);return n; }
 // Casa (2026-12-22): see descoberta.h.
@@ -10551,7 +11054,7 @@ void desc_episodios(int indiceItem, int temporada) {
   // An early list stays visible, but it has to resume the merge.
   CatItem atual;
   if (!cat_copiar_item(indiceItem, &atual)) return;
-  if (cat_n_episodios(indiceItem) > 0 && !atual.epsParciais) return;
+  if (cat_n_episodios(indiceItem) > 0 && !atual.epsParciais && !epMetaPrendere(atual.imdb)) return;
   EpPedido *p = calloc(1, sizeof *p);
   if (!p) return;
   p->item = indiceItem;
@@ -10566,6 +11069,7 @@ void desc_episodios(int indiceItem, int temporada) {
   if (pthread_create(&fioEp, NULL, buscarEpsPedido, p) != 0) {
     pthread_mutex_lock(&epPedidoTrava);
     if (p->geracao == epGeracao) epVivoDefinir(0, NULL);
+    epElencoConcluir(p->geracao); epTextoConcluir(p->geracao);
     pthread_mutex_unlock(&epPedidoTrava);
     free(p);
   } else pthread_detach(fioEp);
@@ -10612,6 +11116,28 @@ int desc_episodios_carregando(int indiceItem) {
   // the call gave after waiting: a publication never changes the flag, only epConcluir, a new request and a profile change do.
   CatItem identidade;
   return (epVivoDe(NULL) && cat_copiar_item(indiceItem, &identidade) && epVivoDe(identidade.imdb)) ||
+         pendItem == indiceItem;
+}
+
+// Casa (2026-12-27): see epTextoVivo. 1 = name, minutes, synopsis and photo of this season's episodes are the final ones.
+int desc_ep_pronto(int indiceItem, int temporada) {
+  CatItem identidade;
+  int pronto;
+  if (pendItem == indiceItem) return 0;
+  pthread_mutex_lock(&epEstadoTrava);
+  pronto = !epTextoVivo || epTextoPronta(temporada);
+  pthread_mutex_unlock(&epEstadoTrava);
+  if (pronto || !cat_copiar_item(indiceItem, &identidade)) return pronto;
+  pthread_mutex_lock(&epEstadoTrava);
+  pronto = !epTextoVivo || strcmp(epTextoId, identidade.imdb) != 0 || epTextoPronta(temporada);
+  pthread_mutex_unlock(&epEstadoTrava);
+  return pronto;
+}
+
+// Casa (2026-12-27): see epElencoVivo. 1 = the cast of this item can still change by itself; 0 = what the catalog holds is final.
+int desc_elenco_carregando(int indiceItem) {
+  CatItem identidade;
+  return (epElencoVivoDe(NULL) && cat_copiar_item(indiceItem, &identidade) && epElencoVivoDe(identidade.imdb)) ||
          pendItem == indiceItem;
 }
 
@@ -10747,7 +11273,7 @@ static void pedirTmdb(long tmdbId, const char *tipo, int semente) {
 }
 void desc_pedir_titulo_tmdb(long tmdbId, const char *tipo) { pedirTmdb(tmdbId, tipo, 0); }
 
-void desc_pedir_titulo(const char *imdb) {
+static void pedirTituloTipo(const char *imdb, const char *tipo) {
   char id[24];
   const char *dp;
   if (!imdb || imdb[0] != 't' || sobFioVivo) return;
@@ -10757,8 +11283,16 @@ void desc_pedir_titulo(const char *imdb) {
             if (k >= sizeof id) k = sizeof id - 1;
             memcpy(id, imdb, k); id[k] = 0; }
   else snprintf(id, sizeof id, "%s", imdb);
-  snprintf(sobTipo, sizeof sobTipo, "%s", sobIdTemEpisodio(imdb) ? "series" : "");
-  if (sobIndiceDoTipo(id) >= 0) return;   // we already have it in the requested type
+  // Casa (2026-12-26): a type given by the caller (a typed deep link, a page reopened with its proven type) wins.
+  if (tipo && (!strcmp(tipo, "series") || !strcmp(tipo, "movie"))) snprintf(sobTipo, sizeof sobTipo, "%s", tipo);
+  else snprintf(sobTipo, sizeof sobTipo, "%s", sobIdTemEpisodio(imdb) ? "series" : "");
+  // We already have it in the requested type. The untyped callers looked it up themselves; a typed one may be
+  // standing on the OTHER item with the same id, so the one of the right type is handed to desc_titulo_pronto.
+  { int j = sobIndiceDoTipo(id);
+    if (j >= 0) {
+      if (tipo && sobTipo[0]) { sobSessao = nv_perfil_sessao_ler(); sobIndice = j; }
+      return;
+    } }
   sobTemSemente = 0;
   snprintf(sobId, sizeof sobId, "%s", id);
   sobTmdb = 0;
@@ -10768,6 +11302,10 @@ void desc_pedir_titulo(const char *imdb) {
   if (pthread_create(&sobFio, NULL, buscarTitulo, NULL) != 0) sobFioVivo = 0;
   else pthread_detach(sobFio);
 }
+void desc_pedir_titulo(const char *imdb) { pedirTituloTipo(imdb, NULL); }
+// Casa (2026-12-26): G600. The same with a known type: opens (or creates) the item of THAT type, never the other
+// item with the same id.
+void desc_pedir_titulo_tipo(const char *imdb, const char *tipo) { pedirTituloTipo(imdb, tipo); }
 
 // Like desc_pedir_titulo/_tmdb, but with what the click already knew. With no poster or no name it falls back to the usual path (the page waits for the /meta).
 //   imdb "tt...": the title enters the catalog NOW and the router opens it on the next frame. `tipo` is the click's ("movie"/"series"; "tv" also works) and MUST
@@ -10868,6 +11406,7 @@ void desc_abrir_sessao(void) {
   pendItem = -1;
   // The episode request in flight belongs to the previous session: it yields and does not publish.
   pthread_mutex_lock(&epPedidoTrava);
+  epElencoConcluir(epGeracao);   // Casa (2026-12-27): before the bump, it goes by generation
   epGeracao++; epVivoDefinir(0, NULL);
   pthread_mutex_unlock(&epPedidoTrava);
   pthread_mutex_lock(&vtTrava);

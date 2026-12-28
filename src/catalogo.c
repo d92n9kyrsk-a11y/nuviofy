@@ -283,7 +283,7 @@ static void mudou(void) { __atomic_add_fetch(&catMudancas, 1u, __ATOMIC_RELEASE)
 // kept separate, by stable identity, so that a catalog swap does not turn an index into an identity, and
 // so that a high progress does not mask a known real history.
 typedef struct {
-  char imdb[32];
+  char imdb[sizeof(((CatItem *)0)->imdb)];   // Casa (2026-12-28): the item's own size, or two long add-on ids would share a key
   char tipo[8];
   int conhecido;
   int visto;
@@ -329,16 +329,6 @@ unsigned long long cat_historico_geracao(void) {
   return g;
 }
 
-static void id_base(const char *origem, char *destino, size_t tam) {
-  size_t n = 0;
-  if (!destino || tam == 0) return;
-  if (origem) {
-    while (origem[n] && origem[n] != ':' && n + 1 < tam) n++;
-    memcpy(destino, origem, n);
-  }
-  destino[n] = 0;
-}
-
 static const char *tipo_base(const char *tipo) {
   if (tipo && (!strcmp(tipo, "series") || !strcmp(tipo, "show"))) return "series";
   return "movie";
@@ -359,11 +349,13 @@ static unsigned hist_hash(const char *id, const char *tipo) {
 }
 
 static int historico_pos(const char *imdb, const char *tipo, int criar) {
-  char id[32];
+  char id[sizeof historico[0].imdb];
   const char *tb = tipo_base(tipo);
   unsigned b;
   int k;
-  id_base(imdb, id, sizeof id);
+  // Casa (2026-12-28): the title id of idbase.h, and not the cut at the first ':', which made "kitsu:41370" and
+  // "kitsu:7442" the same "kitsu": marking one anime watched marked every other anime of that site (AN1).
+  idbase_copiar(imdb, id, sizeof id);
   if (!id[0]) return -1;
   b = hist_hash(id, tb) % HIST_BALDES;
   for (k = 0; k < HIST_BALDES; k++, b = (b + 1) % HIST_BALDES) {
@@ -1706,9 +1698,10 @@ static int podarContinuar(int (*quer)(const CatItem *, const void *), const void
 }
 
 static int mesmaObraQue(const CatItem *c, const void *u) {
-  char a[32], b[32];
-  id_base(c->imdb, a, sizeof a);
-  id_base((const char *)u, b, sizeof b);
+  // Casa (2026-12-28): idbase.h here too, or removing one anime removed every anime of the same site (AN1).
+  char a[sizeof c->imdb], b[sizeof c->imdb];
+  idbase_copiar(c->imdb, a, sizeof a);
+  idbase_copiar((const char *)u, b, sizeof b);
   return a[0] && !strcmp(a, b);
 }
 

@@ -183,14 +183,17 @@ static float fraseLinha(void) { return (float)txt_linha(TXT_G28R, "Ag", 255, 255
 
 // One line, never wider than maxW, centred on `yc`. `alinha`: 0 left, 1 centre, 2 right of [x, x + maxW].
 // The colour is part of the text cache key, so it is always one of a few fixed inks; fades use `a`.
-static void tx(TxtEstilo e, const char *s, int tinta, float x, float yc, float maxW, int alinha, float a) {
+static void txCrua(TxtEstilo e, const char *s, int tinta, float x, float yc, float maxW, int alinha, float a) {   // a team, a player: never translated
   TxtLinha l;
   float dx = 0.0f;
   if (!s || !s[0] || maxW <= 0.0f) return;
-  l = txt_linha_corta(e, s, tinta, tinta, tinta, 255, maxW);
+  l = txt_linha_corta_crua(e, s, tinta, tinta, tinta, 255, maxW);
   if (alinha == 1) dx = (maxW - (float)l.w) * 0.5f;
   else if (alinha == 2) dx = maxW - (float)l.w;
   txt_desenhar_alpha(l, x + dx, yc - (float)l.h * 0.5f, a);
+}
+static void tx(TxtEstilo e, const char *s, int tinta, float x, float yc, float maxW, int alinha, float a) {
+  txCrua(e, s ? i18n(s) : s, tinta, x, yc, maxW, alinha, a);
 }
 
 // botao_pilula does not cut its label: a long channel name would leave the button. Cuts `s` in place
@@ -822,14 +825,14 @@ static void desenharLinha(const SpItem *it, float y, float f, float x0, float w)
   xNomeIni = xh + SP_HORA_W + SP_GAP;
   xe = cx - SP_PLACAR_W * 0.5f - SP_ESCUDO;
   xNomeFim = xe - SP_GAP;
-  tx(TXT_G28B, j->casa.curto[0] ? j->casa.curto : j->casa.nome, tinta, xNomeIni, yc, xNomeFim - xNomeIni, 2, 1.0f);
+  txCrua(TXT_G28B, j->casa.curto[0] ? j->casa.curto : j->casa.nome, tinta, xNomeIni, yc, xNomeFim - xNomeIni, 2, 1.0f);
   escudo(&j->casa, xe, yc, SP_ESCUDO, tom, 1.0f);
   placar(TXT_G28B, j, tinta, cx, yc, jogoAberto(j) || j->estado == SPORT_FIM ? 1.0f : 0.6f);
   xe = cx + SP_PLACAR_W * 0.5f;
   escudo(&j->fora, xe, yc, SP_ESCUDO, tom, 1.0f);
   xNomeIni = xe + SP_ESCUDO + SP_GAP;
   xNomeFim = x0 + w - SP_PAD - SP_ESTRELA - SP_GAP;
-  tx(TXT_G28B, j->fora.curto[0] ? j->fora.curto : j->fora.nome, tinta, xNomeIni, yc, xNomeFim - xNomeIni, 0, 1.0f);
+  txCrua(TXT_G28B, j->fora.curto[0] ? j->fora.curto : j->fora.nome, tinta, xNomeIni, yc, xNomeFim - xNomeIni, 0, 1.0f);
   if (it->segue)
     gfx_icone((GfxRect){ x0 + w - SP_PAD - SP_ESTRELA, yc - SP_ESTRELA * 0.5f, SP_ESTRELA, SP_ESTRELA },
               "aj_star", c, c, c, 0.9f);
@@ -949,7 +952,7 @@ static void desenharTabela(float x, float y, int cap, float a) {
       snprintf(s, sizeof s, "%d", l->pos);
       tx(e, s, tinta, x + SP_D_PAD, yc, SP_D_POS_W, 2, a);
     }
-    tx(e, l->nome, tinta, nomeX, yc, nomeW, 0, a);
+    txCrua(e, l->nome, tinta, nomeX, yc, nomeW, 0, a);
     snprintf(sj, sizeof sj, "%d", l->jogos);
     snprintf(sg, sizeof sg, l->saldo > 0 ? "+%d" : "%d", l->saldo);
     snprintf(pt, sizeof pt, "%d", l->pontos);
@@ -1176,7 +1179,7 @@ void sportui_desenhar(Uint32 agora) {
       const SpItem *it = &itens[i];
       float y = SP_LISTA_Y + it->y - rol;
       if (y > SP_LISTA_Y + vh || y + SP_ALT < SP_LISTA_Y) continue;
-      if (it->jogo < 0) tx(TXT_V2_36B, it->meus ? i18n(it->titulo) : it->titulo, SP_TINTA, x0, y + 22.0f, w, 0, 1.0f);
+      if (it->jogo < 0) txCrua(TXT_V2_36B, it->meus ? i18n(it->titulo) : it->titulo, SP_TINTA, x0, y + 22.0f, w, 0, 1.0f);
       else desenharLinha(it, y, fItem[i], x0, w);
     }
     gfx_sem_recorte();

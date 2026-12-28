@@ -153,6 +153,23 @@ int main(void) {
       ok(audioesc_escolher_com(u, 3, NULL, "it", "", "ko", &o) == 2 && o == AUDIOESC_INGLES,
          "original known and missing: English before a language nobody asked for"); }
   }
+  // Casa (2026-12-27): the two Spanish.
+  { AudioCand e[] = {
+      A("es-ES", "aac", "Castellano", 2, 0, 1),
+      A("en", "aac", "English", 2, 0, 1),
+      A("spa", "aac", "Spanish", 2, 0, 1),
+      A("es-419", "A_DTS", "Latino", 6, 1, 1),
+    };
+    ok(audioesc_escolher_com(e, 4, NULL, "es-419", "", "", &o) == 3, "Latin: the Latin track, even in DTS");
+    ok(audioesc_escolher_com(e, 4, NULL, "es-ES", "", "", &o) == 0, "Spain: the one from Spain");
+    ok(audioesc_escolher_com(e, 4, NULL, "es", "", "", &o) == 0, "plain Spanish: the file's order, as before");
+    ok(audioesc_escolher_com(e, 3, NULL, "es-419", "", "", &o) == 2, "no Latin track: the plain Spanish one");
+    ok(audioesc_escolher_com(e, 2, NULL, "es-419", "en", "", &o) == 1 && o == AUDIOESC_PREF2,
+       "only the other Spanish: the second language comes first");
+    ok(audioesc_escolher_com(e, 2, NULL, "es-419", "", "en", &o) == 0 && o == AUDIOESC_PREF1,
+       "only the other Spanish and no second language: it still beats the original");
+    ok(audioesc_escolher_com(e, 4, NULL, "en", "es-419", "", &o) == 1, "the first language stays first");
+    ok(audioesc_escolher_com(e, 1, NULL, "fr", "es-419", "ja", &o) == 0 && o == AUDIOESC_PREF2, "as a second language too"); }
   printf(falhas ? "audioescolha: %d FAIL(S)\n" : "audioescolha: ok\n", falhas);
   return falhas != 0;
 }

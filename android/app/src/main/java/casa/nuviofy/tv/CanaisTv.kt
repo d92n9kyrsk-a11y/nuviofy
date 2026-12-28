@@ -43,6 +43,13 @@ object CanaisTv {
         return true
     }
 
+    // Casa (2026-12-28): leaving the app kills the process (NuvioActivity.onDestroy): the row queued a moment before gets
+    // the time to be written, never more than this.
+    fun terminar() {
+        if (pedido == 0) return
+        try { fila.submit {}.get(1500, TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+    }
+
     // The TvProvider can refuse right after the TV is turned on: three more tries, one minute apart. No TvProvider at
     // all (phones, some boxes) or permission refused: there is simply no row.
     private fun fazer(app: Context, texto: String, n: Int, restam: Int) {
@@ -92,6 +99,7 @@ object CanaisTv {
         // 0 rows = the launcher's data was cleared: the channel is made again.
         if (velho >= 0 && cr.update(TvContract.buildChannelUri(velho), v, null, null) > 0) {
             p.edit().putLong("id", velho).apply()
+            visivel(ctx, velho)
             return velho
         }
         val uri = cr.insert(TvContract.Channels.CONTENT_URI, v) ?: return -1
@@ -101,6 +109,18 @@ object CanaisTv {
         TvContract.requestChannelBrowsable(ctx, id)
         Log.i("nuvio", "[canaltv] row created: $id")
         return id
+    }
+
+    // Casa (2026-12-28): the launcher decides whether the row is shown; a hidden one looks exactly like a row never written.
+    @Volatile private var visivelDito = -1
+    private fun visivel(ctx: Context, id: Long) {
+        val v = try {
+            ctx.contentResolver.query(TvContract.buildChannelUri(id), arrayOf(TvContract.Channels.COLUMN_BROWSABLE),
+                null, null, null)?.use { c -> if (c.moveToFirst()) c.getInt(0) else -1 } ?: -1
+        } catch (_: Exception) { -1 }
+        if (v == visivelDito) return
+        visivelDito = v
+        Log.i("nuvio", "[canaltv] row $id shown by the launcher: ${if (v < 0) "not known" else if (v == 1) "yes" else "no"}")
     }
 
     private fun abrirApp(ctx: Context): String {

@@ -1176,7 +1176,7 @@ static int melhorAuto(const AutoPref *a, int total, const Stream *(*item)(int, v
   const char *c = "", *ci;
   // Casa (05/12/2026): with HDR set to "Avoid", the remembered release must not
   // bring an HDR source back; the normal ranking then picks the plain one.
-  int evitarHdr = ajustes_fonte_hdr() == 2;
+  int evitarHdr = stream_pref_hdr() == 2;
   for (i = 0; i < total; i++) {
     const Stream *s = item(i, ctx);
     if (evitarHdr && stream_e_hdr(s)) continue;
@@ -1297,7 +1297,7 @@ static int bingeTocando(const char *id, int total, const Stream *(*item)(int, vo
   if (!base[0] || !p.bingeGroup[0] || strcmp(base, p.id)) return -1;
   // Broad groups share releases: use the playing release/audio to break ties.
   // Casa (05/12/2026): with HDR set to "Avoid" the next episode skips HDR too.
-  int evitarHdr = ajustes_fonte_hdr() == 2;
+  int evitarHdr = stream_pref_hdr() == 2;
   for (i = 0; i < total; i++) {
     const Stream *s = item(i, ctx);
     if (!s || strcmp(s->bingeGroup, p.bingeGroup) || (podeTocar && !podeTocar(i, 1, ctxPode))) continue;

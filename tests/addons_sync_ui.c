@@ -1,5 +1,7 @@
 #include "addonsui.h"
 #include "ilha.h"
+#include "confirma.h"
+#include "addons.h"
 #include "fontefalha.h"
 #include <string.h>
 #include <assert.h>
@@ -15,7 +17,15 @@ void stream_filtro_atualizar(void) { reapplied++; }
 
 int addons_n(void) { return total; }
 void addons_sondar_manifestos(void) {}
-void addons_alternar(int i) { assert(i >= 0 && i < total); trocas++; }
+int addons_alternar(int i) { assert(i >= 0 && i < total); trocas++; return 1; }
+// The add-on test (one worker per add-on) is not what this file checks: it finds nothing to ask.
+AddonsConsulta *addons_consulta_capturar(void) { return NULL; }
+void addons_consulta_liberar(AddonsConsulta *c) { (void)c; }
+int addons_consulta_n(const AddonsConsulta *c) { (void)c; return 0; }
+int addons_consulta_stream(const AddonsConsulta *c, int i, char *b, unsigned n) { (void)c; (void)i; (void)b; (void)n; return 0; }
+int addons_consulta_teste(const AddonsConsulta *c, int i, int s, int (*f)(void *), void *x, unsigned *ms, int *u) {
+  (void)c; (void)i; (void)s; (void)f; (void)x; (void)ms; (void)u; return -2;
+}
 void sync_sujar_addons(const char *u) { (void)u; }
 int addons_ativo(int i) { (void)i; return 1; }
 const char *addons_nome(int i) { (void)i; return "x"; }
@@ -39,6 +49,12 @@ const char *i18n(const char *s) { return s; }
 void ilha_avisar(const char *k, int t, const char *i, const char *s, unsigned ms, int tecla) {
   (void)k; (void)t; (void)i; (void)s; (void)ms; (void)tecla; avisos++;
 }
+// Casa (2026-12-27): the shared confirmation window, held here until the test answers it.
+static ConfirmaFn sim; static int simArg, perguntas;
+void confirma_abrir(const char *o, const char *p, const char *t, const char *s, ConfirmaFn fn, int arg) {
+  (void)o; (void)p; (void)t; (void)s; sim = fn; simArg = arg; perguntas++;
+}
+int addons_fornece(int i, int oque) { (void)i; (void)oque; return 1; }
 static void tecla(SDL_Keycode k) {
   SDL_Event e = {0}; e.type = SDL_KEYDOWN; e.key.keysym.sym = k; addonsui_evento(&e);
 }
@@ -54,16 +70,16 @@ int main(void) {
       tecla(SDLK_RETURN); assert(trocas == t && addonsui_foco() == 0);      // opens its page
       tecla(SDLK_RETURN); assert(trocas == t + 1);
       tecla(SDLK_DOWN); tecla(SDLK_RETURN); assert(abertos == a + 1);
-      tecla(SDLK_DOWN); tecla(SDLK_RETURN); assert(editados == e);          // only arms
-      tecla(SDLK_UP); tecla(SDLK_DOWN); tecla(SDLK_RETURN); assert(editados == e);
-      tecla(SDLK_RETURN); assert(editados == e + 1 && addonsui_foco() == 1);
+      tecla(SDLK_DOWN); tecla(SDLK_RETURN); assert(editados == e && sim);   // only asks
+      tecla(SDLK_RETURN); assert(editados == e);                                                // a second OK is not a yes
+      sim(simArg); assert(editados == e + 1 && addonsui_foco() == 1);
       total = n; }
     addonsui_ponteiro(n + 1, 0); assert(addonsui_foco() == n + 1);
     tecla(SDLK_KP_ENTER); assert(pedidos == (n == 2 ? 2 : 3));
     addonsui_abrir();
     for (int i = 0; i < n + 5; i++) tecla(SDLK_DOWN);
-    assert(addonsui_foco() == n + 2);
-    tecla(SDLK_UP); assert(addonsui_foco() == n + 1);
+    assert(addonsui_foco() == n + 3);                 // the last row is "Test sources"
+    tecla(SDLK_UP); tecla(SDLK_UP); assert(addonsui_foco() == n + 1);
     tecla(SDLK_DOWN); tecla(SDLK_RETURN);
     assert(addonsui_ao_vivo() && addonsui_foco() == 0);
     int old = trocas, oldPedidos = pedidos;

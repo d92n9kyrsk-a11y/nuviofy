@@ -47,6 +47,9 @@ typedef enum {
 // state is already valid without a call (destination = MENU_INICIO, bar out).
 int  menu_iniciar(void);
 
+// Casa (2026-12-27): 0 to 1, how lit the blue dot on the Settings icon is (ajustes_novidades_icone, passed on by app.c).
+void menu_ajustes_novidade(float a);
+
 // Slides the bar in AND hands focus to it. Calling it with the menu already open does nothing,
 // so it is safe to wire straight to LEFT on the home.
 void menu_abrir(void);
@@ -94,6 +97,11 @@ const char *menu_rotulo(int destino);
 // Consumes the flag, like menu_mudou_destino. It is not a MenuDestino on purpose: switching
 // profile is not an app tab, it is an action that sends the person back to the selection screen.
 int  menu_pediu_trocar(void);
+// Casa (2026-12-27): R85, the menu under the profile circle of the top bar (menu_perfil.inc). The profile_index chosen
+// there, once, -1 with no request (whoever reads it goes through the choice screen, which asks for the PIN), and 1 once
+// when the profile's settings were asked for.
+int  menu_pediu_perfil(void);
+int  menu_pediu_ajustes_perfil(void);
 void menu_pedir_trocar(void);   // Casa (2026-12-15): Settings > Profile opens the chooser
 // Dinamica layout: index of col_folder of the Streaming folder chosen on the bar (the "Streaming"
 // row lives there in this layout), once; -1 with no request. Whoever reads it opens the collection
@@ -148,11 +156,21 @@ void menu_topo_geo(MenuTopoGeo *g);
 #define NV_MENU_PILULA_SETA  26.0f   // arrow width before the pill
 #define NV_MENU_PILULA_VAO   16.0f
 int   menu_pilula_rect(float *x, float *y, float *w, float *h);
-// Casa (2026-12-18): 1 if the top bar was drawn in the last frames, with its left edge (track included) and the right
-// edge of the profile circle, in REAL px. Opera's clock island opens its wide states (greeting, premiere and friend
-// cards) in the room between the two.
+#ifdef NV_TOUCH_UI
+// Casa (2026-12-26): phone only. app.c says every frame whether the Home is the page on screen (no title page or "See all"
+// over it): there the menu shows its pill with menu and Search when no bar or rail is drawn.
+void  menu_telefone_home(int naHome);
+// 1 and the pill's right edge (px of the REAL screen) while it is on screen: a wide clock island stops before it.
+int   menu_telefone_direita(float *x);
+#endif
+// Casa (2026-12-18): 1 if the top bar was drawn in the last frames, with its left edge (track included) and where the
+// room to its left starts, in REAL px.
 int   menu_topo_esquerda(float *x, float *avatarDir);
 int   menu_topo_direita(float *xd);   // Casa (2026-12-19): right edge of the top bar, REAL px
+// Casa (2026-12-27): R85. The bar's height in REAL px (the profile circle and the clock are exactly as tall), and the
+// left edge of the profile circle while the bar is on screen: the clock stands to its left, else in the corner.
+float menu_topo_altura(void);
+int   menu_topo_perfil(float *x);
 // 1 in the Dinamica layout: the pill says the section name, so the menu screens (Explorar, Busca,
 // Biblioteca, Agenda, Perfil, Ajustes) do NOT draw their own large title: it would be duplicated
 // behind it.

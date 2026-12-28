@@ -30,7 +30,7 @@
 #define ESPERA_SUPERFICIE_MS 4000.0
 
 enum { PARADO, PREPARA, SOBE, MOSTRA, SAI, FIM };   // SOBE: the first picture is on its way to the screen
-static atomic_int estado, sairMs, sairZoom, parar;
+static atomic_int estado, sairMs, sairZoom, parar, pousou;   // pousou: the hat has come to rest
 static double pedidoEm;                 // written before `estado` leaves PARADO
 static char arquivo[512];
 static ANativeWindow *janela;
@@ -40,6 +40,7 @@ static double agoraMs(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, 
 
 int natal_visivel(void) { int e = atomic_load(&estado); return e == MOSTRA || e == SAI; }
 int natal_cobre(void) { return natal_visivel() || atomic_load(&estado) == SOBE || (atomic_load(&estado) == PREPARA && agoraMs() - pedidoEm < ESPERA_SUPERFICIE_MS); }
+int natal_inteira(void) { int e = atomic_load(&estado); return (e != SOBE && e != MOSTRA) || atomic_load(&pousou); }
 int natal_sair(uint32_t ms, int zoom) {
   int e = PREPARA;
   if (atomic_compare_exchange_strong(&estado, &e, FIM)) return 0;   // the app was faster than the surface
@@ -170,6 +171,7 @@ static void *desenhista(void *u) {
     for (k = 0; k < passos; k++) natal_passo();
     vividos += passos;
     f = natal_quadro_atual();
+    if (f >= natal_quadro_ultimo()) atomic_store(&pousou, 1);
     if (natal_figura(f) != naTela && (k = apanhar(f)) >= 0) {
       int fq = fila[k].f, pw, ph;
       if (natal_figura(fq) != naTela && natal_medida(fq, &pw, &ph)) { natal_dar_quadro(fq, fila[k].px, pw * 4); naTela = natal_figura(fq); }

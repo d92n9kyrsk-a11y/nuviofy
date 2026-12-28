@@ -111,7 +111,8 @@ int main(void) {
     f = fopen(nome, "w"); assert(f); fputs(buf, f); fclose(f); }
   assert(ajustes_perfil_restaurar(2) == 1);
   assert(valor[AJ_MENU_TOPO] == 0);
-  assert(ajustes_menu_topo() == 0);
+  // Casa (2026-12-26): the Nuviofy home (default) has its own top bar, governed by AJ_BARRA_TOPO, since 2026-12-07.
+  assert(ajustes_home_nuviofy() || ajustes_menu_topo() == 0);
 
   // The copy carries no device line and no local key with "-".
   { char *t = dados_ler("ajustes-p1.txt");

@@ -61,13 +61,37 @@ static const char *uxBloco(int op) {
 enum { AJA_FUNDO = 0, AJA_POSTER, AJA_LOGO };
 static int ajArteFundoN = 12;
 static int ajArteSoAmostra;   // 1 = ignora o catalogo e usa so a amostra embarcada   // titulo atras da tela (ajustes_teste_arte)
+// Casa (2026-12-28): R81: the title n of the catalog for the previews; in a kids profile the first one from there on that may be shown.
+// The last answers are kept: a scene asks for the same few titles at every frame.
+static const CatItem *ajCatN(int n) {
+  static struct { int n, idx; } mem[64];
+  static unsigned cr, ir;
+  const int total = cat_n();
+  int i, m;
+  if (total <= 0) return NULL;
+  n = (n % total + total) % total;
+  if (!nv_idade_ativa()) return cat_item(n);
+  if (cr != cat_revisao() || ir != nv_idade_revisao()) {
+    cr = cat_revisao(); ir = nv_idade_revisao();
+    for (i = 0; i < 64; i++) mem[i].n = -1;
+  }
+  m = n % 64;
+  if (mem[m].n != n) {
+    mem[m].n = n; mem[m].idx = -1;
+    for (i = 0; i < total; i++) {
+      const CatItem *c = cat_item((n + i) % total);
+      if (c && !nv_idade_oculta(c)) { mem[m].idx = (n + i) % total; break; }
+    }
+  }
+  return mem[m].idx >= 0 ? cat_item(mem[m].idx) : NULL;
+}
 static const char *ajArte(int tipo, int n) {
   static char buf[8][1100];
   static int k;
   char *b;
   if (n < 0) n = 0;
   if (cat_n() > 0 && !ajArteSoAmostra) {
-    const CatItem *c = cat_item(n % cat_n());
+    const CatItem *c = ajCatN(n);
     if (c) {
       const char *s = tipo == AJA_POSTER ? c->poster : tipo == AJA_LOGO ? c->logo : c->backdrop;
       if (s[0]) return s;
@@ -491,7 +515,7 @@ static int ajSegmentada(int op) {
   int n;
   // Casa (2026-12-11): Nuviofy has one style for every choice, the glass window (owner).
   if (ajNuvAtivo()) return 0;
-  if (op == AJ_HOME_LAYOUT) return 0;   // Casa (2026-12-18): its positions are not its values (ajOrdemValor); the editor handles that
+  if (ajOrdemPropria(op)) return 0;   // Casa (2026-12-18): its positions are not its values (ajOrdemValor); the editor handles that
   if (op < 0 || ajIptvMenu(op) || ajTipo(op) != AJL_ESC || op == AJ_LEG_LINGUA || op == AJ_LEG_LINGUA2 || op == AJ_AUD_LINGUA || op == AJ_AUD_LINGUA2 || op == AJ_FUNDO ||
       op == AJ_INTERFACE_MODO /* o seletor com alvos proprios permite sair de TV usando so o toque */ ||
       op == AJ_LOGO_APP /* abre o seletor com miniaturas de 64 px, como o icone do app */) return 0;
@@ -600,7 +624,6 @@ static int ajReguaMover(int op, int v, int dx, int dy) {
   if (col >= n) col = n - 1;
   return L[col];
 }
-static int ajTemaNovo(int v) { return v >= 16 && v <= 21; }
 // Bolinha de um acento fixo: 56 (o mockup a 1,15x); a em foco 1,18x com o
 // anel escuro de 3 e o claro de 2 por fora; a gravada leva o visto na tinta.
 static void aj2Bolinha(int v, float cx, float cy, int foco, int gravada, float a) {
@@ -616,11 +639,7 @@ static void aj2Bolinha(int v, float cx, float cy, int foco, int gravada, float a
     float k = TEMA_ACENTO[v].fam == 'c' ? 18.0f / 255.0f : 1.0f;
     gfx_icone((GfxRect){ cx - 12, cy - 12, 24, 24 }, "aj_check", k, k, k, a);
   }
-  if (ajTemaNovo(v)) {   // as seis novas: o ponto claro no canto
-    float px = cx + d * 0.5f * 0.707f, py = cy - d * 0.5f * 0.707f;
-    gfx_cor((GfxRect){ px - 8.5f, py - 8.5f, 17, 17 }, 0.5f, 0.055f, 0.059f, 0.071f, 0.95f * a); // vidro-ok: slider knob
-    gfx_cor((GfxRect){ px - 6, py - 6, 12, 12 }, 0.5f, 0.953f, 0.949f, 0.937f, a);
-  }
+  // Casa (2026-12-27): the light dot of the six "new" colours is gone: it never went out, and new now has one sign, the blue dot.
 }
 // Cor que a dinamica `v` tiraria da arte `url` agora (a paleta, se ja ha);
 // sem paleta, a da cena.
@@ -924,8 +943,9 @@ static void ajDesenharIndice(void) {
     if (foco) { if (!gfx_foco_placa(r, .5f, 1, 1)) ajNeutro(r, 29.0f, 0.14f, 0.169f, 0.176f, 0.204f, 1); }
     else if (sel) gfx_cor((GfxRect){ r.x + 7.0f, r.y + 26.5f, 5, 5 }, 0.5f, ar, ag, ab, 1);
     ajIcone(icone, r.x + 20.0f, r.y + 16.0f, 26.0f, al);
-    { TxtLinha t = ajTxtC(TXT_AJ_ITEM, titulo, r.w - 82.0f);
-      txt_desenhar_alpha(t, r.x + 62.0f, r.y + (58.0f - t.h) * 0.5f, al); }
+    { TxtLinha t = ajTxtC(TXT_AJ_ITEM, titulo, r.w - 82.0f - (j >= 2 ? novVaoSec(j - 2) : 0.0f));
+      txt_desenhar_alpha(t, r.x + 62.0f, r.y + (58.0f - t.h) * 0.5f, al);
+      if (j >= 2) novPonto(r.x + 62.0f + t.w, r.y + 29.0f, novTom(foco, 0), novASec(j - 2)); }   // Casa (2026-12-27): something new inside
     y += 62.0f;
   }
   if (indRecorte) gfx_sem_recorte();
@@ -1181,6 +1201,12 @@ static float aj2PilulaOn(int op, int ligado) {
   if (op < 0 || op >= AJ_N) return ligado ? 1.0f : 0.0f;
   return 1.0f - ajMov(op, uxValorAtual(op));   // valor 1 = Desligado (ver lig())
 }
+// Casa (2026-12-26): the knob of the Liquid Glass switch is white, so with the White accent it was lost on its own track.
+// The accents that are almost white lend the track a mid grey of the same tint; every other colour stays as it is.
+static void ajAcentoTrilho(float *r, float *g, float *b) {
+  ajustes_acento(r, g, b);
+  if (fminf(*r, fminf(*g, *b)) > 0.80f) { *r *= 0.56f; *g *= 0.56f; *b *= 0.56f; }
+}
 static float aj2PilulaEstado(int op, float xDir, float yc, int ligado, float a) {
   float on = aj2PilulaOn(op, ligado);
   TxtLinha tOff = ajTxt(TXT_V3_PILL, "Desligado");
@@ -1191,10 +1217,7 @@ static float aj2PilulaEstado(int op, float xDir, float yc, int ligado, float a) 
     float th = 50.0f, tw = th * 137.0f / 60.0f, ar, ag, ab;
     TxtLinha tOnC = ajTxt(TXT_V3_PILL, "Ligado");
     float wt = anim_mistura((float)tOff.w, (float)tOnC.w, on);
-    ajustes_acento(&ar, &ag, &ab);
-    // Casa (2026-12-26): the knob of their switch is white, so with the White accent it was lost on its own track. The
-    // accents that are almost white lend the track a mid grey of the same tint; every other colour stays as it is.
-    if (fminf(ar, fminf(ag, ab)) > 0.80f) { ar *= 0.56f; ag *= 0.56f; ab *= 0.56f; }
+    ajAcentoTrilho(&ar, &ag, &ab);
     if (gfx_lg_interruptor(op, (GfxRect){ xDir - tw, yc - th * 0.5f, tw, th }, ligado, inativa(op), ar, ag, ab, a)) {
       if (on < 0.995f) txt_desenhar_alpha(tOff, xDir - tw - 18.0f - tOff.w, yc - tOff.h * 0.5f, 0.62f * (1.0f - on) * a);
       if (on > 0.005f) txt_desenhar_alpha(tOnC, xDir - tw - 18.0f - tOnC.w, yc - tOnC.h * 0.5f, on * a);
@@ -1332,7 +1355,7 @@ static void ajDesenharLinha(int item, float y, float f, float a) {
   float cauda = 0;
   // O valor usa o que o rotulo deixa (A3: a linha e larga; cortar o valor com
   // espaco sobrando era o "Back to home (minimize..." da captura em Montserrat).
-  float rotFim = ln.x + 22.0f + recuo + (float)txt_largura(TXT_V3_LN, rotuloOpcao(op)) + 28.0f;
+  float rotFim = ln.x + 22.0f + recuo + (float)txt_largura(TXT_V3_LN, rotuloOpcao(op)) + 28.0f + novVaoOp(op);
 #define AJ_VMAX(xx) ((xx) - rotFim < 160.0f ? 160.0f : (xx) - rotFim)
   if (a <= 0.004f) return;
   // O texto da lista some quando o editor entra por cima (a lista fica so
@@ -1434,7 +1457,7 @@ static void ajDesenharLinha(int item, float y, float f, float a) {
     gfx_cor((GfxRect){ cx, y + 10.0f, 2.0f, yc - y - 10.0f }, 0, 1, 1, 1, 0.30f * aTx);
     gfx_cor((GfxRect){ cx, yc - 1.0f, 14.0f, 2.0f }, 0, 1, 1, 1, 0.30f * aTx);
   }
-  { float tx = ln.x + 22.0f + recuo, maxW = ln.w - 44.0f - recuo - cauda - 16.0f, tyc = yc;
+  { float tx = ln.x + 22.0f + recuo, maxW = ln.w - 44.0f - recuo - cauda - 16.0f - novVaoOp(op), tyc = yc;
     TxtLinha r = ajTxtC(TXT_V3_LN, rotuloOpcao(op), maxW);
     float rx;
     if (sub) tyc = y + 12.0f + 16.0f;
@@ -1449,6 +1472,9 @@ static void ajDesenharLinha(int item, float y, float f, float a) {
     }
     txt_desenhar_alpha(r, tx, tyc - r.h * 0.5f, (emFoco ? 1.0f : 0.88f) * aT);
     rx = tx + r.w;
+    // Casa (2026-12-27): the blue dot. Its room stays free without it: the marks after it do not move.
+    novPonto(rx, tyc, novTom(emFoco, 0), novAOp(op) * aTx);
+    rx += novVaoOp(op); maxW += novVaoOp(op);
     { int fm = marcaDaOpcao(op);
       if (fm >= 0) {
         float mw = marca_formato_largura((FormatoMarca)fm, 30.0f);

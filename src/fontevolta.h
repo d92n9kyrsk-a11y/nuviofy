@@ -93,6 +93,7 @@ typedef struct {
   int quadro;        // the player has already drawn a frame: the deadline no longer applies
   int conferencia;   // fontevolta_conferencia()
   unsigned desdeMs;  // desde o pedido
+  int prepara;       // Casa (2026-12-26): B55, inicio_url_prepara() of the address: a longer deadline (inicio.h)
 } FontevoltaSinais;
 int fontevolta_decidir(const FontevoltaSinais *g, const char **motivo);
 
@@ -108,6 +109,8 @@ int fontevolta_decidir(const FontevoltaSinais *g, const char **motivo);
 // automatic one because here there is no next source to fall back to: when it expires, the player shows the error, with the usual
 // exits (Abrir Fontes, Voltar). It only counts until the first frame: after ready, slow buffering does not count here.
 #define FONTE_MANUAL_PRAZO_MS 25000u
+// Casa (2026-12-26): B55, `normal` (one of the two above), or the longer one when the add-on may be preparing the video.
+unsigned fontevolta_prazo_ms(const FontevoltaSinais *g, unsigned normal);
 // 1 when the stored opening must turn into an error: loading, without "ready", without an error already shown, and past the deadline.
 // Uses the same signals as the watcher above.
 int fontevolta_abertura_vencida(const FontevoltaSinais *g, unsigned prazoMs);

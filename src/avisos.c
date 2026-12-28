@@ -18,6 +18,7 @@
 #include "segurar.h"
 #include "idioma.h"
 #include "ajustes.h"
+#include "confirma.h"   // Casa (2026-12-27)
 #include "recomenda.h"
 #include "atualizacao.h"
 #include "salvosintro.h"
@@ -28,6 +29,7 @@
 #include "agenda.h"
 #include "perfis.h"
 #include "catalogo.h"
+#include "idadefiltro.h"   // Casa (2026-12-28): R81
 #include "salvos.h"
 #include "sessao.h"
 #include "trakt.h"
@@ -55,6 +57,13 @@
 // says, no log is ever uploaded: the automatic and the manual send both see an empty URL.
 #undef NV_REC_URL
 #define NV_REC_URL ""
+// Casa (2026-12-28): so the "closed by itself" notice cannot offer to send the log (it always answered "could not
+// send"): it leads to "Report a problem", whose report already carries the session that fell (logrede.c).
+#define AV_CRASH_RELATO 1
+#define AV_CRASH_TEXTO "Em %s o app parou sem avisar. Se quiser contar o que houve, “Relatar um problema” leva o registro daquela sessão ao seu celular."
+#else
+#define AV_CRASH_RELATO 0
+#define AV_CRASH_TEXTO "Em %s o Nuvio parou sem avisar. Se quiser, envie o registro daquela sessão para ajudar a encontrar a causa."
 #endif
 
 // The owner's channel: a file in its own repository. No new server and no
@@ -859,7 +868,7 @@ void avisos_iniciar(void) {
     { char id[72], tit[160], txt[420];
       snprintf(id, sizeof id, "crash:%s", crashQuando);
       snprintf(tit, sizeof tit, "%s", i18n("O app fechou sozinho"));
-      snprintf(txt, sizeof txt, i18n("Em %s o Nuvio parou sem avisar. Se quiser, envie o registro daquela sessão para ajudar a encontrar a causa."), crashQuando);
+      snprintf(txt, sizeof txt, i18n(AV_CRASH_TEXTO), crashQuando);
       // NO CARD AND NO TOAST AT STARTUP (owner, 23/09/2026: "remove the message to send
       // the log when entering the app, we already have the logs"). The drop only stays in
       // the Notices list, silently. Whoever turned on automatic sending keeps sending the
@@ -1270,7 +1279,7 @@ int avisos_evento(const SDL_Event *e) {
   if (k == SDLK_DOWN) { if (foco + 1 < avisos_lista_linhas()) foco++; return 1; }
   if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
     // Notice line: decided on release (a short press opens, a long press dismisses). The
-    // last one, "Dispensar todos", has nothing to hold.
+    // last one, "Excluir todos", has nothing to hold.
     if (foco < avisos_lista_n()) { okDesde = SDL_GetTicks(); if (!okDesde) okDesde = 1; }
     else soltarOk(0);
     return 1;
@@ -1310,9 +1319,9 @@ static const char *icone(int tipo) {
 // (avisos_desenhar).
 //
 // Those that have somewhere to go get the island MODAL (the pill grows, BLUE/CH+):
-// recommendation (Ver / Salvar / Dispensar), new version (Atualizar / Depois), drop
-// (Enviar registro / Agora não / Dispensar) and the owner notice (the full text;
-// Fechar / Dispensar). Voltar collapses without changing anything; "Dispensar" removes
+// recommendation (Ver / Salvar / Excluir), new version (Atualizar / Depois), drop
+// (Enviar registro / Agora não / Excluir) and the owner notice (the full text;
+// Fechar / Excluir). Voltar collapses without changing anything; "Excluir" removes
 // the item from the list for good (avisos_dispensar, avisodisp.h). The new episode
 // opens the premiere card's modal (ilhacart.c), when it is on the pill. Whoever runs
 // the button is avisos_ilha_acao.
@@ -1335,7 +1344,7 @@ static void anunciarItem(const Aviso *it) {
       e.tipo = ILHA_ACENTO; e.ms = 8000u;
       e.rosto = r->deAvatar; e.rostoNome = r->deNome[0] ? r->deNome : "?"; e.capa = r->poster;
       snprintf(m.kicker, sizeof m.kicker, i18n("Recomendação de %s"), r->deNome[0] ? r->deNome : "?");
-      snprintf(m.titulo, sizeof m.titulo, "%s", r->titulo);
+      snprintf(m.titulo, sizeof m.titulo, "%s", r->titulo); m.cru = 1;
       { char nota[24] = "";
         if (r->nota > 0) snprintf(nota, sizeof nota, " · IMDb %d,%d", r->nota / 10, r->nota % 10);
         snprintf(m.linha, sizeof m.linha, "%s%s%s%s", i18n(!strncmp(r->tipo, "series", 6) ? "Série" : "Filme"),
@@ -1354,7 +1363,7 @@ static void anunciarItem(const Aviso *it) {
       snprintf(m.botaoIcone[0], sizeof m.botaoIcone[0], "play");
       snprintf(m.botao[1], sizeof m.botao[1], "%s", i18n("Salvar"));
       snprintf(m.botaoIcone[1], sizeof m.botaoIcone[1], "aj_bookmark");
-      snprintf(m.botao[2], sizeof m.botao[2], "%s", i18n("Dispensar"));
+      snprintf(m.botao[2], sizeof m.botao[2], "%s", i18n("Excluir"));
       e.modal = &m;
       break; }
     case AV_AGENDA: {
@@ -1388,7 +1397,7 @@ static void anunciarItem(const Aviso *it) {
       // exist, so the notice names the Settings path that works with the arrows and OK instead. Built from
       // strings that are already translated, so no new text.
       { static char via[192];
-        snprintf(via, sizeof via, "%s \xe2\x80\xba %s \xe2\x80\xba %s", i18n("Ajustes"), i18n("Sobre e ajuda"),
+        snprintf(via, sizeof via, "%s \xe2\x80\xba %s \xe2\x80\xba %s \xe2\x80\xba %s", i18n("Ajustes"), i18n("Sistema"), i18n("Sobre e ajuda"),   // Casa (2026-12-28): the topic is inside Sistema now
                  i18n("Atualizar o aplicativo"));
         e.dicaSemTecla = via; }
       break;
@@ -1406,13 +1415,13 @@ static void anunciarItem(const Aviso *it) {
       snprintf(m.texto, sizeof m.texto, "%s", it->texto);
       snprintf(m.icone, sizeof m.icone, "aj_triangle-alert");
       m.tipo = ILHA_ERRO; m.nBotoes = 2;
-      snprintf(m.botao[0], sizeof m.botao[0], "%s", i18n("Enviar registro"));
-      snprintf(m.botaoIcone[0], sizeof m.botaoIcone[0], "aj_send");
+      snprintf(m.botao[0], sizeof m.botao[0], "%s", i18n(AV_CRASH_RELATO ? "Relatar um problema" : "Enviar registro"));
+      snprintf(m.botaoIcone[0], sizeof m.botaoIcone[0], AV_CRASH_RELATO ? "aj_life-buoy" : "aj_send");
       snprintf(m.kicker, sizeof m.kicker, "%s", i18n("Aviso"));
       m.cabecalho = 1;
       snprintf(m.botao[1], sizeof m.botao[1], "%s", i18n("Agora não"));
       m.nBotoes = 3;
-      snprintf(m.botao[2], sizeof m.botao[2], "%s", i18n("Dispensar"));
+      snprintf(m.botao[2], sizeof m.botao[2], "%s", i18n("Excluir"));
       snprintf(m.botaoIcone[2], sizeof m.botaoIcone[2], "aj_x");
       e.modal = &m;
       break;
@@ -1426,11 +1435,13 @@ static void anunciarItem(const Aviso *it) {
         snprintf(m.titulo, sizeof m.titulo, "%s", it->titulo);
         snprintf(m.texto, sizeof m.texto, "%s", it->texto);
         snprintf(m.icone, sizeof m.icone, "aj_megaphone");
-        // "Fechar" = read (the line stays); "Dispensar" = gone and does not come back
+        // Casa (2026-12-27): "Excluir" everywhere in the notices: "Excluir" is the same word as "Fechar" in twelve
+        // languages, so the window had two buttons called "Close", one of them deleting.
+        // "Fechar" = read (the line stays); "Excluir" = gone and does not come back
         // (avisodisp.h).
         m.nBotoes = 2;
         snprintf(m.botao[0], sizeof m.botao[0], "%s", i18n("Fechar"));
-        snprintf(m.botao[1], sizeof m.botao[1], "%s", i18n("Dispensar"));
+        snprintf(m.botao[1], sizeof m.botao[1], "%s", i18n("Excluir"));
         snprintf(m.botaoIcone[1], sizeof m.botaoIcone[1], "aj_x");
         e.modal = &m;
       }
@@ -1509,10 +1520,10 @@ void avisos_ilha_acao(const char *chave, int botao) {
   } else if (!strncmp(id, "update:", 7)) {
     if (botao == 1) pediuCodigo = AVISOS_ABRIR_ATUALIZACAO;
   } else if (!strncmp(id, "crash:", 6)) {
-    if (botao == 1) enviarAgora();
+    if (botao == 1) { if (AV_CRASH_RELATO) pediuCodigo = AVISOS_ABRIR_RELATO; else enviarAgora(); }
     else if (botao == 3) { avisos_dispensar(id); return; }
   } else if (botao == 2) {
-    // O aviso do dono (e idioma, modo seguro): Fechar | Dispensar.
+    // O aviso do dono (e idioma, modo seguro): Fechar | Excluir.
     avisos_dispensar(id);
     return;
   }
@@ -1550,7 +1561,7 @@ static float larguraTextoAviso = 610.0f;
 // Casa (2026-12-22): the row heights are also asked for OUTSIDE the scaled layer (scrolling, in the update of the
 // host), where the same style has a smaller body and measures narrower: a text could count two lines there and three
 // on screen. The width of a known sentence at the last drawing brings both to the same unit.
-#define AVL_REGUA "Segure OK para dispensar"
+#define AVL_REGUA "Segure OK para excluir"
 static float reguaDesenho = 0.0f;
 static float larguraNaLista(const char *s) {
   float agora = (float)txt_largura(TXT_R_APOIO, i18n(AVL_REGUA));
@@ -1580,7 +1591,8 @@ static const char *acaoAviso(const Aviso *av) {
     case AV_PEDIDO: return i18n("OK abre Amigos para aceitar");
     case AV_AGENDA: return i18n("OK abre o título");
     case AV_UPDATE: return i18n("OK abre a atualização");
-    case AV_CRASH:  return envioEstado == 1 ? i18n("Enviando…") : envioEstado == 2 ? i18n("Registro enviado. Obrigado.")
+    case AV_CRASH:  if (AV_CRASH_RELATO) return i18n("OK abre “Relatar um problema”");
+                    return envioEstado == 1 ? i18n("Enviando…") : envioEstado == 2 ? i18n("Registro enviado. Obrigado.")
                          : envioEstado == 3 ? i18n("Não foi possível enviar. OK tenta de novo.") : i18n("OK envia o registro");
     default:        return NULL;
   }
@@ -1588,7 +1600,7 @@ static const char *acaoAviso(const Aviso *av) {
 // The lines of the foot of a row: the action, and on focus how to dismiss. Side by side when they fit, one under the
 // other when not (the narrower Avisos tab of Saved): never cut, it used to lose its end. Returns how many.
 static int linhasAcao(const Aviso *av, int focado, char l1[200], char l2[200]) {
-  const char *acao = acaoAviso(av), *hint = i18n("Segure OK para dispensar");
+  const char *acao = acaoAviso(av), *hint = i18n("Segure OK para excluir");
   l1[0] = l2[0] = 0;
   if (!focado) { if (acao) snprintf(l1, 200, "%s", acao); return acao != NULL; }
   if (!acao) { snprintf(l1, 200, "%s", hint); return 1; }
@@ -1599,7 +1611,7 @@ static int linhasAcao(const Aviso *av, int focado, char l1[200], char l2[200]) {
   return 2;
 }
 // THE FOCUSED LINE ALWAYS HAS THE ACTION LINE (06/10): this is where "Segure OK para
-// dispensar" lives. Out of focus, only what has an action draws it.
+// excluir" lives. Out of focus, only what has an action draws it.
 // Casa (2026-12-22): its room is reserved in every row, focused or not. The crash notice changes its sentence while the
 // log is being sent, so it reserves the longest of them.
 static int linhasPe(const Aviso *av) {
@@ -1610,7 +1622,7 @@ static int linhasPe(const Aviso *av) {
                               "Não foi possível enviar. OK tenta de novo." };
     for (m = 1, k = 0; k < 4; k++) {
       char junto[400];
-      snprintf(junto, sizeof junto, "%s" NV_R_SEP "%s", i18n(frases[k]), i18n("Segure OK para dispensar"));
+      snprintf(junto, sizeof junto, "%s" NV_R_SEP "%s", i18n(frases[k]), i18n("Segure OK para excluir"));
       if (larguraNaLista(junto) > larguraTextoAviso) m = 2;
     } }
   return m;
@@ -1641,7 +1653,7 @@ float avisos_lista_y(int linha, int focoLinha) {
 }
 int avisos_lista_n(void) { int k; pthread_mutex_lock(&trava); k = n; pthread_mutex_unlock(&trava); return k; }
 
-// POINTER (#99): with `focar`, each line (and "Dispensar todos", index n) becomes a
+// POINTER (#99): with `focar`, each line (and "Excluir todos", index n) becomes a
 // target clipped to [clipY0, clipY1). The focus belongs to the HOST of the list, so
 // the central or the Avisos tab of Saved decides it.
 void avisos_lista_desenhar_ptr(float x, float y0, float w, float a, int focoLinha,
@@ -1704,7 +1716,7 @@ void avisos_lista_desenhar_ptr(float x, float y0, float w, float a, int focoLinh
     else gfx_cor((GfxRect){ x + AVL_PADX, y + 16.0f, 52.0f, 52.0f }, 0.5f, .141f, .149f, .173f, a);
     gfx_icone((GfxRect){ x + AVL_PADX + 13.0f, y + 29.0f, 26.0f, 26.0f }, "aj_x",
               fr * .85f, fg * .85f, fb * .85f, a);
-    { TxtLinha t = txt_linha_corta(AVL_EST_TIT, i18n("Dispensar todos"), 243, 242, 239, 255,
+    { TxtLinha t = txt_linha_corta(AVL_EST_TIT, i18n("Excluir todos"), 243, 242, 239, 255,
                                    w - 2.0f * AVL_PADX - 70.0f);
       txt_desenhar_alpha(t, x + AVL_PADX + 70.0f, y + (AVL_TODOS_H - (float)t.h) * 0.5f, a * (f ? 1.0f : 0.72f)); }
   }
@@ -1715,6 +1727,15 @@ void avisos_lista_desenhar_ptr(float x, float y0, float w, float a, int focoLinh
 // OK on a line, for whoever hosts the list (the own panel or the Saved tab). Returns 1
 // when the line asked the host to CLOSE (the action opens something else), and 0 when
 // the list stays (channel, log sending).
+// Casa (2026-12-27): dismissing them all cannot be undone: it asks first (confirma.h).
+static void dispensarTodosSim(int arg) {
+  (void)arg;
+  avisos_dispensar_todos();
+  if (aberto && foco >= avisos_lista_linhas()) foco = 0;
+}
+void avisos_pedir_dispensar_todos(void) {
+  confirma_abrir("Avisos", "Excluir todos os avisos?", "Os avisos saem da lista e não voltam.", "Excluir", dispensarTodosSim, 0);
+}
 int avisos_lista_ok(int linha) {
   Aviso a;
   int ha = 0;
@@ -1722,8 +1743,8 @@ int avisos_lista_ok(int linha) {
   if (linha >= 0 && linha < n) { a = itens[linha]; ha = 1; }
   pthread_mutex_unlock(&trava);
   if (!ha) {
-    // The last line: "Dispensar todos". The list stays (empty) in the host.
-    if (linha == avisos_lista_n() && linha > 0) avisos_dispensar_todos();
+    // The last line: "Excluir todos". The list stays (empty) in the host.
+    if (linha == avisos_lista_n() && linha > 0) avisos_pedir_dispensar_todos();
     return 0;
   }
   switch (a.tipo) {
@@ -1733,6 +1754,7 @@ int avisos_lista_ok(int linha) {
     case AV_UPDATE: pediuCodigo = AVISOS_ABRIR_ATUALIZACAO; return 1;
     case AV_AGENDA: snprintf(pediuAbrir, sizeof pediuAbrir, "%s", a.alvo); return 1;
     case AV_CRASH:
+      if (AV_CRASH_RELATO) { pediuCodigo = AVISOS_ABRIR_RELATO; return 1; }
       if (envioEstado == 0 || envioEstado == 3) {
         if (!NV_REC_URL[0]) { envioEstado = 3; return 0; }
         envioEstado = 1;
@@ -1751,7 +1773,8 @@ int avisos_estreia_pendente(char *id, size_t tamId, char *imdb, size_t tamImdb) 
   pthread_mutex_lock(&trava);
   for (i = n - 1; i >= 0; i--)
     if (itens[i].tipo == AV_AGENDA && !itens[i].visto && itens[i].alvo[0] &&
-        !avisodisp_sessao_tem(itens[i].id)) {   // "Depois" in the modal: only in the next session
+        !avisodisp_sessao_tem(itens[i].id) &&   // "Depois" in the modal: only in the next session
+        !nv_idade_oculta_id(itens[i].alvo, 1)) {   // Casa (2026-12-28): R81: asked again at each probe, it comes when its age does
       snprintf(id, tamId, "%s", itens[i].id);
       snprintf(imdb, tamImdb, "%s", itens[i].alvo);
       achou = 1;
@@ -1781,7 +1804,7 @@ void avisos_marcar_lidos(void) {
 // --- dismiss (06/10) ---------------------------------------------------------------
 // See avisodisp.h. The recommendation is the exception: the "rec" item is the COUNT of
 // new ones, and recording "rec" would silence every future recommendation. Dismissing
-// answers the recommendation (what the modal's "Dispensar" always did): the count
+// answers the recommendation (what the modal's "Excluir" always did): the count
 // drops to zero and the item leaves by itself on the next collection. A new
 // recommendation brings it back. The premiere also marks that episode's reminder as
 // notified (agenda.c), so the "Estreou hoje" card does not open for it. The reminder

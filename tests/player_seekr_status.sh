@@ -9,7 +9,7 @@ case "$(uname -s)" in
   Darwin) stripflag=-Wl,-dead_strip ;;
   *) stripflag=-Wl,--gc-sections ;;
 esac
-cc tests/player_seekr_status.c src/seekr.c -Isrc \
+cc tests/player_seekr_status.c src/seekr.c src/miniloc.c -Isrc \
   -I/opt/homebrew/include -I/opt/homebrew/include/SDL2 \
   -O1 -g -ffunction-sections -fdata-sections "$stripflag" \
   -Wno-deprecated-declarations -Wno-macro-redefined -o "$binary"

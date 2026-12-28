@@ -65,6 +65,10 @@ float ctxinfo_altura(const CatItem *ci, const CtxInfoEstado *st, float w);
 // caller. Returns the height used.
 float ctxinfo_desenhar(const CatItem *ci, const CtxInfoEstado *st,
                        float x, float y, float w, float a, float ca);
+// Casa (2026-12-27): the same while its glass is still growing to it. `r` is the glass in this frame: a line shows once the glass has all
+// of it, so none is ever read cut in half. Here `a` is the picture's alpha.
+float ctxinfo_desenhar_ate(const CatItem *ci, const CtxInfoEstado *st,
+                           float x, float y, float w, float a, float ca, const GfxRect *r);
 
 // WHAT THE EXTENSION SHOWS, as text, one line per block ("meta: ...", "notes: 1=84 0=780" (ExFonte=cru), "synopsis: ...", "progress: ...",
 // "friends: ...", "schedule: ...", "badges: saved watched"). For the tests; the labels are in English so they do not look like screen text.

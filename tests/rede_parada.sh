@@ -10,6 +10,7 @@ TMPDIR="${TMPDIR%/}"
 #      que esqueceu a entrada, servidor que sumiu) depois de ficar ociosa;
 #   B. corpo que para no meio, com a conexao aberta;
 #   C. servidor que fecha a conexao ociosa COM FIN (a libcurl ja percebe);
+#   E. (Casa 2026-12-27) a request the caller drops with rede_cancelar_com;
 #   D. rajada de pedidos seguidos continua numa conexao so (o ganho do reuso).
 # O servidor conta conexoes e "congela" as que o teste manda congelar: le o
 # pedido e nunca responde nem fecha. Conexao nova funciona normalmente.
@@ -39,6 +40,8 @@ class H(socketserver.StreamRequestHandler):
             if congelada:
                 # Le e some: nem resposta nem FIN, como um par que morreu.
                 time.sleep(60); return
+            if "/muto" in caminho:
+                time.sleep(60); return   # takes the request and never answers
             if caminho.startswith("/conexoes"):
                 corpo = str(conexoes).encode()
             elif caminho.startswith("/corte/"):

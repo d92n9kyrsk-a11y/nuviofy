@@ -149,6 +149,7 @@ int deeplink_parse(const char *url, DeepLink *o) {
     }
   } else goto lixo;
   if (!tipoMidia(seg[1], len[1], &o->serie) || !idTitulo(seg[2], len[2], o)) goto lixo;
+  o->tipoDado = 1;
   if (o->tipo == DL_TOCAR && o->temporada && !o->serie) goto lixo;   // a movie has no episode
   return 1;
 lixo:
@@ -195,9 +196,9 @@ int deeplink_pegar(DeepLink *out) {
 #include <stdio.h>
 #include <stdlib.h>
 #include "mediaurl.h"
+#include "miniloc.h"
 #include "player.h"
 #include "video.h"
-#include "xtream.h"
 
 // Casa (2026-12-26): measuring tool for the thumbnails made by the TV (G508), see MiniProva.kt. Same lock as
 // debug/glreset: without `adb shell setprop debug.nuviofy.testes 1` the link does nothing. Returns 1 if it was ours.
@@ -235,8 +236,7 @@ Java_casa_nuviofy_tv_MiniProva_nativeFilme(JNIEnv *env, jclass cls) {
   jbyteArray r;
   (void)cls;
   if (!video_ativo() || !url || !url[0]) return NULL;
-  serve = !strncmp(url, "http", 4) && !player_eh_canal() && !xtream_url_limitada(url) &&
-          !strstr(url, "://127.0.0.1") && !strstr(url, "://localhost") && !strstr(url, ".m3u8") && !strstr(url, ".mpd");
+  serve = !player_eh_canal() && miniloc_arquivo(url);   // Casa (2026-12-27): same rule as the thumbnails
   tam = NV_MEDIA_URL_MAX + 4096;
   b = malloc(tam);
   if (!b) return NULL;

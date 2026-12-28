@@ -7,6 +7,9 @@
 #define DM_MAX 6
 #define DM_PASSO 3.6f    // seconds on each value: one full turn of the scenes (mnVai, ajustes_ux_cenas_nuv.inc)
 #define DM_TROCA 0.35f
+// Casa (2026-12-27): the chosen value of a choice stays for two turns, the others for one, so that what the setting does now
+// is what one sees first and longest. Switches and numbers as before. Whole turns only: the scenes loop on DM_PASSO.
+#define DM_GIRI(e, op, num) ((e)->i == 0 && !(num) && !ehInterruptor(op) ? 2.0f : 1.0f)
 
 typedef struct { int op, quadro, n, v[DM_MAX], i, de, base, apagada; float t, tDe, k, mv, espera, fase; } AjDemo;
 static AjDemo ajDemo[2];   // two: the scene that leaves and the one that enters (ajCenaTroca)
@@ -35,7 +38,7 @@ static int ajDemoValores(int op, int base, int *v) {
   if (o->tipo != OP_ESCOLHA) return 0;
   nv = nValores(op);
   // The Home layout counts positions (3) while its values are 4, 5 and 2 (ajOrdemValor): never against nv.
-  if (nv < 2 || base < 0 || (base >= nv && op != AJ_HOME_LAYOUT)) return 0;
+  if (nv < 2 || base < 0 || (base >= nv && !ajOrdemPropria(op))) return 0;
   v[n++] = base;
   for (p = 0; p < (nv <= DM_MAX ? nv : DM_MAX); p++) {   // a long list: evenly spread, the ends included
     k = ajOrdemValor(op, nv <= DM_MAX ? p : (int)lroundf((float)p * (float)(nv - 1) / (float)(DM_MAX - 1)));
@@ -57,7 +60,7 @@ static float ajDemoCena(int op, float v, float t, float x, float y, float w) {
   return h;
 }
 static int ajDemoVidro(int op) {
-  return op == AJ_VIDRO || op == AJ_VIDRO_ESTILO || op == AJ_VIDRO_CONTORNO || op == AJ_VIDRO_FOSCO ||
+  return op == AJ_VIDRO || op == AJ_VIDRO_ESTILO || op == AJ_VIDRO_BOLHA || op == AJ_VIDRO_CONTORNO || op == AJ_VIDRO_FOSCO ||
          op == AJ_VIDRO_OPAC || op == AJ_VIDRO_QUALIDADE;
 }
 // The glass rows share one scene over one moving picture. Casa (2026-12-26): it is drawn once and never fades or restarts:
@@ -100,14 +103,15 @@ static float ajDemoDesenhar(int op, float x, float y, float w) {
     e->t += dt; e->tDe += dt;
     e->k = e->k + dt / DM_TROCA; if (e->k > 1) e->k = 1;
     e->mv += ((float)e->v[e->i] - e->mv) * (1.0f - expf(-7.0f * dt));
-    if (!para && e->t >= DM_PASSO + e->espera) {
+    if (!para && e->t >= DM_PASSO * DM_GIRI(e, op, num) + e->espera) {
+      float durata = DM_PASSO * DM_GIRI(e, op, num);
       e->de = e->v[e->i]; e->tDe = e->t;
-      e->i = (e->i + 1) % e->n; e->t = vidro ? e->t - DM_PASSO : 0; e->k = vidro ? 1 : 0; e->espera = 0;
+      e->i = (e->i + 1) % e->n; e->t = vidro ? e->t - durata : 0; e->k = vidro ? 1 : 0; e->espera = 0;
     }
   }
   if (num) return ajDemoCena(op, ajustes_animacoes_reduzidas() ? (float)e->v[e->i] : e->mv, e->t, x, y, w);   // a number slides
   if (vidro) return ajDemoCena(op, (float)e->v[e->i], e->t + e->fase, x, y, w);
-  if (!para && novo && e->t > DM_PASSO - 0.9f && e->k >= 1.0f) {
+  if (!para && novo && e->t > DM_PASSO * DM_GIRI(e, op, num) - 0.9f && e->k >= 1.0f) {
     // The pictures of the next value are asked for before it comes in, and it waits for them (1.2 s at most).
     float g = gfx_opacidade_grupo;
     int faltas = ajCenaFaltas;

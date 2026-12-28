@@ -94,6 +94,8 @@ static inline float nv_r_medida(float real, float escala) {
 // --- 6. COLOUR ----------------------------------------------------------------
 #define NV_R_FUNDO 0.043f, 0.043f, 0.051f
 #define NV_R_SUPERFICIE_A 0.07f         // white over the background, for panels and cards
+#define NV_R_PAINEL_CHEIO 0.071f, 0.075f, 0.086f   // Casa (2026-12-27): a small panel or menu with the glass off, drawn at 0.98
+#define NV_R_DIVISOR 1.0f, 1.0f, 1.0f          // Casa (2026-12-27): the line between two groups of a menu, drawn at 0.18
 #define NV_R_TXT_A1 1.00f               // text: main
 #define NV_R_TXT_A2 0.72f               // text: secondary
 #define NV_R_TXT_A3 0.55f               // text: faint, only from 24 px up
@@ -101,6 +103,16 @@ static inline float nv_r_medida(float real, float escala) {
 #define NV_R_VERDE    0.180f, 0.816f, 0.478f   // 2ED07A, the only green: the score and "ready now"
 // The theme colour stays the one of ajustes_acento and is only for what is ON (switches, ticks, progress), never
 // for the focus.
+
+// Casa (2026-12-27): PLAY AND PROGRESS, the same in the hero and on every Continue watching card: the owner asked why
+// one of the play discs was grey. A full white disc with a dark triangle, never another colour.
+#define NV_R_PLAY_DISCO 1.0f, 1.0f, 1.0f     // drawn at 0.96
+#define NV_R_PLAY_DISCO_A 0.96f
+#define NV_R_PLAY_TINTA 0.07f, 0.07f, 0.08f
+#define NV_R_CAPSULA    0.24f, 0.245f, 0.26f // the dark capsule over a picture, drawn at 0.76
+#define NV_R_CAPSULA_A  0.76f
+#define NV_R_CHEIO      1.0f, 1.0f, 1.0f     // the part already watched inside a capsule, and the track of a bar
+#define NV_R_CHEIO_A    0.28f
 
 // --- 7. SEPARATOR AND GLASS ---------------------------------------------------
 #define NV_R_SEP " \xC2\xB7 "           // space, middle dot U+00B7, space

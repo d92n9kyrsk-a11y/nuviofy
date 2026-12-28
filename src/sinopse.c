@@ -75,6 +75,14 @@ float sinopse_bloco_corta(TxtEstilo original, const char *texto, int r, int g, i
   return txt_bloco_corta(sinopse_estilo(original), texto, r, g, b, x, y, larg,
                          sinopse_entrelinha(original, leading), alpha, linhas);
 }
+// Casa (2026-12-28): the title of an episode is content (see txt_linha_crua).
+float sinopse_bloco_corta_crua(TxtEstilo original, const char *texto, int r, int g, int b,
+                               float x, float y, float larg, float leading, float alpha, int maxLinhas) {
+  int linhas = sinopse_linhas(original, leading, maxLinhas);
+  if (maxLinhas > 0 && linhas <= 0) return 0;
+  return txt_bloco_corta_crua(sinopse_estilo(original), texto, r, g, b, x, y, larg,
+                              sinopse_entrelinha(original, leading), alpha, linhas);
+}
 float sinopse_bloco(TxtEstilo original, const char *texto, int r, int g, int b,
                     float x, float y, float larg, float leading, float alpha, int maxLinhas) {
   if (!ajustes_sinopse_tamanho())
@@ -254,8 +262,8 @@ static void desenhaJanela(void) {
   ESCALA_INI();
   w = fminf(1100, NV_TELA_W - 48);
   pad = fminf(40, w * .06f); x = (NV_TELA_W - w) * .5f;
-  cab = txt_linha_corta(TXT_AJ_INSP, leitor.comentario ? leitor.titulo : i18n("Ler sinopse"), 243, 242, 239, 255, w - 2 * pad - (leitor.comentario ? 240 : 0));
-  titulo = txt_linha_corta(TXT_ILHA_SUB, leitor.comentario ? leitor.data : leitor.titulo, 243, 242, 239, 255, w - 2 * pad);
+  cab = txt_linha_corta_crua(TXT_AJ_INSP, leitor.comentario ? leitor.titulo : i18n("Ler sinopse"), 243, 242, 239, 255, w - 2 * pad - (leitor.comentario ? 240 : 0));
+  titulo = txt_linha_corta_crua(TXT_ILHA_SUB, leitor.comentario ? i18n(leitor.data) : leitor.titulo, 243, 242, 239, 255, w - 2 * pad);
   lead = sinopse_entrelinha(TXT_DET_SIN, 40);
   altura = leitor.oculto ? 0 : textoCompleto(estilo, 0, 0, w - 2 * pad - 12, lead, 0);
   { float visualH = SIN_BOTAO_H, alvoH = visualH;

@@ -46,6 +46,9 @@ static char *carreiraLonga(void) {
 char *rede_baixar(const char *u, int t) {
   (void)t;
   if (strstr(u, "/person/77?")) return carreiraLonga();
+  if (strstr(u, "/person/81?"))
+    return strdup("{\"name\":\"Nome TMDB\",\"profile_path\":\"/tmdb.jpg\",\"combined_credits\":{\"cast\":[{\"title\":\"Film\"}]}}");
+  if (strstr(u, "/person/7081?")) return NULL;
   if (strstr(u, "/person/78?"))
     return strdup("{\"name\":\"Host\",\"combined_credits\":{\"cast\":["
       "{\"id\":1,\"media_type\":\"tv\",\"name\":\"Late show\",\"genre_ids\":[10767],\"popularity\":900},"
@@ -139,6 +142,19 @@ int main(void) {
   esperar();
   assert(!pessoa_falhou() && pessoa_pronta() && pessoa_n_creditos() == 1);
   puts("ok #205: unresolved names and network failures allow retry");
+  // Casa (2026-12-27): the photo and the name the page opened with are the ones it keeps, in the size of the sheet from the start.
+  pessoa_pedir(81, "Nome Nel Cast", "https://image.tmdb.org/t/p/w185/cast.jpg");
+  assert(!strcmp(pessoa_foto(), "https://image.tmdb.org/t/p/w342/cast.jpg"));
+  esperar();
+  assert(pessoa_pronta() && !strcmp(pessoa_nome(), "Nome Nel Cast"));
+  assert(!strcmp(pessoa_foto(), "https://image.tmdb.org/t/p/w342/cast.jpg"));
+  assert(!strcmp(pessoa_foto_reserva(), "https://image.tmdb.org/t/p/w342/tmdb.jpg"));
+  pessoa_pedir(7081, "", "");
+  assert(!pessoa_foto()[0] && !pessoa_foto_reserva()[0]);
+  pessoa_pedir(81, "", "");
+  esperar();
+  assert(!strcmp(pessoa_nome(), "Nome TMDB") && !strcmp(pessoa_foto(), "https://image.tmdb.org/t/p/w342/tmdb.jpg"));
+  puts("ok: the actor's photo and name do not change when TMDB answers");
   pessoa_contexto_titulo("tt0000042", "movie");
   for (cenario = 1; cenario <= 2; cenario++) {
     pessoa_pedir(0, "Ator B", "b.jpg");

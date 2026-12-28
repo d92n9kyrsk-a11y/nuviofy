@@ -116,6 +116,8 @@ unsigned addons_busca_ms(void) { return buscaMsTeste; }
 // Casa (2026-12-23): streams.c now asks fontesmortas.c whether a channel source lies about its audio; this test does not link that file.
 int fontecanais_enganosa(const Stream *s) { (void)s; return 0; }
 int ajustes_fonte_manual(void) { return 0; }
+int ajustes_idioma(void) { return 0; }
+int fontepref_e_escolha_manual(const char *id, const Stream *s) { (void)id; (void)s; return 0; }   // Casa (2026-12-27)
 int ajustes_fonte_idioma_audio(void) { return 0; }
 int ajustes_fonte_preparar(void) { return 1; }
 int ajustes_fonte_precarregar(void) { return 1; }

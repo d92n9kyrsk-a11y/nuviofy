@@ -125,7 +125,13 @@ int syncprog_puxar_sessao(int perfil, uint64_t sessao) {
       if (d->episodio <= 0) { d->temporada = tI; d->episodio = eI; } }
     if (d->episodio <= 0) { d->temporada = 0; d->episodio = 0; }
     if (d->temporada < 0) d->temporada = 0;
-    snprintf(d->tipo, sizeof d->tipo, "%s", d->episodio > 0 ? "series" : "movie");
+    // Casa (2026-12-26): G600. The account's content_type wins when it says movie or series: a series row without
+    // episode (The Mandalorian, written by another client) became "movie" here and opened the series as a movie.
+    // Without the column (or with another value) the old rule stays. An episode always means series.
+    { char ct[16] = "";
+      js_texto(p, f, "content_type", ct, sizeof ct);
+      snprintf(d->tipo, sizeof d->tipo, "%s",
+               d->episodio > 0 || !strcmp(ct, "series") ? "series" : "movie"); }
     // The key is ALWAYS recalculated, never copied from the server: an old row written by
     // this same app carried "tt123:4:9" in progress_key, and adopting that would
     // perpetuate the duplicate we are fixing.

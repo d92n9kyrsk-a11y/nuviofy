@@ -13,6 +13,7 @@
 #include "perfis.h"
 #include "rede.h"
 #include "js.h"
+#include "idadefiltro.h"   // Casa (2026-12-28): R81
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -864,7 +865,7 @@ void lst_teste_itens(const CatItem *v, int n) {
   pthread_mutex_unlock(&itTrava);
 }
 
-int lst_itens_n(void) {
+static int brutoN(void) {
   int v;
   pthread_mutex_lock(&itTrava);
   v = itSimkl ? nItens : -1;
@@ -873,7 +874,7 @@ int lst_itens_n(void) {
   return v >= 0 ? v : desc_vertudo_n_bruto();
 }
 
-int lst_item(int i, CatItem *dst) {
+static int brutoItem(int i, CatItem *dst) {
   int simkl, ok = 0;
   pthread_mutex_lock(&itTrava);
   simkl = itSimkl;
@@ -883,8 +884,72 @@ int lst_item(int i, CatItem *dst) {
   return desc_vertudo_item_bruto(i, dst);
 }
 
+// Casa (2026-12-28): R81: the open list as a kids profile sees it. A projection of the list received, as in "See all": count and
+// position come from the same table, so the focus and OK fall on the title that is drawn. A title whose age arrives later goes to the
+// end, so nothing that is on the screen moves under the focus; opening the list again gives the order of the list. Screens only (UI thread).
+#define LST_VIS_TELA 12   // fewer titles than about a screen: the next page is asked for here, no scroll will do it
+static int *visIdx, visN, visLidos, visCap, visEspera, visValida, visConta, visPediu = -1;   // visConta: a list of the account, all of it at once
+static unsigned char *visDentro;
+static unsigned visGer, visGerDesc, visIdade;
+static int projetar(void) {
+  CatItem it;
+  const unsigned idade = nv_idade_revisao();
+  const int n = brutoN();
+  int simkl, i, k;
+  unsigned g, gd;
+  pthread_mutex_lock(&itTrava);
+  simkl = itSimkl; g = itGeracao;
+  pthread_mutex_unlock(&itTrava);
+  gd = simkl ? 0u : desc_vertudo_geracao();
+  if (!visValida || g != visGer || gd != visGerDesc || n < visLidos) { visN = visLidos = visEspera = 0; visPediu = -1; visValida = 1; }
+  else if (n == visLidos && idade == visIdade) return visN;
+  visGer = g; visGerDesc = gd; visConta = simkl;
+  if (n > visCap) {
+    int *a = realloc(visIdx, sizeof *a * (size_t)n);
+    unsigned char *b;
+    if (a) visIdx = a;
+    b = realloc(visDentro, (size_t)n);
+    if (b) visDentro = b;
+    if (!a || !b) { visValida = 0; return visN = 0; }   // closed by default: nothing rather than everything
+    visCap = n;
+  }
+  if (idade != visIdade) {   // another profile, or an age that was read again
+    for (i = k = 0; i < visN; i++)
+      if (brutoItem(visIdx[i], &it) && !nv_idade_oculta(&it)) visIdx[k++] = visIdx[i];
+      else visDentro[visIdx[i]] = 0;
+    visN = k; visIdade = idade;
+  }
+  for (i = visEspera = 0; i < n; i++) {
+    if (i < visLidos && visDentro[i]) continue;
+    visDentro[i] = 0;
+    if (!brutoItem(i, &it)) continue;
+    if (!nv_idade_oculta(&it)) { visIdx[visN++] = i; visDentro[i] = 1; }
+    else if (nv_idade_espera(&it)) visEspera++;
+  }
+  visLidos = n;
+  return visN;
+}
+
+int lst_itens_n(void) {
+  int n;
+  if (!nv_idade_ativa()) { visValida = 0; return brutoN(); }
+  n = projetar();
+  if (n < LST_VIS_TELA && !visEspera && visLidos > 0 && visLidos != visPediu && !visConta &&
+      !desc_vertudo_carregando() && !desc_vertudo_fim() && !desc_vertudo_erro()) {
+    visPediu = visLidos;
+    desc_vertudo_mais();
+  }
+  return n;
+}
+
+int lst_item(int i, CatItem *dst) {
+  if (!nv_idade_ativa()) return brutoItem(i, dst);
+  return i >= 0 && i < projetar() && brutoItem(visIdx[i], dst);
+}
+
 int lst_itens_carregando(void) {
   int v;
+  if (nv_idade_ativa() && !projetar() && visEspera) return 1;   // Casa (2026-12-28): R81: not empty, its ages are on their way
   pthread_mutex_lock(&itTrava);
   v = itSimkl ? itFioVivo : -1;
   pthread_mutex_unlock(&itTrava);

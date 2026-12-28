@@ -39,6 +39,11 @@
 #include "layout.h"
 #include "segurar.h"
 #include "ajustes.h"
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
+#include "confirma.h"   // Casa (2026-12-27)
+#include "descoberta.h"   // Casa (2026-12-27): "the list is still on its way", see spVem
+#include "sagoma.h"
+#include "sync.h"
 #include "ponteiro.h"
 #include "rolagemtoque.h"
 #include "idioma.h"
@@ -317,6 +322,9 @@ typedef struct { unsigned char tipo; short idx; } SPSocial;
 #define SP_SOCIAL_MAX (REC_MAX + REC_SUGESTOES_MAX + REC_CONTATOS_MAX + REC_PEDIDOS_MAX + 8)
 static SPSocial social[SP_SOCIAL_MAX];
 static int nSocial;
+// Casa (2026-12-27): the friends' service has not answered yet and nothing is saved: the tab shows only the rows that are
+// always there, with skeletons where the people go (a "who can see me" switch drawn right away was pushed down by them).
+static int socialVem;
 static RecSugestao sugs[REC_SUGESTOES_MAX];
 static int nSugs;
 static int sugAberto;   // 1 = a pessoa pediu todas as sugestoes
@@ -346,8 +354,7 @@ static int consentEstado = -1;
 static int alcEstado = -2, escolhendoAlcance;
 // The Trakt row when linked: what the rebuild saw (situacao*8 + op) and the second OK that
 // separates (the first one only asks).
-// identConfirma stores (row type + 1) while it waits for the second OK; 0 = none.
-static int identVisto = -1, identConfirma, identSeparando;
+static int identVisto = -1, identSeparando;
 static int identChave(void) {
   int k = recomenda_identidade_situacao() * 8 + recomenda_identidade_op();
   k = k * 4 + recomenda_identidade_estado(REC_IDENT_SIMKL);
@@ -388,6 +395,7 @@ static int nAtv;
 static int agIdx[SPAG_MAX];
 static int nAg;
 static int agVer = -1;
+static unsigned agIdade;   // Casa (2026-12-27): R81: the ages the list was made with
 static int temPedidoAgenda;
 // DATE header before the first row of each day (as in the Agenda screen): height of the header
 // that comes before row `i`, 0 when the day does not change.
@@ -494,7 +502,7 @@ static float velY;
 static ToqueRolagem toquePainel, toquePop, toqueEditar;
 typedef struct {
   unsigned token;
-  int tipo, indice, perfil, estado, operacao, confirma;
+  int tipo, indice, perfil, estado, operacao;
   char id[128];
 } SpToqueSocial;
 static SpToqueSocial toqueSocial[SP_SOCIAL_MAX];
@@ -591,7 +599,7 @@ static int ehSerie(const char *tipo, int nTemporadas) {
 // panel open did not appear) and, when it did fire, the rebuild walked the whole catalog. With
 // revisions, the per-frame question is comparing two integers, and the rebuild only happens when
 // there is something different to show (tests/salvospainel.sh counts how many times).
-static unsigned marcaRevCat, marcaRevSalvos, marcaRevOrg, marcaRevRet;
+static unsigned marcaRevCat, marcaRevSalvos, marcaRevOrg, marcaRevRet, marcaRevIdade;
 static int reconstrucoes, fundosPintados, marcaFonte = -1;
 int spainel_n_reconstrucoes(void) { return reconstrucoes; }
 int spainel_n_fundos(void) { return fundosPintados; }
@@ -599,7 +607,7 @@ static int listaVelha(void) {
   sorg_carregar();   // troca de perfil sobe a revisao da organizacao
   return marcaFonte != ajustes_fonte_biblioteca() || marcaCatN < 0 || sorg_revisao() != marcaRevOrg || cat_revisao_itens() != marcaRevCat ||
          salvos_revisao() != marcaRevSalvos || cat_n() != marcaCatN ||
-         cw_retido_rev() != marcaRevRet;
+         cw_retido_rev() != marcaRevRet || nv_idade_revisao() != marcaRevIdade;
 }
 
 // Builds the visible list. The union (local list + catalog) comes from salvos_uniao, and the
@@ -650,7 +658,7 @@ static void vistosAgora(void) {
       const CatItem *c = cat_item(k);
       int j, achou = -1;
       SPLinha *l;
-      if (!c || !c->imdb[0] || c->progresso <= 0) continue;
+      if (!c || !c->imdb[0] || c->progresso <= 0 || nv_idade_oculta(c)) continue;
       // ONE PLACE ONLY (cwretido.h): what the island card or the "Retomar agora" strip holds only becomes
       // a row here when it leaves there.
       if (cw_retido_exclui(c->imdb)) continue;
@@ -683,7 +691,7 @@ static void reconstruir(void) {
   // The revisions are read BEFORE the list: if discovery changes the catalog in the middle of this
   // rebuild, the stored revision goes stale and the next frame rebuilds again, instead of storing the
   // new one and losing the change.
-  unsigned revCat = cat_revisao_itens(), revSalvos = salvos_revisao();
+  unsigned revCat = cat_revisao_itens(), revSalvos = salvos_revisao(), revIdade = nv_idade_revisao();
   int catN = cat_n();
   reconstrucoes++;
   nLinhas = 0;
@@ -699,6 +707,7 @@ static void reconstruir(void) {
     const CatItem *c = uniao[i].cat >= 0 ? cat_item(uniao[i].cat) : NULL;
     SPLinha *l;
     if (!s && !c) continue;
+    if (c ? nv_idade_oculta(c) : nv_idade_oculta_id(s->id, ehSerie(s->tipo, 0))) continue;   // Casa (2026-12-27): R81
     if (!garantirLinhas(nLinhas + 1)) break;
     l = &linhas[nLinhas++];
     memset(l, 0, sizeof *l);
@@ -739,6 +748,7 @@ static void reconstruir(void) {
   marcaRevSalvos = revSalvos;
   marcaFonte = ajustes_fonte_biblioteca();
   marcaRevRet = cw_retido_rev();
+  marcaRevIdade = revIdade;
   // THE TAB FOCUS (-1) IS NOT A FOCUS OUTSIDE THE STRIP. Without this guard, a rebuild with an empty
   // list would send focus back to row 0, which does not exist, and the tab row would lose the ring
   // under the finger.
@@ -1069,6 +1079,27 @@ static int primeiraAba(void) {
 
 // How many rows the current tab draws. One function for both, otherwise scrolling and drawing
 // diverge on the first change.
+// Casa (2026-12-27): THE LIST OF THIS TAB IS STILL ON ITS WAY. An empty list said "nothing here yet" and then filled up by
+// itself; now "nothing" is said only when who can fill it has answered, and until then the rows are skeletons at their place.
+//   titles      the account and the catalog (both write the saved list)
+//   activity    the friends' service, once per session, and the catalog (Trakt's friends come through it)
+//   agenda      its own thread
+// Once the answer is known it stays known for the profile: the account and the catalog are asked again every few minutes,
+// and an empty tab would go back to skeletons each time.
+static unsigned char spSaputo[SP_ABA_N];
+static int spVem(void) {
+  static int perfilDe = -1;
+  int casa = desc_montando() || sync_estado() == SYNC_RODANDO, vem = 0;
+  if (aba == SP_ABA_SOCIAL) return socialVem;
+  if (perfilDe != perfis_ativo()) { perfilDe = perfis_ativo(); memset(spSaputo, 0, sizeof spSaputo); }
+  if (aba < 0 || aba >= SP_ABA_N || spSaputo[aba]) return 0;
+  if (aba == SP_ABA_SALVOS) vem = nLinhas == 0 && casa;
+  else if (aba == SP_ABA_ATIVIDADE) vem = nAtv == 0 && (recomenda_primeira_volta() || desc_montando());
+  else if (aba == SP_ABA_AGENDA) vem = nAg == 0 && (agenda_atualizando() || casa);
+  if (!vem) spSaputo[aba] = 1;
+  return vem;
+}
+
 static int nVisiveis(void) {
   // THE SOCIAL TAB ALWAYS HAS ONE MORE ROW: "Adicionar um amigo".
   //
@@ -1077,7 +1108,7 @@ static int nVisiveis(void) {
   // server). Full, the friends screen would only be reachable through a poster's menu, which means
   // that to add anyone you first had to choose a film.
   if (aba == SP_ABA_SOCIAL) return nSocial;
-  if (aba == SP_ABA_AVISOS) return avisos_lista_linhas();   // + "Dispensar todos"
+  if (aba == SP_ABA_AVISOS) return avisos_lista_linhas();   // + "Excluir todos"
   if (aba == SP_ABA_ATIVIDADE) return nAtv;
   if (aba == SP_ABA_AGENDA) return nAg + 1;   // + "Abrir a agenda completa"
   return nLinhas;
@@ -1201,6 +1232,7 @@ static void reconstruirSocial(void) {
   nCtts = 0;
   nPeds = 0;
   nSocial = 0;
+  socialVem = 0;
   consentEstado = -1;
   if (!temAbas()) return;
   consentEstado = recomenda_aparecer();
@@ -1300,6 +1332,13 @@ static void reconstruirSocial(void) {
     cttSv[i] = (short)socialvis_amigo_indice(ctts[i].id);
     cttCadeia[i] = (unsigned char)socialvis_ultima_enviada(ctts[i].id, NULL);
   }
+  if (nCtts == 0 && nRecs == 0 && nSugs == 0 && recomenda_primeira_volta()) {   // Casa (2026-12-27): see socialVem
+    socialVem = 1;
+#if SP_V2
+    identVisto = identChave();
+#endif
+    return;
+  }
   // WHO IS WATCHING GOES UP; the friends come BEFORE the suggestions, which are the secondary part and get
   // cut in amigoslista.h.
   { unsigned char vivo[REC_CONTATOS_MAX];
@@ -1345,6 +1384,36 @@ static void reconstruirSocial(void) {
 #endif
 }
 
+// Casa (2026-12-27): THE ROW THE PERSON IS ON STAYS WHERE IT IS when the lists of this tab arrive or change around it: found
+// again by who it is (not by its number), with the scroll corrected by what was added or removed above it.
+static unsigned socialChave(int i) {
+  const char *id = "";
+  char num[24];
+  int k = social[i].idx;
+  switch (social[i].tipo) {
+    case SPS_REC:    snprintf(num, sizeof num, "%lld", (long long)recs[k].id); id = num; break;
+    case SPS_SUG:    id = sugs[k].id; break;
+    case SPS_AMIGO:  id = ctts[k].id; break;
+    case SPS_PEDIDO: id = peds[k].pub; break;
+  }
+  return sagoma_hash(id) ^ ((unsigned)social[i].tipo * 2654435761u);
+}
+static int sagomasAgendaN(void);
+static float topoDe(int i);
+static void reconstruirSocialFermo(void) {
+  int era = foco, tem = foco >= 0 && foco < nSocial, i;
+  unsigned chave = tem ? socialChave(foco) : 0;
+  float y = tem ? topoDe(foco) : 0.0f;
+  reconstruirSocial();
+  if (!tem) return;
+  for (i = 0; i < nSocial && socialChave(i) != chave; i++) {}
+  if (i == nSocial) return;
+  foco = i;
+  scrollY += topoDe(i) - y;
+  if (scrollY < 0.0f) scrollY = 0.0f;
+  if (i != era && i < SP_MAX && era < SP_MAX) { animFoco[i] = animFoco[era]; animFoco[era] = 0.0f; }
+}
+
 static void reconstruirAtividade(void) {
   int i;
   atvRev = socialvis_revisao();
@@ -1381,7 +1450,7 @@ static void reconstruirAgenda(void) {
     if (d == AG_SEM_DATA || d < 0) continue;
     agIdx[nAg++] = i;
   }
-  agVer = agenda_versao();
+  agVer = agenda_versao(); agIdade = nv_idade_revisao();
 }
 
 static const char *rotuloAba(int i);
@@ -1467,7 +1536,7 @@ static const char *SOCIAL_LONGO[SORG_SOCIAL_N] = {
   "Mais recentes primeiro", "Agrupar por pessoa" };
 
 static int temBarra(void) {
-  if (aba == SP_ABA_SALVOS) return nLinhas > 0;
+  if (aba == SP_ABA_SALVOS) return nLinhas > 0 || spVem();   // Casa (2026-12-27): there from the first frame, so the list below does not move
   if (aba == SP_ABA_SOCIAL) return !consentindo() && !perguntandoAlcance() && nRecs >= 2;
   return 0;
 }
@@ -1480,7 +1549,7 @@ enum { POP_NADA = 0, POP_ORDEM, POP_GRUPO, POP_ESTILO, POP_SOCIAL, POP_CATS,
 #define POP_LINHA_VAO  8.0f
 #define POP_VISIVEIS   8
 typedef struct {
-  char rot[SORG_NOME_MAX + 40];
+  char rot[200];   // Casa (2026-12-28): it holds the translated text, longer than the Portuguese one
   const char *icone;
   int  valor, marcado;
 } PopLinha;
@@ -1488,7 +1557,7 @@ static PopLinha popL[POP_MAX];
 static int   pop, popN, popFoco, popCat;
 static float popRol, popAnim[POP_MAX];
 static GfxJanela popJan;   // its opening (desenhaPop)
-static char  popTitulo[200], popSub[200], popItem[24];
+static char  popTitulo[200], popSub[400], popItem[24];
 
 // THE APP KEYBOARD (teclado.h) for a category name: letters, numbers, space and hyphen. The first
 // letter comes out uppercase (sorg_nome_limpo).
@@ -1497,7 +1566,8 @@ static int tecladoPara;
 static const char *ALFA_NOME = "abcdefghijklmnopqrstuvwxyz0123456789 -";
 #define SP_NOME_LETRAS 24
 
-static void popLinha(const char *rot, const char *icone, int valor, int marcado) {
+// Casa (2026-12-28): the row keeps the text to draw: translated here for the app's, as it is for the name of a category.
+static void popLinhaCrua(const char *rot, const char *icone, int valor, int marcado) {
   PopLinha *l;
   if (popN >= POP_MAX) return;
   l = &popL[popN++];
@@ -1506,6 +1576,7 @@ static void popLinha(const char *rot, const char *icone, int valor, int marcado)
   l->valor = valor;
   l->marcado = marcado;
 }
+static void popLinha(const char *rot, const char *icone, int valor, int marcado) { popLinhaCrua(i18n(rot), icone, valor, marcado); }
 
 // How many titles of the built list are in category `id`.
 static int contaNaCategoria(int id) {
@@ -1523,31 +1594,31 @@ static void popAbrir(int tipo) {
   popTitulo[0] = popSub[0] = 0;
   switch (tipo) {
     case POP_ORDEM:
-      snprintf(popTitulo, sizeof popTitulo, "%s", "Ordenar por");
+      snprintf(popTitulo, sizeof popTitulo, "%s", i18n("Ordenar por"));
       for (i = 0; i < SORG_ORDEM_N; i++) popLinha(ORDEM_LONGO[i], NULL, i, i == sorg_ordem());
       break;
     case POP_GRUPO:
-      snprintf(popTitulo, sizeof popTitulo, "%s", "Agrupar por");
+      snprintf(popTitulo, sizeof popTitulo, "%s", i18n("Agrupar por"));
       for (i = 0; i < SORG_GRUPO_N; i++) popLinha(GRUPO_LONGO[i], NULL, i, i == sorg_grupo());
       break;
     case POP_ESTILO:
-      snprintf(popTitulo, sizeof popTitulo, "%s", "Estilo de exibição");
+      snprintf(popTitulo, sizeof popTitulo, "%s", i18n("Estilo de exibição"));
       for (i = 0; i < SORG_ESTILO_N; i++)
         popLinha(ESTILO_LONGO[i], ESTILO_ICONE[i], i, i == sorg_estilo());
       break;
     case POP_SOCIAL:
-      snprintf(popTitulo, sizeof popTitulo, "%s", "Organizar recomendações");
+      snprintf(popTitulo, sizeof popTitulo, "%s", i18n("Organizar recomendações"));
       for (i = 0; i < SORG_SOCIAL_N; i++) popLinha(SOCIAL_LONGO[i], NULL, i, i == sorg_social());
       break;
     case POP_CATS:
-      snprintf(popTitulo, sizeof popTitulo, "%s", "Categorias");
-      snprintf(popSub, sizeof popSub, "%s", "Segure OK num título para mover para uma categoria.");
+      snprintf(popTitulo, sizeof popTitulo, "%s", i18n("Categorias"));
+      snprintf(popSub, sizeof popSub, "%s", i18n("Segure OK num título para mover para uma categoria."));
       popLinha("Nova categoria", "mais", -1, 0);
       for (i = 0; i < sorg_n_categorias(); i++) {
         int id = sorg_categoria_id(i), n = contaNaCategoria(id);
         const char *nome = sorg_categoria_nome_id(id);
         snprintf(b, sizeof b, "%s  ·  %d", nome ? nome : "", n);
-        popLinha(b, "aj_folders", id, 0);
+        popLinhaCrua(b, "aj_folders", id, 0);
       }
       break;
     case POP_CAT_ACOES:
@@ -1559,7 +1630,7 @@ static void popAbrir(int tipo) {
     case POP_EXCLUIR:
       { const char *nome = sorg_categoria_nome_id(popCat);
         snprintf(popTitulo, sizeof popTitulo, i18n("Excluir \xe2\x80\x9c%s\xe2\x80\x9d?"), nome ? nome : ""); }
-      snprintf(popSub, sizeof popSub, "%s", "Os títulos continuam nos Salvos, só saem da categoria.");
+      snprintf(popSub, sizeof popSub, "%s", i18n("Os títulos continuam nos Salvos, só saem da categoria."));
       popLinha("Cancelar", NULL, 0, 0);
       popLinha("Excluir", NULL, 1, 0);
       break;
@@ -1568,12 +1639,12 @@ static void popAbrir(int tipo) {
       const char *tit = "";
       for (i = 0; i < nLinhas; i++)
         if (salvos_mesmo_titulo(linhas[i].id, popItem)) { tit = linhas[i].titulo; break; }
-      snprintf(popTitulo, sizeof popTitulo, "%s", "Mover para categoria");
+      snprintf(popTitulo, sizeof popTitulo, "%s", i18n("Mover para categoria"));
       snprintf(popSub, sizeof popSub, "%s", tit);
       for (i = 0; i < sorg_n_categorias(); i++) {
         int id = sorg_categoria_id(i);
         const char *nome = sorg_categoria_nome_id(id);
-        popLinha(nome ? nome : "", "aj_folders", id, id == atual);
+        popLinhaCrua(nome ? nome : "", "aj_folders", id, id == atual);
       }
       popLinha("Sem categoria", NULL, 0, atual == 0);
       popLinha("Nova categoria", "mais", -1, 0);
@@ -1840,6 +1911,7 @@ static float topoDe(int i) {
     y = 0.0f;
     for (k = 0; k < i && k < nAg; k++) y += agAntes(k) + SPAG_H;
     if (i < nAg) return y + agAntes(i);
+    if (!nAg && spVem()) return 55.0f + (float)sagomasAgendaN() * SPAG_H + 10.0f;   // Casa (2026-12-27): the button waits below them
     return nAg > 0 ? y + 10.0f : SPAG_VAZIO_H;
   }
   // Label of the first section, always; plus the one for "Não começados" for those that come after it. With
@@ -1856,6 +1928,10 @@ static int linhaSeguravel(void) {
 // A ROW OF THE ACTIVITY/FRIENDS TABS that the long OK holds: feed title, received recommendation or friend
 // (owner, 03/10: "falta o menu contextual na aba activity e friends").
 static int linhaSocialSeguravel(void) {
+  if (aba == SP_ABA_AGENDA) {   // Casa (2026-12-27): a calendar row is a title like any other: OK opens it, held OK its menu
+    const AgItem *it = foco >= 0 && foco < nAg ? agenda_lista(agIdx[foco]) : NULL;
+    return it && it->imdb[0];
+  }
   if (aba == SP_ABA_ATIVIDADE) {
     const SvEvento *ev = foco >= 0 ? socialvis_evento(foco) : NULL;
     return ev && ev->imdb[0];
@@ -1876,8 +1952,8 @@ static char     menuSxPessoa[96], menuSxNome[64];
 static char     menuAvId[72], menuAvImdb[24];
 
 // HOLDING OK ON A ROW OF THE AVISOS TAB (06/10, "muito alerta sem dispensar"): the same menu as the other
-// tabs, only with the notice actions: Dispensar, Remover lembrete (shown when the reminder is on) and
-// Dispensar todos. The short press keeps opening the target, now decided on release. Dismissing removes the
+// tabs, only with the notice actions: Excluir, Remover lembrete (shown when the reminder is on) and
+// Excluir todos. The short press keeps opening the target, now decided on release. Dismissing removes the
 // row and records the key per profile (avisodisp.h); the series reminder only goes away with "Remover
 // lembrete", which also dismisses the notice for that episode.
 // After dismissing: focus stays on the row that took its place, on the last one, or goes up to the tabs when
@@ -1895,9 +1971,9 @@ static void abrirMenuAvisos(void) {
   CatItem c;
   CtxExtra ex[CTX_EXTRAS_MAX];
   int n = 0;
-  static const CtxExtra DISP = { "Dispensar", "aj_x", 0, NULL, NULL, NULL };
+  static const CtxExtra DISP = { "Excluir", "aj_x", 0, NULL, NULL, NULL };
   static const CtxExtra LEMB = { "Remover lembrete", "aj_bell", 0, NULL, NULL, NULL };
-  static const CtxExtra TODOS = { "Dispensar todos", "aj_x", 0, NULL, NULL, NULL };
+  static const CtxExtra TODOS = { "Excluir todos", "aj_x", 0, NULL, NULL, NULL };
   if (!linhaAvisoSeguravel()) return;
   memset(&c, 0, sizeof c);
   if (!avisos_lista_item(foco, menuAvId, sizeof menuAvId, c.titulo, sizeof c.titulo,
@@ -1913,9 +1989,10 @@ static void abrirMenuSocial(void) {
   CtxExtra ex[CTX_EXTRAS_MAX];
   int n = 0;
   static const CtxExtra PERFIL = { "Ver perfil", "aj_users", 0, NULL, NULL, NULL };
-  // "Já assisti" TAKES THE PLACE of "Marcar como assistido": it writes the account's history first, and only
+  // This one TAKES THE PLACE of the ordinary "Marcar como assistido": it writes the account's history first, and only
   // then marks the rec and opens the card (juntaAssistido, ctxmenu.h).
-  static const CtxExtra ASSISTI = { "Já assisti", "check", 0, NULL, NULL, NULL, 1 };
+  // Casa (2026-12-27): it does the same thing as in every other menu, so it carries the same name (it was "Já assisti").
+  static const CtxExtra ASSISTI = { "Marcar como assistido", "check", 0, NULL, NULL, NULL, 1 };
   static const CtxExtra RESPONDER = { "Responder", "aj_users", 0, NULL, NULL, NULL };
   static const CtxExtra REMOVER = { "Remover amigo", "aj_x", 1, "Amigos",
     "Remover %s dos amigos?",
@@ -1924,7 +2001,13 @@ static void abrirMenuSocial(void) {
   memset(&c, 0, sizeof c);
   memset(&menuSxRec, 0, sizeof menuSxRec);
   menuSxPessoa[0] = menuSxNome[0] = 0;
-  if (aba == SP_ABA_ATIVIDADE) {
+  if (aba == SP_ABA_AGENDA) {
+    const AgItem *it = agenda_lista(agIdx[foco]);
+    snprintf(c.imdb, sizeof c.imdb, "%s", it->imdb);
+    snprintf(c.tipo, sizeof c.tipo, "%s", "series");
+    snprintf(c.titulo, sizeof c.titulo, "%s", it->titulo);
+    snprintf(c.poster, sizeof c.poster, "%s", it->poster);
+  } else if (aba == SP_ABA_ATIVIDADE) {
     const SvEvento *ev = socialvis_evento(foco);
     snprintf(c.imdb, sizeof c.imdb, "%s", ev->imdb);
     snprintf(c.tipo, sizeof c.tipo, "%s", ev->tipo[0] ? ev->tipo : "movie");
@@ -1996,8 +2079,7 @@ static void extraSocial(int k) {
       focoAvisosValido();
       break;
     case SPX_AV_TODOS:
-      avisos_dispensar_todos();
-      focoAvisosValido();
+      avisos_pedir_dispensar_todos();
       break;
     default: break;
   }
@@ -2008,7 +2090,7 @@ static void extraSocial(int k) {
 static void abrirMenu(void) {
   CatItem c;
   const SPLinha *l;
-  if (aba == SP_ABA_ATIVIDADE || aba == SP_ABA_SOCIAL) { abrirMenuSocial(); return; }
+  if (aba == SP_ABA_ATIVIDADE || aba == SP_ABA_SOCIAL || aba == SP_ABA_AGENDA) { abrirMenuSocial(); return; }
   if (aba == SP_ABA_AVISOS) { abrirMenuAvisos(); return; }
   if (!linhaSeguravel()) return;
   l = &linhas[foco];
@@ -2037,6 +2119,14 @@ static void okSocial(void);
 static void abrirLinha(void) {
   if (aba == SP_ABA_ATIVIDADE || aba == SP_ABA_SOCIAL) { okSocial(); return; }
   if (aba == SP_ABA_AVISOS) { if (avisos_lista_ok(foco) == 1) spainel_fechar(); return; }
+  if (aba == SP_ABA_AGENDA) {
+    if (linhaSocialSeguravel()) {
+      snprintf(pedido, sizeof pedido, "%s", agenda_lista(agIdx[foco])->imdb);
+      temPedido = 1;
+      aberto = 0;
+    }
+    return;
+  }
   if (foco >= 0 && foco < nLinhas) {
     snprintf(pedido, sizeof pedido, "%s", linhas[foco].id);
     temPedido = 1;
@@ -2046,6 +2136,19 @@ static void abrirLinha(void) {
 
 // THE SHORT PRESS on the Activity and Friends tabs: what KEYDOWN did before those rows got the long OK menu
 // (now decided on release).
+// Casa (2026-12-27): unlinking asks in the one confirmation window; it was a second OK on the row.
+static void separarSim(int tipo) {
+  identSeparando = 1;
+  if (tipo == SPS_IDENT) recomenda_identidade_separar();
+  else if (tipo == SPS_SIMKL) recomenda_identidade_simkl_separar();
+  else recomenda_identidade_letterboxd_separar();
+  reconstruirSocial();
+}
+static void separarPedir(int tipo) {
+  char p[120];
+  snprintf(p, sizeof p, i18n("Desconectar %s?"), tipo == SPS_IDENT ? "Trakt" : tipo == SPS_SIMKL ? "Simkl" : "Letterboxd");
+  confirma_abrir("Amigos", p, "O que já foi unido continua aqui.", "Desconectar", separarSim, tipo);
+}
 static void okSocial(void) {
   if (aba == SP_ABA_ATIVIDADE) {
     const SvEvento *ev = socialvis_evento(foco);
@@ -2141,14 +2244,13 @@ static void okSocial(void) {
         }
         return; }
       case SPS_IDENT: {
-        // LINKING IS ONE OK; UNLINKING IS TWO. Unlinking does not undo what was already merged (the contract says so),
-        // and it is the direction that is hard to get back from.
+        // LINKING IS ONE OK; UNLINKING ASKS (confirma.h). Unlinking does not undo what was already merged (the contract
+        // says so), and it is the direction that is hard to get back from.
         int sit = recomenda_identidade_situacao();
         if (recomenda_identidade_op() == REC_IDENT_OP_INDO) return;
         if (sit == REC_IDENT_UNIDA) {
-          if (identConfirma != SPS_IDENT + 1) { identConfirma = SPS_IDENT + 1; return; }
-          identConfirma = 0; identSeparando = 1;
-          recomenda_identidade_separar();
+          separarPedir(SPS_IDENT);
+          return;
         } else if (sit == REC_IDENT_PODE_UNIR) {
           identSeparando = 0;
           recomenda_identidade_unir();
@@ -2167,9 +2269,8 @@ static void okSocial(void) {
         recomenda_identidade_op_limpar_de(REC_IDENT_SIMKL);
         e = recomenda_identidade_estado(REC_IDENT_SIMKL);
         if (e == REC_IDENT_E_LIGADO) {
-          if (identConfirma != SPS_SIMKL + 1) { identConfirma = SPS_SIMKL + 1; return; }
-          identConfirma = 0; identSeparando = 1;
-          recomenda_identidade_simkl_separar();
+          separarPedir(SPS_SIMKL);
+          return;
         } else if (e == REC_IDENT_E_PODE) {
           identSeparando = 0;
           recomenda_identidade_simkl_unir();
@@ -2187,10 +2288,8 @@ static void okSocial(void) {
         recomenda_identidade_op_limpar_de(REC_IDENT_LETTERBOXD);
         e = recomenda_identidade_estado(REC_IDENT_LETTERBOXD);
         if (e == REC_IDENT_E_LIGADO) {
-          if (identConfirma != SPS_LETTERBOXD + 1) { identConfirma = SPS_LETTERBOXD + 1; return; }
-          identConfirma = 0; identSeparando = 1;
-          recomenda_identidade_letterboxd_separar();
-          reconstruirSocial();
+          separarPedir(SPS_LETTERBOXD);
+          return;
         } else if (e == REC_IDENT_E_PODE) {
           identSeparando = 0;
           tecladoPara = TK_LETTERBOXD;
@@ -2443,7 +2542,7 @@ void spainel_evento(const SDL_Event *e) {
       return;
     }
     if (aba == SP_ABA_AVISOS) {
-      // Notice row: short opens, long opens the menu (release/threshold). The last one, "Dispensar todos", acts
+      // Notice row: short opens, long opens the menu (release/threshold). The last one, "Excluir todos", acts
       // right away: there is nothing to hold.
       if (linhaAvisoSeguravel()) {
         if (!e->key.repeat && !okDesde) { okDesde = SDL_GetTicks(); if (!okDesde) okDesde = 1; }
@@ -2455,13 +2554,8 @@ void spainel_evento(const SDL_Event *e) {
     }
     if (aba == SP_ABA_AGENDA) {
       if (e->key.repeat) return;
-      if (foco >= 0 && foco < nAg) {
-        const AgItem *it = agenda_lista(agIdx[foco]);
-        if (it && it->imdb[0]) {
-          snprintf(pedido, sizeof pedido, "%s", it->imdb);
-          temPedido = 1;
-          aberto = 0;
-        }
+      if (linhaSocialSeguravel()) {   // the release decides (abrirLinha)
+        if (!okDesde) { okDesde = SDL_GetTicks(); if (!okDesde) okDesde = 1; }
       } else if (foco == nAg) { temPedidoAgenda = 1; aberto = 0; }
       return;
     }
@@ -2541,28 +2635,32 @@ void spainel_atualizar(float dt, Uint32 agora) {
   // last one happens when the person answered SIM on another TV and this device's record adopted the answer.
   // Without it the question would stay on screen already answered.
   if (aberto && (aba == SP_ABA_SOCIAL || aba == SP_ABA_ATIVIDADE)) socialvis_atualizar();
-  if (aberto && agVer != agenda_versao()) {
+  if (aberto && (agVer != agenda_versao() || agIdade != nv_idade_revisao())) {
+    // Casa (2026-12-27): R81: when it is an age that came in, a series may enter above: the focus follows its own.
+    const AgItem *ag = aba == SP_ABA_AGENDA && agVer == agenda_versao() && foco >= 0 && foco < nAg ? agenda_lista(agIdx[foco]) : NULL;
+    char dela[sizeof ag->imdb] = "";
+    if (ag && nv_idade_ativa()) snprintf(dela, sizeof dela, "%s", ag->imdb);
     reconstruirAgenda();
+    for (int i = 0; dela[0] && i < nAg; i++)
+      if (!strcmp(agenda_lista(agIdx[i])->imdb, dela)) { foco = i; break; }
     if (aba == SP_ABA_AGENDA && foco >= nVisiveis()) foco = nVisiveis() > 0 ? nVisiveis() - 1 : SP_FOCO_ABAS;
   }
   if (aberto && aba == SP_ABA_ATIVIDADE && atvRev != socialvis_revisao()) {
     reconstruirAtividade();
     if (foco >= nAtv) foco = nAtv > 0 ? nAtv - 1 : SP_FOCO_ABAS;
   }
-#if SP_V2
-  // The "OK de novo para separar" (OK again to unlink) only applies while the focus is on the row.
-  if (identConfirma && !(aberto && aba == SP_ABA_SOCIAL && foco >= 0 && foco < nSocial &&
-                         social[foco].tipo + 1 == identConfirma)) identConfirma = 0;
-#endif
+  // Casa (2026-12-27): the notices can all leave from the confirmation window, outside this tab's keys.
+  if (aberto && aba == SP_ABA_AVISOS && foco > 0 && foco >= avisos_lista_linhas()) focoAvisosValido();
   if (aberto && aba == SP_ABA_SOCIAL &&
       (nRecs != recomenda_n() || nSugs != recomenda_n_sugestoes() || pedidosMudaram() ||
-       consentEstado != recomenda_aparecer() || svRevSocial != socialvis_revisao()
+       consentEstado != recomenda_aparecer() || svRevSocial != socialvis_revisao() ||
+       (socialVem && !recomenda_primeira_volta())
 #if SP_V2
        || (consentEstado != REC_APARECER_NAO_PERGUNTADO && alcEstado != recomenda_alcance())
        || (consentEstado != REC_APARECER_NAO_PERGUNTADO && identVisto != identChave())
 #endif
        )) {
-    reconstruirSocial();
+    reconstruirSocialFermo();
     if (foco >= nVisiveis()) foco = nVisiveis() > 0 ? nVisiveis() - 1 : 0;
   }
 
@@ -2839,6 +2937,10 @@ static void desenhaSecaoN(float x, float y, int n, const char *rotulo, float a, 
 static TxtLinha txtIlha(TxtEstilo e, const char *s, float maxW) {
   return txt_linha_corta(e, s, SPI_FG_R, SPI_FG_G, SPI_FG_B, 255, maxW);
 }
+// Casa (2026-12-28): the same line for a title or a name, which the tables must not translate.
+static TxtLinha txtIlhaCrua(TxtEstilo e, const char *s, float maxW) {
+  return txt_linha_corta_crua(e, s, SPI_FG_R, SPI_FG_G, SPI_FG_B, 255, maxW);
+}
 // The row's surface: only on focus (the rows live directly on the island).
 static GfxRect linhaIlhaRet(float dx, float y, float h) {
   return (GfxRect){ SP_X + dx + SP_LINHA_X, y, SP_LINHA_W, h };
@@ -2847,8 +2949,8 @@ static GfxRect linhaIlhaRet(float dx, float y, float h) {
 // mockup; the verb stays at 55 %.
 static float nomeVerboEst(TxtEstilo es, const char *nome, const char *verbo, float x, float y,
                           float larg, float v, float a) {
-  TxtLinha n = txtIlha(es, nome, larg * 0.6f);
-  TxtLinha nb = txt_linha_corta(es, nome, 255, 255, 255, 255, larg * 0.6f);
+  TxtLinha n = txtIlhaCrua(es, nome, larg * 0.6f);
+  TxtLinha nb = txt_linha_corta_crua(es, nome, 255, 255, 255, 255, larg * 0.6f);
   txt_desenhar_alpha(n, x, y, a * 0.88f * (1.0f - v));
   txt_desenhar_alpha(nb, x, y, a * v);
   if (verbo && verbo[0] && larg - (float)n.w - 7.0f > 40.0f) {
@@ -2882,9 +2984,10 @@ static void andaresIlha(float tx, float y, float h, float larg, float v, float a
 static void rostoIlha(GfxRect r, const char *url, const char *nome, const char *id,
                       int vivo, float a, Uint32 agora) {
   GLuint foto = (url && url[0]) ? tex_obter_larg(url, (int)r.w) : 0;
+  int vem = !foto && sagoma_vem(url);   // Casa (2026-12-27): the letter is for who has no photo, not for who waits for one
   if (vivo) gfx_anel_fora(r, 0.5f, 3.0f, 3.0f, SVD_VIVO_R, SVD_VIVO_G, SVD_VIVO_B, a);
   rec_avatar(r, url, foto ? nome : " ", id && id[0] ? id : nome, a);
-  if (!foto) {
+  if (!foto && !vem) {
     char ini[8];
     size_t z = 1;
     TxtLinha l;
@@ -2905,31 +3008,49 @@ static void rostoIlha(GfxRect r, const char *url, const char *nome, const char *
 // THE COVER ON THE RIGHT (".cap"): 52x76, radius 9, with the 22 indent of the row.
 // The art FILLS the box (cover), cut by the radius: a poster that arrives in another proportion (16:9 art in
 // place of 2:3) would come out with black bands inside the cover, which is what the first capture showed.
+// Casa (2026-12-27): THE PICTURE OR ITS SKELETON, same box: it moves while the picture is on its way, stays still when there is
+// none, and the picture fades in over it.
+static void arteOuSagoma(GfxRect r, GLuint tex, const char *url, float raio, float a) {
+  float rv = sagoma_revela(url, tex != 0, SDL_GetTicks());
+  if (!tex || rv < 0.995f) sagoma_arte(url, r, raio, a);
+  if (!tex) return;
+  gfx_tex_aspect_atual = tex_aspecto(url);
+  gfx_card_forcar_cover_atual = 1.0f;
+  gfx_rect(r, tex, GFX_CARD, 0.0f, 0.0f, 0.0f, raio, 0, 0, 0, a * rv);
+  gfx_card_forcar_cover_atual = 0.0f;
+  gfx_tex_aspect_atual = 0.0f;
+}
 static void capaArte(GfxRect r, const char *url, float raioPx, float a) {
   GLuint tex = url && url[0] ? tex_obter_larg(url, (int)r.w) : 0;
-  float raio = raioPx / (r.w < r.h ? r.w : r.h);
-  if (tex) {
-    gfx_tex_aspect_atual = tex_aspecto(url);
-    gfx_card_forcar_cover_atual = 1.0f;
-    gfx_rect(r, tex, GFX_CARD, 0.0f, 0.0f, 0.0f, raio, 0, 0, 0, a);
-    gfx_card_forcar_cover_atual = 0.0f;
-    gfx_tex_aspect_atual = 0.0f;
-  } else {
-    gfx_cor(r, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
-  }
+  arteOuSagoma(r, tex, url, raioPx / (r.w < r.h ? r.w : r.h), a);
 }
 // THE LANDSCAPE art of a recommendation: the title's background in the catalog, or the one from the metahub by
 // IMDb id (the same rule as artemetahub.h). If it fails, the poster is cut in the same frame: the card stays
 // landscape, on purpose.
+// Casa (2026-12-27): the address is chosen once per title. The catalog's own art replaced the metahub one when the title
+// entered the catalog, a second picture on a card already seen.
+static const char *arteDeitada(const char *imdb) {
+  static struct { char id[24]; char arte[512]; } vista[REC_MAX];
+  static int prox;
+  int i, k;
+  const CatItem *it;
+  if (!imdb || !imdb[0]) return "";
+  for (i = 0; i < REC_MAX; i++) if (!strcmp(vista[i].id, imdb)) return vista[i].arte;
+  i = prox;
+  k = cat_indice_por_imdb(imdb);
+  it = k >= 0 ? cat_item(k) : NULL;
+  if (it && it->backdrop[0]) snprintf(vista[i].arte, sizeof vista[i].arte, "%s", it->backdrop);
+  else if (!strncmp(imdb, "tt", 2))
+    snprintf(vista[i].arte, sizeof vista[i].arte, "https://images.metahub.space/background/medium/%s/img", imdb);
+  else return "";
+  snprintf(vista[i].id, sizeof vista[i].id, "%s", imdb);
+  prox = (prox + 1) % REC_MAX;
+  return vista[i].arte;
+}
 static void capaDeitadaIlha(float dx, float y, float h, const char *imdb, const char *poster, float a) {
   GfxRect c = { SP_X + dx + SP_LINHA_X + SP_LINHA_W - SP_LINHA_PADX - SPI_CAPD_W,
                 y + (h - SPI_CAP_H) * 0.5f, SPI_CAPD_W, SPI_CAP_H };
-  char arte[512] = "";
-  int k = imdb && imdb[0] ? cat_indice_por_imdb(imdb) : -1;
-  const CatItem *it = k >= 0 ? cat_item(k) : NULL;
-  if (it && it->backdrop[0]) snprintf(arte, sizeof arte, "%s", it->backdrop);
-  else if (imdb && !strncmp(imdb, "tt", 2))
-    snprintf(arte, sizeof arte, "https://images.metahub.space/background/medium/%s/img", imdb);
+  const char *arte = arteDeitada(imdb);
   capaArte(c, arte[0] && !tex_falhou(arte) ? arte : poster, SPI_CAP_RAIO, a);
 }
 static void capaIlha(float dx, float y, float h, const char *url, float a) {
@@ -2979,16 +3100,17 @@ static void barraSobreArte(GfxRect arte, int progresso, float a) {
 // The art of a cell: texture by the drawing width (tex_obter_larg, the long note in desenhaLinha), cut to `cover`,
 // or the skeleton.
 static void arteCelula(GfxRect r, const char *url, float raio, float a) {
-  GLuint tex = url && url[0] ? tex_obter_larg(url, (int)r.w) : 0;
-  if (tex) {
-    gfx_tex_aspect_atual = tex_aspecto(url);
-    gfx_card_forcar_cover_atual = 1.0f;
-    gfx_rect(r, tex, GFX_CARD, 0.0f, 0.0f, 0.0f, raio, 0, 0, 0, a);
-    gfx_card_forcar_cover_atual = 0.0f;
-    gfx_tex_aspect_atual = 0.0f;
-  } else {
-    gfx_cor(r, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
-  }
+  arteOuSagoma(r, url && url[0] ? tex_obter_larg(url, (int)r.w) : 0, url, raio, a);
+}
+
+// Casa (2026-12-27): the wide art of a saved title comes from the catalog. While the first catalog of the session is still
+// arriving the box waits as a skeleton: it used to show the poster cut to 16:9 and then change it for the real art.
+static const char *arteLarga(const SPLinha *l) {
+  static int visto, perfilDe = -1;
+  if (perfilDe != perfis_ativo()) { perfilDe = perfis_ativo(); visto = 0; }
+  if (l->fundo[0]) return l->fundo;
+  if (!visto && !desc_montando() && sync_estado() != SYNC_RODANDO) visto = 1;
+  return visto ? l->poster : NULL;
 }
 
 // A LINHA EXPANDIDA (acordeao): o indice da linha aberta e o quanto ela cresce.
@@ -3040,7 +3162,7 @@ static void desenhaLinhaAberta(int i, float dx, float y, float a) {
   // The title and the support line of the common row disappear right away; the cover turns into the strip.
   if (e < 0.5f) {
     char meta[256];
-    TxtLinha t = txtIlha(TXT_ILHA_SUB, l->titulo, SP_INTERNO - SP_POSTER_W - 40.0f);
+    TxtLinha t = txtIlhaCrua(TXT_ILHA_SUB, l->titulo, SP_INTERNO - SP_POSTER_W - 40.0f);
     meta[0] = 0;
     txt_desenhar_alpha(t, SP_X + dx + SP_TEXTO_X, y + SP_LINHA_PADY + 8.0f, a * (1.0f - e * 2.0f));
     (void)meta;
@@ -3068,8 +3190,8 @@ static void desenhaCelulaGrade(int i, float dx, float y, float a) {
   arteCelula(poster, l->poster, 0.06f, a);
   barraSobreArte(poster, l->progresso, a);
   // The title in the island's ink: 19 at 88 %, full white on focus.
-  { TxtLinha r = txtIlha(TXT_ILHA_SUB, l->titulo, l->lw);
-    TxtLinha fo = txt_linha_corta(TXT_ILHA_SUB, l->titulo, 255, 255, 255, 255, l->lw);
+  { TxtLinha r = txtIlhaCrua(TXT_ILHA_SUB, l->titulo, l->lw);
+    TxtLinha fo = txt_linha_corta_crua(TXT_ILHA_SUB, l->titulo, 255, 255, 255, 255, l->lw);
     float fv = focoVisual(f);
     txt_desenhar_alpha(r, x, y + SPG_POSTER_H + 12.0f, a * 0.88f * (1.0f - fv));
     txt_desenhar_alpha(fo, x, y + SPG_POSTER_H + 12.0f, a * fv); }
@@ -3089,7 +3211,9 @@ static void desenhaCelulaPaisagem(int i, float dx, float y, float a) {
     GfxRect r = { x - 10.0f, y - 10.0f, l->lw + 20.0f, l->lh + 14.0f };
     superficieItem(r, SP_LINHA_RAIO / r.h, f, a);
   }
-  arteCelula(img, l->fundo[0] ? l->fundo : l->poster, 0.07f, a);
+  { const char *arte = arteLarga(l);
+    if (arte) arteCelula(img, arte, 0.07f, a);
+    else sagoma_caixa(img, 0.07f, a); }
   barraSobreArte(img, l->progresso, a);
   if (l->progresso > 0 && l->txtRestante[0]) snprintf(apoio, sizeof apoio, "%s", l->txtRestante);
   else if (l->ano > 0) snprintf(apoio, sizeof apoio, "%s · %d", i18n(tipoRotulo(l)), l->ano);
@@ -3337,7 +3461,6 @@ static int toqueSocialAtual(int i, SpToqueSocial *s) {
 #if SP_V2
   if (s->tipo == SPS_ALCANCE) { s->estado = recomenda_alcance(); return 1; }
   if (spsConta(s->tipo)) {
-    s->confirma = identConfirma;
     if (s->tipo == SPS_IDENT) {
       s->estado = recomenda_identidade_situacao(); s->operacao = recomenda_identidade_op();
       snprintf(s->id, sizeof s->id, "%s", recomenda_identidade_trakt());
@@ -3683,10 +3806,10 @@ static void desenhaPop(float a) {
     if (!vid) gfx_luz_canto(r, 28.0f / h, w * .25f, -h * .25f, w * .9f, 1, 1, 1, .04f * e); }
   // THE TEXT AT THE ISLAND'S SCALE: title 24 semibold, support line 19 at 62 %, options 24 regular at 88 %
   // (full white on the focused one).
-  { TxtLinha t = txtIlha(TXT_ILHA_NOME, popTitulo, w - 64.0f);
+  { TxtLinha t = txtIlhaCrua(TXT_ILHA_NOME, popTitulo, w - 64.0f);
     txt_desenhar_alpha(t, x + 32.0f, y + 26.0f, e); }
   if (popSub[0]) {
-    TxtLinha t = txtIlha(TXT_ILHA_SUB, popSub, w - 64.0f);
+    TxtLinha t = txtIlhaCrua(TXT_ILHA_SUB, popSub, w - 64.0f);
     txt_desenhar_alpha(t, x + 32.0f, y + 66.0f, e * 0.62f);
   }
   // With an icon on any option, all of them reserve its column: the text aligns in a single column, as in a
@@ -3717,8 +3840,8 @@ static void desenhaPop(float a) {
                 popL[i].icone, ic, ic, ic, e);
     }
     if (algumIcone) tx += 38.0f;
-    { TxtLinha rp = txtIlha(TXT_ILHA_CORPO, popL[i].rot, w - 160.0f);
-      TxtLinha fo = txt_linha_corta(TXT_ILHA_CORPO, popL[i].rot, 255, 255, 255, 255, w - 160.0f);
+    { TxtLinha rp = txtIlhaCrua(TXT_ILHA_CORPO, popL[i].rot, w - 160.0f);
+      TxtLinha fo = txt_linha_corta_crua(TXT_ILHA_CORPO, popL[i].rot, 255, 255, 255, 255, w - 160.0f);
       float fv = focoVisual(f);
       (void)tf;
       txt_desenhar_alpha(rp, tx, ry + (POP_LINHA_H - (float)rp.h) * 0.5f, e * 0.88f * (1.0f - fv));
@@ -4103,7 +4226,7 @@ static void desenhaPrevia(int i, float dx, float y, float alt, float a, Uint32 a
     if (f > 0.01f) superficieItem(m, 18.0f / m.h, f, a);
     rostoIlha(av, pf ? pf->avatarUrl : "", nome, "eu", 0, a, agora);
     { float lw = m.x + m.w - 14.0f - tx;
-      txt_desenhar_alpha(txtIlha(TXT_ILHA_NOME, nome, lw), tx, m.y + 2.0f, a);
+      txt_desenhar_alpha(txtIlhaCrua(TXT_ILHA_NOME, nome, lw), tx, m.y + 2.0f, a);
       txt_desenhar_alpha(txtIlha(TXT_ILHA_SUB, l2, lw), tx, m.y + 33.0f, a * 0.62f); } }
 }
 
@@ -4182,6 +4305,7 @@ static void contaMarca(int sv, GfxRect d, float a) {
     const char *cam = extras_caminho_marca_nome(SERVICO[sv].marca);
     GLuint tex = cam ? tex_obter(cam) : 0;
     if (tex) gfx_rect(d, tex, GFX_TEXTO, 0, 0, 0, 0, 1, 1, 1, a);
+    else sagoma_caixa(d, 0.28f, a);
     return;
   }
   // The Simkl wordmark is white on black: the dark tile separates the brand from the card, which is in the service's color
@@ -4231,22 +4355,16 @@ static void desenhaConta(int i, float dx, float y, float alt, float a, Uint32 ag
     op = recomenda_identidade_op();
     ligado = sit == REC_IDENT_UNIDA;
     if (ligado) { snprintf(buf, sizeof buf, i18n("Ligado como @%s"), recomenda_identidade_trakt()); sub = buf; }
-    if (ligado && identConfirma == SPS_IDENT + 1) sub = i18n("OK de novo para separar. O que já foi unido continua aqui");
     if (op == REC_IDENT_OP_CONFLITO) sub = i18n("Essa conta Trakt já está em outro perfil");
     else if (op == REC_IDENT_OP_FALHA) sub = i18n("Não foi possível. OK para tentar de novo");
   } else {
     int prov = sv == 1 ? REC_IDENT_SIMKL : REC_IDENT_LETTERBOXD;
-    int tipo = sv == 1 ? SPS_SIMKL : SPS_LETTERBOXD;
     op = recomenda_identidade_op_de(prov);
     ligado = recomenda_identidade_estado(prov) == REC_IDENT_E_LIGADO;
     if (ligado && sv == 1) sub = i18n("Ligado a este perfil");
     if (ligado && sv == 2) {
       snprintf(buf, sizeof buf, i18n("@%s · informado por você, só você vê"), recomenda_identidade_usuario_letterboxd());
       sub = buf;
-    }
-    if (ligado && identConfirma == tipo + 1) {
-      if (sv == 2) { snprintf(buf, sizeof buf, i18n("OK de novo para remover @%s"), recomenda_identidade_usuario_letterboxd()); sub = buf; }
-      else sub = i18n("OK de novo para separar. O que já foi unido continua aqui");
     }
     if (op == REC_IDENT_OP_SEM_SERVICO) sub = i18n("O servidor ainda não oferece o Simkl");
     else if (op == REC_IDENT_OP_CONFLITO)
@@ -4258,7 +4376,7 @@ static void desenhaConta(int i, float dx, float y, float alt, float a, Uint32 ag
   }
   indo = op == REC_IDENT_OP_INDO;
   if (indo) sub = i18n(identSeparando ? "Separando…" : "Ligando…");
-  if (ligado) pilula = (identConfirma == social[i].tipo + 1) ? "Separar" : "Unida";
+  if (ligado) pilula = "Unida";
   if (op == REC_IDENT_OP_FALHA || op == REC_IDENT_OP_CONFLITO || op == REC_IDENT_OP_RECUSADO) pilula = "Tentar de novo";
 #else
   (void)buf; (void)indo;
@@ -4458,10 +4576,69 @@ static void desenhaAmigoLinha(int i, int idx, float dx, float y, float a, Uint32
   // is centered on the row's height).
   if (rec_selo_pessoa_largura(c->selo) > 0.0f) {
     float bloco = 29.0f + (linha2[0] ? 27.0f : 0.0f) + (linha3[0] ? 22.0f : 0.0f);
-    float nw = (float)txtIlha(TXT_ILHA_NOME, c->nome, larg * 0.6f).w;
+    float nw = (float)txtIlhaCrua(TXT_ILHA_NOME, c->nome, larg * 0.6f).w;
     if (tx + nw + 12.0f + rec_selo_pessoa_largura(c->selo) <= tx + larg)
       rec_selo_pessoa(tx + nw + 12.0f, y + (alt - bloco) * 0.5f + (29.0f - BADGE_H) * 0.5f + 1.0f, c->selo, a);
   }
+}
+
+// Casa (2026-12-27): THE ROWS THAT ARE COMING, at the place of the real ones: the face, the three lines and the cover.
+static void sagomaLinha(float dx, float y, float alt, float av, float capW, float capH, float capRaio, float a) {
+  float px = SP_X + dx + SP_PAD, tx = px + av + SPI_AV_GAP, ty = y + (alt - 92.0f) * 0.5f;
+  GfxRect c = { SP_X + dx + SP_LINHA_X + SP_LINHA_W - SP_LINHA_PADX - capW, y + (alt - capH) * 0.5f, capW, capH };
+  sagoma_caixa((GfxRect){ px, y + (alt - av) * 0.5f, av, av }, 0.5f, a);
+  sagoma_linha(tx, ty, 300.0f, 34.0f, a);
+  sagoma_linha(tx, ty + 39.0f, 230.0f, 27.0f, a);
+  if (alt > 130.0f) sagoma_linha(tx, ty + 71.0f, 120.0f, 21.0f, a);
+  sagoma_caixa(c, capRaio / capW, a);
+}
+// A section label that is not known yet, with the line under it.
+static float sagomaSecao(float dx, float y, float a) {
+  sagoma_linha(SP_X + dx + SP_PAD, y + SP_SECAO_AR1, 130.0f, SP_SECAO_TXT, a);
+  return SP_SECAO_H1;
+}
+static void sagomasAtividade(float dx, float y, float a) {
+  y += sagomaSecao(dx, y, a);
+  for (; y < SP_LISTA_BASE; y += SPA_H + SPS_GAP)
+    sagomaLinha(dx, y, SPA_H, SPA_AV, SPA_CAP_W, SPA_CAP_H, SPA_CAP_RAIO, a);
+}
+// The agenda row (agendaui.c): the dot, the art, the name and the date.
+static int sagomasAgendaN(void) { return (int)ceilf((SP_LISTA_BASE - listaTopo() - 55.0f) / SPAG_H); }
+static void sagomasAgenda(float dx, float y, float a) {
+  float x = SP_X + dx + SP_LINHA_X;
+  int i, n = sagomasAgendaN();
+  sagoma_linha(x + 44.0f, y + 8.0f, 130.0f, 34.0f, a);
+  y += 55.0f;
+  for (i = 0; i < n; i++, y += SPAG_H) {
+    sagoma_caixa((GfxRect){ x + 12.0f, y + 52.0f, 12.0f, 12.0f }, 0.5f, a);
+    sagoma_caixa((GfxRect){ x + 56.0f, y + 13.0f, 160.0f, 90.0f }, 14.0f / 90.0f, a);
+    sagoma_linha(x + 240.0f, y + 24.0f, 280.0f, 34.0f, a);
+    sagoma_linha(x + 240.0f, y + 64.0f, 200.0f, 27.0f, a);
+  }
+}
+// The saved titles, in the style the person chose.
+static void sagomasSalvos(float dx, float y, float a) {
+  int estilo = sorg_estilo(), c;
+  y += sagomaSecao(dx, y, a);
+  if (estilo == SORG_ESTILO_LISTA) {
+    for (; y < SP_LISTA_BASE; y += SP_LINHA_SALVO) {
+      float tx = SP_X + dx + SP_TEXTO_X, ty = y + SP_LINHA_PADY + (SP_POSTER_H - 92.0f) * 0.5f;
+      sagoma_caixa((GfxRect){ SP_X + dx + SP_PAD, y + SP_LINHA_PADY, SP_POSTER_W, SP_POSTER_H }, 10.0f / SP_POSTER_W, a);
+      sagoma_linha(tx, ty, 300.0f, 34.0f, a);
+      sagoma_linha(tx, ty + 39.0f, 380.0f, 27.0f, a);
+      sagoma_linha(tx, ty + 71.0f, 160.0f, 21.0f, a);
+    }
+    return;
+  }
+  { int grade = estilo == SORG_ESTILO_GRADE, cols = grade ? SPG_COLS : SPP_COLS;
+    float w = grade ? SPG_W : SPP_W, vao = grade ? SPG_VAO : SPP_VAO, h = grade ? SPG_POSTER_H : SPP_IMG_H;
+    for (; y < SP_LISTA_BASE; y += grade ? SPG_PASSO : SPP_PASSO)
+      for (c = 0; c < cols; c++) {
+        float x = SP_X + dx + SP_PAD + (float)c * (w + vao);
+        sagoma_caixa((GfxRect){ x, y, w, h }, grade ? 0.06f : 0.07f, a);
+        sagoma_linha(x, y + h + 12.0f, w * 0.7f, 27.0f, a);
+        if (!grade) sagoma_linha(x, y + h + 45.0f, w * 0.45f, 24.0f, a);
+      } }
 }
 
 // EMPTY ACTIVITY: it says what will appear and from where, without promising data that does not exist yet.
@@ -4509,7 +4686,7 @@ static void desenhaAtvLinha(int i, float dx, float y, float a, Uint32 agora) {
   { float ty = y + (SPA_H - (34.0f + 5.0f + 27.0f + 5.0f + 21.0f)) * 0.5f;
     nomeVerboEst(TXT_ILHA_NOME_L, e->pessoaNome, socialvis_verbo(e), tx, ty, larg, v, a);
     ty += 34.0f + 5.0f;
-    txt_desenhar_alpha(txtIlha(TXT_ILHA_SUB_L, tit, larg), tx, ty, a * 0.62f);
+    txt_desenhar_alpha(txtIlhaCrua(TXT_ILHA_SUB_L, tit, larg), tx, ty, a * 0.62f);
     ty += 27.0f + 5.0f;
     if (linha[0]) txt_desenhar_alpha(txtIlha(TXT_ILHA_HORA_L, linha, larg), tx, ty, a * 0.38f); }
 }
@@ -4872,7 +5049,7 @@ static void desenharPainel(Uint32 agora) {
                                  SPI_FG_R, SPI_FG_G, SPI_FG_B, 255, editando ? SP_INTERNO : maxT);
     { float tt = trocaT;
       if (tt < 0.999f && tituloAnt[0]) {
-        TxtLinha o = txt_linha_corta(TXT_ILHA_TITULO, tituloAnt, SPI_FG_R, SPI_FG_G, SPI_FG_B, 255, maxT);
+        TxtLinha o = txt_linha_corta_crua(TXT_ILHA_TITULO, tituloAnt, SPI_FG_R, SPI_FG_G, SPI_FG_B, 255, maxT);
         float fo = 1.0f - anim_clamp(tt / 0.35f, 0.0f, 1.0f);
         if (fo > 0.0f) txt_desenhar_alpha(o, SP_X + x + SP_PAD - (float)trocaDir * SP_TITULO_DESLIZE * tt,
                                           SP_TIT_Y, a * fo);
@@ -4894,7 +5071,7 @@ static void desenharPainel(Uint32 agora) {
     gfx_recorte(SP_X + xp, listaTopo(), SP_W, SP_LISTA_BASE - listaTopo());
     y = listaTopo() + SP_FOCO_AR - scrollY;
     gfx_foco_grupo(GFX_FOCO_SP_ATIVIDADE, SP_X + x, y);   // Casa (2026-12-26): one liquid selection, scrolls with the rows
-    if (nAtv == 0) desenhaAtividadeVazia(x, y, a);
+    if (nAtv == 0) { if (spVem()) sagomasAtividade(x, y, a); else desenhaAtividadeVazia(x, y, a); }
     for (i = 0; i < nAtv; i++) {
       float cab = atvAntes(i);
       if (cab > 0.0f) {
@@ -4917,7 +5094,7 @@ static void desenharPainel(Uint32 agora) {
     gfx_recorte(SP_X + xp, listaTopo(), SP_W, SP_LISTA_BASE - listaTopo());
     y = listaTopo() + SP_FOCO_AR - scrollY;
     gfx_foco_grupo(GFX_FOCO_SP_AGENDA, SP_X + x, y);   // Casa (2026-12-26): one liquid selection (the rows are agendaui.c's)
-    if (nAg == 0) desenhaAgendaVazia(x, y, a);
+    if (nAg == 0) { if (spVem()) sagomasAgenda(x, y, a); else desenhaAgendaVazia(x, y, a); }
     // THE PARTS OF THE AGENDA SCREEN (agendaui.c): timeline with a dot per episode, group header (Hoje / Esta semana / Mais tarde), row
     // with art, name, "Qui 17 · T2 E4 · rede" and the bell. Same code, one list.
     if (nAg > 0) {
@@ -5048,12 +5225,22 @@ static void desenharPainel(Uint32 agora) {
       }
       y += alt + SPS_GAP;
     }
+    if (socialVem) {   // Casa (2026-12-27): the friends that are coming
+      sagomaSecao(x, y + SP_SECAO_H - SP_SECAO_H1, a);
+      for (y += SP_SECAO_H; y < SP_LISTA_BASE; y += SPS_H_AMIGO + SPS_GAP)
+        sagomaLinha(x, y, SPS_H_AMIGO, SPI_AV, SPI_CAP_W, SPI_CAP_H, SPI_CAP_RAIO, a);
+    }
     gfx_foco_grupo_fim();
     gfx_sem_recorte();
     return;
   }
 
-  if (nLinhas == 0) { desenhaVazio(x, a); gfx_sem_recorte(); return; }
+  if (nLinhas == 0) {
+    if (spVem()) { gfx_recorte(SP_X + xp, listaTopo(), SP_W, SP_LISTA_BASE - listaTopo()); sagomasSalvos(x, listaTopo() + SP_FOCO_AR, a); }
+    else desenhaVazio(x, a);
+    gfx_sem_recorte();
+    return;
+  }
 
   // The list scrolls inside its own window, with a second clip: the header stays outside it and so is never covered by a card rising.
   gfx_recorte(SP_X + xp, listaTopo(), SP_W, SP_LISTA_BASE - listaTopo());

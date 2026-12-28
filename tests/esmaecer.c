@@ -91,19 +91,33 @@ int main(void) {
   quadros(0, MIN(60), 0);
   assert(esmaecer_estagio() == ESM_ACESO && esmaecer_entrada(MIN(60) + 1000u, 1) == 0);
 
-  // OSD brightness: bases, automatic step only while playing, smooth ramp, floor.
+  // OSD brightness: bases, full while in use, the setting once still (not multiplied by the step), smooth ramp, floor.
   assert(esmaecer_brilho_base(0) == 1.0f && esmaecer_brilho_base(1) == 0.80f);
   assert(esmaecer_brilho_base(2) == 0.65f && esmaecer_brilho_base(3) == 0.50f);
   assert(esmaecer_brilho_base(7) == 0.80f);
-  assert(esmaecer_brilho_osd(1, 0, 1) == 0.80f && esmaecer_brilho_osd(1, BRILHO_AUTO_MS, 1) == 0.80f);
+  assert(BRILHO_AUTO_MS == 10000u);
+  { int e, toc;
+    for (e = 0; e < 4; e++) for (toc = 0; toc < 2; toc++)
+      assert(esmaecer_brilho_osd(e, 0, toc) == 1.0f && esmaecer_brilho_osd(e, BRILHO_AUTO_MS, toc) == 1.0f); }
   { float meio = esmaecer_brilho_osd(1, BRILHO_AUTO_MS + BRILHO_AUTO_RAMPA / 2, 1);
     float fim = esmaecer_brilho_osd(1, 60000u, 1);
-    assert(meio < 0.80f && meio > fim);
-    assert(fim > 0.679f && fim < 0.681f);   // 0,80 * 0,85
+    assert(meio < 1.0f && meio > fim);
+    assert(fim > 0.799f && fim < 0.801f);   // the setting alone, no longer 0.80 * 0.85
+    assert(fim * HDR_UI_BRILHO > 0.639f && fim * HDR_UI_BRILHO < 0.641f);   // still, in HDR
   }
-  assert(esmaecer_brilho_osd(1, 60000u, 0) == 0.80f);   // pausado: sem degrau automatico
+  assert(esmaecer_brilho_osd(2, 60000u, 1) > 0.649f && esmaecer_brilho_osd(2, 60000u, 1) < 0.651f);
+  assert(esmaecer_brilho_osd(3, 60000u, 1) > 0.499f && esmaecer_brilho_osd(3, 60000u, 1) < 0.501f);
+  // Paused: the setting, without the automatic step (100% stays full).
+  assert(esmaecer_brilho_osd(1, 60000u, 0) > 0.799f && esmaecer_brilho_osd(1, 60000u, 0) < 0.801f);
+  assert(esmaecer_brilho_osd(0, 60000u, 0) == 1.0f);
   assert(esmaecer_brilho_osd(0, 60000u, 1) > 0.849f && esmaecer_brilho_osd(0, 60000u, 1) < 0.851f);
   assert(esmaecer_brilho_osd(3, 60000u, 1) >= 0.40f);   // piso de legibilidade
+
+  // The key clock: moved by a person, not by playback.
+  esmaecer_reiniciar();
+  esmaecer_entrada(1000u, 1);
+  esmaecer_quadro(9000u, 0.1f, 1);
+  assert(esmaecer_parado_ms(9000u) == 8000u && esmaecer_parado_ms(1000u) == 0u && esmaecer_parado_ms(500u) == 0u);
 
   // UI IN HDR (#205): only with the video in HDR/DV does the factor go below 1.
   assert(esmaecer_brilho_hdr("none", 0) == 1.0f && esmaecer_brilho_hdr("", 0) == 1.0f);

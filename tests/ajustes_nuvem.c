@@ -2,6 +2,7 @@
 // Losing any device scalar/store, leaking it to another TV, or dropping unknown
 // fields breaks this test. Each reinstall starts a fresh process and directory.
 #include <dirent.h>
+#include "confirma.h"
 static void fileWrite(const char *path, const void *buf, size_t n) {
   FILE *f = fopen(path, "wb"); assert(f);
   assert(fwrite(buf, 1, n, f) == n); assert(!fclose(f));
@@ -11,6 +12,11 @@ static char *fileRead(const char *path) {
   assert(!fseek(f, 0, SEEK_END)); long n = ftell(f); assert(n >= 0);
   rewind(f); char *s = malloc((size_t)n + 1); assert(s);
   assert(fread(s, 1, (size_t)n, f) == (size_t)n); fclose(f); s[n] = 0; return s;
+}
+static void remoteKey(SDL_Keycode k) {
+  SDL_Event e; SDL_zero(e);
+  e.type = SDL_KEYDOWN; e.key.keysym.sym = k;
+  if (!confirma_evento(&e)) ajustes_evento(&e);
 }
 static int recoveryStage(const char *dir, const char *stage) {
   char path[1024]; int expected[AJ_N];
@@ -120,11 +126,21 @@ static int recoveryStage(const char *dir, const char *stage) {
         if (!strcmp(ajTvs[i].id, idA)) a = i;
       }
       check(a >= 0 && strstr(ajTvs[a].nome, "TV") != NULL, "TV A listed with its name");
-      ajTvSel = a; sairArmado = 0;
-      ajCopiarTvOk();
-      check(sairArmado == AJ_COPIAR_TV && valor[AJ_RESOLUCAO] == valorPadrao[AJ_RESOLUCAO], "first OK only arms");
-      ajCopiarTvOk();
-      check(sairArmado == 0, "second OK copies");
+      // Casa (2026-12-27): with the keys of the remote, as app.c hands them out: the window first, then the screen. OK on the
+      // row asks in the one confirmation window (confirma.h) and copies nothing; Cancel, where it starts, and Back leave
+      // this TV as it is; only "Copy" copies.
+      ajustes_iniciar(); focarOpcao(AJ_COPIAR_TV);
+      check(focoOp == AJ_COPIAR_TV && !focoIndice, "the copy row is reachable");
+      ajTvSel = a;
+      int antes[AJ_N]; memcpy(antes, valor, sizeof antes);
+      remoteKey(SDLK_RETURN);
+      check(confirma_aberta() && !memcmp(antes, valor, sizeof antes), "OK asks before copying");
+      remoteKey(SDLK_RETURN);
+      check(!confirma_aberta() && !memcmp(antes, valor, sizeof antes), "Cancel copies nothing");
+      remoteKey(SDLK_RETURN); remoteKey(SDLK_LEFT); remoteKey(SDLK_ESCAPE);
+      check(!confirma_aberta() && !memcmp(antes, valor, sizeof antes), "Back copies nothing");
+      remoteKey(SDLK_RETURN); remoteKey(SDLK_LEFT); remoteKey(SDLK_RETURN);
+      check(!confirma_aberta() && !sairArmado && memcmp(antes, valor, sizeof antes), "Copy copies");
       for (int i = 0; i < AJ_N; i++) {
         if (!ajusteAparelho(i) || !CHAVE[i] || CHAVE[i][0] == '-' ||
             (OPCOES[i].tipo != OP_ESCOLHA && OPCOES[i].tipo != OP_NUMERO)) continue;

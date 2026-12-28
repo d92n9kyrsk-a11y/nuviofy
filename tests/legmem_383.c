@@ -14,7 +14,6 @@
 // It runs the REAL decision of faixas.c with the fake world of tests/legmemoria.c.
 #define main legmemoria_roteiro
 #include "legmemoria.c"
-int xtream_url_limitada(const char *url) { (void)url; return 0; }
 #undef main
 
 static void addonsDoEpisodio(const char *ep) {

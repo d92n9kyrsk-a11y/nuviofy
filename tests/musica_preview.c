@@ -30,9 +30,6 @@ int tex_cores(const char *s,unsigned char *out){(void)s;(void)out;return 0;}
 int ajustes_animacoes_reduzidas(void){return 0;}
 void gfx_tex_esquecer(GLuint t){(void)t;}
 int qr_gerar(Qr *q,const char *s){(void)q;(void)s;return 0;}
-int mus_guardado(const char *s,int n){(void)s;(void)n;return 0;}
-int mus_alternar_guardado(const char *s,int n,const char *a,const char *b){(void)s;(void)n;(void)a;(void)b;return 1;}
-void mus_url_celular(char *s,unsigned n,const char *id,const char *t,int y,int season){(void)n;(void)id;(void)t;(void)y;(void)season;s[0]=0;}
 static void key(SDL_Keycode k){SDL_Event e={0};e.type=SDL_KEYDOWN;e.key.keysym.sym=k;musicaui_evento(&e);}
 int main(void){
  static MusAlbum a; a.n=14;for(int i=0;i<a.n;i++)strcpy(a.faixa[i].previa,"https://preview/audio.m4a");

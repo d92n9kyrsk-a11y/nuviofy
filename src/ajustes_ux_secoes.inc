@@ -205,8 +205,7 @@ static int ajCenaSecao(int op) {
     case AJ_DET_IMERSIVA: return AJC_TIT_APARECE;  // Casa (2026-12-22): R34
     case AJ_DET_FRASES: return AJC_TIT_APARECE;    // Casa (2026-12-23)
     case AJ_SELO_IDADE: return AJC_TIT_APARECE;    // Casa (2026-12-17)
-    case AJ_OPERA_FAIXA: return AJC_HOME_ESTILO;   // Casa (2026-12-22)
-    case AJ_HERO_RIQUADRO: return AJC_HOME_ESTILO;   // Casa (2026-12-22)
+    case AJ_HERO_SCORRI: return AJC_HOME_ESTILO;   // Casa (2026-12-27)
     case AJ_AVISOS_RELOGIO: return AJC_APA_MOVIMENTO;   // Casa (2026-12-22)
     case AJ_CANAIS_HOME: case AJ_CANAL_TV: return AJC_HOME_FILEIRAS;   // Casa (2026-12-22)
     case AJ_POPULARES: return AJC_HOME_FILEIRAS;   // Casa (2026-12-22)
@@ -227,6 +226,7 @@ static int ajCenaSecao(int op) {
       return AJC_TIT_DADOS;
     case AJ_BUSCA_CINEMETA: case AJ_BUSCA_NUVIO: case AJ_BUSCA_ORIGEM: case AJ_BUSCA_ESTILO: return AJC_TIT_BUSCA;
     case AJ_EXPANDIR_ZOOM: // Casa (2026-12-19)
+    case AJ_CARTAZ_FOCO:   // Casa (2026-12-27)
     case AJ_EXPANDIR: case AJ_EXPANDIR_ATRASO: case AJ_BORDA_FOCO: case AJ_GRAD_CLASSICO: case AJ_MENU_CARTAZ: return AJC_CAR_FOCO;
     case AJ_PROF: case AJ_PROF_BORDA: case AJ_PROF_BRILHO: case AJ_PROF_COBERTURA: case AJ_PROF_POSTERS:
     case AJ_PROF_CW: case AJ_PROF_EPS: case AJ_PROF_ELENCO: case AJ_PROF_TRAILERS:
@@ -236,12 +236,12 @@ static int ajCenaSecao(int op) {
     case AJ_POSTER_CHAVE: case AJ_POSTER_MODELO: case AJ_POSTER_TESTAR:
     case AJ_FANART_CHAVE:
       return AJC_CAR_ORIGEM;
-    case AJ_HERO_TRAILER: case AJ_FOCO_TRAILER: case AJ_DET_TRAILER_AUTO: case AJ_DET_TRAILER: return AJC_TRL_ONDE;
+    case AJ_HERO_TRAILER: case AJ_FOCO_TRAILER: case AJ_OK_TRAILER: case AJ_DET_TRAILER_AUTO: case AJ_DET_TRAILER: return AJC_TRL_ONDE;
     case AJ_HERO_TRAILER_SOM: case AJ_DET_TRAILER_SOM: case AJ_TRAILER_FONTE: case AJ_HERO_TRAILER_ESPERA:
     case AJ_TRAILER_QUAL: case AJ_TRAILER_ASPECTO: case AJ_TRAILER_ZOOM_TPK: case AJ_LOGO_TRAILER:  case AJ_TRAILER_AUDIO:
       return AJC_TRL_SOM;
-    case AJ_VIDRO: case AJ_VIDRO_CONTORNO: case AJ_FOCO_ACENTO: case AJ_VIDRO_OPAC: case AJ_VIDRO_FOSCO: case AJ_VIDRO_QUALIDADE: case AJ_VIDRO_ESTILO: return AJC_APA_VIDRO;   // Casa (2026-12-24): + style
-    case AJ_ANIM: case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_RELOGIO_PLAYER: return AJC_APA_MOVIMENTO;   // Casa (2026-12-21): + clock during playback
+    case AJ_VIDRO: case AJ_VIDRO_CONTORNO: case AJ_FOCO_ACENTO: case AJ_VIDRO_OPAC: case AJ_VIDRO_FOSCO: case AJ_VIDRO_QUALIDADE: case AJ_VIDRO_ESTILO: case AJ_VIDRO_BOLHA: return AJC_APA_VIDRO;   // Casa (2026-12-24): + style
+    case AJ_ANIM: case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_RELOGIO_DATA: case AJ_RELOGIO_PLAYER: return AJC_APA_MOVIMENTO;   // Casa (2026-12-21): + clock during playback
     case AJ_FONTE_MANUAL: case AJ_FONTE_AUTO: case AJ_FONTE_REPOR: case AJ_FONTE_PRIORIDADE: case AJ_FONTE_TOCAR_CONFERINDO: case AJ_FONTE_AQUECER: case AJ_FONTE_CONFERIR_VARIAS: case AJ_FONTE_PREPARAR: case AJ_FONTE_PRECARREGAR:
     case AJ_FONTE_GRUPO: case AJ_FONTE_GRUPO_SESSOES:
     case AJ_LINK_REUSAR: case AJ_LINK_PRAZO:
@@ -295,7 +295,7 @@ case AJ_AMPLIAR_UI: case AJ_AMPLIACAO_ALGO: case AJ_AMPLIACAO_NITIDEZ: case AJ_H
     case AJ_MEDIDOR: case AJ_DIAGNOSTICO: case AJ_VELOCIDADE: return AJC_DES_DIAG;
     case AJ_SEGNALA: return AJC_DES_DIAG;   // Casa (2026-12-15)
     case AJ_GUIA: return AJC_SOB_GUIA;
-    case AJ_VERSAO_I: case AJ_ATUALIZAR: case AJ_CANAL_ATUAL: return AJC_SOB_APP;   // Casa (2026-12-14)
+    case AJ_VERSAO_I: case AJ_ATUALIZAR: case AJ_CANAL_ATUAL: case AJ_NOVIDADES_MARCAR: return AJC_SOB_APP;   // Casa (2026-12-14)
     default: return -1;
   }
 }
@@ -526,7 +526,7 @@ static void ajcHomePerfil(int A) {
     else { char av[1200]; snprintf(av, sizeof av, "%s/icones/mt_perfil.png", uxDirArte);
            ajLogo(av, CX(bx + d * 0.22f), CY(by + d * 0.22f), d * 0.56f * ajc.s, d * 0.56f * ajc.s, 0.9f); }
     if (i == 0) gfx_anel_fora(CR(bx, by, d, d), 0.5f, 3 * ajc.s, 2.5f * ajc.s, 0.953f, 0.949f, 0.937f, 0.95f);
-    { TxtLinha nm = ajTxtC(ajEstiloPxS(13 * ajc.s, i == 0), p && p->nome[0] ? p->nome : "Perfil", 120 * ajc.s);
+    { TxtLinha nm = txt_linha_corta_crua(ajEstiloPxS(13 * ajc.s, i == 0), p && p->nome[0] ? p->nome : i18n("Perfil"), AJ_TX, 120 * ajc.s);
       txt_desenhar_alpha(nm, CX(cx) - nm.w * 0.5f, CY(by + d + 12), i == 0 ? 1.0f : 0.6f); }
   }
 }
@@ -911,7 +911,8 @@ static void ajcRepDurante(int A) {
   CIMG(ajArte(AJA_FUNDO, A + 1), 384, 206, 104, 58, 8, 1);
   gfx_anel(CR(500, 214, 40, 40), 0.5f, 3 * ajc.s, ajc.ar, ajc.ag, ajc.ab, 1);
   ajcTxt("Próximo episódio", 11, 1, 384, 276, 200, 0.85f);
-  if (lig(AJ_REACAO_CREDITOS)) { CICON("aj_thumbs-up", 556, 212, 18, 0.9f); CICON("aj_heart", 556, 238, 18, 0.9f); }
+  if (ajustes_reacao_creditos(1)) {
+     CICON("aj_thumbs-up", 556, 212, 18, 0.9f); CICON("aj_heart", 556, 238, 18, 0.9f); }
   ajcFoco(AJ_REACAO_CREDITOS, 548, 204, 34, 60, 10);
   gfx_cor(CR(36, 326, 568, 5), 0.5f, 1, 1, 1, 0.22f); CACC(36, 326, 530, 5, 1);
   { float w2 = ajcTxt(textoValor(AJ_SAIDA_PLAYER), 11, 1, 0, 0, 220, 0) + 44;
@@ -1054,7 +1055,8 @@ static void ajcTvProvedor(int A) {
     float bx = 376 + (i % 3) * 78, by = 40 + (i / 3) * 96;
     const CatItem *canal = cat_n() > 0 ? cat_item((i * 3) % cat_n()) : NULL;
     CVID(bx, by, 70, 84, 14);
-    if (canal && !strcmp(canal->tipo, "channel") && canal->logo[0]) ajLogo(canal->logo, CX(bx + 10), CY(by + 26), 50 * ajc.s, 32 * ajc.s, 0.95f);
+    if (canal && !strcmp(canal->tipo, "channel") && canal->logo[0] && !nv_idade_canal(canal->titulo, canal->genero))   // Casa (2026-12-28): R81
+      ajLogo(canal->logo, CX(bx + 10), CY(by + 26), 50 * ajc.s, 32 * ajc.s, 0.95f);
     else ajLogo(ajcLogoAmostra(i), CX(bx + 10), CY(by + 28), 50 * ajc.s, 28 * ajc.s, 0.95f);
   }
 }
@@ -1109,8 +1111,8 @@ static void ajcConPerfis(int A) {
       else if (q && q->avatarUrl[0]) CIMG(q->avatarUrl, cx + 24, cy, 72, 72, 36, 1);
       else { char av[1200]; snprintf(av, sizeof av, "%s/icones/mt_perfil.png", uxDirArte); ajLogo(av, CX(cx + 40), CY(cy + 16), 40 * ajc.s, 40 * ajc.s, ativo || np == 0 ? 0.9f : 0.6f); }
       if (ativo || (np == 0 && k == 0)) gfx_anel_fora(CR(cx + 24, cy, 72, 72), 0.5f, 2.0f * ajc.s, 2.0f * ajc.s, 0.953f, 0.949f, 0.937f, 0.9f);
-      { const char *nm = novo ? "Novo perfil" : q && q->nome[0] ? q->nome : "Perfil";
-        TxtLinha l = txt_linha_corta(ajEstiloPxS(11 * ajc.s, ativo), nm, AJ_TX, 120 * ajc.s);
+      { const char *nm = novo ? i18n("Novo perfil") : q && q->nome[0] ? q->nome : i18n("Perfil");
+        TxtLinha l = txt_linha_corta_crua(ajEstiloPxS(11 * ajc.s, ativo), nm, AJ_TX, 120 * ajc.s);
         txt_desenhar_alpha(l, CX(cx + 60) - l.w * 0.5f, CY(cy + 82), novo ? 0.5f : 0.85f); }
     } }
 }

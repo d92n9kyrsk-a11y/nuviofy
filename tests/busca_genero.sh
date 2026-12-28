@@ -23,7 +23,9 @@ fi
 sources=()
 for source in src/*.c src/dts/*.c; do
   case "$source" in src/main.c|src/busca.c) continue;; esac
-  sources+=("$source")
+  # Casa (2026-12-27): NUVIO_OBJ = a folder of objects already compiled, shared between tests.
+  o="${NUVIO_OBJ:-}/$(basename "$source" .c).o"
+  if [ -n "${NUVIO_OBJ:-}" ] && [ "$o" -nt "$source" ]; then sources+=("$o"); else sources+=("$source"); fi
 done
 cc "${sources[@]}" tests/busca_genero.c -Isrc -o "$work/t" -O1 -g "${plat[@]}" -Wno-deprecated-declarations "${libs[@]}"
 NUVIO_DADOS="$work/dados" SDL_AUDIODRIVER=dummy ${run[@]+"${run[@]}"} "$work/t" "${1:-}"

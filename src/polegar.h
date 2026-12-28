@@ -35,6 +35,10 @@ int polegar_fixo(const char *chave);
 // then the empty slot closes. Call it after polegar_valor for the same key.
 #define POLEGAR_SLOT_MS 8000u
 int polegar_espera(const char *chave, int completo, unsigned agoraMs);
+// Casa (2026-12-27): G609, "nothing shows up afterwards". How much of the thumb of `chave` to draw, 0..1: 1 when its value
+// was ready the first time it was asked for (it is there with the rest), otherwise a fade of `ms` from the frame it was
+// frozen, in the slot that was waiting for it. 0 = no value yet.
+float polegar_alfa(const char *chave, unsigned agoraMs, float ms, int reduzida);
 // Forgets every frozen value (tests; a change of sources).
 void polegar_esquecer(void);
 #endif

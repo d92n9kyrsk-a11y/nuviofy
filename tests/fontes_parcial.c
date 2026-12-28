@@ -28,6 +28,7 @@
 #include "tex_cache.h"
 #include "badges.h"
 #include "rede.h"
+#include "linguas.h"
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_image.h>
 #ifdef __APPLE__
@@ -99,7 +100,9 @@ static void ajustes(const char *dir, int primeira) {
   snprintf(cam, sizeof cam, "%s/ajustes.txt", dir);
   f = fopen(cam, "w"); assert(f);
   // fonteAutoLocal 0 = Melhor fonte; qualidade Automatica; espera 5 s.
-  fprintf(f, "idioma 0\nselected_theme 2\nfonteAutoLocal %d\nfontePrazoLocal 1\n", primeira);
+  // Casa (2026-12-27): without esperaVersaoLocal a 5 s wait is taken for the old factory value and becomes 3 s;
+  // without fonteHdrLocal 0 the factory "Avoid HDR" (13/12) applies.
+  fprintf(f, "idioma 0\nselected_theme 2\nfonteAutoLocal %d\nesperaVersaoLocal 1\nfonteEsperaLocal 2\nfonteHdrLocal 0\nfonteIdiomaReqLocal 0\n", primeira);
   fclose(f);
   ajustes_dir(dir);
 }
@@ -240,6 +243,22 @@ int main(int argc, char **argv) {
   ESPERA(stream_n() >= 3, 4000);
   assert(stream_auto_pode_decidir(-1, 0, 0, 0));
   puts("ok  Primeira da lista espera o addon instalado antes, nao o de depois");
+  ESPERA(addons_estado() != ADD_BUSCANDO, 8000);
+
+  // ---- 6. Casa (2026-12-27): the preferred audio is a requirement ---------------
+  // The 4K of Lento says nothing about its audio: alone it would release the choice (see 2), with a language chosen the
+  // choice keeps waiting for Tardio, up to the deadline.
+  ajustes(dados, 0);
+  ling_local_audio("it");
+  stream_definir_alvo("tt0000223");
+  addons_buscar("tt0000223", "movie");
+  ESPERA(stream_n() >= 3, 4000);
+  assert(stream_n() == 3 && addons_busca_parcial());
+  assert(!stream_auto_pode_decidir(-1, 0, 0, 0));
+  assert(stream_auto_pode_decidir(-1, 0, 1, 0));
+  ling_local_audio("");
+  assert(stream_auto_pode_decidir(-1, 0, 0, 0));
+  puts("ok  with a language chosen it waits for the missing add-ons, up to the deadline");
   ESPERA(addons_estado() != ADD_BUSCANDO, 8000);
 
   addons_encerrar();

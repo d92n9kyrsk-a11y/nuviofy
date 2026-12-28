@@ -52,7 +52,7 @@ typedef struct {
   int temModal, abrir;
   IlhaModal modal;
   char titulo[120], kicker[48], dica[64];   // o aviso v2 (ilha.h, IlhaAvisoEx)
-  char dicaSemTecla[128];   // Casa (2026-12-15): ilha.h, IlhaAvisoEx.dicaSemTecla
+  char dicaSemTecla[192];   // Casa (2026-12-15): ilha.h, IlhaAvisoEx.dicaSemTecla (28/12: a Settings path in Greek passes 128 bytes)
   int acao;
   // Casa (2026-12-22): ilha.h, IlhaAvisoEx: a notice drawn by its owner (R38 goal alerts).
   float dw, dh;
@@ -157,6 +157,7 @@ static Uint32 ultQuadro;
 
 // O relogio: troca seco, sem animacao (ver o topo).
 static char hora[12];
+static char dataTxt[48];   // Casa (2026-12-27): R85, the short date under the hour; empty = off
 static time_t horaSeg;
 
 // Persistent cards (ilha.h) and what the pill shows of them.
@@ -833,18 +834,38 @@ void ilha_ancorar(float x, float y, int daDireita) {
   ancDef = 1; ancX = x; ancY = y; ancDir = daDireita;
 }
 
+// Casa (2026-12-27): R85, owner: "profile and clock as tall as the bar at the top". With the bar at the top the island at
+// rest takes its height from it (menu_topo_altura), never a number of its own; without it, the one of always.
+// In the island's units, like everything here.
+float ilha_altura(void) {
+  return ajustes_menu_topo() ? menu_topo_altura() / gfx_escala_ui() : NV_ILHA_H;
+}
+// A card or a notice in the clock's place: the same height as the clock there, or its own if that is taller.
+static float alturaAberta(void) { return ajustes_menu_topo() ? fmaxf(NV_ILHA_H_ABERTA, ilha_altura()) : NV_ILHA_H_ABERTA; }
+// From the right edge of the screen to the island: past the profile circle while the bar is on screen (16 px from it),
+// else the corner. A panel that is open keeps the place it was born in: it covers the bar and must not slide with it.
+#define NV_ILHA_PERFIL_VAO 16.0f
+static float margemDir(void) {
+  static float m = -1.0f;
+  float x, novo;
+  if (menu_topo_perfil(&x)) novo = (NV_LAYOUT_REAL_W - x + NV_ILHA_PERFIL_VAO) / gfx_escala_ui();
+  else novo = NV_ILHA_MARGEM_D / gfx_escala_txt();
+  if (m < 0.0f || (corpoT <= 0.0f && modalT <= 0.0f && !modalAberto)) m = novo;
+  return m;
+}
+
 // The clock is ALWAYS in the top RIGHT corner, on every screen and state (owner, 03/10: it changed
 // sides depending on what was happening, and the side option was removed from Ajustes). `guia` is
 // kept only for compatibility with the callers.
 void ilha_posicionar(int guia) {
   (void)guia;
-  ilha_ancorar(NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt(), ilha_topo(), 1);
+  ilha_ancorar(NV_TELA_W - margemDir(), ilha_topo(), 1);
 }
 // Casa (2026-12-22): seen on the Mi Box at 80 and 90 %: the top bar and the profile circle keep their place at every
 // interface size, the clock's top was scaled with it and the clock sat higher than they do. With the bar at the top the
 // clock is centred on the bar's own line. In the island's units; at 100 % it is NV_ILHA_Y, as it always was.
 float ilha_topo(void) {
-  if (ajustes_menu_topo()) return (NV_CHROME_TOP + NV_CHROME_H * 0.5f) / gfx_escala_ui() - NV_ILHA_H * 0.5f;
+  if (ajustes_menu_topo()) return (NV_CHROME_TOP + NV_CHROME_H * 0.5f) / gfx_escala_ui() - ilha_altura() * 0.5f;
   return NV_ILHA_Y / gfx_escala_txt();
 }
 
@@ -882,10 +903,54 @@ static const char *iconeDo(const Aviso *a) {
 static void atualizarHora(void) {
   time_t t = time(NULL);
   struct tm lt;
-  if (t == horaSeg) return;
+  // Casa (2026-12-27): R85, the date switched on or off shows at once, not at the next second's change of the clock.
+  // The date is a part of the clock: with the clock off its row is grey and the notices that carry the hour show it alone.
+  const int comData = ajustes_relogio_data() && ajustes_relogio_ligado();
+  if (t == horaSeg && !dataTxt[0] == !comData) return;
   horaSeg = t;
   if (!localtime_r(&t, &lt)) return;
   hora_tela(hora, sizeof hora, &lt);
+  if (comData) data_tela(dataTxt, sizeof dataTxt, &lt); else dataTxt[0] = 0;
+}
+
+// Casa (2026-12-27): R85. How the hour and the date stand: 0 the hour alone, 1 the date under it, 2 beside it, when the
+// pill is too low for two lines (a big interface size: the bar keeps its height and the text grows).
+static float dataPasso(void) {   // between the two centre lines
+  return ilha_altura() * 0.42f;
+}
+static int dataForma(void) {
+  float cap;
+  if (!dataTxt[0]) return 0;
+  // Half the capitals of each line (0.72 of the body) and 5 px of air between them.
+  cap = 0.36f * (NV_FT_PG_RELOGIO + nv_r_corpo_nominal(NV_R_TXT_APOIO, gfx_escala_ui() < 1.0f ? gfx_escala_ui() : 1.0f));
+  return dataPasso() >= cap + 5.0f ? 1 : 2;
+}
+#define DATA_VAO 14.0f   // hour -> date, side by side
+static float dataLargura(void) {
+  // TXT_R_APOIO is measured by the active scale, and the menu asks for this width from its own layer.
+  float ant = gfx_escala(), w;
+  if (!dataTxt[0]) return 0.0f;
+  gfx_escala_sair(gfx_escala_ui());
+  w = (float)txt_largura(TXT_R_APOIO, dataTxt);
+  gfx_escala_sair(ant);
+  return w;
+}
+// The hour's block, date included: its width, and the block drawn from x on the line yc.
+static float horaLargura(void) {
+  const float h = txt_largura_fixa(TXT_PG_RELOGIO, hora);
+  const int f = dataForma();
+  return f == 0 ? h : f == 1 ? fmaxf(h, dataLargura()) : h + DATA_VAO + dataLargura();
+}
+static void horaDesenhar(TxtLinha t1, float x, float yc, float a) {
+  const int f = dataForma();
+  const float h = txt_largura_fixa(TXT_PG_RELOGIO, hora), larg = f == 1 ? horaLargura() : h;
+  const float sobe = f == 1 ? dataPasso() * 0.5f : 0.0f;
+  // The hour is centred in a slot that never changes.
+  txt_desenhar_alpha(t1, x + floorf((larg - (float)t1.w) * 0.5f), yc - sobe - (float)t1.h * 0.5f, a);
+  if (f) {
+    TxtLinha d = txt_linha(TXT_R_APOIO, dataTxt, 214, 216, 222, 255);
+    txt_desenhar_alpha(d, f == 1 ? x + floorf((larg - (float)d.w) * 0.5f) : x + h + DATA_VAO, yc + sobe - (float)d.h * 0.5f, a);
+  }
 }
 
 #define PAD_E   22.0f
@@ -900,8 +965,15 @@ static void operaEspacoMedir(void) {
   // again, so the room is now from the right end of the pill to the island's own corner, where the clock lives.
   (void)bx; (void)av;
   if (ajustes_home_opera() && menu_topo_direita(&bx))
-    operaEspaco = fmaxf(240.0f, (NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt()) -
+    operaEspaco = fmaxf(240.0f, (NV_TELA_W - margemDir()) -
                                 (bx + NV_OPERA_ILHA_VAO * gfx_escala_ui_base()) / gfx_escala());
+#ifdef NV_TOUCH_UI
+  // Casa (2026-12-26): B56, a phone held upright: a wide island (greeting, premiere card) stops before the pill with
+  // menu and Search instead of covering it.
+  if (menu_telefone_direita(&bx))
+    operaEspaco = fmaxf(240.0f, (NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt()) -
+                                (bx + NV_OPERA_ILHA_VAO) / gfx_escala());
+#endif
 }
 #define PAD_D   22.0f   // A27: island pad 22/22
 #define ICONE   28.0f
@@ -920,7 +992,7 @@ float ilha_relogio_largura(void) {
   int ds = desempenho_forma();
   float w, bw, bh;
   atualizarHora();
-  w = PAD_E + PAD_D + txt_largura_fixa(TXT_PG_RELOGIO, hora) +
+  w = PAD_E + PAD_D + horaLargura() +
       (pontoEnquete ? 12.0f + PONTO_ENQ : 0.0f) + desempenho_linha_w(ds);
   desempenho_corpo_tam(ds, &bw, &bh);
   if (bw > w) w = bw;
@@ -932,7 +1004,7 @@ float ilha_relogio_largura(void) {
 // comes and goes (the clock digits are fixed-width already).
 float ilha_relogio_largura_fixa(void) {
   atualizarHora();
-  return (PAD_E + PAD_D + txt_largura_fixa(TXT_PG_RELOGIO, hora) + 12.0f + PONTO_ENQ) * gfx_escala_ui();
+  return (PAD_E + PAD_D + horaLargura() + 12.0f + PONTO_ENQ) * gfx_escala_ui();
 }
 
 // --- the phrase with emphasis --------------------------------------------------------
@@ -1062,7 +1134,8 @@ static void corV2(int tipo, float *r, float *g, float *b) {
 }
 static float kickerV2(const char *s, float x, float y, float cr, float cg, float cb, float a) {
   char up[96];
-  idioma_maiusc(up, sizeof up, s);
+  // Casa (2026-12-26): G605, translated before the uppercase (an uppercase Portuguese caption no longer matches the table).
+  idioma_maiusc(up, sizeof up, i18n(s));
   return txt_tracking(TXT_AJ_CAPS13, up, (int)(cr * 255.0f), (int)(cg * 255.0f), (int)(cb * 255.0f),
                       x < 0.0f ? -10000.0f : x, y, x < 0.0f ? 0.0f : a, 2.0f);
 }
@@ -1197,7 +1270,7 @@ static float larguraConteudo(int m, TxtLinha *t1, TxtLinha *t2) {
   t1->w = t1->h = 0; t2->w = t2->h = 0;
   if (m == M_RELOGIO) {
     *t1 = txt_linha(TXT_PG_RELOGIO, hora, 244, 245, 248, 255);
-    return txt_largura_fixa(TXT_PG_RELOGIO, hora) + (pontoEnquete ? 12.0f + PONTO_ENQ : 0.0f);
+    return horaLargura() + (pontoEnquete ? 12.0f + PONTO_ENQ : 0.0f);
   }
   if (m == M_SAUDA) {   // Casa (2026-12-14)
     // Casa (2026-12-18): in Opera, cut to the room left of the top pill (operaEspaco).
@@ -1256,24 +1329,26 @@ static void desenharConteudo(int m, GfxRect r, float a, Uint32 agora) {
     // the top of the grown island and the body goes underneath.
     float dw = desempenho_linha_w(dsMostra), bw, bh;
     desempenho_corpo_tam(dsMostra, &bw, &bh);
-    if (bh > 0.0f) yc = r.y + NV_ILHA_H * 0.5f;
+    if (bh > 0.0f) yc = r.y + ilha_altura() * 0.5f;
     x = dsMostra == DS_GRANDE ? r.x + 28.0f : r.x + (r.w - cw - dw) * 0.5f;
-    float hw = txt_largura_fixa(TXT_PG_RELOGIO, hora);   // the hour is centred in a slot that never changes
-    txt_desenhar_alpha(t1, x + floorf((hw - (float)t1.w) * 0.5f), yc - (float)t1.h * 0.5f, a);
+    float hw = horaLargura();
+    horaDesenhar(t1, x, yc, a);
     if (pontoEnquete) {
       float cr, cg, cb;
       ajustes_acento(&cr, &cg, &cb);
       gfx_cor((GfxRect){ x + hw + 12.0f, yc - PONTO_ENQ * 0.5f, PONTO_ENQ, PONTO_ENQ }, 0.5f, cr, cg, cb, a);
     }
     desempenho_linha(dsMostra, x + hw + (pontoEnquete ? 12.0f + PONTO_ENQ : 0.0f), yc, a);
-    if (bh > 0.0f) desempenho_corpo(dsMostra, (GfxRect){ r.x, r.y + NV_ILHA_H, r.w, r.h - NV_ILHA_H }, a);
+    if (bh > 0.0f) desempenho_corpo(dsMostra, (GfxRect){ r.x, r.y + ilha_altura(), r.w, r.h - ilha_altura() }, a);
     // Casa (2026-12-20): the owner found the "Loading rows… · Details" banner over the rows ugly. In the Nuviofy and
     // Opera homes the load is this line inside the pill instead: the pill keeps its size, nothing else moves.
     if ((relCarga >= 0.0f || relCarga == ILHA_CARGA_INDET) && bh <= 0.0f) {
       float cr, cg, cb;
       // Casa (2026-12-22): seen on the Mi Box: it was still placed for the full pill and came out under the edge of the
       // smaller bubble (BOLHA_REC_Y). Now it is inside, as wide as the hour above it.
-      GfxRect tr = { x, r.y + NV_ILHA_H - BOLHA_REC_Y - 7.0f, hw, 3.0f };
+      // Casa (2026-12-27): R85, measured from the line of the hour (the pill may be as tall as the bar now); with the date
+      // under it, along the bottom of the pill.
+      GfxRect tr = { x, dataForma() == 1 ? yc + ilha_altura() * 0.5f - 6.0f : yc + NV_ILHA_H * 0.5f - BOLHA_REC_Y - 7.0f, hw, 3.0f };
       ajustes_acento(&cr, &cg, &cb);
       gfx_cor(tr, 0.5f, 1.0f, 1.0f, 1.0f, 0.14f * a);
       if (relCarga >= 0.0f) {
@@ -1379,7 +1454,7 @@ static float larguraCartao(const IlhaCartao *c, int qual, LinhasCartao *L) {
   float w;
   float titMax = CT_TIT_MAX;
   L->hora = txt_linha(TXT_PG_RELOGIO, hora, 244, 245, 248, 255);
-  L->horaW = txt_largura_fixa(TXT_PG_RELOGIO, hora);
+  L->horaW = horaLargura();   // Casa (2026-12-27): R85, with its date
   // Casa (2026-12-18): in Opera the card opens left of the top pill: title and meta share the room that is left
   // there (operaEspaco) after the fixed parts.
   if (operaEspaco > 0.0f) {
@@ -1390,8 +1465,8 @@ static float larguraCartao(const IlhaCartao *c, int qual, LinhasCartao *L) {
   }
   // On the friend card the name is highlighted and the title becomes the meta line.
   L->tit = qual == ILHA_AMIGO
-         ? txt_linha_corta(TXT_ILHA_FORTE, c->pessoa, 240, 242, 246, 255, titMax)
-         : txt_linha_corta(TXT_BODY, c->titulo, 240, 242, 246, 255, titMax);
+         ? txt_linha_corta_crua(TXT_ILHA_FORTE, c->pessoa, 240, 242, 246, 255, titMax)
+         : txt_linha_corta_crua(TXT_BODY, c->titulo, 240, 242, 246, 255, titMax);
   metaCartao(c, qual, meta, sizeof meta);
   L->meta = txt_linha_corta(TXT_CAPTION2, meta, 176, 180, 190, 255, titMax);
   L->metaW = fminf(titMax, fmaxf((float)L->meta.w, txt_largura_fixa(TXT_CAPTION2, meta)));
@@ -1422,7 +1497,7 @@ static void desenharCartao(const IlhaCartao *c, int qual, GfxRect r, float a) {
   float yt = barra ? yc - 3.0f : yc;
   if (a < 0.01f) return;
   ajustes_acento(&cr, &cg, &cb);
-  txt_desenhar_alpha(L.hora, x, yc - (float)L.hora.h * 0.5f, a);
+  horaDesenhar(L.hora, x, yc, a);
   x += L.horaW + CT_VAO;
   // Fio entre o relogio e o cartao: e a mesma pilula, com duas coisas dentro.
   gfx_cor((GfxRect){ x, yc - 13.0f, 1.5f, 26.0f }, 0.0f, 1.0f, 1.0f, 1.0f, 0.22f * a);
@@ -1702,7 +1777,8 @@ static float layoutModalAviso(GfxRect m, float a, int desenha) {
     if (c->kicker[0]) {
       char up[160];
       float kx = cx;
-      idioma_maiusc(up, sizeof up, c->kicker);
+      // Casa (2026-12-26): G605, translated before the uppercase (an uppercase Portuguese caption no longer matches the table).
+      idioma_maiusc(up, sizeof up, i18n(c->kicker));
       if (arte && (c->rosto[0] || c->rostoNome[0])) {
         if (vale) rostoEm((GfxRect){ cx, y - 5.0f, 28.0f, 28.0f }, c->rosto, c->rostoNome, aa);
         kx += 38.0f;
@@ -1710,14 +1786,15 @@ static float layoutModalAviso(GfxRect m, float a, int desenha) {
       if (vale) txt_tracking(TXT_MINI, up, 124, 124, 124, kx, y, aa, 1.8f);
       y += 18.0f + 8.0f;
     }
-    { TxtLinha t = txt_linha(TXT_TITULO3, c->titulo, 246, 247, 252, 255);
+    { const char *tit = c->cru ? c->titulo : i18n(c->titulo);
+      TxtLinha t = txt_linha_crua(TXT_TITULO3, tit, 246, 247, 252, 255);
       if ((float)t.w <= cw) {
         if (vale) txt_desenhar_alpha(t, cx, y, aa);
         y += (float)t.h;
       } else {
         // A title that does not fit on one line (the poll question, "Voce nao vai mais receber enquetes") breaks
         // into up to two, instead of turning into ellipsis.
-        y += txt_bloco_corta(TXT_TITULO3, c->titulo, 246, 247, 252, cx, y, cw, (float)t.h * 1.02f, vale ? aa : 0.0f, 2);
+        y += txt_bloco_corta_crua(TXT_TITULO3, tit, 246, 247, 252, cx, y, cw, (float)t.h * 1.02f, vale ? aa : 0.0f, 2);
       } }
     if (c->linha[0]) {
       TxtLinha t = txt_linha_corta(TXT_DET_META2, c->linha, 190, 192, 198, 255, cw);
@@ -1899,7 +1976,7 @@ static void desenharModal(GfxRect m, float a) {
     float iw = m.w - MD_PAD * 2, x0 = m.x + MD_PAD, y0 = m.y + MD_PAD;
     unsigned seg = k->ms / 1000u;
     char tm[24], num[32];
-    TxtLinha title = txt_linha_corta(TXT_CALLOUT, atvTitulo, 246, 247, 252, 255, iw - 150.0f);
+    TxtLinha title = txt_linha_corta_crua(TXT_CALLOUT, atvTitulo, 246, 247, 252, 255, iw - 150.0f);
     TxtLinha stage = txt_linha_corta(TXT_CAPTION, k->etapa, 190, 194, 204, 255, iw - 150.0f);
     snprintf(tm, sizeof tm, "%u:%02u", seg / 60u, seg % 60u);
     TxtLinha tl = txt_linha(TXT_TITULO3, tm, 246, 247, 252, 255);
@@ -1961,7 +2038,7 @@ static void desenharModal(GfxRect m, float a) {
     TxtLinha mark = txt_linha(TXT_TITULO3, "…", 190, 200, 220, 255);
     txt_desenhar_alpha(mark, ax + (120 - mark.w) * 0.5f, ay + 30, a);
     float tx = ax + 152, width = m.w - MD_PAD * 2 - 152;
-    TxtLinha title = txt_linha_corta(TXT_TITULO3, atvTitulo, 246, 247, 252, 255, width);
+    TxtLinha title = txt_linha_corta_crua(TXT_TITULO3, atvTitulo, 246, 247, 252, 255, width);
     txt_desenhar_alpha(title, tx, ay, a);
     txt_bloco_corta(TXT_CAPTION, atvDetalhes, 190, 194, 204,
                     tx, ay + title.h + 18, width, 32, a, 6);
@@ -1995,7 +2072,7 @@ static void desenharModal(GfxRect m, float a) {
       gfx_rect((GfxRect){ cx, y + MD_LOGO_H - h, w, h }, lt, md, 0, 0, 0, 0.0f, 1, 1, 1, a);
       y += MD_LOGO_H;
     } else {
-      TxtLinha t = txt_linha_corta(TXT_TITULO3, c->titulo, 246, 247, 252, 255, cw);
+      TxtLinha t = txt_linha_corta_crua(TXT_TITULO3, c->titulo, 246, 247, 252, 255, cw);
       txt_desenhar_alpha(t, cx, y, a);
       y += (float)t.h;
     } }
@@ -2165,7 +2242,7 @@ static void vooArteEm(const char *url, GfxRect q, float raio, float a) {
 // Casa (2026-12-13): beside the hero buttons, above the first row; with the focus on the rows it glides
 // under the clock, away from the cards. Only its height changes: one size, one column, no resizing.
 static GfxRect pipRect(void) {
-  float y0 = ilha_topo() + NV_ILHA_H + PIP_VAO, y1 = pipBase / gfx_escala_ui() - PIP_H;
+  float y0 = ilha_topo() + ilha_altura() + PIP_VAO, y1 = pipBase / gfx_escala_ui() - PIP_H;
   if (y1 < y0) y1 = y0;
   return (GfxRect){ NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt() - PIP_W, y0 + (y1 - y0) * pipM, PIP_W, PIP_H };
 }
@@ -2245,7 +2322,7 @@ static void pipDesenhar(float dt) {
     TxtLinha t, m;
     float ty = r.y + r.h - 24.0f, ta = a * pipF, d = 52.0f;
     metaCartao(c, ILHA_VIVO, meta, sizeof meta);
-    t = txt_linha_corta(TXT_ILHA_FORTE, c->titulo, 240, 242, 246, 255, r.w - 32.0f);
+    t = txt_linha_corta_crua(TXT_ILHA_FORTE, c->titulo, 240, 242, 246, 255, r.w - 32.0f);
     m = txt_linha_corta(TXT_CAPTION2, meta, 205, 208, 216, 255, r.w - 32.0f);
     txt_desenhar_alpha(m, r.x + 16.0f, ty - (float)m.h, ta);
     txt_desenhar_alpha(t, r.x + 16.0f, ty - (float)m.h - (float)t.h - 2.0f, ta);
@@ -2315,9 +2392,9 @@ void ilha_corpo_sem_sombra(void) { corpoSemSombra = 1; }
 static void horaNoLugar(float x, int dir, float y, float a) {
   TxtLinha t1, t2;
   float w = PAD_E + PAD_D + larguraConteudo(M_RELOGIO, &t1, &t2);
-  GfxRect r = { dir ? x - w : x, y, w, NV_ILHA_H };
+  GfxRect r = { dir ? x - w : x, y, w, ilha_altura() };
   if (a < 0.01f) return;
-  txt_desenhar_alpha(t1, r.x + (r.w - (w - PAD_E - PAD_D)) * 0.5f, r.y + (r.h - (float)t1.h) * 0.5f, a);
+  horaDesenhar(t1, r.x + (r.w - (w - PAD_E - PAD_D)) * 0.5f, r.y + r.h * 0.5f, a);
 }
 
 // Casa (2026-12-22): what a growing glass holds, at its final place m and cut to the glass on the way.
@@ -2398,7 +2475,7 @@ static void desenharBanner(Uint32 agora, float dt, int modalBanner, int coberto)
     } else if (banAlvo == M_AVISO) mostraA = cur;
   }
 
-  bx = NV_ILHA_MARGEM_D / gfx_escala_txt();
+  bx = NV_ILHA_MARGEM_D / gfx_escala_txt();   // the corner; the clock's place is chosen below (banDir)
   if (nasce || banAlvo != M_RELOGIO) {
     alvoH = NV_ILHA_H_ABERTA;
     if (banAlvo == M_AVISO && avisoV2(&cur)) alvoH = V2_AV_H;
@@ -2424,7 +2501,7 @@ static void desenharBanner(Uint32 agora, float dt, int modalBanner, int coberto)
     if (!doRelogio || telefoneui_ativo() || !livre) quer = BAN_BAIXO;
     else if (!nasce && banLugar == BAN_SOB_BARRA) quer = BAN_SOB_BARRA;
     else quer = menu_topo_direita(&bxd) &&
-                alvoW > NV_TELA_W - bx - (bxd + NV_OPERA_ILHA_VAO * gfx_escala_ui_base()) / gfx_escala()
+                alvoW > NV_TELA_W - margemDir() - (bxd + NV_OPERA_ILHA_VAO * gfx_escala_ui_base()) / gfx_escala()
               ? BAN_SOB_BARRA : BAN_RELOGIO;
     // It never slides from one place to another: it leaves where it is, as any notice does, and rises again in the new
     // one. Once it set off it goes through with it, so a width that comes and goes cannot make it flicker. With its
@@ -2432,6 +2509,15 @@ static void desenharBanner(Uint32 agora, float dt, int modalBanner, int coberto)
     if (nasce) banLugar = quer;
     banMuda = !nasce && !modalSua && (banMuda || quer != banLugar);
     if (banMuda) vis = 0; }
+  // Casa (2026-12-27): R85. In the clock's place it stands where the clock does, left of the profile circle, which it never
+  // covers, and exactly as tall as the clock or taller. When the bar comes or goes it slides there with the clock.
+  if (banLugar == BAN_RELOGIO) {
+    static float banDir;
+    const float m = margemDir();
+    banDir = nasce || fabsf(banDir - m) < 0.5f ? m : anim_mola(banDir, m, dt, NV_MOLA_TELA);
+    bx = banDir;
+    if (alvoH < alturaAberta() && !(banAlvo == M_AVISO && cur.desenho)) alvoH = alturaAberta();
+  }
   banNoRelogio = chama && banLugar == BAN_RELOGIO;
   // Casa (2026-12-23): born in the clock's place with the pill standing there at rest, it is the pill grown (see
   // banVidro). Not with reduced motion (the toast only fades then), nor a notice that opens its modal at once.
@@ -2450,7 +2536,7 @@ static void desenharBanner(Uint32 agora, float dt, int modalBanner, int coberto)
     float by = NV_TELA_H - 40.0f / gfx_escala_txt() - h;
     // Casa (2026-12-22): R62, the place chosen above.
     if (banLugar == BAN_RELOGIO) by = ilha_topo();
-    else if (banLugar == BAN_SOB_BARRA) by = (NV_ILHA_Y + NV_ILHA_H + NV_OPERA_ILHA_VAO) / gfx_escala_ui();   // under the bar, which does not scale
+    else if (banLugar == BAN_SOB_BARRA) by = (NV_ILHA_Y + (NV_ILHA_H + menu_topo_altura()) * 0.5f + NV_OPERA_ILHA_VAO) / gfx_escala_ui();   // under the bar, which does not scale
     // Casa (2026-12-12): bottom RIGHT, growing to the left (owner's request).
     GfxRect r = { NV_TELA_W - bx - w, by, w, h }, R = r;
     float raio = BAN_RAIO / h, cr, cg, cb, solido = 0.90f, aPil = 1.0f, aMod = 0.0f, k = 0.0f;
@@ -2668,16 +2754,16 @@ static void ilha_desenharCorpo_(Uint32 agora) {
   }
 
   pend = txt_pendentes;
-  alvoH = alvo == M_RELOGIO || alvo == M_SAUDA ? NV_ILHA_H : NV_ILHA_H_ABERTA;
+  alvoH = alvo == M_RELOGIO || alvo == M_SAUDA ? ilha_altura() : alturaAberta();   // Casa (2026-12-27): R85
   if (alvo == M_CARTAO) { LinhasCartao L; alvoW = PAD_E + PAD_D + larguraCartao(&cartoes[cartaoVez], cartaoVez, &L); }
   else alvoW = PAD_E + PAD_D + larguraConteudo(alvo, &t1, &t2);
   if (alvo == M_RELOGIO && dsVez != DS_DESLIGADO) {
     float bw, bh;
     desempenho_corpo_tam(dsVez, &bw, &bh);
     alvoW += desempenho_linha_w(dsVez);
-    if (dsVez == DS_GRANDE) alvoW = 28.0f * 2.0f + (float)t1.w + desempenho_linha_w(dsVez);
+    if (dsVez == DS_GRANDE) alvoW = 28.0f * 2.0f + (dataTxt[0] ? horaLargura() : (float)t1.w) + desempenho_linha_w(dsVez);
     if (bw > alvoW) alvoW = bw;
-    if (bh > 0.0f) alvoH = NV_ILHA_H + bh;
+    if (bh > 0.0f) alvoH = ilha_altura() + bh;
   }
   // Its text is not ready (the frame's text budget): it waits for it, instead of appearing narrow and growing.
   if (nasce && txt_pendentes != pend && ++pilEspera < 30) { vis = 0; nasce = 0; }
@@ -2697,7 +2783,7 @@ static void ilha_desenharCorpo_(Uint32 agora) {
     modalFocoA[i] = anim_mola(modalFocoA[i], modalAberto && i == modalFoco ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
   // POSITION, at one point only (ilha_ancorar or the default, which is the right side).
   if (ancDef) { x = ancX; y = ancY; dir = ancDir; }
-  else { x = NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt(); y = ilha_topo(); dir = 1; }
+  else { x = NV_TELA_W - margemDir(); y = ilha_topo(); dir = 1; }
   // Whoever anchors at another x (tests) slides instead of jumping; a side change or an island turned off settles
   // abruptly.
   { static float xSuave; static int xDir = -1;
@@ -2727,7 +2813,7 @@ static void ilha_desenharCorpo_(Uint32 agora) {
   // the pill is already there).
   { LinhasCartao Lv;
     float pw = voo && !pipModo() ? PAD_E + PAD_D + larguraCartao(&cartoes[ILHA_VIVO], ILHA_VIVO, &Lv) : alvoW;
-    GfxRect pf = { dir ? x - pw : x, y, pw, NV_ILHA_H_ABERTA };
+    GfxRect pf = { dir ? x - pw : x, y, pw, alturaAberta() };
     vooPasso(agora);
     pipPasso(agora, dt, estCoberta);
     if (!vis && !pilJan.viva) {
@@ -2749,11 +2835,12 @@ static void ilha_desenharCorpo_(Uint32 agora) {
     const GfxMenuVidro *V = NULL;   // what the pill is growing into, if anything
     // Grown by the meter (Menor/Grande), the radius stops at 32 px: the pill becomes a card with rounded corners,
     // not a capsule.
-    if (h > NV_ILHA_H_ABERTA) raio = 32.0f / h;
+    if (h > alturaAberta() + 0.5f) raio = 32.0f / h;
     // Casa (2026-12-14): the bubble is only for the bare hour; with the performance meter on, the island
     // is a taller card laid out for the full rectangle. R is the rectangle of the material; the content keeps using r.
     // Casa (2026-12-22): it stays a bubble while a panel is open: the glass grows out of it and goes back into it.
-    float bk = bolhaRecuo(ajustes_home_nuviofy() && mostra == M_RELOGIO && !voo && dsMostra == DS_DESLIGADO);
+    // Casa (2026-12-27): R85, never with the bar at the top: there the pill has the bar's own edges, above and below.
+    float bk = bolhaRecuo(ajustes_home_nuviofy() && !ajustes_menu_topo() && !dataTxt[0] && mostra == M_RELOGIO && !voo && dsMostra == DS_DESLIGADO);
     R.x += BOLHA_REC_X * bk; R.w -= 2.0f * BOLHA_REC_X * bk;
     R.y += BOLHA_REC_Y * bk; R.h -= 2.0f * BOLHA_REC_Y * bk;
     if (R.h > 1.0f && bk > 0.0f) raio = (raio * r.h > R.h * 0.5f ? R.h * 0.5f : raio * r.h) / R.h;

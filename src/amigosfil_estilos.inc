@@ -96,6 +96,10 @@ static void afTexto(const char *s, float x, float y, float w, int fonte, float a
   TxtLinha t = txt_linha_corta(fonte, s, 238, 238, 244, 255, w);
   txt_desenhar_alpha(t, x, y, alpha);
 }
+// Casa (2026-12-28): the same for a title or a name (alone or with a verb already translated), never looked up in the tables.
+static void afTitolo(const char *s, float x, float y, float w, int fonte, float alpha) {
+  txt_desenhar_alpha(txt_linha_corta_crua(fonte, s, 238, 238, 244, 255, w), x, y, alpha);
+}
 // The Home card corner (home.c raioDe): the setting's radius, capped for small cards.
 static float afRaio(GfxRect r) {
   float v = ajustes_raio_poster_px() / r.h, teto = 0.5f * r.w / r.h;
@@ -130,11 +134,11 @@ static void afLegenda(int i, GfxRect r, float alpha) {
   }
   if ((ajustes_amigos_estilo() == 2 || ajustes_amigos_estilo() == 4) && e) {
     // The title sits under the poster, never over its logo art.
-    afTexto(e->titulo, r.x, r.y + r.h + 12.0f, r.w, TXT_CAPTION, alpha);
-    afTexto(linha, r.x, r.y + r.h + 42.0f, r.w, TXT_CAPTION2, alpha * 0.65f);
+    afTitolo(e->titulo, r.x, r.y + r.h + 12.0f, r.w, TXT_CAPTION, alpha);
+    afTitolo(linha, r.x, r.y + r.h + 42.0f, r.w, TXT_CAPTION2, alpha * 0.65f);
     return;
   }
-  afTexto(linha, r.x, r.y + r.h + 12.0f, r.w, TXT_CAPTION, alpha);
+  afTitolo(linha, r.x, r.y + r.h + 12.0f, r.w, TXT_CAPTION, alpha);
   if (e) {
     socialvis_status(e, status, sizeof status);
     afTexto(status, r.x, r.y + r.h + 42.0f, r.w, TXT_CAPTION2, alpha * 0.65f);
@@ -164,7 +168,7 @@ static void afCartao(int i, GfxRect r, int foco, Uint32 agora) {
     svd_superficie(r, raio, 0, 1);
     if (foco) gfx_foco_placa(r, raio, 1, 1);
     svd_rosto((GfxRect){r.x + (r.w - 40) * .5f, r.y + 6, 40, 40}, a, 0, 1, agora);
-    TxtLinha t = txt_linha_corta(TXT_CAPTION2, a->nome, 240, 240, 245, 255, r.w - 16);
+    TxtLinha t = txt_linha_corta_crua(TXT_CAPTION2, a->nome, 240, 240, 245, 255, r.w - 16);
     txt_desenhar(t, r.x + (r.w - t.w) * .5f, r.y + r.h - t.h - 4);
     return;
   }
@@ -176,11 +180,11 @@ static void afCartao(int i, GfxRect r, int foco, Uint32 agora) {
     }
     svd_rosto((GfxRect){r.x + 16, r.y + (r.h - 48) * .5f, 48, 48}, a, 0, 1, agora);
     snprintf(linha, sizeof linha, "%s%s%s", a->nome, e ? " " : "", e ? socialvis_verbo(e) : "");
-    afTexto(linha, r.x + 82, r.y + 6, r.w - 96, TXT_CAPTION, 1);
+    afTitolo(linha, r.x + 82, r.y + 6, r.w - 96, TXT_CAPTION, 1);
     if (e) {
       socialvis_ep(e, ep, sizeof ep);
       snprintf(linha, sizeof linha, "%s%s%s", e->titulo, ep[0] ? " · " : "", ep);
-      afTexto(linha, r.x + 82, r.y + 34, r.w - 96, TXT_CAPTION2, .65f);
+      afTitolo(linha, r.x + 82, r.y + 34, r.w - 96, TXT_CAPTION2, .65f);
     }
     return;
   }
@@ -190,7 +194,7 @@ static void afCartao(int i, GfxRect r, int foco, Uint32 agora) {
   gfx_card_forcar_cover_atual = 0.0f;
   if (comArte && !vertical) gfx_veu_base(r, raio, .70f, .90f);   // the caption veil; vertical cards carry no caption
   if (e) {
-    if (!vertical) afTexto(e->titulo, r.x + 16, r.y + r.h - 42, r.w - 32, TXT_CALLOUT, 1);
+    if (!vertical) afTitolo(e->titulo, r.x + 16, r.y + r.h - 42, r.w - 32, TXT_CALLOUT, 1);
     if (e->pct >= 0 && (e->acao == SV_AGORA || e->acao == SV_INICIO))
       svd_barra((GfxRect){r.x + 16, r.y + r.h - 10, r.w - 32, 4}, e->pct, 1);
     if (e->acao == SV_AGORA) {
@@ -325,7 +329,7 @@ static void afDesenhar(float x0, float y, float corte, int focada, int coluna, U
       GfxRect art = {afDetalheX(x0), y + 20, 128, 72};
       svd_poster(art, e->arte[0] ? e->arte : e->poster, afRaio(art), 1);
       float tw = amigosfilDireita() - art.x - 148 - 16;
-      afTexto(e->titulo, art.x + 148, y + 24, tw, TXT_CAPTION, 1);
+      afTitolo(e->titulo, art.x + 148, y + 24, tw, TXT_CAPTION, 1);
       char status[160]; socialvis_status(e, status, sizeof status);
       afTexto(status, art.x + 148, y + 57, tw, TXT_CAPTION2, .65f);
     }

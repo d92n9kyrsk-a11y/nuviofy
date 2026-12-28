@@ -16,6 +16,10 @@ void cachearte_limpar_referencias_grupo(int grupo) { (void)grupo; }
 void cachearte_estatisticas_pedir(void) {}
 void tex_cache_marcar_larg(int grupo, const char *url, float larg, int essencial, int emUso) {
   (void)grupo; (void)url; (void)larg; (void)essencial; (void)emUso; }
+// Casa (2026-12-27): home.c asks the fixture's own answer by name. With --allow-multiple-definition the first object on
+// the link line wins: a launcher that lists the objects of src/ before this file gave home.c the real tex_falhou of
+// tex_cache.c, which never says "failed" here, and the 404 case looked like a fault of the app (it was not).
+#define tex_falhou cwthumb_falhou
 #include "../src/home.c"
 void desc_sinopse_hero(const int *idx, int n) { (void)idx; (void)n; }
 int  tex_largura_fonte(const char *u) { (void)u; return 0; }

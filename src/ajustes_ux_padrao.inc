@@ -200,9 +200,9 @@
   0,                /* relogio na tela: LIGADO (V_LIGA: 0 = Ligado), o de sempre */
   0,                /* posicao do relogio: Automatica, a de sempre */
   0,                /* selo de assistido nos posteres: LIGADO (V_LIGA: 0 = Ligado) */
-  // Seekr DESLIGADO (V_LIGA: 1 = Desligado): sem chave nao ha o que mostrar, e
-  // cada titulo aberto gasta uma consulta da cota diaria da pessoa.
-  0,                /* Seekr thumbnails: On, does nothing until a key is entered */
+  // Casa (2026-12-27): on. On Android the TV makes the pictures from the file, only while the bar is being moved
+  // (miniloc.h); elsewhere nothing shows until a Seekr key is entered.
+  0,                /* thumbnails on the bar: On */
   0, 0,             /* chave e teste do Seekr: acoes */
   0,                /* thumbnail strip: On */
   0,                /* sincronia da miniatura: 0 s (a documentacao: nada automatico) */
@@ -232,7 +232,7 @@
   1, /* show advanced options (R6): Desligado (V_LIGA: 1 = Desligado) */
   0, 0, 0, 0, 0, /* second subtitle (R4): No topo; Automatico; Igual a principal x3 */
   0, 0, 0, 0, 0, 0, /* Emby (address, sign in, sign out) and Plex (sign in, server, sign out): actions */
-  0, 2, /* automatic source (R9b): Balance; HDR and Dolby Vision: third option */
+  0, 0, /* automatic source (R9b): Balance; HDR and Dolby Vision: Prefer. Casa (2026-12-27): was Avoid, see hdrDeAntes */
   0, 0, /* 2.0 (N1): app logo: Novo; app opening: Padrao */
   0, /* receive polls (N3): Ligado (V_LIGA: 0 = Ligado) */
   0, /* search Cinemeta (#231): Ligado (V_LIGA: 0 = Ligado), as before */
@@ -311,7 +311,7 @@
   0, /* provider setup: shared legacy accounts; choice itself belongs to this profile */
   0, /* Mural tile titles (#521): Ligado, as always, local */
   0, /* friends row: Feed (9A) */
-  1, /* audio language in the automatic choice: Off */
+  0, /* audio language in the automatic choice: On (Casa 2026-12-27, was Off: see idiomaReserva) */
   0, /* second audio language: Da conta */
 #ifdef NV_ANDROID
   0, /* Baixar registro: acao local, sem preferencia gravada */
@@ -383,7 +383,7 @@
   0, /* Casa (2026-12-14): update channel, Beta (V_CANAL_ATUAL 0) */
   1, /* Casa (2026-12-15): "Resume now" off by default in every layout, owner's request (V_LIGA 1 = off) */
   0, /* Casa (2026-12-14): Nuviofy hero style, Floating carousel (V_HERO_ESTILO 0) */
-  3, /* Casa (2026-12-15): Nuviofy Continue watching, Zoom (V_CW_VISUAL 3), the owner's new shape (was Pills) */
+  0, /* Casa (2026-12-27): Nuviofy Continue watching, Glass (V_CW_VISUAL 0), the owner's new shape (was Zoom) */
   0, /* Casa (2026-12-14): the hero follows Continue watching, on (V_LIGA 0) */
   0, /* Casa (2026-12-15): tinted page, on (V_LIGA 0) */
   0, /* Casa (2026-12-15): Up/Down on a live channel zap (V_LIVE_SETAS 0) */
@@ -433,3 +433,10 @@
   0, 0, 0, /* Casa (2026-12-26): hero details, menu entries, TMDB data: sheets, no value of their own */
   0, 0, 1, /* Casa (2026-12-26): where title data comes from, second subtitle place, prepare ahead: must match the defaults of the settings they gather */
   0, /* Casa (2026-12-26): the Christmas opening, on (V_LIGA 0 = on); it only shows from 8 December to 6 January */
+  0, /* Casa (2026-12-27): the highlight while you go down the rows: it stays */
+  0,        // Casa (2026-12-27): vidroBolhaLocal: 0 = Crystal
+  0, /* Casa (2026-12-27): novidadesMarcarLocal: the blue dot on what is new, on (V_LIGA 0 = on) */
+  1,        // Casa (2026-12-27): cartazFocoLocal: the poster in focus opens to its 16:9 picture (AJ_FOCO_LARGA)
+  0,        // Casa (2026-12-27): ondePaisLocal: 0 = automatic
+  1,        // Casa (2026-12-27): okTrailerLocal: 1 = off
+  1,        // Casa (2026-12-27): relogioDataLocal: 1 = off

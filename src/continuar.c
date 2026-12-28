@@ -31,10 +31,14 @@
 // they took turns on the "last", the 30 s limit never applied and both asked again at every
 // answer: 47 requests in ~7 min in log 25007 (webOS 1.7.4, tt39304754 and tt33044444 alternating).
 #define CW_PEDIDOS 8
+static int semPedir;   // Casa (2026-12-28): see continuar_pedir_listas
+void continuar_pedir_listas(int liga) { semPedir = !liga; }
+#define CW_NOMES  16
 static void pedirEpisodios(int idx, const char *imdb) {
   static struct { char imdb[64]; time_t quando; } ped[CW_PEDIDOS];
   time_t agora = time(NULL);
   int i, vaga = 0;
+  if (semPedir) return;
   desc_episodios_pendente();
   if (desc_episodios_carregando(idx)) return;
   for (i = 0; i < CW_PEDIDOS; i++) {
@@ -49,6 +53,30 @@ static void pedirEpisodios(int idx, const char *imdb) {
   ped[vaga].quando = agora;
   printf("[cw] %s terminado sem lista de episodios: pedindo para achar o proximo\n", imdb);
   desc_episodios(idx, 0);
+}
+
+// Casa (2026-12-27): THE NAME OF THE NEXT EPISODE IS WRITTEN ONCE. The list it comes from is published up to four times while it
+// loads (first in English, then in the person's language), and the card changed its text each time. Until the list is final the
+// name stays out (the card already says season and episode); once written, it stands until the next episode is another one.
+static void nomeFermo(const char *imdb, int idx, ProxSugestao *prox) {
+  static struct { char imdb[64], lingua[8]; int t, e; char nome[sizeof ((ProxSugestao *)0)->nome]; } fer[CW_NOMES];
+  static int vaga;
+  const char *lingua = desc_tmdb_idioma();   // another language in the settings is another name
+  int i;
+  for (i = 0; i < CW_NOMES; i++)
+    if (fer[i].imdb[0] && fer[i].t == prox->temporada && fer[i].e == prox->episodio && !strcmp(fer[i].imdb, imdb) &&
+        !strncmp(fer[i].lingua, lingua, sizeof fer[i].lingua - 1)) {
+      snprintf(prox->nome, sizeof prox->nome, "%s", fer[i].nome);
+      return;
+    }
+  // A list still marked provisional is not final either, even when its request was dropped for another title's.
+  if (!desc_ep_pronto(idx, prox->temporada) || (cat_item(idx) && cat_item(idx)->epsParciais)) { prox->nome[0] = 0; return; }
+  if (!prox->nome[0]) return;
+  snprintf(fer[vaga].imdb, sizeof fer[vaga].imdb, "%s", imdb);
+  snprintf(fer[vaga].lingua, sizeof fer[vaga].lingua, "%s", lingua);
+  snprintf(fer[vaga].nome, sizeof fer[vaga].nome, "%s", prox->nome);
+  fer[vaga].t = prox->temporada; fer[vaga].e = prox->episodio;
+  vaga = (vaga + 1) % CW_NOMES;
 }
 
 // What a card of the row announces. Episode already finished (Watched percentage setting): the card
@@ -70,6 +98,7 @@ const CatItem *continuar_efetivo(const CatItem *ci, CatItem *copia) {
     else if (prox_seguinte(ci, cat_episodio(idx, 0), cat_n_episodios(idx),
                            ajustes_cw_concluido(),
                            (long long)time(NULL) * 1000LL, &prox)) {
+      nomeFermo(ci->imdb, idx, &prox);
       *copia = *ci;
       copia->temporada = prox.temporada;
       copia->episodio  = prox.episodio;
@@ -216,7 +245,7 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
       txt_desenhar_alpha(e, x + sw + (ew - e.w) * .5f, y + (chipH - e.h) * .5f, 1);
       livreL -= sw + ew + aro + 12.0f * esc;
       if (ci->nomeEpisodio[0] && livreL > 60.0f * esc) {
-        TxtLinha m = txt_linha_corta(TXT_CW_META, ci->nomeEpisodio, 230, 232, 238, 255, livreL);
+        TxtLinha m = txt_linha_corta_crua(TXT_CW_META, ci->nomeEpisodio, 230, 232, 238, 255, livreL);
         txt_desenhar_alpha(m, x + sw + ew + aro + 12.0f * esc, y + (chipH - m.h) * .5f, 1);
       }
       base = y - 10.0f * esc;
@@ -226,16 +255,20 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
       float maxW = NV_CW_LOGO_W * esc, maxH = NV_CW_LOGO_H * esc;
       const char *u = logotitulo_url(ci, maxW);
       GLuint tex = u ? tex_obter_logo_larg_qualquer(u, maxW) : 0;
-      float asp = tex ? tex_aspecto(u) : 0.0f;
+      float asp = tex ? tex_aspecto(u) : 0.0f, aNome, aLogo;
+      // Casa (2026-12-27): G609, a logo on its way leaves its place empty, no name first (logoattesa.h). Resting width as the
+      // key: maxW follows the focus spring, and every new width would start the wait over.
+      logotitulo_passo(ci, u, NV_CW_LOGO_W, asp > 0.01f, &aNome, &aLogo);
+      if (aNome > 0.0f) {
+        TxtLinha t = txt_linha_corta_crua(TXT_CW_TITULO, ci->titulo, 247, 248, 250, 255, nomeL);
+        txt_desenhar_alpha(t, r.x + pad, base - t.h, aNome);
+      }
       if (asp > 0.01f) {
         float w = maxW, h = w / asp;
         if (h > maxH) { h = maxH; w = h * asp; }
         gfx_tex_aspect_atual = 0.0f;
         gfx_rect((GfxRect){r.x + pad, base - h, w, h}, tex,
-                 tex_marca_escura(u) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0.0f, 1, 1, 1, 1);
-      } else {
-        TxtLinha t = txt_linha_corta(TXT_CW_TITULO, ci->titulo, 247, 248, 250, 255, nomeL);
-        txt_desenhar_alpha(t, r.x + pad, base - t.h, 1);
+                 tex_marca_escura(u) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0.0f, 1, 1, 1, aLogo);
       }
     }
     if (ci->progresso > 0) {
@@ -292,14 +325,14 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
   float base = r.y + r.h - 30*esc;
   int serie = !strcmp(ci->tipo, "series") && ci->temporada > 0 && ci->episodio > 0;
   if (serie && ci->nomeEpisodio[0]) {
-    TxtLinha ep = txt_linha_corta(TXT_CW_META, ci->nomeEpisodio, 230, 232, 238, 255, livre);
+    TxtLinha ep = txt_linha_corta_crua(TXT_CW_META, ci->nomeEpisodio, 230, 232, 238, 255, livre);
     base -= ep.h;
     txt_desenhar_alpha(ep, r.x + pad, base, 1);
     base -= 4*esc;
   }
   if (seloLarg > 0)
     badge_imdb(r.x + r.w - pad - seloLarg, base - BADGE_H, ci->nota, 0, 1.0f);
-  TxtLinha titulo = txt_linha_corta(TXT_CW_TITULO, ci->titulo, 247, 248, 250, 255, livre);
+  TxtLinha titulo = txt_linha_corta_crua(TXT_CW_TITULO, ci->titulo, 247, 248, 250, 255, livre);
   base -= titulo.h;
   txt_desenhar_alpha(titulo, r.x + pad, base, 1);
   if (serie) {

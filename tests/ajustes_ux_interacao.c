@@ -208,6 +208,11 @@ int main(void) {
   assert(!uxEditor && valor[AJ_HOME_LAYOUT] != original);
   antes = arquivo(); key(SDLK_LEFT); assert(focoIndice); igual(antes); free(antes);
 
+  // Casa (2026-12-27): the next layout is Essential, whose posters now take Nuviofy's measures: there the width is
+  // greyed out and leads to the poster size. The number editor is tried where the width still counts.
+  assert(inativa(AJ_LARGURA_DP) && uxRequisito(AJ_LARGURA_DP) == AJ_CARTAZ_TAM);
+  valor[AJ_HOME_LAYOUT] = 0; assert(gravar() && !inativa(AJ_LARGURA_DP));
+
   // Number only applies the final candidate, without recording each step.
   original = valor[AJ_LARGURA_DP]; antes = arquivo(); abrir(AJ_LARGURA_DP);
   key(SDLK_RIGHT); key(SDLK_RIGHT); key(SDLK_RIGHT);

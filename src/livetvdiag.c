@@ -23,6 +23,7 @@
 #include "livetv_regras.h"
 #include "ts_sonda.h"
 #include "ajustes.h"
+#include "assistenza_ui.h"
 #include "addons.h"
 #include "avisos.h"
 #include "fontecache.h"  /* addons_consultar */
@@ -60,9 +61,6 @@
 #define LTD_TRECHO_B     786431L
 #define LTD_LINHA        70.0f   // height of each channel in the list
 #ifdef NV_TOUCH_UI
-static ToqueRolagem toqueLtd;
-static float toqueLtdOffset;
-static int toqueLtdRolar(const PonteiroRolagem *e) { return toquerol_evento(&toqueLtd, e); }
 static void ltdPhoneReiniciar(void);
 #endif
 
@@ -694,9 +692,6 @@ static void comecar(void) {
 }
 
 void livetvdiag_iniciar(void) {
-#ifdef NV_TOUCH_UI
-  toqueLtdOffset = 0.0f; toquerol_limpar(&toqueLtd);
-#endif
   L.sair = 0;
   comecar();
 }
@@ -822,29 +817,8 @@ static void ponteiroBotao(int i, int b) {
 }
 int livetvdiag_teste_foco(void) { return L.botao; }
 
-// --- desenho -------------------------------------------------------------------
-static float areaX(void) { float x; ajustes_area_conteudo(NV_MARGEM_X, NV_MARGEM_X, &x, NULL); return x; }
-static float areaW(void) { float w; ajustes_area_conteudo(NV_MARGEM_X, NV_MARGEM_X, NULL, &w); return w; }
 static char sepDec(void) { return idioma_ponto_decimal(ajustes_idioma()) ? '.' : ','; }
 
-// GLASS UI (Ajustes mockup, frames "livetv-diag"): each panel is an island, the title and the kicker,
-// and the metrics are the lines with hairline of the islands.
-static void painel(GfxRect r, float ar, float ag, float ab) {
-  (void)ar; (void)ag; (void)ab;
-  ajustes_ui_ilha(r, 32, 0);
-}
-static void titulo(GfxRect r, const char *t, const char *sub) {
-  ajustes_ui_kicker(t, r.x + 32.0f, r.y + 28.0f, 1);
-  if (sub) txt_desenhar_alpha(txt_linha_corta(TXT_ILHA_APOIO, sub, 243, 242, 239, 255, r.w - 64.0f),
-                              r.x + 32.0f, r.y + 52.0f, 0.48f);
-}
-static void metrica(GfxRect r, float y, const char *rot, const char *val, int cr, int cg, int cb) {
-  TxtLinha v = txt_linha_corta(TXT_AJ_ESTADO, val, cr, cg, cb, 255, r.w * 0.55f);
-  TxtLinha k = txt_linha_corta(TXT_AJ_ESTADO, i18n(rot), 243, 242, 239, 255, r.w - 80.0f - v.w);
-  gfx_cor((GfxRect){ r.x + 32.0f, y, r.w - 64.0f, 1 }, 0, 1, 1, 1, 0.07f);
-  txt_desenhar_alpha(k, r.x + 32.0f, y + 11.0f, 0.45f);
-  txt_desenhar(v, r.x + r.w - 32.0f - v.w, y + 11.0f);
-}
 static void segundos(char *d, size_t n, int ms) {
   snprintf(d, n, "%d%c%d s", ms / 1000, sepDec(), (ms % 1000) / 100);
 }
@@ -865,91 +839,41 @@ static const char *nomeEsperaOpcao(int e) {
   return e == 1 ? "25 s" : e == 2 ? "45 s" : "Automática";
 }
 
-static void desenharRede(GfxRect r, float ar, float ag, float ab) {
-  char a[96], b[64];
-  painel(r, ar, ag, ab);
-  titulo(r, "Rede até o provedor", NULL);
-  if (!L.redeMedida) {
-    txt_desenhar(txt_linha_corta(TXT_CAPTION, i18n(L.estado == E_PRONTO ? "Nenhum canal respondeu para medir."
-                                                                         : "Medindo…"),
-                                 170, 178, 190, 255, r.w - 56.0f), r.x + 28.0f, r.y + 76.0f);
-    return;
-  }
-  // THE BIG NUMBER is the bar with the worst second on top, on the same scale.
-  { float x = r.x + 32.0f, w = r.w - 64.0f, y = r.y + 54.0f, esc = 30000.0f;
-    TxtLinha n, u;
-    vazao_fmt_mbps(b, sizeof b, L.kbps, sepDec());
-    n = txt_linha(TXT_AJ_NUM58, b, 243, 242, 239, 255);
-    u = txt_linha(TXT_AJ_TEXTO, "Mbps", 243, 242, 239, 255);
-    txt_desenhar(n, x, y);
-    txt_desenhar_alpha(u, x + n.w + 10, y + n.h * 0.78f - u.h, 0.55f);
-    y += n.h * 0.92f + 12;
-    while (L.kbps > esc * 0.9f) esc *= 2;
-    gfx_cor((GfxRect){ x, y, w, 8 }, 0.5f, 1, 1, 1, 0.07f);
-    gfx_cor((GfxRect){ x, y, w * L.kbps / esc, 8 }, 0.5f, 0.953f, 0.949f, 0.937f, 0.55f);
-    if (L.kbpsPior > 0) gfx_cor((GfxRect){ x, y, w * L.kbpsPior / esc, 8 }, 0.5f, 0.910f, 0.722f, 0.290f, 1);
-    y += 8 + 10;
-    { float lx = x;
-      TxtLinha l;
-      if (L.kbpsPior > 0) {
-        char m[32];
-        vazao_fmt_mbps(m, sizeof m, L.kbpsPior, sepDec());
-        snprintf(a, sizeof a, i18n("Pior segundo %s Mbps"), m);
-        l = txt_linha(TXT_ILHA_HORA, a, 243, 242, 239, 255);
-        gfx_cor((GfxRect){ lx, y + (l.h - 10) * 0.5f, 10, 10 }, 0.3f, 0.910f, 0.722f, 0.290f, 1);
-        txt_desenhar_alpha(l, lx + 17, y, 0.5f); lx += 17 + l.w + 18;
-      }
-      l = txt_linha(TXT_ILHA_HORA, i18n("Velocidade"), 243, 242, 239, 255);
-      gfx_cor((GfxRect){ lx, y + (l.h - 10) * 0.5f, 10, 10 }, 0.3f, 0.953f, 0.949f, 0.937f, 0.55f);
-      txt_desenhar_alpha(l, lx + 17, y, 0.5f); }
-    y += 18 + 12;
-    if (L.latenciaMs >= 0) {
-      snprintf(b, sizeof b, i18n("%d ms"), L.latenciaMs);
-      metrica(r, y, "Latência (primeiro byte)", b, L.latenciaMs > 800 ? 232 : 243,
-              L.latenciaMs > 800 ? 184 : 242, L.latenciaMs > 800 ? 74 : 239);
-    } }
-}
+// Casa (2026-12-27): one panel instead of five (assistenza_ui.h): the channels on the left, what to do on the right and
+// the network and the account in one line at the bottom. Before, five boxes with 15 to 20 px text.
+#define LTD_COL_D 560.0f   // right column: the video while testing, the advice afterwards
+static GfxRect ltdCorpo(void) { return (GfxRect){ AS_X, AS_TOPO, AS_W, AS_CORPO_H }; }
 
-static void desenharConta(GfxRect r, float ar, float ag, float ab) {
-  char a[128];
-  painel(r, ar, ag, ab);
-  titulo(r, "Conta Xtream", NULL);
-  if (!L.xtConfig) {
-    txt_bloco(TXT_CAPTION, i18n("Sem conta Xtream neste perfil: os canais testados são dos addons."),
-              170, 178, 190, r.x + 28.0f, r.y + 76.0f, r.w - 56.0f, 30.0f, 1, 3);
-    return;
+// "Rede 9,1 Mbps · responde em 48 ms · 0 telas de 1 em uso · vence em 01/02/2027"
+static void desenharResumoRede(float x, float yc, float w) {
+  char a[480] = "", b[200], m[32];
+  int tom = AS_NEUTRO;
+  size_t u = 0;
+#define LTD_JUNTA(...) do { snprintf(b, sizeof b, __VA_ARGS__); u += (size_t)snprintf(a + u, sizeof a - u, "%s%s", u ? " \xc2\xb7 " : "", b); if (u >= sizeof a) u = sizeof a - 1; } while (0)
+  if (L.redeMedida) {
+    mbps(m, sizeof m, L.kbps);
+    LTD_JUNTA(i18n("Rede %s"), m);
+    if (L.latenciaMs >= 0) LTD_JUNTA(i18n("responde em %d ms"), L.latenciaMs);
   }
-  if (!L.contaLida && L.estado != E_PRONTO && L.atual == 0) {
-    txt_desenhar(txt_linha_corta(TXT_CAPTION, i18n("Lendo a conta…"), 170, 178, 190, 255, r.w - 56.0f),
-                 r.x + 28.0f, r.y + 76.0f);
-    return;
+  if (!L.xtConfig) LTD_JUNTA("%s", i18n("canais dos addons, sem conta Xtream"));
+  else if (!L.contaLida && L.estado != E_PRONTO && L.atual == 0) LTD_JUNTA("%s", i18n("Lendo a conta…"));
+  else if (!L.conta.valido) { char c[200]; contaErro(c, sizeof c); LTD_JUNTA("%s", c); tom = AS_ATENCAO; }
+  else {
+    if (L.conta.maxConexoes > 0) LTD_JUNTA(i18n("%d telas de %d em uso"), L.conta.conexoes, L.conta.maxConexoes);
+    if (L.conta.maxConexoes > 0 && L.conta.conexoes >= L.conta.maxConexoes) tom = AS_ATENCAO;
+    if (L.conta.expira > 0) {
+      time_t t = (time_t)L.conta.expira;
+      struct tm tm;
+      char dt[24];
+      localtime_r(&t, &tm);
+      strftime(dt, sizeof dt, "%d/%m/%Y", &tm);
+      LTD_JUNTA(i18n("conta até %s"), dt);
+    } else LTD_JUNTA("%s", i18n("conta sem vencimento"));
   }
-  if (!L.conta.valido) {
-    contaErro(a, sizeof a);
-    txt_bloco(TXT_CAPTION, a, 244, 196, 150, r.x + 28.0f, r.y + 76.0f, r.w - 56.0f, 30.0f, 1, 3);
-    return;
-  }
-  metrica(r, r.y + 62.0f, "Situação", L.conta.status, 243, 242, 239);
-  if (L.conta.formatosDeclarados)
-    snprintf(a, sizeof a, "%s%s%s", L.conta.temM3u8 ? "HLS" : "", L.conta.temM3u8 && L.conta.temTs ? " · " : "",
-             L.conta.temTs ? "TS" : "");
-  else snprintf(a, sizeof a, "%s", i18n("não declarados"));
-  metrica(r, r.y + 104.5f, "Formatos permitidos", a, 243, 242, 239);
-  snprintf(a, sizeof a, i18n("%d de %d"), L.conta.conexoes, L.conta.maxConexoes);
-  { int cheio = L.conta.maxConexoes > 0 && L.conta.conexoes >= L.conta.maxConexoes, k;
-    TxtLinha v = txt_linha(TXT_AJ_ESTADO, a, 243, 242, 239, 255);
-    metrica(r, r.y + 147.0f, "Telas em uso", a, cheio ? 232 : 243, cheio ? 184 : 242, cheio ? 74 : 239);
-    for (k = 0; k < L.conta.maxConexoes && k < 10; k++) {
-      float px = r.x + r.w - 32.0f - v.w - 10 - (L.conta.maxConexoes - k) * 15.0f;
-      gfx_cor((GfxRect){ px, r.y + 147.0f + 11 + (v.h - 10) * 0.5f, 10, 10 }, 0.3f, 1, 1, 1, k < L.conta.conexoes ? 0.8f : 0.12f);
-    } }
-  if (L.conta.expira > 0) {
-    time_t t = (time_t)L.conta.expira;
-    struct tm tm;
-    localtime_r(&t, &tm);
-    strftime(a, sizeof a, "%d/%m/%Y", &tm);
-  } else snprintf(a, sizeof a, "%s", i18n("sem vencimento"));
-  metrica(r, r.y + 189.5f, "Validade", a, 243, 242, 239);
+#undef LTD_JUNTA
+  as_icone("aj_globe", x, yc, 32, tom, 0.86f);
+  { TxtLinha t = as_tom_t(TXT_R_CORPO, a, tom, w - 56.0f);
+    txt_desenhar_alpha(t, x + 56.0f, yc - t.h * 0.5f, 0.86f); }
 }
 
 static void textoResultado(const LtdItem *it, char *res, size_t nr, char *det, size_t nd, int *cor) {
@@ -971,7 +895,7 @@ static void textoResultado(const LtdItem *it, char *res, size_t nr, char *det, s
       if (ok->modoOk > 0) snprintf(fm, sizeof fm, i18n("%s · modo %s"), ok == &it->f[F_HLS] ? "HLS" : "TS",
                                    letraModo(ok->modoOk));
       else snprintf(fm, sizeof fm, "%s", ok == &it->f[F_HLS] ? "HLS" : "TS");
-      snprintf(res, nr, i18n("Tocou em %s (%s)"), t, fm); }
+      snprintf(res, nr, i18n("Abre em %s (%s)"), t, fm); }
     *cor = 1;
   } else {
     // The most informative failure: the player's, otherwise the network's.
@@ -986,18 +910,24 @@ static void textoResultado(const LtdItem *it, char *res, size_t nr, char *det, s
         if (it->f[f].http == 403 || it->f[f].http == 458 || it->f[f].http == 509) linhaOcupada = 1;
     if (it->semFonte && it->semFonteCurl) {
       const char *m = motivoCurl(it->semFonteCurl);
-      if (m) snprintf(res, nr, i18n("Addon fora de alcance: %s (curl %d)"), m, it->semFonteCurl);
+      if (m) {
+        // Casa (2026-12-28): the reason is already in words: the "(curl 6)" after it only made a third line. It stays in the log.
+        char *q;
+        snprintf(res, nr, i18n("Addon fora de alcance: %s (curl %d)"), m, it->semFonteCurl);
+        q = strstr(res, " (curl ");
+        if (q) *q = 0;
+      }
       else snprintf(res, nr, i18n("Addon fora de alcance (curl %d)"), it->semFonteCurl);
     }
     else if (it->semFonte) snprintf(res, nr, "%s", i18n("O addon não mandou fonte"));
     else if (linhaOcupada) snprintf(res, nr, "%s", i18n("Esta linha está em uso em outra tela"));
     else if (p && p->falha == LTD_SEM_TESTE) { snprintf(res, nr, "%s", i18n("Responde; o player só é testado na TV")); *cor = 3; }
-    else if (p && p->falha == LTD_SEM_DECODER) snprintf(res, nr, "%s", i18n("Os dados chegam, mas a TV não decodifica"));
-    else if (p && p->falha == LTD_SEM_RESPOSTA) snprintf(res, nr, "%s", i18n("O player não recebeu nada"));
+    else if (p && p->falha == LTD_SEM_DECODER) snprintf(res, nr, "%s", i18n("Chega, mas a TV não o mostra"));
+    else if (p && p->falha == LTD_SEM_RESPOSTA) snprintf(res, nr, "%s", i18n("Não chegou nada"));
     else if (p && p->falha == LTD_ERRO_PLAYER) snprintf(res, nr, i18n("Erro do player: %s"), p->erro);
     else {
       int h = it->f[F_TS].http ? it->f[F_TS].http : it->f[F_HLS].http;
-      if (h >= 400) snprintf(res, nr, i18n("O provedor recusou (HTTP %d)"), h);
+      if (h >= 400) snprintf(res, nr, i18n("Recusado pelo provedor (%d)"), h);
       else if (!it->f[F_HLS].solicitado && !it->f[F_TS].solicitado)
         snprintf(res, nr, "%s", i18n("Cancelado"));
       else if (!h) snprintf(res, nr, "%s", i18n("O provedor não respondeu"));
@@ -1016,142 +946,115 @@ static void textoResultado(const LtdItem *it, char *res, size_t nr, char *det, s
 
 static void desenharCanais(GfxRect r, float ar, float ag, float ab) {
   char sub[160], res[160], det[160];
+  float x = r.x, y = r.y, h = 82.0f;
   int i;
-  painel(r, ar, ag, ab);
-  if (L.n) snprintf(sub, sizeof sub, i18n("%d canais de “%s”, um de cada vez"), L.n, L.grupo);
-  else snprintf(sub, sizeof sub, "%s", i18n("Abra o guia numa fileira com canais e volte aqui."));
-  titulo(r, "Canais testados", sub);
-#ifdef NV_TOUCH_UI
-  if (layout_modo_mobile()) {
-  toquerol_vincular(&toqueLtd, (GfxRect){r.x + 32.0f, r.y + 90.0f, r.w - 64.0f, r.h - 106.0f}, gfx_escala(),
-                   0.0f, L.n * (LTD_LINHA + 4.0f) - (r.h - 106.0f), 1, &toqueLtdOffset);
-  ponteiro_rolagem(toqueLtdRolar);
-  gfx_recorte(r.x, r.y + 90.0f, r.w, r.h - 106.0f);
+  (void)ar; (void)ag; (void)ab;
+  as_secao("Canais testados", x, y, r.w * 0.5f);
+  if (L.n) {
+    TxtLinha g = txt_linha_corta(TXT_R_CORPO, L.grupo, 243, 242, 239, 255, r.w * 0.45f);
+    txt_desenhar_alpha(g, x + r.w - g.w, y + 6, 0.72f);
   }
-#endif
-  // Casa (2026-12-26): one liquid selection: the mark of the source being tested glides to the next one.
-  gfx_foco_grupo(GFX_FOCO_TVDIAG, r.x, r.y);
-  for (i = 0; i < L.n; i++) {
+  y += 60.0f;
+  if (!L.n) {
+    snprintf(sub, sizeof sub, "%s", i18n("Abra o guia numa fileira com canais e volte aqui."));
+    as_bloco(TXT_R_CORPO, sub, x, y + 12, r.w, 0.86f, 3);
+    return;
+  }
+  for (i = 0; i < L.n && y + h <= r.y + r.h; i++, y += h) {
     const LtdItem *it = &L.it[i];
-    GfxRect ln = { r.x + 32.0f, r.y + 90.0f + (float)i * (LTD_LINHA + 4.0f), r.w - 64.0f, LTD_LINHA };
-#ifdef NV_TOUCH_UI
-    if (layout_modo_mobile()) ln.y -= toqueLtdOffset;
-#endif
     int cor, atual = i == L.atual && L.estado != E_PRONTO;
-    float x = ln.x + 20, yc = ln.y + ln.h * 0.5f;
-    TxtLinha tn, tr;
-#ifdef NV_TOUCH_UI
-    if (layout_modo_mobile()) {
-    if (ln.y > r.y + r.h - 16) break;
-    if (ln.y + ln.h < r.y + 90.0f) continue;
-    } else
-#endif
-    if (ln.y + ln.h > r.y + r.h - 16) break;
+    float yc = y + h * 0.5f, xt = x + 56.0f;
+    TxtLinha tn, td;
+    float rl, rw, ra = 1.0f;
+    int rr, rg, rb;
     textoResultado(it, res, sizeof res, det, sizeof det, &cor);
-    if (atual) ajustes_ui_foco_linha(ln, 22);
-    ajustes_ui_neutro((GfxRect){ x, yc - 21, 42, 42 }, 12, 0.07f);
-    gfx_icone((GfxRect){ x + 10, yc - 11, 22, 22 }, "aj_tv-minimal-play", 0.953f, 0.949f, 0.937f, 0.7f);
-    x += 42 + 16;
-    tr = cor == 1 ? txt_linha_corta(TXT_AJ_18, res, 76, 195, 138, 255, ln.w * 0.5f)
-       : cor == 2 ? txt_linha_corta(TXT_AJ_18, res, 229, 83, 75, 255, ln.w * 0.5f)
-       : txt_linha_corta(TXT_AJ_18, res, 243, 242, 239, 255, ln.w * 0.5f);
-    tn = txt_linha_corta(TXT_ILHA_ITEM, it->nome, 243, 242, 239, 255, ln.x + ln.w - 20 - tr.w - 30 - x);
-    if (det[0]) {
-      TxtLinha td = txt_linha_corta(TXT_ILHA_HORA, det, 243, 242, 239, 255, ln.x + ln.w - 20 - tr.w - 30 - x);
-      txt_desenhar(tn, x, yc - (tn.h + 3 + td.h) * 0.5f);
-      txt_desenhar_alpha(td, x, yc - (tn.h + 3 + td.h) * 0.5f + tn.h + 3, 0.45f);
-    } else txt_desenhar(tn, x, yc - tn.h * 0.5f);
-    txt_desenhar_alpha(tr, ln.x + ln.w - 20 - tr.w, yc - tr.h * 0.5f, cor == 3 && !atual ? 0.4f : cor == 3 ? 0.75f : 1.0f);
-    if (atual) {
-      float px = ln.x + ln.w - 20 - tr.w - 9 - 9;
-      gfx_cor((GfxRect){ px - 5, yc - 9.5f, 19, 19 }, 0.5f, ar, ag, ab, 0.22f);
-      gfx_cor((GfxRect){ px, yc - 4.5f, 9, 9 }, 0.5f, ar, ag, ab, 1);
-    }
+    if (i) gfx_cor((GfxRect){ x, y, r.w, 1 }, 0, 1, 1, 1, 0.08f);
+    if (cor == 1) as_icone("aj_check", x, yc, 32, AS_BOM, 1);
+    else if (cor == 2) as_icone("aj_x", x, yc, 32, AS_ERRO, 1);
+    else if (atual) { gfx_cor((GfxRect){ x - 1, yc - 17, 34, 34 }, 0.5f, 1, 1, 1, 0.20f); gfx_cor((GfxRect){ x + 8, yc - 8, 16, 16 }, 0.5f, 1, 1, 1, 1); }
+    else gfx_cor((GfxRect){ x + 9, yc - 7, 14, 14 }, 0.5f, 1, 1, 1, 0.24f);
+    as_tom(cor == 1 ? AS_BOM : cor == 2 ? AS_ERRO : AS_NEUTRO, &rr, &rg, &rb);
+    if (cor == 3 && !atual) ra = 0.55f;
+    // The answer gets what the name and the detail leave free: both sides stay whole whenever they can.
+    { float nw = (float)txt_largura(TXT_R_CORPO_B, it->nome), dw = det[0] ? (float)txt_largura(TXT_R_APOIO, det) : 0.0f;
+      rl = r.w - 56.0f - 32.0f - (nw > dw ? nw : dw) - 2.0f;
+      if (rl < r.w * 0.50f) rl = r.w * 0.50f;
+      if (rl > r.w * 0.66f) rl = r.w * 0.66f; }
+    rw = (float)txt_largura(TXT_R_CORPO, res);
+    // Never a third line, which would not be drawn: there the name gives up a little more room.
+    if (rw > rl && rl < r.w * 0.58f && txt_bloco_dir(TXT_R_CORPO, res, rr, rg, rb, -1.0f, 0, rl, 36.0f, 0, 3) > 73.0f) rl = r.w * 0.58f;
+    if (rw > rl) rw = rl;
+    tn = txt_linha_corta(TXT_R_CORPO_B, it->nome, 243, 242, 239, 255, r.w - 56.0f - rw - 32.0f);
+    td = txt_linha_corta(TXT_R_APOIO, det[0] ? det : " ", 243, 242, 239, 255, r.w - 56.0f - rw - 32.0f);
+    // The name never moves when the detail arrives: the two lines keep their places.
+    txt_desenhar_alpha(tn, xt, yc + 2.0f - tn.h, cor == 3 && !atual ? 0.55f : 1.0f);
+    if (det[0]) txt_desenhar_alpha(td, xt, yc + 4.0f, 0.72f);
+    // Casa (2026-12-28): the answer is whole: a long one takes two lines ("Kommt an, aber der Fernseher kann es nicht…").
+    if (txt_largura(TXT_R_CORPO, res) > rl) txt_bloco_dir(TXT_R_CORPO, res, rr, rg, rb, x + r.w, yc - 37.0f, rl, 36.0f, ra, 2);
+    else { TxtLinha tr = txt_linha(TXT_R_CORPO, res, rr, rg, rb, 255); txt_desenhar_alpha(tr, x + r.w - tr.w, yc - tr.h * 0.5f, ra); }
   }
-  gfx_foco_grupo_fim();
-#ifdef NV_TOUCH_UI
-  if (layout_modo_mobile()) gfx_sem_recorte();
-#endif
 }
 
+// WHILE TESTING: the picture of the channel being tried, then how far the test is.
 static void desenharTeste(GfxRect r, float ar, float ag, float ab, Uint32 agora) {
-  GfxRect v = { r.x + 32.0f, r.y + 90.0f, r.w - 64.0f, r.h - 90.0f - 28.0f };
+  GfxRect v = { r.x, r.y + 60.0f, r.w, r.w * 9.0f / 16.0f };
+  char a[160], t[32];
+  float y;
+  (void)ar; (void)ag; (void)ab;
+  if (L.n) snprintf(a, sizeof a, i18n("Testo %d de %d…"), L.atual + 1, L.n);
+  else snprintf(a, sizeof a, "%s", i18n("Lendo a conta…"));   // Casa (2026-12-16): account-only run, see fioSoConta
+  as_secao(a, r.x, r.y, r.w);
   quadroPlayer = v;
-  painel(r, ar, ag, ab);
   if (L.estado == E_PLAYER && L.pfVivo) {
-    char a[96], t[32];
-    segundos(t, sizeof t, (int)(agora - L.pfDesde));
-    snprintf(a, sizeof a, i18n("%s em %s · %s"), L.it[L.atual].nome, L.pfFormato == F_HLS ? "HLS" : "TS", t);
-    titulo(r, "No player agora", a);
     video_janela((int)v.x, (int)v.y, (int)v.w, (int)v.h);
-    gfx_furo_raio(v, 18.0f / v.h);
-    return;
+    gfx_furo_raio(v, 24.0f / v.h);
+  } else {
+    gfx_esqueleto(v, 24.0f / v.h, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 0.60f);   // Casa (2026-12-28): the light passes while the channel (or the account) is on its way
+    as_icone("aj_tv-minimal-play", v.x + v.w * 0.5f - 40, v.y + v.h * 0.5f, 80, AS_NEUTRO, 0.24f);
   }
-  if (L.estado == E_PRONTO && (L.rec.confianca || L.redeMedida)) {
-    // AJUSTES SUGERIDOS: o de agora -> o recomendado, os tres que "Aplicar" muda.
-    char a[96];
-    int ac = ajustes_livetv_resolucao(), fc = ajustes_livetv_formato(), ec = (int)ajustes_livetv_espera_ms();
-    ec = ec == 25000 ? 1 : ec == 45000 ? 2 : 0;
-    titulo(r, "Ajustes sugeridos", NULL);
-    snprintf(a, sizeof a, "%s  \xe2\x86\x92  %s", i18n(nomeResOpcao(ac)), i18n(nomeResOpcao(L.rec.resolucao)));
-    metrica(r, r.y + 62.0f, "Resolução principal", a, ac == L.rec.resolucao ? 190 : 255, ac == L.rec.resolucao ? 189 : 255, ac == L.rec.resolucao ? 187 : 255);
-    snprintf(a, sizeof a, "%s  \xe2\x86\x92  %s", i18n(nomeFormatoOpcao(fc)), i18n(nomeFormatoOpcao(L.rec.formato)));
-    metrica(r, r.y + 104.5f, "Formato do Xtream", a, fc == L.rec.formato ? 190 : 255, fc == L.rec.formato ? 189 : 255, fc == L.rec.formato ? 187 : 255);
-    snprintf(a, sizeof a, "%s  \xe2\x86\x92  %s", i18n(nomeEsperaOpcao(ec)), i18n(nomeEsperaOpcao(L.rec.espera)));
-    metrica(r, r.y + 147.0f, "Espera para abrir o canal", a, ec == L.rec.espera ? 190 : 255, ec == L.rec.espera ? 189 : 255, ec == L.rec.espera ? 187 : 255);
-    if (L.recModo >= 0) {
-      int mc = ajustes_livetv_modo();
-      snprintf(a, sizeof a, "%s  \xe2\x86\x92  %s", letraModo(mc), letraModo(L.recModo));
-      metrica(r, r.y + 189.5f, "Modo do player da Live TV", a, mc == L.recModo ? 190 : 255, mc == L.recModo ? 189 : 255, mc == L.recModo ? 187 : 255);
-    }
-    txt_bloco(TXT_ILHA_HORA, i18n("Ficam em Ajustes › TV ao vivo › Canais, e dá para mudar à mão depois."),
-              243, 242, 239, r.x + 32.0f, r.y + r.h - 28.0f - 44.0f, r.w - 64.0f, 22.0f, 0.45f, 2);
-    return;
-  }
-  titulo(r, "No player agora", NULL);
-  txt_bloco(TXT_ILHA_GENERO, i18n(L.estado == E_PRONTO ? "Teste concluído. O vídeo de cada canal aparece aqui enquanto ele é testado."
-                                                   : "Cada canal abre aqui por até 18 s em cada modo do player, depois de a rede responder."),
-            243, 242, 239, r.x + 32.0f, r.y + 62.0f, r.w - 64.0f, 24.0f, 0.55f, 4);
+  y = v.y + v.h + 24.0f;
+  as_barra((GfxRect){ r.x, y, r.w, 14 }, L.n ? (float)L.atual / (float)L.n : 0.0f, AS_NEUTRO, 1);
+  y += 14 + 24;
+  if (L.estado == E_PLAYER && L.pfVivo) {
+    segundos(t, sizeof t, (int)(agora - L.pfDesde));
+    snprintf(a, sizeof a, "%s \xc2\xb7 %s", L.it[L.atual].nome, t);
+    txt_desenhar(txt_linha_corta(TXT_R_CORPO, a, 243, 242, 239, 255, r.w), r.x, y);
+  } else as_bloco(TXT_R_CORPO, "Cada canal se abre aqui por no máximo 18 segundos.", r.x, y, r.w, 0.72f, 2);
 }
 
-// One line (or two) of recommendation; the one that does not fit above the buttons stays out: that is
-// why the call order is the order of importance.
+// One piece of advice, whole or not at all: the call order is the order of importance.
 static int linhaRec(GfxRect r, float *y, const char *s, int cr, int cg, int cb) {
-  float lim = r.y + r.h - 96.0f, w = r.w - 64.0f;
-  int linhas = (float)txt_linha(TXT_ILHA_GENERO, s, cr, cg, cb, 255).w > w - 36.0f ? 2 : 1;
-  int alerta = cr > 230 && cg < 200;
-  if (*y + 26.0f * (float)linhas > lim) return 0;
-  // Icon by severity (amber alert, neutral information); the text in the island's ink, only the alert in amber.
-  if (alerta) gfx_icone((GfxRect){ r.x + 32.0f, *y + 2.0f, 18, 18 }, "aj_triangle-alert", 0.910f, 0.722f, 0.290f, 1);
-  else gfx_icone((GfxRect){ r.x + 32.0f, *y + 2.0f, 18, 18 }, "aj_info", 0.953f, 0.949f, 0.937f, 0.55f);
-  if (!alerta && cr == 214) { cr = 243; cg = 242; cb = 239; }
-  txt_bloco(TXT_ILHA_GENERO, s, cr, cg, cb, r.x + 32.0f + 28.0f, *y, w - 36.0f, 25.0f, alerta ? 1.0f : 0.8f, 2);
-  *y += 25.0f * (float)linhas + 10.0f;
+  int alerta = cr > 230 && cg < 200, feito = cr == 150;
+  float w = r.w - 52.0f, h = txt_bloco_corta(TXT_R_CORPO, s, 243, 242, 239, r.x, -4000, w, 40.0f, 0, 5);
+  if (*y + h > r.y + r.h) return 0;
+  as_icone(feito ? "aj_check" : alerta ? "aj_triangle-alert" : "aj_info", r.x, *y + 18.0f, 32, feito ? AS_BOM : alerta ? AS_ATENCAO : AS_NEUTRO, 1);
+  txt_bloco_corta(TXT_R_CORPO, s, 243, 242, 239, r.x + 52.0f, *y, w, 40.0f, 0.92f, 5);
+  *y += h + 20.0f;
   return 1;
 }
 
 static void desenharRecomendacoes(GfxRect r, float ar, float ag, float ab) {
-  char a[240];
-  float y = r.y + 72.0f;
-  int lista[B_N], n, i, semVideo = 0, hlsServido = 0;
-  painel(r, ar, ag, ab);
-  titulo(r, "Recomendações", NULL);
-  if (L.estado != E_PRONTO) {
-    float pct = L.n ? (float)L.atual / (float)L.n : 0.0f;
-    if (L.n) snprintf(a, sizeof a, i18n("Testando %d de %d…"), L.atual + 1, L.n);
-    else snprintf(a, sizeof a, "%s", i18n("Lendo a conta…"));   // Casa (2026-12-16): account-only run, see fioSoConta
-    txt_desenhar(txt_linha_corta(TXT_ILHA_NOME, a, 243, 242, 239, 255, r.w - 64.0f), r.x + 32.0f, r.y + 62.0f);
-    gfx_cor((GfxRect){ r.x + 32.0f, r.y + 106.0f, r.w - 64.0f, 8 }, 0.5f, 1, 1, 1, 0.07f);
-    if (pct > 0) gfx_cor((GfxRect){ r.x + 32.0f, r.y + 106.0f, (r.w - 64.0f) * pct, 8 }, 0.5f, ar, ag, ab, 1);
-    txt_bloco(TXT_ILHA_APOIO, i18n("Cada canal abre aqui por até 18 s em cada modo do player, depois de a rede responder."),
-              243, 242, 239, r.x + 32.0f, r.y + 128.0f, r.w - 64.0f, 22.0f, 0.45f, 2);
-    return;
-  }
+  char a[280];
+  float y = r.y + 60.0f;
+  int i, semVideo = 0, hlsServido = 0;
+  as_secao("O que fazer", r.x, r.y, r.w);
   for (i = 0; i < L.n; i++) {
     if (!algumTocou(&L.it[i])) semVideo++;
     if (L.it[i].xt && L.it[i].f[F_HLS].servido) hlsServido++;
   }
-  if (L.aplicado) linhaRec(r, &y, i18n("Aplicado. Os próximos canais já usam estes ajustes."), 150, 222, 170);
+  if (L.aplicado) linhaRec(r, &y, i18n("Pronto. Os próximos canais já usam estes ajustes."), 150, 222, 170);
+  else {
+    // What Apply would change, by name: only the values that really differ.
+    int ec = (int)ajustes_livetv_espera_ms(), rs = L.vazaoIncerta ? ajustes_livetv_resolucao() : L.rec.resolucao;
+    size_t u = 0;
+    char b[160] = "";
+    ec = ec == 25000 ? 1 : ec == 45000 ? 2 : 0;
+    if (rs != ajustes_livetv_resolucao()) u += (size_t)snprintf(b + u, sizeof b - u, "%s", i18n(nomeResOpcao(rs)));
+    if (L.rec.formato != ajustes_livetv_formato()) u += (size_t)snprintf(b + u, sizeof b - u, "%s%s", u ? ", " : "", i18n(nomeFormatoOpcao(L.rec.formato)));
+    if (L.rec.espera != ec && u < sizeof b) { snprintf(a, sizeof a, i18n("espera de %s"), i18n(nomeEsperaOpcao(L.rec.espera)));
+                                               u += (size_t)snprintf(b + u, sizeof b - u, "%s%s", u ? ", " : "", a); }
+    if (u) { snprintf(a, sizeof a, i18n("Aplicar muda os canais para: %s."), b); linhaRec(r, &y, a, 214, 220, 230); }
+  }
   if (L.enviou) {
     int st = avisos_envio_estado();
     linhaRec(r, &y, i18n(st == 2 ? "Resultado enviado no registro." : st == 3 ? "O envio do registro falhou."
@@ -1159,28 +1062,34 @@ static void desenharRecomendacoes(GfxRect r, float ar, float ag, float ab) {
              st == 3 ? 244 : 150, st == 3 ? 170 : 222, st == 3 ? 140 : 170);
   }
   if (L.vazaoIncerta)
-    linhaRec(r, &y, i18n("Velocidade inconclusiva: limite do provedor. Resolução mantida."), 244, 196, 150);
-  if (L.rec.semDecoder) {
-    snprintf(a, sizeof a, i18n("%d canal(is): o vídeo chega, mas a TV não começa a decodificar. Esperar mais não resolve; tente o outro formato ou outra resolução do canal."), L.rec.semDecoder);
+    linhaRec(r, &y, i18n("O provedor limita a velocidade: a resolução fica como está."), 244, 196, 150);
+  // Casa (2026-12-27): counted per CHANNEL that never opened. rec.semDecoder counts every format tried, so it said
+  // "5" with three channels in the list that could not be shown.
+  { int nd = 0;
+    for (i = 0; i < L.n; i++)
+      nd += !algumTocou(&L.it[i]) && ((L.it[i].f[F_TS].testou && L.it[i].f[F_TS].falha == LTD_SEM_DECODER) ||
+                                      (L.it[i].f[F_HLS].testou && L.it[i].f[F_HLS].falha == LTD_SEM_DECODER));
+    if (nd) {
+    snprintf(a, sizeof a, i18n("Canais que chegam mas a TV não consegue mostrar: %d. Tente o outro formato ou outra resolução do canal."), nd);
     linhaRec(r, &y, a, 244, 196, 150);
-  }
+  } }
   if (L.rec.dezBits)
-    linhaRec(r, &y, i18n("Há canal em 10 bits: muitas TVs não decodificam esse vídeo. Prefira a versão HD ou SD dele."), 244, 196, 150);
+    linhaRec(r, &y, i18n("Alguns canais usam um vídeo (10 bits) que muitas TVs não abrem. Escolha a versão HD ou SD."), 244, 196, 150);
   if (L.xtConfig && L.conta.valido && L.conta.maxConexoes > 0 && L.conta.conexoes >= L.conta.maxConexoes)
-    linhaRec(r, &y, i18n("Todas as telas da conta estão em uso: feche o Xtream em outro aparelho."), 244, 196, 150);
+    linhaRec(r, &y, i18n("A conta já está em uso em outro aparelho: feche os canais lá."), 244, 196, 150);
   if (L.tocouModo[M_P] && !L.tocouModo[M_A])
-    linhaRec(r, &y, i18n("Os canais HLS só abriram pelo proxy de TS: ele fica ligado para a Live TV."), (int)(ar * 255), (int)(ag * 255), (int)(ab * 255));
+    linhaRec(r, &y, i18n("Os canais só abriram com a conversão para TS: Aplicar a deixa ligada."), (int)(ar * 255), (int)(ag * 255), (int)(ab * 255));
   if (L.recModo > 0) {
-    snprintf(a, sizeof a, i18n("Os canais abriram no modo %s do player e não no padrão: Aplicar passa a usá-lo nos canais."),
+    snprintf(a, sizeof a, i18n("Os canais abriram com outro modo do player (%s): Aplicar passa a usá-lo."),
              letraModo(L.recModo));
     linhaRec(r, &y, a, (int)(ar * 255), (int)(ag * 255), (int)(ab * 255));
   }
   if (L.rec.formato == 1)
-    linhaRec(r, &y, i18n("O HLS abriu mais canais que o TS nesta TV: o formato do Xtream passa a pedir HLS primeiro."), 214, 220, 230);
+    linhaRec(r, &y, i18n("Nesta TV o formato HLS abre mais canais que o TS."), 214, 220, 230);
   else if (L.rec.formato == 2)
-    linhaRec(r, &y, i18n("O TS abriu mais canais que o HLS nesta TV: o formato do Xtream passa a pedir TS primeiro."), 214, 220, 230);
+    linhaRec(r, &y, i18n("Nesta TV o formato TS abre mais canais que o HLS."), 214, 220, 230);
   if (L.xtConfig && L.conta.valido && L.conta.formatosDeclarados && !L.conta.temM3u8 && hlsServido)
-    linhaRec(r, &y, i18n("O provedor entrega HLS mesmo com a conta declarando só TS."), 214, 220, 230);
+    linhaRec(r, &y, i18n("O provedor oferece também HLS, embora a conta diga só TS."), 214, 220, 230);
   if (L.redeMedida && L.rec.resolucao && !L.vazaoIncerta) {
     char m[32];
     mbps(m, sizeof m, L.rec.kbpsMediana);
@@ -1189,24 +1098,15 @@ static void desenharRecomendacoes(GfxRect r, float ar, float ag, float ab) {
     linhaRec(r, &y, a, 214, 220, 230);
   }
   if (L.rec.espera)
-    linhaRec(r, &y, i18n("Um canal levou mais de 11 s para abrir: a espera sobe para não cortar quem ia abrir."), 214, 220, 230);
+    linhaRec(r, &y, i18n("Um canal levou mais de 11 segundos para abrir: melhor esperar mais."), 214, 220, 230);
   if (L.latenciaMs > 800)
-    linhaRec(r, &y, i18n("O provedor demora para responder: a troca de canal vai ser lenta mesmo com rede boa."), 244, 196, 150);
+    linhaRec(r, &y, i18n("O provedor responde devagar: trocar de canal vai demorar mesmo com boa conexão."), 244, 196, 150);
   if (semVideo && semVideo < L.n) {
-    snprintf(a, sizeof a, i18n("%d de %d canais não abriram: são esses canais, não a TV. Use a versão em outra resolução deles."), semVideo, L.n);
+    snprintf(a, sizeof a, i18n("%d de %d canais não abriram: o problema é deles, não da TV."), semVideo, L.n);
     linhaRec(r, &y, a, 214, 220, 230);
   } else if (L.n && semVideo == L.n)
-    linhaRec(r, &y, i18n("Nenhum canal abriu: confira a conta, a rede e envie o resultado no registro."), 244, 196, 150);
-  // BUTTONS in the panel's footer.
-  n = botoes(lista);
-  { static const char *const ROT[B_N] = { "Aplicar recomendadas", "Enviar no registro", "Testar de novo" };
-    float x = r.x + 32.0f, by = r.y + r.h - 28.0f - 60.0f;
-    if (L.botao >= n) L.botao = n ? n - 1 : 0;
-    for (i = 0; i < n; i++) {
-      float bw = ajustes_ui_botao(i18n(ROT[lista[i]]), NULL, x, by, i == L.botao);
-      ponteiro_alvo(x, by, bw, 60.0f, ponteiroBotao, NULL, i, 0);
-      x += bw + 12.0f;
-    } }
+    linhaRec(r, &y, i18n("Nenhum canal abriu: confira a conta e a conexão. Depois use “Relatar um problema”."), 244, 196, 150);
+  (void)ar; (void)ag; (void)ab;
 }
 
 #ifdef NV_TOUCH_UI
@@ -1257,36 +1157,36 @@ static float ltdPhoneRec(float x, float y, float w, float a) {
     LTD_PHONE_REC(i18n(st == 2 ? "Resultado enviado no registro." : st == 3 ? "O envio do registro falhou." : "Enviando o registro…"));
   }
   if (L.vazaoIncerta)
-    LTD_PHONE_REC(i18n("Velocidade inconclusiva: limite do provedor. Resolução mantida."));
+    LTD_PHONE_REC(i18n("O provedor limita a velocidade: a resolução fica como está."));
   if (L.rec.semDecoder) {
-    snprintf(b, sizeof b, i18n("%d canal(is): o vídeo chega, mas a TV não começa a decodificar. Esperar mais não resolve; tente o outro formato ou outra resolução do canal."), L.rec.semDecoder);
+    snprintf(b, sizeof b, i18n("Canais que chegam mas a TV não consegue mostrar: %d. Tente o outro formato ou outra resolução do canal."), L.rec.semDecoder);
     LTD_PHONE_REC(b);
   }
-  if (L.rec.dezBits) LTD_PHONE_REC(i18n("Há canal em 10 bits: muitas TVs não decodificam esse vídeo. Prefira a versão HD ou SD dele."));
+  if (L.rec.dezBits) LTD_PHONE_REC(i18n("Alguns canais usam um vídeo (10 bits) que muitas TVs não abrem. Escolha a versão HD ou SD."));
   if (L.xtConfig && L.conta.valido && L.conta.maxConexoes > 0 && L.conta.conexoes >= L.conta.maxConexoes)
-    LTD_PHONE_REC(i18n("Todas as telas da conta estão em uso: feche o Xtream em outro aparelho."));
+    LTD_PHONE_REC(i18n("A conta já está em uso em outro aparelho: feche os canais lá."));
   if (L.tocouModo[M_P] && !L.tocouModo[M_A])
-    LTD_PHONE_REC(i18n("Os canais HLS só abriram pelo proxy de TS: ele fica ligado para a Live TV."));
+    LTD_PHONE_REC(i18n("Os canais só abriram com a conversão para TS: Aplicar a deixa ligada."));
   if (L.recModo > 0) {
-    snprintf(b, sizeof b, i18n("Os canais abriram no modo %s do player e não no padrão: Aplicar passa a usá-lo nos canais."), letraModo(L.recModo));
+    snprintf(b, sizeof b, i18n("Os canais abriram com outro modo do player (%s): Aplicar passa a usá-lo."), letraModo(L.recModo));
     LTD_PHONE_REC(b);
   }
-  if (L.rec.formato == 1) LTD_PHONE_REC(i18n("O HLS abriu mais canais que o TS nesta TV: o formato do Xtream passa a pedir HLS primeiro."));
-  else if (L.rec.formato == 2) LTD_PHONE_REC(i18n("O TS abriu mais canais que o HLS nesta TV: o formato do Xtream passa a pedir TS primeiro."));
+  if (L.rec.formato == 1) LTD_PHONE_REC(i18n("Nesta TV o formato HLS abre mais canais que o TS."));
+  else if (L.rec.formato == 2) LTD_PHONE_REC(i18n("Nesta TV o formato TS abre mais canais que o HLS."));
   if (L.xtConfig && L.conta.valido && L.conta.formatosDeclarados && !L.conta.temM3u8 && hlsServido)
-    LTD_PHONE_REC(i18n("O provedor entrega HLS mesmo com a conta declarando só TS."));
+    LTD_PHONE_REC(i18n("O provedor oferece também HLS, embora a conta diga só TS."));
   if (L.redeMedida && L.rec.resolucao && !L.vazaoIncerta) {
     char m[32]; mbps(m, sizeof m, L.rec.kbpsMediana);
     snprintf(b, sizeof b, i18n("Com %s até o provedor, %s é a resolução que toca sem travar."), m, i18n(nomeResOpcao(L.rec.resolucao)));
     LTD_PHONE_REC(b);
   }
-  if (L.rec.espera) LTD_PHONE_REC(i18n("Um canal levou mais de 11 s para abrir: a espera sobe para não cortar quem ia abrir."));
-  if (L.latenciaMs > 800) LTD_PHONE_REC(i18n("O provedor demora para responder: a troca de canal vai ser lenta mesmo com rede boa."));
+  if (L.rec.espera) LTD_PHONE_REC(i18n("Um canal levou mais de 11 segundos para abrir: melhor esperar mais."));
+  if (L.latenciaMs > 800) LTD_PHONE_REC(i18n("O provedor responde devagar: trocar de canal vai demorar mesmo com boa conexão."));
   if (semVideo && semVideo < L.n) {
-    snprintf(b, sizeof b, i18n("%d de %d canais não abriram: são esses canais, não a TV. Use a versão em outra resolução deles."), semVideo, L.n);
+    snprintf(b, sizeof b, i18n("%d de %d canais não abriram: o problema é deles, não da TV."), semVideo, L.n);
     LTD_PHONE_REC(b);
   } else if (L.n && semVideo == L.n)
-    LTD_PHONE_REC(i18n("Nenhum canal abriu: confira a conta, a rede e envie o resultado no registro."));
+    LTD_PHONE_REC(i18n("Nenhum canal abriu: confira a conta e a conexão. Depois use “Relatar um problema”."));
 #undef LTD_PHONE_REC
   return y - inicio;
 }
@@ -1424,22 +1324,32 @@ void livetvdiag_desenhar(Uint32 agora) {
 #ifdef NV_TOUCH_UI
   if (telefoneui_ativo()) { ltdPhoneDesenhar(agora); return; }
 #endif
-  float ar, ag, ab, x0 = 48.0f + ajustes_rail_largura_fixa(), colE = 620.0f, vao = 24.0f;
+  static const char *const ROT[B_N] = { "Aplicar", "Enviar no registro", "Testar de novo" };
+  GfxRect e = ltdCorpo(), esq, dir;
+  float ar, ag, ab, x = AS_X, yr = e.y + e.h - 52.0f;
+  int lista[B_N], n = botoes(lista), i;
   ajustes_acento(&ar, &ag, &ab);
   ajustes_ui_fundo();
-  // Title beside the clock island, like the diagnostic.
-  { float x = ajustes_ilha_x() + 202.0f;
-    TxtLinha tit = txt_linha(TXT_AJ_TIT28, i18n("Diagnóstico da Live TV"), 243, 242, 239, 255);
-    TxtLinha sub = txt_linha_corta(TXT_AJ_ESTADO, i18n("Mede a rede até o provedor e testa canais de verdade nesta TV."),
-                                   243, 242, 239, 255, NV_TELA_W - 60 - x - tit.w - 18);
-    txt_desenhar(tit, x, 64 - tit.h * 0.5f);
-    txt_desenhar_alpha(sub, x + tit.w + 18, 64 - sub.h * 0.5f, 0.62f); }
-  { float y0 = 112.0f, yb = NV_TELA_H - 40.0f, xd = x0 + colE + vao, wd = NV_TELA_W - 40.0f - xd;
-    float hRede = 238.0f, hConta = 246.0f, hCanais = 610.0f;
-    desenharRede((GfxRect){ x0, y0, colE, hRede }, ar, ag, ab);
-    desenharConta((GfxRect){ x0, y0 + hRede + 18.0f, colE, hConta }, ar, ag, ab);
-    desenharTeste((GfxRect){ x0, y0 + hRede + hConta + 36.0f, colE, yb - (y0 + hRede + hConta + 36.0f) },
-                  ar, ag, ab, agora);
-    desenharCanais((GfxRect){ xd, y0, wd, hCanais }, ar, ag, ab);
-    desenharRecomendacoes((GfxRect){ xd, y0 + hCanais + 20.0f, wd, yb - (y0 + hCanais + 20.0f) }, ar, ag, ab); }
+  as_testa("Um canal não abre", "Abre canais de verdade nesta TV e procura os ajustes que os fazem funcionar.");
+  as_painel(e);
+  esq = (GfxRect){ e.x + AS_PAD, e.y + AS_PAD, e.w - 2 * AS_PAD - LTD_COL_D - 88.0f, yr - 52.0f - e.y - AS_PAD };
+  dir = (GfxRect){ esq.x + esq.w + 88.0f, esq.y, LTD_COL_D, esq.h };
+  gfx_cor((GfxRect){ dir.x - 44.0f, esq.y, 1, esq.h - 8.0f }, 0, 1, 1, 1, 0.08f);
+  gfx_cor((GfxRect){ esq.x, yr - 48.0f, e.w - 2 * AS_PAD, 1 }, 0, 1, 1, 1, 0.08f);
+  desenharCanais(esq, ar, ag, ab);
+  if (L.estado == E_PRONTO) desenharRecomendacoes(dir, ar, ag, ab);
+  else desenharTeste(dir, ar, ag, ab, agora);
+  desenharResumoRede(esq.x, yr, e.w - 2 * AS_PAD);
+  if (L.botao >= n) L.botao = n ? n - 1 : 0;
+  as_fila(AS_FILA_CANAL, x, AS_CMD_Y);
+  for (i = 0; i < n; i++) {
+    float bw = as_botao(ROT[lista[i]], x, AS_CMD_Y, i == L.botao);
+    ponteiro_alvo(x, AS_CMD_Y, bw, NV_R_ALT_COMANDO, ponteiroBotao, NULL, i, 0);
+    x += bw + NV_R_ESP_2;
+  }
+  as_fila_fim();
+  { static const char *const K[3] = { "\xe2\x86\x90 \xe2\x86\x92", "OK", "Voltar" };
+    const char *const D[3] = { "Escolher", "Confirmar", n ? "Sair" : "Cancelar" };
+    int de = n > 1 ? 0 : n ? 1 : 2;
+    as_dicas_entre(K + de, D + de, 3 - de, x + NV_R_ESP_2, AS_X + AS_W, AS_CMD_Y + NV_R_ALT_COMANDO * 0.5f); }
 }

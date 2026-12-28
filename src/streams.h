@@ -14,6 +14,7 @@
 #include <SDL2/SDL.h>
 #include <stdint.h>
 #include "streamfit.h"
+#include "redevel.h"
 #include "mediaurl.h"
 #include "fontefalha.h"
 #include "fontefiltro.h"
@@ -107,6 +108,7 @@ typedef struct Stream {
   // provider's name or the absence of foraCache. It only serves the sheet's indicator/filter, not the
   // playback policy.
   int  emCache;
+  int  prontaDita;      // Casa (2026-12-27): the add-on says it is ready with a mark only the sources screen reads ("✅")
   // isCached:false can also come with a direct URL that is still playable. The negative is visual: it
   // does not change the operational eligibility of foraCache. A native query that confirms availability
   // clears this earlier declaration.
@@ -130,6 +132,8 @@ typedef struct Stream {
   // `infoHash` above is left empty for them on purpose (it is what makes the local debrid resolve). Only
   // the source's file list (partes.h) reads this: it is one of the three ways to find the item on TorBox.
   char hashTorrent[48];
+  // Casa (2026-12-27): the torrent and the ready link of one very same file (tirarDuplicatas) carry the same number; 0 = no copy.
+  uint32_t gemea;
 } Stream;
 
 // Parser without network: the caller frees *saida. Returns -1 if the allocation fails.
@@ -336,8 +340,10 @@ void stream_preferir(int indice);
 void stream_preferir_pessoa(int indice);   // Casa (2026-12-24): the person's hand pick, not held to the Balanced ceiling
 void stream_preferir_de(int indice, int pessoa);        // Casa (2026-12-24): pessoa = hand pick (Balanced ceiling off)
 void stream_preferir_auto_de(int indice, int pessoa);   // Casa (2026-12-24): stream_preferir_auto, pessoa = hand pick
+int  stream_lembrada_sem_idioma(int i);   // Casa (2026-12-27): it does not name the preferred audio, wait for the others
 void stream_preferir_auto(int indice);   // Casa (2026-12-18): automatic memory, language first (streams.c)
 int  stream_preferida(void);
+int  stream_idioma_requisito(void);   // Casa (2026-12-27): the preferred audio is a requirement right now
 
 // How many ms ago the list arrived. The playback links of the debrid services are SIGNED AND EXPIRE: using a link
 // from minutes ago makes the server redirect to a warning video ("This playback link couldn't be verified", 120s,
@@ -380,6 +386,10 @@ long stream_pontos(const Stream *s);
 int  stream_e_mp4(const Stream *s);
 // R9b: what the screen shows (1/0; -1 = unknown, the default, does not penalise).
 void stream_definir_tela(int hdr, int dv);
+// Casa (2026-12-27): the TV was asked and declared no HDR (Android: an empty list, which stream_definir_tela gets as -1).
+void stream_tela_muda(int sim);
+// ajustes_fonte_hdr() as it counts on this screen: "Prefer" becomes 2 (Avoid) when the TV declared no HDR.
+int  stream_pref_hdr(void);
 // Casa (2026-12-18): what the screen said about Dolby Vision: 1 yes, 0 no, -1 unknown.
 int stream_tela_dv(void);
 // Android: -1 unknown, 0 no 3840x2160 decoder, 1 supported. Does not filter the manual sheet.
@@ -443,6 +453,8 @@ void stream_fit_duracao(const char *alvo, double segundos, StreamfitDuracao orig
 // Catalog runtime lookup used when the sheet opens and no pushed value
 // exists for the target. Called on the UI thread with the exact target id;
 // must answer 0 unless it can prove the runtime belongs to that id.
+// Casa (2026-12-27): where the sheet asks how fast the line is (redevel_agora). NULL = nobody knows.
+void stream_fit_fonte_linha(int (*fonte)(RedeVel *));
 void stream_fit_fonte_metadados(double (*fonte)(const char *alvo));
 // Frozen classification of an existing source while the sheet is open.
 // Returns unknown without evidence. For UI, demand is an estimate, not a
@@ -453,6 +465,16 @@ int stream_fit_abrindo(const Stream *s, char *l1, size_t n1, char *l2, size_t n2
 // Casa (2026-12-25): 1 = StreamFit measured this source too heavy for the connection (and priority is not quality).
 int stream_medida_pesada(const Stream *s, const char *alvo);
 int  stream_folha_aberta(void);
+// Casa (2026-12-27): 1 = films and episodes on the TV open the new sources screen (fontesnova.inc). app.c asks for it
+// once at the start; without it (the tests of the sheet) everything opens the sheet. Phones and live channels always do.
+void stream_folha_nova(int sim);
+void stream_folha_quer_painel(int sim);   // Casa (2026-12-28): the next opening is the panel beside the film
+float stream_folha_painel(void);          // 0..1, how much of it is in
+void stream_folha_fechar(int ja);         // the app goes elsewhere: closes the sources, not as Back does. 1 = without sliding out
+void stream_folha_fechar_painel(int ja);  // the same, only if they are the panel: the film is over
+int  stream_folha_nova_vale(void);   // 1 = the next opening (or the open one) is the new screen
+// The new screen is open, entirely drawn and opaque: nothing under it can be seen (inside the player the video can).
+int  stream_folha_cobre(void);
 int  stream_folha_fechou_voltar(void);   // Casa (2026-12-18): last close was Back, read once
 // SOURCE DETAILS (#355): modal over the sheet with the addon's full text. Opened with Info / YELLOW / I on the focused
 // row; while open it swallows the keyboard (Voltar/OK close only it).

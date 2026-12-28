@@ -106,6 +106,10 @@ void plrui_trilho(GfxRect r, float frac, float cr, float cg, float cb, float a);
 // 70% (Seekr waiting), otherwise in the accent.
 void plrui_anel(float cx, float cy, float d, int cinza, Uint32 agora, float a);
 
+// Casa (2026-12-27): the same arc, white, with the stroke given in pixels: `d` is the OUTER diameter. For a ring
+// drawn around something (the chosen avatar), where plrui_anel's d / 9 would be too thick.
+void plrui_anel_esp(float cx, float cy, float d, float esp, Uint32 agora, float a);
+
 // The breathing dot (activity): 10 px in the accent with a halo of 6 to 22%.
 void plrui_respira(float cx, float cy, float d, Uint32 agora, float a);
 
@@ -117,6 +121,10 @@ void plrui_tempo(char *b, size_t n, double seg);
 // Casa (2026-12-14): the same time drawn with every digit in a cell of fixed width, so it does not
 // tremble each second. Returns the width; draws only when alpha > 0.
 float plrui_tempo_fixo(TxtEstilo est, const char *s, float x, float y, int cr, int cg, int cb, float alpha);
+// Casa (2026-12-27): "/ 2:37:00", the dim total after the running time (controls and pause sheet), in the same fixed
+// cells: its width depends only on how many digits it has, so the running time to its left stays put when the length
+// from the catalog gives way to the real one. Returns the width; draws only when alpha > 0.
+float plrui_total_fixo(TxtEstilo est, const char *dur, float x, float y, float alpha);
 
 // Swaps the decimal point for a comma in the languages that write with a comma
 // (idioma_ponto_decimal): "18.2 GB" -> "18,2 GB", "+0.25 s" -> "+0,25 s".

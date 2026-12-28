@@ -51,9 +51,12 @@ static void estado(int st) {
   SDL_UnlockMutex(mtx);
 }
 
+#define assert_social(c) do { if (!(c)) { printf("social features not on: %s\n", #c); return 2; } } while (0)
 int main(void) {
   SvEvento v[2];
   dados_iniciar("deploy/app/art");
+  // Casa (2026-12-28): the social features are off by default in Nuviofy (AJ_SOCIAL): with them off nothing here would run.
+  assert_social(dados_gravar("ajustes.txt", "socialLocal 0\n")); ajustes_dir(dados_dir()); assert_social(ajustes_social());
   recomenda_iniciar();
   aparecer = REC_APARECER_SIM;
   evento(&v[0], "trakt:kevin", "Kevin", SV_FONTE_TRAKT, SV_AGORA);

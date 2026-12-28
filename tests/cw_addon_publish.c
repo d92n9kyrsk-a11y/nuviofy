@@ -16,7 +16,7 @@ const char *desc_genero_pt(const char *s) { return s; }
 
 #define VIDEOS_MAX 2400
 #define ID "tt1234567"
-typedef struct { int x; } EpPedido;
+typedef struct { CatItem base; } EpPedido;
 static EpPedido pedido;
 static pthread_mutex_t epPedidoTrava = PTHREAD_MUTEX_INITIALIZER;
 static int provisorio, publicados;
@@ -26,6 +26,7 @@ static void marco(const char *s) { (void)s; }
 void desc_mesclar_episodios(CatEp *b, int nb, const CatEp *o, int no, int m) {
   (void)b; (void)nb; (void)o; (void)no; (void)m;
 }
+static void epFotosEscolher(CatEp *v, int n, const CatEp *o, int no, const CatItem *ci) { (void)v; (void)n; (void)o; (void)no; (void)ci; }
 static int parsearEpisodios(const char *corpo, CatEp *eps, int max) {
   (void)max;
   memset(eps, 0, sizeof *eps);
@@ -66,7 +67,7 @@ int main(void) {
   assert(publicados == 1 && !cat_episodios_finais(0, ID));
   // The selected addon list is final and carries the addon video ID.
   provisorio = 0;
-  publicarEpisodiosSubstituir("addon:opaque-25", 0, "Show", NULL, 0, &tp);
+  publicarEpisodiosSubstituir("addon:opaque-25", 0, "Show", NULL, NULL, 0, &tp);
   assert(cat_episodios_finais(0, ID) && cat_episodio_existe_final(0, ID, 2, 5));
   assert(cat_id_stream(0, 2, 5, id, sizeof id) && !strcmp(id, "addon:opaque-25"));
   puts("cw_addon_publish: ok");

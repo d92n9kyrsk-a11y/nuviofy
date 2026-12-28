@@ -107,6 +107,14 @@ int ctxlista_pedir(const char *imdb, long tmdb, const char *tipo,
   return 1;
 }
 
+int ctxlista_menu(const char *imdb, long tmdb, const char *tipo,
+                  const char *titulo, const char *ano, const char *poster,
+                  GfxRect r, const char *arte) {
+  int idx = ctxlista_indice(imdb, tmdb);
+  if (idx >= 0) return ctxlista_abrir(idx, r, arte);
+  return ctxlista_pedir(imdb, tmdb, tipo, titulo, ano, poster, r, arte);
+}
+
 int ctxlista_tomar(int idx) {
   if (!pend.vivo) return 0;
   pend.vivo = 0;

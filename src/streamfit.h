@@ -69,6 +69,8 @@ int streamfit_diagnostico(uint64_t rede, const char *urlFinal,
 // rejecting stale playback generations (streamfitpassiva.c).
 int streamfit_passiva(uint64_t rede, const char *urlFinal,
                       const int *kbps, int n, uint64_t fimMs);
+// Casa (2026-12-27): told of every accepted window: network, sustained kbps (p20), when. redevel.c keeps the best per network.
+void streamfit_ao_medir(void (*ouve)(uint64_t rede, int sustentadoKbps, uint64_t quandoMs));
 void streamfit_foto(StreamfitFoto *saida, uint64_t agoraMs);
 uint64_t streamfit_agora_ms(void);
 

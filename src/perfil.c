@@ -52,6 +52,7 @@
 #include "layout.h"
 #include "text.h"
 #include "tex_cache.h"
+#include "sagoma.h"
 #include "ajustes.h"
 #include "ponteiro.h"
 #include "socialvis.h"
@@ -61,6 +62,8 @@
 #include "simkl.h"
 #include "plrui.h"
 #include "rolagemtoque.h"
+#include "ctxlista.h"
+#include "idadefiltro.h"   // Casa (2026-12-28): R81
 
 #include <math.h>
 #include <stdio.h>
@@ -188,6 +191,8 @@ static int dTem;
 static unsigned dRev = ~0u;
 static Uint32 dLido;
 static float dFoco[SV_FILA_MAX];
+static GfxRect pfFocoRect;                 // see tituloFocado
+static char pfFocoArte[NV_ARTE_URL_MAX];
 static int pedirAmigo, dTemPedido;
 static PerfilDestaque dPedido;
 // ENTRY (the mockup's .fd): seconds since the scene appeared; the cards cascade in steps of 70 ms and the duel bars
@@ -280,6 +285,19 @@ static int nCards(void) {
                                                  : PERFIL_MAX_DESTAQUES;
 }
 
+// Casa (2026-12-28): R81: "Most watched" without what a kids profile does not see. The rows that arrived are kept, so one comes back
+// as soon as its age is known. The producers say the kind only in words, so it is asked as a film and as a series.
+static PerfilDestaque destTodos[PERFIL_MAX_DESTAQUES];
+static int nDestTodos;
+static unsigned destIdade;
+static void destaquesDaIdade(void) {
+  int n = 0;
+  destIdade = nv_idade_revisao();
+  for (int i = 0; i < nDestTodos; i++)
+    if (!nv_idade_oculta_tipo(destTodos[i].id, NULL)) dados.destaques[n++] = destTodos[i];
+  dados.nDestaques = n;
+}
+
 int perfil_iniciar(void) {
   memset(&dados, 0, sizeof(dados));
   aberto = sair = temDados = temIdentidade = carregando = 0;
@@ -361,11 +379,14 @@ void perfil_definir_dados(const PerfilDados *d) {
     p->detalhe[sizeof(p->detalhe)-1]=0; p->poster[sizeof(p->poster)-1]=0;
     p->backdrop[sizeof(p->backdrop)-1]=0;
   }
+  nDestTodos = dados.nDestaques;
+  memcpy(destTodos, dados.destaques, sizeof destTodos);
+  destaquesDaIdade();
   temIdentidade = dados.nome[0] || dados.usuario[0] || dados.avatar[0];
   temDados = temIdentidade || dados.minutos > 0 || dados.plays > 0 ||
-             dados.filmes > 0 || dados.episodios > 0 || dados.nDestaques > 0;
+             dados.filmes > 0 || dados.episodios > 0 || nDestTodos > 0;
   carregando = 0;
-  erro[0]=0; estado=temDados?(dados.plays||dados.nDestaques?PF_PRONTO:PERFIL_ESTADO_SEM_ATIVIDADE):PF_ERRO; escolhido=-1;
+  erro[0]=0; estado=temDados?(dados.plays||nDestTodos?PF_PRONTO:PERFIL_ESTADO_SEM_ATIVIDADE):PF_ERRO; escolhido=-1;
   dia=limitar(dia,0,dados.nDias?dados.nDias-1:0);
   if(!temDados)secao=0;
   if (item >= nCards()) item = nCards() ? nCards() - 1 : 0;
@@ -468,11 +489,41 @@ int perfil_pediu_amigo(char *id, size_t tam) {
   return dId[0] != 0;
 }
 
+// Casa (2026-12-27): HOLDING OK ON A TITLE OPENS ITS MENU here too (ctxlista.h), on "Most watched" and on the posters of the
+// duel. pfFocoRect/pfFocoArte: where the focused one was drawn.
+static CtxHold pfHold;
+static int tituloFocado(void) {
+  if (!aberto || !temDados) return 0;
+  if (modo == PF_DUELO) return dLinha == 1 && dCol < dPerf.nGostou && dPerf.gostou[dCol].imdb[0];
+  return secao == 1 && item < nCards() && dados.destaques[item].id[0];
+}
+static void okNoTitulo(void) {
+  if (modo == PF_DUELO) eventoDuelo(SDLK_RETURN, 1);
+  else escolhido = item;
+}
+static int menuNoTitulo(void) {
+  if (!tituloFocado()) return 0;
+  if (modo == PF_DUELO) {
+    const SvEvento *g = &dPerf.gostou[dCol];
+    return ctxlista_menu(g->imdb, 0, g->tipo, g->titulo, NULL, g->poster, pfFocoRect, pfFocoArte);
+  }
+  // The history can name a title by another service's id: without an IMDb id there is nothing to open a menu on.
+  if (strncmp(dados.destaques[item].id, "tt", 2)) return 0;
+  return ctxlista_menu(dados.destaques[item].id, 0, NULL, dados.destaques[item].titulo, NULL, NULL, pfFocoRect, pfFocoArte);
+}
+
 // LEFT AT THE EDGE only ASKS for the bar (exit = 1): the router decides, and opens it ABOVE this page (#371). Closing here
 // (open = 0) erased the page underneath the bar and, after it, left the screen empty and unresponsive;
 // perfil_desenhar and perfil_evento return early when !aberto. Back still closes (perfil_fechar) and takes you to the Home.
 void perfil_evento(const SDL_Event *e) {
-  if (!aberto || !e || e->type != SDL_KEYDOWN) return;
+  if (!aberto || !e) return;
+  switch (ctxhold_evento(&pfHold, e, tituloFocado())) {
+    case CTXH_LONGO: if (!menuNoTitulo()) okNoTitulo(); return;
+    case CTXH_TOQUE: okNoTitulo(); return;
+    case CTXH_CONSUMIDO: return;
+    default: break;
+  }
+  if (e->type != SDL_KEYDOWN) return;
 #ifdef NV_TOUCH_UI
   if (toquerol_navegacao(e)) toquerol_limpar(&pfToque);
 #endif
@@ -553,6 +604,16 @@ void perfil_atualizar(float dt, Uint32 agora) {
   }
   // The friends card reads the SAME model as the row and the Social panel. Cheap per frame: it only rebuilds when the source
   // changes (see socialvis.h).
+  if (temDados && escolhido < 0 && destIdade != nv_idade_revisao()) {   // Casa (2026-12-28): R81
+    char foco[sizeof dados.destaques[0].id];   // the focus stays on its title, not on its place
+    snprintf(foco, sizeof foco, "%s", item < nCards() ? dados.destaques[item].id : "");
+    destaquesDaIdade();
+    for (int i = 0; foco[0] && i < nCards(); i++) if (!strcmp(dados.destaques[i].id, foco)) { item = i; break; }
+    if (item >= nCards()) item = nCards() ? nCards() - 1 : 0;
+    if (secao == 1 && !nCards()) secao = dados.nDias ? 0 : rostosCabem() > 0 ? 2 : 0;
+  }
+  if (!tituloFocado()) ctxhold_cancelar(&pfHold);
+  else if (ctxhold_passo(&pfHold, agora, 1) && menuNoTitulo()) ctxhold_cancelar(&pfHold);
   if (!aberto) return;
   socialvis_atualizar();
   if (modo == PF_DUELO) {
@@ -850,7 +911,7 @@ static void desenharCabecalho(float a) {
     k += (size_t)snprintf(sub + k, sizeof sub - k, "%sTrakt", k ? " \xc2\xb7 " : "");
   if (modo != PF_DUELO && simkl_ativo() && k < sizeof sub)
     k += (size_t)snprintf(sub + k, sizeof sub - k, "%sSimkl", k ? " \xc2\xb7 " : "");
-  nome = nm ? txt_linha_corta(TXT_TITULO2, nm, 245, 245, 243, 255, wTxt / PF_ESC_NOME)
+  nome = nm ? txt_linha_corta_crua(TXT_TITULO2, nm, 245, 245, 243, 255, wTxt / PF_ESC_NOME)
             : txt_linha_corta(TXT_TITULO2, "Perfil e Stats", 245, 245, 243, 255, wTxt / PF_ESC_NOME);
   l2 = txt_linha_corta(TXT_CAPTION2, sub, PF_FRACO, PF_FRACO, PF_FRACO, 255, wTxt);
   { float hN = (float)nome.h * PF_ESC_NOME, h2 = sub[0] ? (float)l2.h + 4.0f : 0.0f;
@@ -995,6 +1056,7 @@ static void desenharDestaques(float a) {
     char linha[200];
     TxtLinha t;
     pfAlvoCorpo(lr.x, lr.y, lr.w, lr.h, ponteiroDestaque, NULL, i, 0);
+    if (secao == 1 && i == item) { pfFocoRect = mini; snprintf(pfFocoArte, sizeof pfFocoArte, "%s", art); }
     linhaFoco(lr, 14.0f / lr.h, f, a);
     if (tex) { gfx_tex_aspect_atual = tex_aspecto(art);
                gfx_rect(mini, tex, GFX_CARD, 0, 0, 0, 8.0f / mini.h, 1, 1, 1, a);
@@ -1005,10 +1067,10 @@ static void desenharDestaques(float a) {
     snprintf(linha, sizeof linha, i18n("%d reproduções"), dados.destaques[i].plays);
     if (dados.destaques[i].detalhe[0]) {
       char junto[240];
-      snprintf(junto, sizeof junto, "%s \xc2\xb7 %s", dados.destaques[i].detalhe, linha);
+      snprintf(junto, sizeof junto, "%s \xc2\xb7 %s", i18n(dados.destaques[i].detalhe), linha);   // Casa (2026-12-27): "Filme"
       snprintf(linha, sizeof linha, "%s", junto);
     }
-    t = txt_linha_corta(TXT_ROW_TITULO, dados.destaques[i].titulo, 245, 245, 243, 255, tw / PF_ESC_LIN);
+    t = txt_linha_corta_crua(TXT_ROW_TITULO, dados.destaques[i].titulo, 245, 245, 243, 255, tw / PF_ESC_LIN);
     { float hT = (float)t.h * PF_ESC_LIN, hM = altLinhaApoio();
       float ty = lr.y + (PF_LIN_H - hT - 2.0f - hM) * .5f;
       txtEsc(t, tx, ty, PF_ESC_LIN, a);
@@ -1062,7 +1124,7 @@ static void desenharAmigos(Uint32 agora, float a) {
       socialvis_ep(&am->tit[0], ep, sizeof ep);
       if (ep[0]) snprintf(rest, sizeof rest, "%s %s \xc2\xb7 %s", i18n("está vendo"), am->tit[0].titulo, ep);
       else snprintf(rest, sizeof rest, "%s %s", i18n("está vendo"), am->tit[0].titulo);
-      { TxtLinha ln = txt_linha_corta(TXT_HERO_SEC, am->nome, 245, 245, 243, 255, w * 0.4f);
+      { TxtLinha ln = txt_linha_corta_crua(TXT_HERO_SEC, am->nome, 245, 245, 243, 255, w * 0.4f);
         txtEsc(ln, x, y, 1.0f, a);
         wn = (float)ln.w + 6.0f; }
       escrever(TXT_CAPTION2, rest, 150, x + wn, y + 1.0f, w - wn, PF_ESC_AMIGO, a);
@@ -1099,6 +1161,7 @@ static void barraDuelo(GfxRect r, float frac, int lider, float a) {
 
 // ONE DUEL: label in uppercase, my number on the left and his on the right (the leader in the accent), and the two bars. Value < 0 = no data: shows the
 // placeholder dash (U+2014, the em dash character of the code), with no bar and no leader: comparing with a missing number would be making it up.
+// Casa (2026-12-27): `ele` -2 = his number is on its way, a moving bar where a dash said "there is none".
 static void cartaoDuelo(GfxRect r, const char *rot, int eu, int ele, int horas, float a) {
   char sa[32], sb[32];
   int lider = (eu >= 0 && ele >= 0 && eu != ele) ? (eu > ele ? 0 : 1) : -1;
@@ -1120,7 +1183,8 @@ static void cartaoDuelo(GfxRect r, const char *rot, int eu, int ele, int horas, 
                   : txt_linha(TXT_TITULO3, sb, 245, 245, 243, 255);
   y = r.y + PF_PAD_Y + 26.0f;
   txtEsc(la, x, y, PF_ESC_DUELO, a);
-  txtEsc(lb, x + w - (float)lb.w * PF_ESC_DUELO, y, PF_ESC_DUELO, a);
+  if (ele == -2) sagoma_linha(x + w - 70.0f, y, 70.0f, (float)lb.h * PF_ESC_DUELO, a);
+  else txtEsc(lb, x + w - (float)lb.w * PF_ESC_DUELO, y, PF_ESC_DUELO, a);
   y += (float)la.h * PF_ESC_DUELO + 10.0f;
   if (eu >= 0 && ele >= 0) {
     int max = eu > ele ? eu : ele;
@@ -1132,6 +1196,7 @@ static void cartaoDuelo(GfxRect r, const char *rot, int eu, int ele, int horas, 
 
 // A COMPARISON CARD (SvCmp): the large value when there is data, or the placeholder dash (U+2014) and the REASON (private, few pairs, loading...): the same
 // text as on the friend's profile, socialvis_cmp_texto.
+static int dueloVem(void) { return dTem ? dPerf.estado == SV_PERFIL_INDO : recomenda_primeira_volta(); }   // Casa (2026-12-27)
 static void cartaoCmp(GfxRect r, int qual, float a) {
   const SvCmp *c = &dPerf.cmp[qual];
   char val[96], sub[96];
@@ -1141,6 +1206,12 @@ static void cartaoCmp(GfxRect r, int qual, float a) {
   cartao(r, a);
   rotuloCaixa(qual == SV_CMP_MATCH ? "Match" : "Vistos pelos dois", PF_ROTULO, x, r.y + PF_PAD_Y, a);
   socialvis_cmp_texto(qual, c, val, sizeof val, &ok);
+  if ((!ok || !dTem) && dueloVem()) {   // Casa (2026-12-27): coming, see cartaoDuelo
+    TxtLinha l = txt_linha(TXT_TITULO3, "0", PF_FRACO, PF_FRACO, PF_FRACO, 255);
+    sagoma_linha(x, y, 120.0f, (float)l.h * PF_ESC_DUELO, a);
+    sagoma_linha(x, y + (float)l.h * PF_ESC_DUELO + 8.0f, w * 0.6f, 24.0f, a);
+    return;
+  }
   if (!ok || !dTem) {
     TxtLinha l = txt_linha(TXT_TITULO3, "\xe2\x80\x94", PF_FRACO, PF_FRACO, PF_FRACO, 255);
     txtEsc(l, x, y, PF_ESC_DUELO, a);
@@ -1165,10 +1236,10 @@ static void cartaoCmp(GfxRect r, int qual, float a) {
 
 // THE REASON there is no friend number, in one sentence (the texts are those of the friend's profile). NULL when the numbers are there.
 static const char *motivoDuelo(char *b, size_t tam) {
+  if (dueloVem()) return NULL;   // Casa (2026-12-27): the moving bars already say it
   if (!dTem) return "Perfil indisponível";
   if (dPerf.minutosMes >= 0 || dPerf.filmesMes >= 0) return NULL;
   if (dPerf.compartilha == 0) return "Esta pessoa não compartilha sua atividade.";
-  if (dPerf.estado == SV_PERFIL_INDO) return "Carregando atividade…";
   if (dPerf.estado == SV_PERFIL_NAO_ACHOU && dPerf.porOnde != SV_FONTE_NUVIO) {
     snprintf(b, tam, i18n("Aqui só aparece o que %s compartilha."), socialvis_fonte_nome(dPerf.porOnde));
     return b;
@@ -1189,7 +1260,7 @@ static void desenharDuelo(Uint32 agora, float a) {
   // WHO: me on the left, the friend on the right (the order of the numbers below).
   { float a1 = a * surge(0);
     TxtLinha voce = txt_linha(TXT_ROW_TITULO, "Você", 245, 245, 243, 255);
-    TxtLinha ele = txt_linha_corta(TXT_ROW_TITULO, am->nome, 245, 245, 243, 255, (PF_W * 0.3f) / PF_ESC_QUEM);
+    TxtLinha ele = txt_linha_corta_crua(TXT_ROW_TITULO, am->nome, 245, 245, 243, 255, (PF_W * 0.3f) / PF_ESC_QUEM);
     float we = (float)ele.w * PF_ESC_QUEM;
     avatarEu((GfxRect){ PF_X, y, PF_QUEM, PF_QUEM }, 0, a1);
     txtEsc(voce, PF_X + PF_QUEM + 12.0f, cy - (float)voce.h * PF_ESC_QUEM * 0.5f, PF_ESC_QUEM, a1);
@@ -1209,10 +1280,11 @@ static void desenharDuelo(Uint32 agora, float a) {
   // THE FOUR CARDS. My numbers are the month's snapshot (PerfilDados); his are the month the server sends (SvPerfil). The mockup's "Series em curso" is NOT included:
   // my side does not exist in PerfilDados. Without minutes but with plays, the duration is unknown: placeholder dash (U+2014), not "0 h".
   { int ele = dTem ? dPerf.minutosMes : -1;
+    if (ele < 0) ele = dueloVem() ? -2 : -1;
     if (surge(1) > 0.002f)
       cartaoDuelo(rDuelo(0), "assistidas neste mês", dados.minutos > 0 ? dados.minutos : dados.plays > 0 ? -1 : 0, ele, 1, a * surge(1)); }
   if (surge(2) > 0.002f)
-    cartaoDuelo(rDuelo(1), "filmes vistos", dados.filmes, dTem ? dPerf.filmesMes : -1, 0, a * surge(2));
+    cartaoDuelo(rDuelo(1), "filmes vistos", dados.filmes, dTem && dPerf.filmesMes >= 0 ? dPerf.filmesMes : dueloVem() ? -2 : -1, 0, a * surge(2));
   if (surge(3) > 0.002f) cartaoCmp(rDuelo(2), SV_CMP_COMUM, a * surge(3));
   if (surge(4) > 0.002f) cartaoCmp(rDuelo(3), SV_CMP_MATCH, a * surge(4));
   // GOSTOU RECENTEMENTE: the posters of what the friend marked as liked.
@@ -1222,9 +1294,15 @@ static void desenharDuelo(Uint32 agora, float a) {
     if (a5 <= 0.002f) return;
     cartao(r, a5);
     yy = tituloCartao(r, "Gostou recentemente", a5) + 16.0f;
+    if (n == 0 && dueloVem()) {   // Casa (2026-12-27): the posters that are coming
+      for (; x + PF_PW <= r.x + r.w - PF_PAD_X + 0.5f; x += PF_PW + PF_PGAP) {
+        sagoma_caixa((GfxRect){ x, yy, PF_PW, PF_PH }, 14.0f / PF_PH, a5);
+        sagoma_linha(x, yy + PF_PH + 10.0f, PF_PW * 0.7f, 22.0f, a5);
+      }
+      return;
+    }
     if (n == 0) {
       const char *st = !dTem ? "Perfil indisponível"
-                     : dPerf.estado == SV_PERFIL_INDO ? "Carregando atividade…"
                      : dPerf.compartilha == 0 ? "Esta pessoa não compartilha sua atividade."
                      : "Nada compartilhado por aqui ainda";
       escrever(TXT_CAPTION2, st, PF_APOIO, x, yy + 8.0f, r.w - PF_PAD_X * 2.0f, PF_ESC_AMIGO, a5);
@@ -1240,6 +1318,10 @@ static void desenharDuelo(Uint32 agora, float a) {
       // The focus on the poster is the mockup's white ring (3 px at 75%), with no halo.
       if (f > 0.01f) gfx_anel_fora(pr, raio, 0.0f, 3.0f, 1, 1, 1, .75f * f * a5);
       svd_poster(pr, e->poster[0] ? e->poster : e->arte, raio, a5);
+      if (dLinha == 1 && c == dCol) {
+        pfFocoRect = pr;
+        snprintf(pfFocoArte, sizeof pfFocoArte, "%s", e->poster[0] ? e->poster : e->arte);
+      }
       escrever(TXT_CAPTION2, e->titulo, f > 0.5f ? PF_MEDIO : PF_APOIO, pr.x, pr.y + PF_PH + 10.0f,
                PF_PW, PF_ESC_APOIO, a5);
     }

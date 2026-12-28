@@ -4,6 +4,8 @@
 #include "perfisessao.h"
 #include "contapend.h"
 
+#include "idbase.h"
+#include "animepar.h"
 #include "js.h"
 #include <limits.h>
 #include <math.h>
@@ -20,7 +22,9 @@
 // none.
 #define VE_LOTE VE_LOTE_MAX
 
-typedef struct { char id[16]; short temp, ep; unsigned char visto; } Marca;
+// Casa (2026-12-28): 24 and not 16, the size of the title id everywhere else (see base()).
+#define VE_ID 24
+typedef struct { char id[VE_ID]; short temp, ep; unsigned char visto; } Marca;
 static Marca *mapa;
 static int n, cap, avisouTeto;
 // Goes up on each state change in the map (vistoep_revisao).
@@ -36,14 +40,11 @@ static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 // Only the title's id. "tt123:2:8" and "tt123" must match: the first is the format that
 // CatItem.imdb carries in a "Continuar assistindo" item, and the caller here does not always
 // know which of the two it has in hand.
-static void base(const char *origem, char *dst, size_t tam) {
-  size_t k = 0;
-  if (!dst || !tam) return;
-  dst[0] = 0;
-  if (!origem) return;
-  while (origem[k] && origem[k] != ':' && k + 1 < tam) { dst[k] = origem[k]; k++; }
-  dst[k] = 0;
-}
+//
+// Casa (2026-12-28): idbase.h, and not the cut at the first ':'. "kitsu:41370" became "kitsu" (and "tmdb:123" became
+// "tmdb"): one key for every title of the same family, so the first episode watched of one anime was drawn as watched
+// in all of them.
+static void base(const char *origem, char *dst, size_t tam) { idbase_copiar(origem, dst, tam); }
 
 static int achar(const char *id, int t, int e) {
   int i;
@@ -53,7 +54,7 @@ static int achar(const char *id, int t, int e) {
 }
 
 static int definir(const char *imdb, int temporada, int episodio, int visto) {
-  char id[16];
+  char id[VE_ID];
   int i;
   base(imdb, id, sizeof id);
   if (!id[0] || temporada < 0 || temporada > SHRT_MAX ||
@@ -104,6 +105,39 @@ void vistoep_lapides(int (*barra)(const char *, int, int, long long),
   lapGesto = gesto;
 }
 
+// Casa (2026-12-28): B71. ONE SEASON OF AN ANIME AND THE SERIES IT BELONGS TO (animepar.h). What was watched under the entry's id
+// ("kitsu:50021", season 1) is the same episode of the series ("tt27432264", season 3), whose page is the one shown now.
+// Only from the entry to the series, only in this map, only for the pairs whose match is certain; nothing is sent to
+// any service. The person's gesture is always the last word: what they unmark on the series stays unmarked, because every
+// "watched" that crosses goes through the judge with the series' own id.
+//
+// The series' episode an episode of the entry is. 0 when the pair is not known, or the episode is not of the entry.
+static int naSerie(const AnimePar *p, int temporada, int episodio, VistoPar *q) {
+  if (temporada != 1 || episodio < 1 || episodio > p->n) return 0;
+  if (p->temp > SHRT_MAX || p->ini + episodio - 1 > SHRT_MAX) return 0;
+  q->temporada = (short)p->temp;
+  q->episodio = (short)(p->ini + episodio - 1);
+  return 1;
+}
+static int parDe(const char *id, AnimePar *p) {
+  return animepar_da_parte && id && id[0] && !idbase_e_imdb(id) && animepar_da_parte(id, p);
+}
+// The same gesture (mark or unmark) on the series. The whole batch reaches the judge, like in vistoep_aplicar.
+static void gestoNaSerie(const char *id, const VistoPar *lote, int qtd, int visto) {
+  AnimePar p;
+  VistoPar *q;
+  int i, k = 0;
+  if (!lote || qtd < 1 || !parDe(id, &p)) return;
+  q = (VistoPar *)malloc(sizeof *q * (size_t)qtd);
+  if (!q) return;
+  for (i = 0; i < qtd; i++) k += naSerie(&p, lote[i].temporada, lote[i].episodio, &q[k]);
+  pthread_mutex_lock(&trava);
+  for (i = 0; i < k; i++) definir(p.tt, q[i].temporada, q[i].episodio, visto);
+  pthread_mutex_unlock(&trava);
+  if (k && lapGesto) lapGesto(p.tt, q, k, visto);
+  free(q);
+}
+
 void vistoep_definir(const char *imdb, int temporada, int episodio, int visto) {
   pthread_mutex_lock(&trava);
   definir(imdb, temporada, episodio, visto);
@@ -119,10 +153,16 @@ void vistoep_definir(const char *imdb, int temporada, int episodio, int visto) {
     par.episodio = (short)episodio;
     lapGesto(imdb, &par, 1, 1);
   }
+  if (episodio >= 1 && episodio <= SHRT_MAX && temporada >= 0 && temporada <= SHRT_MAX) {
+    VistoPar par;
+    par.temporada = (short)temporada;
+    par.episodio = (short)episodio;
+    gestoNaSerie(imdb, &par, 1, visto);
+  }
 }
 
 static int estado(const char *imdb, int temporada, int episodio) {
-  char id[16];
+  char id[VE_ID];
   int i;
   base(imdb, id, sizeof id);
   if (!id[0]) return -1;
@@ -139,9 +179,30 @@ int vistoep_estado(const char *imdb, int temporada, int episodio) {
 
 // ------------------------------------------------------------------ fontes
 
+// 1 when a known entry of this series has this episode as watched.
+static int vistoNaParte(const char *imdb, int temporada, int episodio) {
+  char id[64], parte[64];
+  int k;
+  if (!animepar_id_episodio_n || !idbase_e_imdb(imdb)) return 0;
+  idbase_copiar(imdb, parte, sizeof parte);
+  snprintf(id, sizeof id, "%.40s:%d:%d", parte, temporada, episodio);
+  // Every entry that covers it: the season can have been watched under its kitsu id and opened later by its mal one.
+  for (k = 0; animepar_id_episodio_n(id, k, parte, sizeof parte); k++) {
+    int t = 0, e = 0;
+    idbase_episodio(parte, &t, &e);
+    if (e > 0 && vistoep_estado(parte, 1, e) == 1) return 1;
+  }
+  return 0;
+}
+
 int vistoep_fonte(const char *imdb, int temporada, int episodio, int visto,
                   long long remotoMs, VistoFonte *c) {
   int ok, juiz = 0;
+  AnimePar par;
+  VistoPar outro;
+  // Casa (2026-12-28): Trakt says yes or no for EVERY episode of the series, and its "no" would undo what was watched under the
+  // entry's id. Before the journal and the judge, so an episode the person unmarked stays unmarked.
+  if (!visto && vistoNaParte(imdb, temporada, episodio)) visto = 1;
   // Both remote states must respect persisted gestures, including restored marks.
   if (contapend_estado)
     visto = contapend_estado(imdb, "series", temporada, episodio, remotoMs, visto);
@@ -150,6 +211,8 @@ int vistoep_fonte(const char *imdb, int temporada, int episodio, int visto,
   pthread_mutex_lock(&trava);
   ok = definir(imdb, temporada, episodio, visto);
   pthread_mutex_unlock(&trava);
+  if (ok && visto && parDe(imdb, &par) && naSerie(&par, temporada, episodio, &outro))
+    vistoep_fonte(par.tt, outro.temporada, outro.episodio, 1, remotoMs, NULL);
   if (!c) return ok;
   if (juiz > 0) {
     if (c->bloqueados < VE_FONTE_PARES) {
@@ -194,7 +257,7 @@ void vistoep_fonte_log(const char *imdb, const char *fonte, const VistoFonte *c)
 }
 
 int vistoep_contar(const char *imdb) {
-  char id[16];
+  char id[VE_ID];
   int i, k = 0;
   base(imdb, id, sizeof id);
   if (!id[0]) return 0;
@@ -205,7 +268,7 @@ int vistoep_contar(const char *imdb) {
 }
 
 int vistoep_total(const char *imdb) {
-  char id[16];
+  char id[VE_ID];
   int i, k = 0;
   base(imdb, id, sizeof id);
   if (!id[0]) return 0;
@@ -216,7 +279,7 @@ int vistoep_total(const char *imdb) {
 }
 
 int vistoep_conhecido(const char *imdb) {
-  char id[16];
+  char id[VE_ID];
   int i;
   base(imdb, id, sizeof id);
   if (!id[0]) return 0;
@@ -240,6 +303,7 @@ int vistoep_marcar_lote(const char *imdb, const VistoPar *pares, int qtd, int vi
   // The WHOLE BATCH, and not just what changed state: the gesture speaks for all of them (see
   // vistoep_aplicar).
   if (lapGesto && qtd > 0) lapGesto(imdb, pares, qtd, visto);
+  gestoNaSerie(imdb, pares, qtd, visto);
   return mudou;
 }
 
@@ -250,7 +314,7 @@ int vistoep_ajustar_vistos(int baseTrakt, int contarBase, int contarAgora, int e
 }
 
 int vistoep_primeiro_nao_visto(const char *imdb, int *temporada, int *episodio) {
-  char id[16];
+  char id[VE_ID];
   int i, bt = 0, be = 0;
   base(imdb, id, sizeof id);
   if (!id[0]) return 0;
@@ -287,6 +351,7 @@ int vistoep_aplicar(const char *imdb, const VistoPar *lote, int n, int visto,
   // not read; "unmark the season" speaks for all of them. Marking releases the unmarking of all of
   // them for the same reason.
   if (lapGesto) lapGesto(imdb, lote, n, visto);
+  gestoNaSerie(imdb, lote, n, visto);
   return k;
 }
 
@@ -296,13 +361,23 @@ int vistoep_aplicar(const char *imdb, const VistoPar *lote, int n, int visto,
 // of "marked everything"); unmarking the series keeps the unmarking of each episode the map has as
 // seen (otherwise a source that does not apply it brings the whole series back).
 void vistoep_titulo_gesto(const char *imdb, int visto) {
-  char id[16];
+  char id[VE_ID];
   VistoPar *pares;
   int i, k = 0;
   if (!lapGesto) return;
   base(imdb, id, sizeof id);
   if (!id[0]) return;
-  if (visto) { lapGesto(id, NULL, 0, 1); return; }
+  if (visto) {
+    AnimePar p;
+    lapGesto(id, NULL, 0, 1);
+    // Casa (2026-12-28): on the series only this entry's episodes are released, and none is marked here: the entry may still be airing.
+    if (parDe(id, &p) && (pares = (VistoPar *)malloc(sizeof *pares * (size_t)p.n))) {
+      for (i = 0; i < p.n; i++) k += naSerie(&p, 1, i + 1, &pares[k]);
+      if (k) lapGesto(p.tt, pares, k, 1);
+      free(pares);
+    }
+    return;
+  }
   pthread_mutex_lock(&trava);
   for (i = 0; i < n; i++) if (mapa[i].visto && !strcmp(mapa[i].id, id)) k++;
   pares = k ? (VistoPar *)malloc(sizeof *pares * (size_t)k) : NULL;
@@ -315,8 +390,27 @@ void vistoep_titulo_gesto(const char *imdb, int visto) {
         k++;
       }
   pthread_mutex_unlock(&trava);
-  if (pares && k) lapGesto(id, pares, k, 0);
+  if (pares && k) { lapGesto(id, pares, k, 0); gestoNaSerie(id, pares, k, 0); }
   free(pares);
+}
+
+// Casa (2026-12-28): B71. The pair has just been found: what the map already has as watched under the entry's id goes to the
+// series, by the same road as a source (so the journal and the judge still decide). How many were watched.
+int vistoep_parte_para_serie(const char *de) {
+  AnimePar p;
+  unsigned char *v;
+  int i, k = 0;
+  if (!parDe(de, &p) || !(v = (unsigned char *)calloc((size_t)p.n + 1, 1))) return 0;
+  pthread_mutex_lock(&trava);
+  for (i = 0; i < n; i++)
+    if (mapa[i].visto && mapa[i].temp == 1 && mapa[i].ep <= p.n && !strcmp(mapa[i].id, p.de)) v[mapa[i].ep] = 1;
+  pthread_mutex_unlock(&trava);
+  for (i = 1; i <= p.n; i++) {
+    VistoPar q;
+    if (v[i] && naSerie(&p, 1, i, &q)) { vistoep_fonte(p.tt, q.temporada, q.episodio, 1, 0, NULL); k++; }
+  }
+  free(v);
+  return k;
 }
 
 // EPISODE ORDER IS (season, number), in this order - not the number alone. Season 0 of the specials
@@ -329,7 +423,7 @@ static int antesOuIgual(int t, int e, int tAlvo, int eAlvo) {
 
 static int intervalo(const char *imdb, int temporada, int episodio, int frente,
                      int agT, int agE, VistoPar *saida, int max) {
-  char id[16];
+  char id[VE_ID];
   int i, k = 0;
   base(imdb, id, sizeof id);
   if (!id[0]) return 0;
@@ -361,7 +455,7 @@ int vistoep_ate_aqui(const char *imdb, int temporada, int episodio,
 }
 
 int vistoep_temporada(const char *imdb, int temporada, VistoPar *saida, int max) {
-  char id[16];
+  char id[VE_ID];
   int i, k = 0;
   base(imdb, id, sizeof id);
   if (!id[0]) return 0;

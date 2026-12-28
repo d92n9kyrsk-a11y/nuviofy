@@ -104,6 +104,8 @@ typedef struct {
 } SaBloco;
 // FIXED height of the block: the data arrives without moving the stacking.
 float serieaud_bloco_altura(void);
+// Casa (2026-12-27): the same block while the page waits for the series data: title bar and the three cards as skeletons.
+void serieaud_bloco_sagoma(float x, float y, float a);
 // Desenha com o canto superior esquerdo em (x, y). Devolve a altura.
 float serieaud_bloco(float x, float y, const SaBloco *b, float a);
 // Brings back the text gate (new title page).

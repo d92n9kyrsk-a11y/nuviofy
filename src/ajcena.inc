@@ -146,7 +146,8 @@ static void ajc_veu(float x, float y, float w, float h, int borda, float a) {
 }
 // Abstract poster: the block in the hue, the light from above, the dark foot and two bars in place
 // of the title.
-static void ajc_cartaz(float x, float y, float w, float h, int matiz, float a) {
+// Casa (2026-12-27): the art alone, for scenes that are about the name written on it (Mosaic titles)
+static void ajc_cartaz_mudo(float x, float y, float w, float h, int matiz, float a) {
   float r, g, b, raio = w < h ? w * 0.09f : h * 0.09f;
   GfxRect q = ajc_r(x, y, w, h);
   ajc_matiz(matiz, &r, &g, &b);
@@ -154,8 +155,11 @@ static void ajc_cartaz(float x, float y, float w, float h, int matiz, float a) {
   ajc_ret(x, y, w, h, raio, r * 0.75f, g * 0.75f, b * 0.75f, a);
   gfx_luz_canto(q, raio * C.s / q.h, q.w * 0.25f, -q.h * 0.15f, q.h * 0.95f,
                 r + (1 - r) * 0.35f, g + (1 - g) * 0.35f, b + (1 - b) * 0.35f, 0.55f * a * C.a);
+  if (h > 40) gfx_veu_css((GfxRect){ q.x, q.y + q.h * 0.55f, q.w, q.h * 0.45f }, 0, 0, 1.0f, 0.45f * a * C.a);
+}
+static void ajc_cartaz(float x, float y, float w, float h, int matiz, float a) {
+  ajc_cartaz_mudo(x, y, w, h, matiz, a);
   if (h > 40) {
-    gfx_veu_css((GfxRect){ q.x, q.y + q.h * 0.55f, q.w, q.h * 0.45f }, 0, 0, 1.0f, 0.45f * a * C.a);
     ajc_ret(x + w * 0.12f, y + h - (h > 90 ? 26 : 18), w * 0.62f, h > 90 ? 6 : 4, 2, 1, 1, 1, 0.75f * a);
     if (h > 90) ajc_ret(x + w * 0.12f, y + h - 15, w * 0.38f, 4, 2, 1, 1, 1, 0.40f * a);
   }

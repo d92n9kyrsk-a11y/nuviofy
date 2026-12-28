@@ -1,6 +1,6 @@
 // WHICH EPISODES WERE WATCHED: the data the app never had.
 //
-// The catalog.c history is PER TITLE: id_base() cuts the id at the ':' on purpose, so "tt123:2:8" and
+// The catalog.c history is PER TITLE: idbase.h cuts the id at the ':' on purpose, so "tt123:2:8" and
 // "tt123" are the same thing to it. That is enough to "mark the series as watched" and not enough for
 // anything per episode.
 //
@@ -88,6 +88,8 @@ void vistoep_lapides(int (*barra)(const char *imdb, int temporada, int episodio,
 // The gesture on the WHOLE TITLE (visto.c): marking the series releases its unmarks; unmarking keeps the one of
 // each episode that the map has as watched.
 void vistoep_titulo_gesto(const char *imdb, int visto);
+// Casa (2026-12-28): B71, animepar.h. The watched episodes of an anime entry ("kitsu:50021") copied to the series it belongs to.
+int  vistoep_parte_para_serie(const char *de);
 // THE LOG LINE, one per title per read (never per episode):
 //   [vistoep] tt14688458: trakt +24 (bloqueados 4: T2E7 T2E8 T2E9 T2E10; remoto mais novo 0)
 void vistoep_fonte_log(const char *imdb, const char *fonte, const VistoFonte *c);

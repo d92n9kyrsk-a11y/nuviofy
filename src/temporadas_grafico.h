@@ -83,6 +83,8 @@ int  tgraf_coluna(const TgDados *d, int numero);
 void tgraf_frase_amigos(const TgDados *d, char *dst, size_t tam);
 
 float tgraf_altura_dados(const TgDados *d);
+// Casa (2026-12-27): title and card of the chart while the page waits for its data.
+void tgraf_sagoma(float x, float y, float w, float a);
 // Draws the block at (x, y), width `w`. `foco` = focused column (-1 = the row does not
 // have the focus); `selNumero` = season chosen on the page.
 void tgraf_desenhar(const TgDados *d, float x, float y, float w, int foco,

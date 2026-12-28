@@ -23,23 +23,29 @@ int main(void) {
       float width = larguraFil(2), height = alturaTotalFil(2);
       homeCom(HOME_LAYOUT_DINAMICA, hero);
       assert(layoutHome() == HOME_LAYOUT_MODERNA);
-      assert(topoFileiras() == top && corteFileiras() == cut && fileiraGap() == gap);
-      assert(larguraFil(2) == width && alturaTotalFil(2) == height);
-      assert(alfaFileiraHome(1, top - 80, top, cut) == 0);
+      // Casa (2026-12-27): with the highlight on Essential is the coherent Home, whose measures are not Moderna's.
+      assert(hcAtiva() == hero);
+      if (!hero) {
+        assert(topoFileiras() == top && corteFileiras() == cut && fileiraGap() == gap);
+        assert(larguraFil(2) == width && alturaTotalFil(2) == height);
+        assert(alfaFileiraHome(1, top - 80, top, cut) == 0);
+      }
       for (int mode = 0; mode < 3; mode++) {
         testePalcoFundo = mode;
-        assert(palcoFundoDestino() == (types[t] == FILEIRA_PALCO ? mode : 2));
+        assert(palcoFundoDestino() == (types[t] == FILEIRA_PALCO ? mode : hero ? 1 : 2));   // the coherent highlight has a background of its own
       }
       focoHero = 1;
-      assert(layoutHome() == HOME_LAYOUT_DINAMICA && palcoFundoDestino() == 1);
+      assert(layoutHome() == (hero ? HOME_LAYOUT_MODERNA : HOME_LAYOUT_DINAMICA) && palcoFundoDestino() == 1);
       focoHero = 0;
       homeCom(HOME_LAYOUT_PADRAO, hero);
       assert(layoutHome() == HOME_LAYOUT_PADRAO && palcoFundoDestino() == 1);
     }
   }
-  homeCom(HOME_LAYOUT_DINAMICA, 1);
   fileiras[2].tipo = FILEIRA_NORMAL;
-  assert(layoutHome() == HOME_LAYOUT_DINAMICA && palcoFundoDestino() == 1);
+  for (int hero = 0; hero < 2; hero++) {
+    homeCom(HOME_LAYOUT_DINAMICA, hero);
+    assert(layoutHome() == (hero ? HOME_LAYOUT_MODERNA : HOME_LAYOUT_DINAMICA) && palcoFundoDestino() == 1);
+  }
   puts("dinpalco: Stage/Split use Moderna geometry, hide upper rows; Stage follows setting, Split keeps artwork; Gray default");
   return 0;
 }

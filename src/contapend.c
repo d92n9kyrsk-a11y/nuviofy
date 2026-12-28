@@ -1,5 +1,6 @@
 #include "arteurl.h"
 #include "contapend.h"
+#include "idbase.h"
 #include "contacache.h"
 #define NV_DUBLE_SESSAO
 #include "perfisessao.h"
@@ -74,14 +75,12 @@ void contapend_sem_fio(int sim) { semFio = sim; }
 
 static int ok2xx(const char *r, int st) { return r && st >= 200 && st < 300; }
 
-// Watched: the title id is everything before the first ':' (the rule of syncprog.c and vistoep.c). List:
+// Watched: the title id of idbase.h, the rule of syncprog.c and vistoep.c. Casa (2026-12-28): not the cut at the first ':', which
+// kept "kitsu:50021" as "kitsu": the account received a title that does not exist, and after a restart the mark no
+// longer found its anime. An old line "kitsu" does not say which anime it was: it stays, and matches nothing. List:
 // only the ":<temp>:<ep>" suffix in digits comes out - "tmdb:55" is a whole id (the rule of salvos_id_titulo).
 static void idVisto(const char *s, char *d, size_t tam) {
-  size_t k = 0;
-  d[0] = 0;
-  if (!s) return;
-  while (s[k] && s[k] != ':' && k + 1 < tam) { d[k] = s[k]; k++; }
-  d[k] = 0;
+  idbase_copiar(s ? s : "", d, tam);
 }
 static void idLista(const char *s, char *d, size_t tam) {
   const char *a, *b;

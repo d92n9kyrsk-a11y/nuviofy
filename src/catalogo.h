@@ -187,7 +187,8 @@ typedef struct {
   // any cache: the only binary dump is the CatItem's (catalogo-rede.bin) and
   // episodios.txt is text, field by field: both read what they know how to read.
   int  nota;
-  int  notaImdb;       // Episode IMDb rating x10; 0 = unknown, separate from TMDB.
+  int  notaImdb;       // The metadata add-on's OWN episode rating x10, 0 = unknown. Casa (2026-12-26): despite the name it is
+                       // not IMDb's (R78): it only enters the thumb's average, never under the IMDb mark.
   // THE VIDEO ID as /meta published it ("kitsu:41370:5", "tt123:1:2"). It is with
   // it that a source is requested (/stream/series/<id>.json): the anime addon has its own
   // id per episode, and building "<title>:<S>:<E>" by hand only works for IMDb.

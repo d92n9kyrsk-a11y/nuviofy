@@ -29,6 +29,8 @@ int dados_gravar(const char *nome, const char *s) {
 }
 Uint32 SDL_GetTicks(void) { return 1000; }
 int debrid_ativo(void) { return 0; }
+void debrid_tb_conferir_cedo(const char *const *h, int nh) { (void)h; (void)nh; }
+int debrid_tb_pronto(void) { return 0; }
 int p2p_ativo(void) { return 0; }
 int selospacote_ativo(void) { return -1; }
 unsigned selospacote_versao(void) { return 1; }

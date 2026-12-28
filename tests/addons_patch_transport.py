@@ -46,6 +46,9 @@ static char *pedir(const char *method, const char *url, int seconds, const char 
   return response ? strdup(response == 200 ? "[{\"enabled\":false}]" : "error") : NULL;
 }
 void rede_resposta_limpar(RedeResposta *r) { free(r->corpo); free(r->cabecalhos); }
+// Casa (2026-12-26): nuvem_addon_linha (add and remove a line) shares the object file, this test never calls it.
+char *rede_apagar(const char *u, int t, const char *const *h, int *s) { abort(); }
+char *rede_postar_st(const char *u, int t, const char *const *h, const char *b, int *s) { abort(); }
 '''
 harness += adapter
 harness += r'''

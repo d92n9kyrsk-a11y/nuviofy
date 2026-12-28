@@ -78,7 +78,7 @@ int  avisos_teste_foco(void);
 const char *avisos_pediu_abrir(void);
 // AVISOS_ABRIR_AMIGOS: the friend-request line (the panel goes to the Amigos tab,
 // where each request has Aceitar and Recusar).
-enum { AVISOS_NADA = 0, AVISOS_ABRIR_SALVOS, AVISOS_ABRIR_ATUALIZACAO, AVISOS_ABRIR_AMIGOS };
+enum { AVISOS_NADA = 0, AVISOS_ABRIR_SALVOS, AVISOS_ABRIR_ATUALIZACAO, AVISOS_ABRIR_AMIGOS, AVISOS_ABRIR_RELATO };
 int  avisos_pediu(void);
 
 // MANUAL SENDING OF THIS SESSION'S LOG, via the "Enviar registro" line in Ajustes.
@@ -153,6 +153,7 @@ void  avisos_marcar_lidos(void);
 // reminder still on, the imdb for "Remover lembrete" ("" if none). 0 = invalid line.
 void  avisos_dispensar(const char *id);
 void  avisos_dispensar_todos(void);
+void  avisos_pedir_dispensar_todos(void);   // Casa (2026-12-27): asks first (confirma.h)
 int   avisos_lista_dispensar(int linha);
 int   avisos_lista_linhas(void);
 int   avisos_lista_item(int linha, char *id, size_t tamId, char *titulo, size_t tamTit,

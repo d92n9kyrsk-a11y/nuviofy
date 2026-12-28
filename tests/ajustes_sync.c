@@ -80,6 +80,8 @@ int main(int argc, char **argv) {
   if (!strcmp(argv[2], "device")) return recovery(argv[0], argv[1]);
   if (!strncmp(argv[2], "device-", 7)) return recoveryStage(argv[1], argv[2]);
   setenv("NUVIO_DADOS", argv[1], 1);
+  // Casa (2026-12-27): the container has no network card, so this TV had no id and its own backup was never written.
+  setenv("NUVIO_DEVICE_ID", "tv-A", 0);
   dados_iniciar(NULL); player_dir(argv[1]);
   if (!strcmp(argv[2], "legacy")) {
     dados_gravar("aparencia-20.txt", "1\n");

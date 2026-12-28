@@ -223,6 +223,7 @@ int ajustes_fonte_usar_outros(void) { return 0; }
 int ajustes_fonte_ordem_uso(void) { return 0; }
 int ajustes_fonte_prioridade(void) { return 0; }
 int ajustes_fonte_hdr(void) { return 0; }
+int stream_pref_hdr(void) { return 0; }
 int ajustes_fonte_conferir_varias(void) { return 0; }
 int ajustes_fonte_tocar_conferindo(void) { return 0; }
 int ajustes_dolby_vision(void) { return 0; }

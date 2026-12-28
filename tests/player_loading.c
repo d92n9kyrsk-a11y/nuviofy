@@ -73,9 +73,12 @@ TxtLinha txt_linha(TxtEstilo es, const char *s, int r, int g, int b, int a) {
   assert(n < 16); snprintf(linhas[n++], sizeof linhas[0], "%s", s);
   return (TxtLinha){ .w = (int)strlen(s) * 12, .h = 24 };
 }
+// Casa (2026-12-28): titles and names are drawn by the _crua twins (text.h).
+TxtLinha txt_linha_crua(TxtEstilo es, const char *s, int r, int g, int b, int a) { return txt_linha(es, s, r, g, b, a); }
 TxtLinha txt_linha_corta(TxtEstilo es, const char *s, int r, int g, int b, int a, float w) {
   return txt_linha(es, s, r, g, b, a);
 }
+TxtLinha txt_linha_corta_crua(TxtEstilo es, const char *s, int r, int g, int b, int a, float w) { return txt_linha_corta(es, s, r, g, b, a, w); }
 void txt_desenhar_alpha(TxtLinha l, float x, float y, float a) {}
 #include "render.c"
 static int tem(const char *s) {

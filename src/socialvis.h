@@ -109,6 +109,7 @@ typedef struct {
   long long quando;
   char resposta[64];    // a mensagem curta de quem recebeu ("" = nenhuma)
   long long respondido; // epoch of the direct reply; 0 = did not reply
+  char tipo[8];         // Casa (2026-12-28): "movie"/"series", "" = not said; asked for by the kids filter (R81)
 } SvEnviada;
 
 // COMPARISON (F08). Each card has an EXPLICIT STATE: private data, missing, small sample, or old server never becomes a number. Formula of the "Match": same reaction (liked/so-so/disliked) among the titles that BOTH reacted to in the last 90 days; only with SV_CMP_MIN pairs.

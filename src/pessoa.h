@@ -22,6 +22,7 @@ int pessoa_falhou(void);
 const char *pessoa_nome(void);
 long pessoa_tmdb_atual(void);   // Casa (2026-12-21): TMDB id of the person on screen (0 = unknown), for the detail Back stack
 const char *pessoa_foto(void);
+const char *pessoa_foto_reserva(void);   // Casa (2026-12-27): for a pessoa_foto that does not load; "" when there is none
 const char *pessoa_bio(void);
 // "Atuacao", "Direcao"... o known_for_department do TMDB, traduzido.
 const char *pessoa_area(void);

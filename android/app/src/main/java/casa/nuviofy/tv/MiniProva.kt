@@ -11,7 +11,6 @@ import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.MediaExtractorCompat
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -59,7 +58,8 @@ object MiniProva {
     private fun nomeDe(e: Throwable): String = e.javaClass.simpleName +
         (if (e is MediaCodec.CodecException) " ${e.diagnosticInfo}" else "")
 
-    private fun memLivreMb(): Long = try {
+    // Casa (2026-12-27): internal, MiniTv decodes with the same pieces.
+    internal fun memLivreMb(): Long = try {
         File("/proc/meminfo").useLines { ls ->
             ls.firstOrNull { it.startsWith("MemAvailable:") }?.filter { it.isDigit() }?.toLongOrNull()?.div(1024) ?: -1L
         }
@@ -117,16 +117,7 @@ object MiniProva {
             }
             override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
         }
-        // Same connection as QuadroSoft.
-        val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(6000).setReadTimeoutMs(6000)
-        val props = HashMap<String, String>()
-        for (l in f.cab.split('\n')) {
-            val i = l.indexOf(':'); if (i <= 0) continue
-            val nome = l.substring(0, i).trim(); val valor = l.substring(i + 1).trim()
-            if (nome.equals("User-Agent", true)) http.setUserAgent(valor) else if (nome.isNotEmpty()) props[nome] = valor
-        }
-        http.setDefaultRequestProperties(props)
+        val http = QuadroSoft.fabricaHttp(f.cab)
         val fabrica = DataSource.Factory { http.createDataSource().also { it.addTransferListener(conta) } }
         val ex = MediaExtractorCompat(DefaultExtractorsFactory(), fabrica)
         var codec: MediaCodec? = null
@@ -222,7 +213,7 @@ object MiniProva {
         }
     }
 
-    private fun abrirCodec(nome: String, fmt: MediaFormat): MediaCodec? {
+    internal fun abrirCodec(nome: String, fmt: MediaFormat): MediaCodec? {
         var c: MediaCodec? = null
         return try {
             c = MediaCodec.createByCodecName(nome)
@@ -232,7 +223,7 @@ object MiniProva {
         } catch (e: Exception) { diz("$nome: ${nomeDe(e)}"); soltar(c); null }
     }
 
-    private fun soltar(c: MediaCodec?) {
+    internal fun soltar(c: MediaCodec?) {
         if (c == null) return
         try { c.stop() } catch (_: Exception) { }
         try { c.release() } catch (_: Exception) { }
@@ -240,7 +231,7 @@ object MiniProva {
 
     // One keyframe in, then end of stream so that the decoder hands it out at once. The returned function converts
     // the picture, and is called before the flush that takes the buffer back; null = nothing came out in time.
-    private fun quadroChave(c: MediaCodec, ex: MediaExtractorCompat, fmt: MediaFormat, velha: () -> Boolean,
+    internal fun quadroChave(c: MediaCodec, ex: MediaExtractorCompat, fmt: MediaFormat, velha: () -> Boolean,
                             lido: () -> Unit): (() -> Bitmap?)? {
         val fim = SystemClock.elapsedRealtime() + QUADRO_TETO_MS
         val info = MediaCodec.BufferInfo()

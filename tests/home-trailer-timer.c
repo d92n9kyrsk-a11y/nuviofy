@@ -54,6 +54,7 @@ static char lastSource[128];
 int cat_n(void) { return 1; }
 const CatItem *cat_item(int i) { return i == 0 ? &item : NULL; }
 
+int extras_trailer_so_idioma(void) { return 0; }   // Casa (2026-12-27): asked by the source rule since 05/12, never faked here
 int ajustes_social(void) { return 1; }
 int ajustes_hist_conta(void) { return 1; }
 int ajustes_hero_ligado(void) { return heroEnabled; }
@@ -66,9 +67,23 @@ Uint32 ajustes_trailer_hero_espera_ms(void) { return NV_TRAILER_HERO_ESPERA_MS; 
 int ajustes_tmdb_trailers(void) { return 1; }
 int ajustes_home_layout(void) { return layoutSetting; }
 int ajustes_trailer_cartaz(void) { return posterSetting; }
-float ajustes_expandir_poster_atraso(void) { return 0.5f; }
+static float esperaAbrir = 0.5f;
+float ajustes_expandir_poster_atraso(void) { return esperaAbrir; }
 int ajustes_animacoes_reduzidas(void) { return 0; }
 int ajustes_trailer_fonte(void) { return fonteSetting; }
+
+// Casa (2026-12-27): the coherent home (home_coerente.inc): off for the cases above it, on for its own at the end.
+static int hcOn, hcScorri, hcCartaz = AJ_FOCO_LARGA;
+int ajustes_hero_coerente(void) { return hcOn; }
+int ajustes_hero_scorri(void) { return hcScorri; }
+int ajustes_cartaz_foco(void) { return hcCartaz; }
+int ajustes_home_opera(void) { return layoutSetting == HOME_LAYOUT_OPERA; }
+int ajustes_home_nuviofy(void) { return layoutSetting == HOME_LAYOUT_NUVIOFY || layoutSetting == HOME_LAYOUT_OPERA; }
+int ajustes_hero_estilo(void) { return AJ_HERO_ESTILO_CARROSSEL; }
+int ajustes_nuv_sem_barra(void) { return 0; }
+int ajustes_cw_opera(void) { return 0; }
+int ajustes_posteres_deitados(void) { return 0; }
+int ajustes_expandir_poster(void) { return 0; }
 
 int trailer_suportado(void) { return 1; }
 int trailer_aberto(void) { return opened; }
@@ -92,6 +107,8 @@ static GfxRect lastRect;
 int video_largura(void) { return 0; }
 int video_altura(void) { return 0; }
 // Scheduling fixture: the video backend accepts the card destination unchanged.
+// Casa (2026-12-27): the .tpk card rect is measured in real px; the bench is 1:1.
+float gfx_escala_tela_txt(void) { return 1.0f; }
 void video_tpk_cartao_destino(float x,float y,float w,float h,float *ox,float *oy,float *ow,float *oh) {
   if (ox) *ox=x; if (oy) *oy=y; if (ow) *ow=w; if (oh) *oh=h;
 }
@@ -152,6 +169,7 @@ int extras_hero_trailer_obter(const char *imdb, char *dst, unsigned cap) {
 // Trailer audio (Ajustes): -1 TMDB pending, 1 its first trailer is the chosen language.
 static int youtubeIdioma;
 int extras_hero_trailer_idioma_preferido(const char *imdb) { (void)imdb; return youtubeIdioma; }
+int extras_hero_trailer_respondeu(const char *imdb) { (void)imdb; return 1; }
 
 static int check(const char *name, int ok) {
   if (!ok) { fprintf(stderr, "FALHOU: %s\n", name); return 1; }
@@ -185,8 +203,8 @@ static void resetState(const char *id) {
   heroTrailerMemoriaFalhou = 0;
   trailerSetting = 1;
   heroEnabled = 1;
-  posterSetting = 0;
-  nFileiras = 0;
+  posterSetting = 0; esperaAbrir = 0.5f;
+  nFileiras = 0; foco.coluna = 0;
   fonteSetting = TRF_AUTO;
   lastSom = -1;
   somSetting = 0;
@@ -194,6 +212,7 @@ static void resetState(const char *id) {
   appleOpenFails = 0;
   imdbOpenFails = 0;layoutSetting = HOME_LAYOUT_PADRAO;
   youtubeReady = 0; youtubeIdioma = 0;
+  hcOn = 0; hcScorri = AJ_SCORRI_HERO; hcCartaz = AJ_FOCO_LARGA;
   imdbReady = 0; imdbAnswered = 1;
   trailerfonte_definir_imdb_tizen(1);
   trailerfonte_definir_imdb_primeiro_destaque(0); /* baseline LG/WGT order */
@@ -413,7 +432,8 @@ int main(void) {
 #ifdef NV_TPK
   rc |= check("native IMDb needs no browser proxy capability",openedCount==1&&opened&&strstr(lastSource,"imdb"));
 #else
-  rc |= check("IMDb fixo sem servico: nada abre", openedCount == 0 && heroTrailerTentado &&
+  // Casa (2026-12-27): only a browser build needs the service; a native one reaches IMDb by itself.
+  if (trailerfonte_tizen()) rc |= check("IMDb fixo sem servico: nada abre", openedCount == 0 && heroTrailerTentado &&
               !heroTrailerSegurando(start + NV_TRAILER_HERO_ESPERA_MS));
 #endif
 
@@ -488,21 +508,22 @@ int main(void) {
     rc |= check("overlay gate reported",heroTrailerGateAnterior==HERO_GATE_OVERLAY);
   }
 
+  // Casa (2026-12-27): on a poster the trailer waits at least NV_EXP_TRAILER_S (1 s, since 12/12); these cases still counted 500 ms.
   resetState("tt228poster");
   focoHero=0;posterSetting=1;trailerSetting=0;nFileiras=1;foco.fileira=0;
   fileiras[0].tipo=FILEIRA_NORMAL;heroPendente=heroAtual;heroPendenteEm=start;appleReady=1;
-  home_trailer_passo(1,.016f,start+499);
+  home_trailer_passo(1,.016f,start+999);
   rc|=check("focused poster waits for expansion delay",!opened&&heroTrailerGateAnterior==HERO_GATE_POSTER_WAIT);
-  home_trailer_passo(1,.016f,start+500);
-  home_trailer_passo(1,.016f,start+500+NV_TRAILER_HERO_ESPERA_MS);
+  home_trailer_passo(1,.016f,start+1000);
+  home_trailer_passo(1,.016f,start+1000+NV_TRAILER_HERO_ESPERA_MS);
   rc|=check("focused poster (tela cheia) opens muted with the sound switch off",opened&&lastSom==0);
   home_trailer_passo(0,.016f,start+4000);rc|=check("poster overlay closes Home trailer",!opened);
   // #509: ONE sound setting applies anywhere the trailer plays.
   resetState("tt228posterSom");
   focoHero=0;posterSetting=AJ_TRAILER_CARTAZ_CHEIA;trailerSetting=0;somSetting=1;nFileiras=1;foco.fileira=0;
   fileiras[0].tipo=FILEIRA_NORMAL;heroPendente=heroAtual;heroPendenteEm=start;appleReady=1;
-  home_trailer_passo(1,.016f,start+500);
-  home_trailer_passo(1,.016f,start+500+NV_TRAILER_HERO_ESPERA_MS);
+  home_trailer_passo(1,.016f,start+1000);
+  home_trailer_passo(1,.016f,start+1000+NV_TRAILER_HERO_ESPERA_MS);
   rc|=check("tela cheia poster asks for sound with the switch on",opened&&lastSom==1);
 
   // Dinamica Stage/Split borrow Moderna geometry but keep opaque artwork.
@@ -516,8 +537,8 @@ int main(void) {
         layoutSetting = layout; posterSetting = AJ_TRAILER_CARTAZ_CHEIA;
         trailerSetting = 0; somSetting = 1; appleReady = 1;
         heroPendente = heroAtual; heroPendenteEm = start; sourceRequests = 0;
-        home_trailer_passo(1, .016f, start + 500);
-        home_trailer_passo(1, .016f, start + 500 + NV_TRAILER_HERO_ESPERA_MS);
+        home_trailer_passo(1, .016f, start + 1000);
+        home_trailer_passo(1, .016f, start + 1000 + NV_TRAILER_HERO_ESPERA_MS);
         if (layout == HOME_LAYOUT_DINAMICA) {
           rc |= check(row ? "Dinamica Split blocks hidden fullscreen playback" :
                             "Dinamica Stage blocks hidden fullscreen playback",
@@ -540,29 +561,29 @@ int main(void) {
     layoutSetting=HOME_LAYOUT_MODERNA;trailercinema_zerar(&heroCinema);
     fileiras[0].tipo=FILEIRA_NORMAL;heroPendente=heroAtual;heroPendenteEm=start;appleReady=1;
     cartaoTrailerItem=-1;cartaoTrailerPode=cartaoTrailerServe=0;heroTrailerNoCartao=0;
-    home_trailer_passo(1,.016f,start+500);
-    home_trailer_passo(1,.016f,start+500+NV_TRAILER_HERO_ESPERA_MS);
+    home_trailer_passo(1,.016f,start+1000);
+    home_trailer_passo(1,.016f,start+1000+NV_TRAILER_HERO_ESPERA_MS);
     rc|=check("no card: portrait without expand never plays",!opened&&heroTrailerGateAnterior==HERO_GATE_POSTER_WAIT);
     cartaoTrailerItem=heroAtual;cartaoTrailerRect=card;cartaoTrailerPode=1;cartaoTrailerServe=0;
-    home_trailer_passo(1,.016f,start+600);
-    home_trailer_passo(1,.016f,start+600+NV_TRAILER_HERO_ESPERA_MS);
+    home_trailer_passo(1,.016f,start+1100);
+    home_trailer_passo(1,.016f,start+1100+NV_TRAILER_HERO_ESPERA_MS);
     rc|=check("no card: expanding portrait waits until fully open",!opened);
     cartaoTrailerServe=1;
-    home_trailer_passo(1,.016f,start+700+NV_TRAILER_HERO_ESPERA_MS);
+    home_trailer_passo(1,.016f,start+1200+NV_TRAILER_HERO_ESPERA_MS);
     rc|=check("no card: opens muted inside the card rect with the switch off",opened&&lastSom==0&&heroTrailerNoCartao&&lastNoCartao&&
               lastRect.x==card.x&&lastRect.y==card.y&&lastRect.w==card.w&&lastRect.h==card.h);
     playing=1;
-    for (int q=0;q<60;q++) home_trailer_passo(1,.016f,start+800+NV_TRAILER_HERO_ESPERA_MS+q*16);
+    for (int q=0;q<60;q++) home_trailer_passo(1,.016f,start+1300+NV_TRAILER_HERO_ESPERA_MS+q*16);
     rc|=check("no card: fades in, no cinema mode",heroTrailerFade>0.9f&&!heroCinema.oculta);
     rectCalls=0;cartaoTrailerRect.x+=40.0f;
-    home_trailer_passo(1,.016f,start+2000+NV_TRAILER_HERO_ESPERA_MS);
-    home_trailer_passo(1,.016f,start+2016+NV_TRAILER_HERO_ESPERA_MS);
+    home_trailer_passo(1,.016f,start+2500+NV_TRAILER_HERO_ESPERA_MS);
+    home_trailer_passo(1,.016f,start+2516+NV_TRAILER_HERO_ESPERA_MS);
     rc|=check("no card: plane follows the card once per move",rectCalls==1&&lastRect.x==card.x+40.0f);
     focoHero=1;trailerSetting=1;
-    home_trailer_passo(1,.016f,start+2100+NV_TRAILER_HERO_ESPERA_MS);
+    home_trailer_passo(1,.016f,start+2600+NV_TRAILER_HERO_ESPERA_MS);
     rc|=check("no card: focus to the hero closes the card trailer",!opened&&!heroTrailerNoCartao);
     focoHero=0;cartaoTrailerItem=-1;
-    home_trailer_passo(1,.016f,start+2200+NV_TRAILER_HERO_ESPERA_MS);
+    home_trailer_passo(1,.016f,start+2700+NV_TRAILER_HERO_ESPERA_MS);
     rc|=check("no card: card gone (focus left) stays closed",!opened);
 
     resetState("tt-card-som");
@@ -570,8 +591,8 @@ int main(void) {
     layoutSetting=HOME_LAYOUT_MODERNA;trailercinema_zerar(&heroCinema);
     fileiras[0].tipo=FILEIRA_NORMAL;heroPendente=heroAtual;heroPendenteEm=start;appleReady=1;
     cartaoTrailerItem=heroAtual;cartaoTrailerRect=card;cartaoTrailerPode=cartaoTrailerServe=1;
-    home_trailer_passo(1,.016f,start+500);
-    home_trailer_passo(1,.016f,start+500+NV_TRAILER_HERO_ESPERA_MS);
+    home_trailer_passo(1,.016f,start+1000);
+    home_trailer_passo(1,.016f,start+1000+NV_TRAILER_HERO_ESPERA_MS);
     rc|=check("no card asks for sound with the switch on",opened&&lastSom==1&&heroTrailerNoCartao&&lastNoCartao);
 
 
@@ -581,8 +602,8 @@ int main(void) {
     layoutSetting=HOME_LAYOUT_MODERNA;trailercinema_zerar(&heroCinema);
     fileiras[0].tipo=FILEIRA_NORMAL;heroPendente=heroAtual;heroPendenteEm=start;appleReady=1;
     cartaoTrailerItem=heroAtual;cartaoTrailerRect=card;cartaoTrailerPode=1;
-    { Uint32 t=start+500+NV_TRAILER_HERO_ESPERA_MS;
-      cartaoTrailerServe=1;home_trailer_passo(1,.016f,start+500);
+    { Uint32 t=start+1000+NV_TRAILER_HERO_ESPERA_MS;
+      cartaoTrailerServe=1;home_trailer_passo(1,.016f,start+1000);
       for (int q=0;q<10;q++) { cartaoTrailerRect.x+=10.0f;cartaoTrailerServe=1;home_trailer_passo(1,.016f,t+q*16); }
       rc|=check("low-end: card trailer waits while the card rect moves",!opened);
       cartaoTrailerServe=1;home_trailer_passo(1,.016f,t+144+NV_CARTAO_ASSENTA_MS-1);
@@ -630,19 +651,19 @@ int main(void) {
       heroPendente=0;heroPendenteEm=start;appleReady=1;
       cartaoTrailerItem=0;cartaoTrailerRect=card;cartaoTrailerPode=1;cartaoTrailerServe=0;
       if (hidden) { heroAtual=1;heroDesejado=0;heroEntra=0;heroSai=1;heroDesliza=0; }
-      home_trailer_passo(1,.016f,start+499);
+      home_trailer_passo(1,.016f,start+999);
       rc|=check("independent card still waits for focus delay",!opened);
-      home_trailer_passo(1,.016f,start+500);
-      home_trailer_passo(1,.016f,start+500+NV_TRAILER_HERO_ESPERA_MS);
+      home_trailer_passo(1,.016f,start+1000);
+      home_trailer_passo(1,.016f,start+1000+NV_TRAILER_HERO_ESPERA_MS);
       rc|=check("independent card still waits for full expansion",!opened);
       cartaoTrailerServe=1;
-      home_trailer_passo(1,.016f,start+501+NV_TRAILER_HERO_ESPERA_MS);
+      home_trailer_passo(1,.016f,start+1001+NV_TRAILER_HERO_ESPERA_MS);
       rc|=check(hidden ? "no card plays without hero using focused identity" : "no card plays in Dynamic layout",
                 opened&&openedCount==1&&heroTrailerItem==0&&heroTrailerNoCartao&&lastNoCartao&&
                 !strcmp(heroTrailerImdb,item.imdb)&&lastRect.x==card.x&&lastRect.y==card.y&&
                 lastRect.w==card.w&&lastRect.h==card.h);
       playing=1;
-      for (int q=0;q<60;q++) home_trailer_passo(1,.016f,start+600+NV_TRAILER_HERO_ESPERA_MS+q*16);
+      for (int q=0;q<60;q++) home_trailer_passo(1,.016f,start+1100+NV_TRAILER_HERO_ESPERA_MS+q*16);
       rc|=check("independent card fades in without cinema",heroTrailerFade>0.9f&&!heroCinema.oculta);
       home_trailer_passo(0,.016f,start+4000);
       rc|=check("independent card closes beneath overlay",!opened);
@@ -657,13 +678,77 @@ int main(void) {
     layoutSetting=HOME_LAYOUT_MODERNA;trailercinema_zerar(&heroCinema);heroTrailerNoCartao=0;
     fileiras[0].tipo=FILEIRA_NORMAL;heroPendente=heroAtual;heroPendenteEm=start;appleReady=1;
     cartaoTrailerItem=-1;cartaoTrailerPode=cartaoTrailerServe=0;
-    home_trailer_passo(1,.016f,start+500);
-    home_trailer_passo(1,.016f,start+500+NV_TRAILER_HERO_ESPERA_MS);
+    home_trailer_passo(1,.016f,start+1000);
+    home_trailer_passo(1,.016f,start+1000+NV_TRAILER_HERO_ESPERA_MS);
     rc|=check("tela cheia: portrait poster plays in the hero rect",opened&&!heroTrailerNoCartao&&!lastNoCartao);
     playing=1;
-    for (int q=0;q<60;q++) home_trailer_passo(1,.016f,start+600+NV_TRAILER_HERO_ESPERA_MS+q*16);
+    for (int q=0;q<60;q++) home_trailer_passo(1,.016f,start+1100+NV_TRAILER_HERO_ESPERA_MS+q*16);
     rc|=check("tela cheia: home stays visible, no cinema for the poster trailer",!heroCinema.oculta&&heroCinema.v<0.1f);
     trailercinema_zerar(&heroCinema);
+  }
+
+  // Casa (2026-12-27): THE COHERENT HOME, FOCUS ON A ROW (owner: "adesso non partono i trailer"). There the three layouts all use the
+  // compact highlight, whose own start (a key first, 3 s of idle, muted) belongs to the focus ON it: asked of a poster, it never
+  // came true. Nothing here says the highlight was ever touched: heroTrailerLiberado stays 0.
+  { const GfxRect card = { 300.0f, 600.0f, 640.0f, 360.0f };
+    static const int LAYOUTS[] = { HOME_LAYOUT_NUVIOFY, HOME_LAYOUT_OPERA, HOME_LAYOUT_DINAMICA };
+    enum { NIENTE, HERO, SCHEDA };
+    for (int l = 0; l < 3; l++) for (int s = 0; s < AJ_SCORRI_N; s++) for (int f = 0; f < AJ_FOCO_N; f++)
+    for (int t = AJ_TRAILER_CARTAZ_DESLIGADO; t <= AJ_TRAILER_CARTAZ_CARD; t++) for (int r = 0; r < 2; r++) for (int tipo = 0; tipo < 2; tipo++) {
+      // tipo 1: "Continue watching", whose card never takes the video.
+      const int senzaHero = s == AJ_SCORRI_PRIMA && r > 0, apre = f == AJ_FOCO_LARGA && !tipo;
+      const int atteso = t == AJ_TRAILER_CARTAZ_DESLIGADO ? NIENTE : senzaHero ? apre ? SCHEDA : NIENTE
+                       : apre && t == AJ_TRAILER_CARTAZ_CARD ? SCHEDA : HERO;
+      char nome[120];
+      snprintf(nome, sizeof nome, "coherent home: layout %d highlight %d poster %d trailer %d row %d%s", LAYOUTS[l], s, f, t, r,
+               tipo ? " (continue)" : "");
+      resetState("tt-coerente");
+      layoutSetting = LAYOUTS[l]; hcOn = 1; hcScorri = s; hcCartaz = f; posterSetting = t; trailerSetting = 0; somSetting = 1;
+      heroTrailerLiberado = 0; heroUltTecla = start; trailercinema_zerar(&heroCinema);
+      focoHero = 0; nFileiras = 2; foco.fileira = r; fileiras[0].n = fileiras[1].n = 4; fileiras[0].ini = fileiras[1].ini = 0; fileiras[0].tipo = fileiras[1].tipo = tipo ? FILEIRA_CONTINUE : FILEIRA_NORMAL;
+      heroPendente = heroAtual; heroPendenteEm = start; appleReady = 1; heroArteRect = (GfxRect){ 96.0f, 124.0f, 1728.0f, 346.0f };
+      cartaoTrailerItem = apre ? heroAtual : -1; cartaoTrailerRect = card; cartaoTrailerPode = cartaoTrailerServe = apre;
+      home_trailer_passo(1, .016f, start + 1000);
+      home_trailer_passo(1, .016f, start + 999 + NV_TRAILER_HERO_ESPERA_MS);
+      int ok = !opened;   // the wait of "Attesa del trailer" is respected
+      home_trailer_passo(1, .016f, start + 1000 + NV_TRAILER_HERO_ESPERA_MS);
+      if (atteso == NIENTE) ok = ok && !opened && !openedCount;
+      else ok = ok && opened && openedCount == 1 && lastSom == 1 && heroTrailerNoCartao == (atteso == SCHEDA) &&
+                lastNoCartao == (atteso == SCHEDA) && lastRect.x == (atteso == SCHEDA ? card.x : heroArteRect.x) &&
+                lastRect.w == (atteso == SCHEDA ? card.w : heroArteRect.w);
+      if (!ok) rc |= check(nome, 0);
+      playing = 1;   // while it plays, a key press on the row does not close it, and nothing goes away around it
+      for (int q = 0; opened && q < 60; q++) home_trailer_passo(1, .016f, start + 1100 + NV_TRAILER_HERO_ESPERA_MS + q * 16);
+      if (atteso != NIENTE && (heroTrailerFade < 0.9f || heroCinema.oculta || rectCalls < 0)) rc |= check(nome, 0);
+      posterSetting = 0; home_trailer_passo(1, .016f, start + 9000);
+      if (opened) rc |= check(nome, 0);
+    }
+    rc |= check("coherent home: 216 combinations, the trailer starts where the settings say", !rc);
+
+    // The cases a plain row does not have. `col` 1: the row's focus is on a title the highlight is not telling.
+    static const struct { const char *nome; int foco, tipo, stack, col; float espera; int atteso; } CASI[] = {
+      { "highlight on another title: no trailer up there",        AJ_FOCO_CRESCE, FILEIRA_NORMAL,   0, 1, 0.5f, NIENTE },
+      { "highlight on another title: the open card still plays",  AJ_FOCO_LARGA,  FILEIRA_NORMAL,   0, 1, 0.5f, SCHEDA },
+      { "Continue with the highlight on the carousel: no trailer", AJ_FOCO_LARGA, FILEIRA_CONTINUE, 0, 1, 0.5f, NIENTE },
+      { "Top 10 pile: the highlight plays",                       AJ_FOCO_LARGA,  FILEIRA_TOP10,   10, 0, 0.5f, HERO },
+      { "poster with its data beside it: the highlight plays",    AJ_FOCO_LARGA,  FILEIRA_FICHA,    0, 0, 0.5f, HERO },
+      { "poster that only grows: the opening wait does not count", AJ_FOCO_CRESCE, FILEIRA_NORMAL,  0, 0, 9.0f, HERO },
+      { "poster that opens: the opening wait counts",             AJ_FOCO_LARGA,  FILEIRA_NORMAL,   0, 0, 9.0f, NIENTE },
+    };
+    for (unsigned k = 0; k < sizeof CASI / sizeof *CASI; k++) {
+      resetState("tt-coerente-casi");
+      layoutSetting = HOME_LAYOUT_OPERA; hcOn = 1; hcCartaz = CASI[k].foco; posterSetting = AJ_TRAILER_CARTAZ_CARD; trailerSetting = 0;
+      esperaAbrir = CASI[k].espera; focoHero = 0; nFileiras = 1; foco.fileira = 0; foco.coluna = CASI[k].col;
+      fileiras[0].tipo = CASI[k].tipo; fileiras[0].stackN = CASI[k].stack;
+      heroPendente = heroAtual; heroPendenteEm = start; appleReady = 1; heroArteRect = (GfxRect){ 96.0f, 124.0f, 1728.0f, 346.0f };
+      // With the long wait the card is ready too, so that only the wait keeps the trailer closed.
+      const int scheda = CASI[k].atteso == SCHEDA || (CASI[k].foco == AJ_FOCO_LARGA && CASI[k].espera > 1.0f);
+      cartaoTrailerItem = scheda ? 0 : -1; cartaoTrailerRect = card; cartaoTrailerPode = cartaoTrailerServe = scheda;
+      home_trailer_passo(1, .016f, start + 1000);
+      home_trailer_passo(1, .016f, start + 1000 + NV_TRAILER_HERO_ESPERA_MS);
+      rc |= check(CASI[k].nome, CASI[k].atteso == NIENTE ? !opened : opened && heroTrailerNoCartao == (CASI[k].atteso == SCHEDA));
+    }
+    fileiras[0].stackN = 0;
   }
 
 #ifdef NV_TPK

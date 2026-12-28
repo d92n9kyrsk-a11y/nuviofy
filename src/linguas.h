@@ -53,6 +53,12 @@ const char *ling_do_nome(const char *nome);
 // Does the code match the preference? It tolerates variants and both ISO families: asking for "pt" accepts "por",
 // "pob", "pt-BR", "ptb". An empty preference matches EVERYTHING: it is the no-filter mode.
 int ling_casa(const char *codigo, const char *pref);
+// Casa (2026-12-27): the two Spanish, see linguas.c. 'L' Latin America, 'E' Spain, 0 not said. The note: 0 the preference
+// names no variant, 1 the other one, 2 not said, 3 the one asked for.
+int ling_variante(const char *cod);
+int ling_variante_nota(const char *cod, const char *pref);
+// Does the language written in the NAME of a track win over its tag? Another language, or the same with the variant.
+int ling_nome_vence(const char *peloNome, const char *etiqueta);
 void ling_normalizar(const char *raw, char *out, unsigned tam);
 const char *ling_selo(const char *cod);
 int ling_afinidade(const char *cod, const char *pref);

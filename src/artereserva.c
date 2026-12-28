@@ -500,12 +500,88 @@ static int lerRegistro(const char *url, char *id, size_t nId, int *poster) {
   return ok;
 }
 
+// Casa (2026-12-27): see arte_reserva_foto_episodio in the header. Keyed by a 64 bit hash of the url (a series has up to 2400 of
+// them, and the text is already in the catalogue); only the alternative is stored.
+#define AFE_N 4096u
+#define AFE_VIZ 8u
+typedef struct { uint64_t h; char *alt; char imdb[16]; int16_t temp, ep; uint32_t uso; } ArteFotoEp;
+static ArteFotoEp afe[AFE_N];
+static uint32_t afeUso;
+static pthread_mutex_t afeTrava = PTHREAD_MUTEX_INITIALIZER;
+
+static uint64_t hashUrl64(const char *u) {
+  uint64_t h = 1469598103934665603ull;
+  for (; *u; u++) { h ^= (unsigned char)*u; h *= 1099511628211ull; }
+  return h ? h : 1;
+}
+
+int arte_reserva_foto_episodio(const char *url, const char *imdb, int temporada, int episodio, const char *alt) {
+  uint64_t h;
+  unsigned i, escolhido;
+  char *copia = NULL;
+  size_t n = imdb ? strcspn(imdb, ":") : 0;
+  if (!url || !url[0] || temporada < 0 || episodio < 1) return 0;
+  if (n < 3 || n >= sizeof afe[0].imdb || strncmp(imdb, "tt", 2)) n = 0;   // without an IMDb id only the alternative is left
+  if (alt && (!alt[0] || !strcmp(alt, url))) alt = NULL;
+  if (!n && !alt) return 0;
+  if (alt && !(copia = strdup(alt))) return 0;
+  h = hashUrl64(url);
+  pthread_mutex_lock(&afeTrava);
+  escolhido = (unsigned)(h % AFE_N);
+  for (i = 0; i < AFE_VIZ; i++) {
+    unsigned k = (unsigned)((h + i) % AFE_N);
+    if (afe[k].h == h || !afe[k].h) { escolhido = k; break; }
+    if (afe[k].uso < afe[escolhido].uso) escolhido = k;
+  }
+  free(afe[escolhido].alt);
+  afe[escolhido].h = h; afe[escolhido].alt = copia; afe[escolhido].uso = ++afeUso;
+  afe[escolhido].temp = (int16_t)temporada; afe[escolhido].ep = (int16_t)episodio;
+  snprintf(afe[escolhido].imdb, sizeof afe[0].imdb, "%.*s", (int)n, n ? imdb : "");
+  pthread_mutex_unlock(&afeTrava);
+  return 1;
+}
+
+static int lerFotoEp(const char *url, char *id, size_t nId, int *temp, int *ep, char *alt, size_t nAlt) {
+  uint64_t h = hashUrl64(url);
+  unsigned i;
+  int ok = 0;
+  pthread_mutex_lock(&afeTrava);
+  for (i = 0; i < AFE_VIZ && !ok; i++) {
+    const ArteFotoEp *a = &afe[(h + i) % AFE_N];
+    if (a->h != h) continue;
+    snprintf(id, nId, "%s", a->imdb); *temp = a->temp; *ep = a->ep;
+    // A url that does not fit is no url: cut, it would ask the host for something else.
+    snprintf(alt, nAlt, "%s", a->alt && strlen(a->alt) < nAlt ? a->alt : "");
+    ok = 1;
+  }
+  pthread_mutex_unlock(&afeTrava);
+  return ok;
+}
+
+// The photo of an episode whose own url failed: TMDB's still, then the other source's photo, then metahub's.
+static int reservaFotoEp(const char *url, char *saida, size_t tam) {
+  char id[24] = "", alt[512] = "";
+  int temp = 0, ep = 0, doMetahub = lerStill(url, id, sizeof id, &temp, &ep);
+  const char *chave = desc_chave_tmdb_reserva();
+  { char id2[24]; int t2, e2;
+    if (lerFotoEp(url, id2, sizeof id2, &t2, &e2, alt, sizeof alt)) {
+      if (!doMetahub) { snprintf(id, sizeof id, "%s", id2); temp = t2; ep = e2; }
+    } else if (!doMetahub) return 0; }
+  if (id[0] && chave[0] && reservaStill(chave, id, temp, ep, saida, tam)) return 1;
+  if (!alt[0] && !doMetahub && id[0])
+    snprintf(alt, sizeof alt, "https://episodes.metahub.space/%s/%d/%d/w780.jpg", id, temp, ep);
+  if (!alt[0] || strlen(alt) >= tam) return 0;
+  snprintf(saida, tam, "%s", alt);
+  return 1;
+}
+
 int arte_reserva_url(const char *url, char *saida, size_t tam) {
   char tipo[16], id[24], api[300], caminho[128] = "";
   const char *chave, *corpo, *v;
   char *resp;
   int poster, temp = 0, ep = 0;
   if (!url || !saida || tam < 80) return 0;
+  if (reservaFotoEp(url, saida, tam)) return 1;   // Casa (2026-12-27): it also works without a TMDB key
   chave = desc_chave_tmdb_reserva();
   if (!chave[0]) {
     // ONCE: it is the only way to know from the log that the reservation exists and cannot
@@ -514,7 +590,7 @@ int arte_reserva_url(const char *url, char *saida, size_t tam) {
     if (!avisou) { avisou = 1; printf("[tex] reserva do TMDB indisponivel: sem chave do TMDB neste pacote\n"); fflush(stdout); }
     return 0;
   }
-  if (lerStill(url, id, sizeof id, &temp, &ep)) return reservaStill(chave, id, temp, ep, saida, tam);
+  if (lerStill(url, id, sizeof id, &temp, &ep)) return 0;   // an episode with no photo anywhere
   if (lerMetahub(url, tipo, sizeof tipo, id, sizeof id)) poster = !strcmp(tipo, "poster");
   else if (lerRegistro(url, id, sizeof id, &poster)) snprintf(tipo, sizeof tipo, "%s", poster ? "poster" : "background");
   else return 0;

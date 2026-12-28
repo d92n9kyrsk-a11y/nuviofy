@@ -282,6 +282,53 @@ static void supportedAudioLanguages(void) {
   assert(fontenota_idioma("Dual Audio", "") == FN_IDIOMA_NADA);
 }
 
+// Casa (2026-12-27): Latin American Spanish and the one from Spain (ling_variante).
+static void doisEspanhois(void) {
+  Fixture lat = { "1080p", "WEB-DL", "Movie.2024.1080p.WEB-DL.LATINO.DDP5.1", 1080, 0, 0, 0, GB(4), 0, 0 };
+  Fixture gen = { "1080p", "WEB-DL", "Movie.2024.1080p.WEB-DL.SPANISH.DDP5.1", 1080, 0, 0, 0, GB(4), 0, 0 };
+  Fixture esp = { "1080p", "WEB-DL", "Movie.2024.1080p.WEB-DL.CASTELLANO.DDP5.1", 1080, 0, 0, 0, GB(4), 0, 0 };
+  Fixture en = { "1080p", "WEB-DL", "Movie.2024.1080p.WEB-DL.ENGLISH.DDP5.1", 1080, 0, 0, 0, GB(4), 0, 0 };
+  FonteNotaEntrada e;
+  FonteNota n;
+  printf("the two Spanish\n");
+  assert(fontenota_idioma(lat.arquivo, "es-419") == FN_IDIOMA_EXPLICITO);
+  assert(fontenota_idioma("1080p 🇲🇽", "es-419") == FN_IDIOMA_EXPLICITO);
+  assert(fontenota_idioma("Spanish (Latin America)", "es-419") == FN_IDIOMA_EXPLICITO);
+  assert(fontenota_idioma(gen.arquivo, "es-419") == FN_IDIOMA_DUAL);
+  assert(fontenota_idioma(esp.arquivo, "es-419") == FN_IDIOMA_NADA);
+  assert(fontenota_idioma("Dual Audio Castellano", "es-419") == FN_IDIOMA_DUAL);
+  assert(fontenota_idioma("Subs: Latino", "es-419") == FN_IDIOMA_NADA);
+  assert(fontenota_idioma(esp.arquivo, "es-ES") == FN_IDIOMA_EXPLICITO);
+  assert(fontenota_idioma(gen.arquivo, "es-ES") == FN_IDIOMA_EXPLICITO);
+  assert(fontenota_idioma(lat.arquivo, "es-ES") == FN_IDIOMA_NADA);
+  assert(fontenota_idioma("Spanish Latino", "es-ES") == FN_IDIOMA_NADA);
+  assert(fontenota_idioma("🇪🇸 🇲🇽", "es-ES") == FN_IDIOMA_EXPLICITO);
+  assert(fontenota_idioma(lat.arquivo, "es") == FN_IDIOMA_EXPLICITO && fontenota_idioma(esp.arquivo, "es") == FN_IDIOMA_EXPLICITO);
+  idioma = "es-419"; original = "en";
+  { Fixture l[4] = { en, esp, gen, lat }; assert(melhor(l, 4) == 3); assert(melhor(l, 3) == 2); }
+  avaliar(&esp, &n); assert(n.pedido == FN_PEDIDO_OUTRO && !(n.alertas & FN_A_OUTRO_IDIOMA) && n.ptsIdioma > 0);
+  avaliar(&gen, &n); assert(n.pedido == FN_PEDIDO_INCERTO);
+  avaliar(&lat, &n); assert(n.pedido == FN_PEDIDO_CERTO);
+  idioma = "es-ES";
+  { Fixture l[3] = { en, lat, gen }; assert(melhor(l, 3) == 2); }
+  avaliar(&lat, &n); assert(n.pedido == FN_PEDIDO_OUTRO && !(n.alertas & FN_A_OUTRO_IDIOMA));
+  idioma = NULL; original = NULL;
+  // The add-on only declares "Spanish": the release name tells which one.
+  memset(&e, 0, sizeof e);
+  e.rotulo = "1080p"; e.descricao = ""; e.altura = 1080; e.idiomaOriginal = "en";
+  e.temIdiomaDeclarado = 1; e.idiomaDeclarado = FN_IDIOMA_DUAL;
+  e.idiomaPref = "es-419";
+  e.arquivo = lat.arquivo; fontenota_avaliar(&e, &n); assert(n.pedido == FN_PEDIDO_CERTO);
+  e.arquivo = "Movie.1080p"; fontenota_avaliar(&e, &n); assert(n.pedido == FN_PEDIDO_INCERTO);
+  e.arquivo = esp.arquivo; fontenota_avaliar(&e, &n); assert(n.pedido == FN_PEDIDO_OUTRO);
+  e.idiomaPref = "es-ES";
+  e.arquivo = lat.arquivo; fontenota_avaliar(&e, &n); assert(n.pedido == FN_PEDIDO_OUTRO);
+  e.arquivo = "Movie.1080p"; fontenota_avaliar(&e, &n); assert(n.pedido == FN_PEDIDO_CERTO);
+  // Declared the other one.
+  e.idiomaDeclarado = FN_IDIOMA_NADA; e.declaradoOutraVariante = 1;
+  fontenota_avaliar(&e, &n); assert(n.pedido == FN_PEDIDO_OUTRO && !(n.alertas & FN_A_OUTRO_IDIOMA));
+}
+
 static void quatroK(void) {
   Fixture dv = { "AIOStreams 2160p", "BluRay REMUX | HEVC | DV | TrueHD Atmos 7.1", "Movie.2160p.UHD.BluRay.REMUX.DV.HDR.HEVC.TrueHD.Atmos.7.1-Grp.mkv",
                  2160, 4, 0, 1, GB(62), 0, 0 };
@@ -416,6 +463,7 @@ int main(void) {
   outroIdioma();
   genericDubIsNotEnglish();
   supportedAudioLanguages();
+  doisEspanhois();
   quatroK();
   codecs();
   metadados();

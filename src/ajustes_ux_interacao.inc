@@ -18,6 +18,7 @@ static void uxNotificar(const char *s) {
   uxAvisoAte = SDL_GetTicks() + 4500;
 }
 static void uxCancelar(void) {
+  if (uxEditor) novEscolhasVistas(uxOp);   // Casa (2026-12-27): the choices marked as new have been seen
   free(uxCategorias);uxCategorias=NULL;uxNCategorias=0;
   free(uxCategoriasAbertura);uxCategoriasAbertura=NULL;
   uxEditor = uxRestaurar = uxConfirmar = uxRodape = uxAvisoRisco = 0;
@@ -56,12 +57,17 @@ static int uxRequisito(int op) {
   switch (op) {
     case AJ_HERO_NOTAS: case AJ_HERO_ANO: case AJ_HERO_DURACAO: case AJ_HERO_PASTA_DETALHES: case AJ_HERO_TAMANHO: case AJ_HERO_TRAILER: return AJ_HERO;
     case AJ_HERO_SINOPSE: return !ajustes_hero_ligado() ? AJ_HERO : AJ_HERO_ESTILO;
-    case AJ_HERO_TRANSICAO: return !ajustes_hero_ligado() ? AJ_HERO : ajustes_home_opera() ? AJ_HOME_LAYOUT : AJ_HERO_ESTILO;
-    case AJ_HERO_PARADO: return !ajustes_hero_ligado() ? AJ_HERO : AJ_OPERA_FAIXA;
-    case AJ_VIDRO_QUALIDADE: return vidroDesligado() ? AJ_VIDRO : vidroBolha() ? AJ_VIDRO_ESTILO : AJ_VIDRO_FOSCO;   // Casa (2026-12-26): + Bubble
-    case AJ_VIDRO_FOSCO: return vidroDesligado() ? AJ_VIDRO : AJ_VIDRO_ESTILO;
+    case AJ_HERO_TRANSICAO: return !ajustes_hero_ligado() ? AJ_HERO : ajustes_home_opera() || !ajustes_home_nuviofy() ? AJ_HOME_LAYOUT : AJ_HERO_ESTILO;
+    case AJ_HERO_PARADO: return !ajustes_hero_ligado() ? AJ_HERO : AJ_HERO_SCORRI;
+    case AJ_VIDRO_QUALIDADE: return vidroDesligado() ? AJ_VIDRO : vidroBolha() ? AJ_VIDRO_BOLHA : AJ_VIDRO_FOSCO;   // Casa (2026-12-26): + Bubble
+    case AJ_VIDRO_FOSCO: return vidroDesligado() ? AJ_VIDRO : AJ_VIDRO_BOLHA;   // Casa (2026-12-27): it is the glass of the Bubble that decides, not the style
     case AJ_LARGURA_DP: return AJ_CARTAZ_TAM;
-    case AJ_CARTAZ_TAM: case AJ_EP_TAMANHO: case AJ_EXPANDIR: case AJ_DET_IMERSIVA: return AJ_HOME_LAYOUT;
+    // Casa (2026-12-27): the first condition that fails, from the switch down to the style.
+    case AJ_HERO_SCORRI: case AJ_CARTAZ_FOCO: return !ajustes_hero_ligado() ? AJ_HERO : ajustes_home_nuviofy() ? AJ_HERO_ESTILO : AJ_HOME_LAYOUT;
+    case AJ_EXPANDIR: return ajustes_hero_coerente() ? AJ_CARTAZ_FOCO : AJ_HOME_LAYOUT;
+    case AJ_MDB_VISTO: return AJ_MDB_CHAVE;   // Casa (2026-12-26)
+    case AJ_CARTAZ_TAM: case AJ_FUNDO_NUV: return ajustes_home_layout() == HOME_LAYOUT_DINAMICA && !ajustes_hero_ligado() ? AJ_HERO : AJ_HOME_LAYOUT;   // Casa (2026-12-27): Essenziale has them with its highlight on
+    case AJ_EP_TAMANHO: case AJ_DET_IMERSIVA: return AJ_HOME_LAYOUT;
     case AJ_COR_LOGO: return AJ_TEMA;
     case AJ_POPULARES: return AJ_TMDB_LIGADO;
     case AJ_JF_SERVIDOR: case AJ_JF_SAIR: case AJ_EM_SERVIDOR: case AJ_EM_SAIR: case AJ_PX_ENTRAR: case AJ_PX_SAIR: return AJ_JF_LIGADO;
@@ -93,20 +99,16 @@ static int uxRequisito(int op) {
     case AJ_PROXIMO_CONTAGEM: return AJ_PROXIMO_AUTO;
     case AJ_FONTE_GRUPO_SESSOES: return AJ_FONTE_GRUPO;
     case AJ_LINK_PRAZO: return ajustes_fonte_manual() ? AJ_FONTE_MANUAL : AJ_LINK_REUSAR;
-    case AJ_VIDRO_CONTORNO: case AJ_VIDRO_OPAC: case AJ_VIDRO_ESTILO: return AJ_VIDRO;   // Casa (2026-12-24): + style
+    case AJ_VIDRO_CONTORNO: case AJ_VIDRO_OPAC: case AJ_VIDRO_ESTILO: case AJ_VIDRO_BOLHA: return AJ_VIDRO;   // Casa (2026-12-24): + style
     case AJ_RAIL: case AJ_RAIL_BLUR: return AJ_RAIL_MODERNA;
     case AJ_HERO_CHEIO: return AJ_HOME_LAYOUT;
-    case AJ_FUNDO_NUV: return AJ_HOME_LAYOUT;   // Casa (2026-12-14)
     case AJ_HERO_ESTILO: return !ajustes_hero_ligado() ? AJ_HERO : AJ_HOME_LAYOUT;
     case AJ_CW_FORMA_OPERA: return AJ_CW_LIGADO;   // Casa (2026-12-22)
     case AJ_GOL_FILME: case AJ_GOL_ATRASO: case AJ_GOL_SILENCIO: case AJ_GOL_FIM: case AJ_GOL_LEMBRETE: case AJ_GOL_PLACAR: return AJ_GOL_AVISOS;   // Casa (2026-12-22): R38
-    // Casa (2026-12-26): merge of the two fixes: the first condition that fails, so with the hero on and "Palinsesto"
-    // the row names the hero style, not "Show hero" (seen on the Mi Box).
-    case AJ_HERO_RIQUADRO: return !ajustes_hero_ligado() ? AJ_HERO : !ajustes_home_nuviofy() ? AJ_HOME_LAYOUT : AJ_HERO_ESTILO;
-    case AJ_OPERA_FAIXA: return AJ_HERO;   // Casa (2026-12-22)
     case AJ_CW_VISUAL:
-    case AJ_HERO_CW: return ajustes_home_nuviofy() ? AJ_CW_LIGADO : AJ_HOME_LAYOUT;
+    case AJ_HERO_CW: return casaNuv() ? AJ_CW_LIGADO : ajustes_home_layout() == HOME_LAYOUT_DINAMICA ? AJ_HERO : AJ_HOME_LAYOUT;
     case AJ_HERO_CATALOGOS: return AJ_HERO;
+    case AJ_OK_TRAILER: return AJ_FOCO_TRAILER;   // Casa (2026-12-27)
     case AJ_HERO_TRAILER_ESPERA: return !ajustes_hero_ligado() ? AJ_HERO : AJ_HERO_TRAILER;
     // #509: um ajuste de som para todo trailer; ativo sempre que algum trailer
     // automatico pode tocar. Sem nenhum, o OK leva ao trailer do destaque.
@@ -114,8 +116,9 @@ static int uxRequisito(int op) {
       if (lig(AJ_HERO_TRAILER) && !ajustes_hero_ligado() && valor[AJ_FOCO_TRAILER] == AJ_TRAILER_CARTAZ_DESLIGADO && !lig(AJ_DET_TRAILER_AUTO)) return AJ_HERO;   // Casa (2026-12-26)
       return (lig(AJ_HERO_TRAILER) || valor[AJ_FOCO_TRAILER] != AJ_TRAILER_CARTAZ_DESLIGADO ||
               lig(AJ_DET_TRAILER_AUTO)) ? -1 : AJ_HERO_TRAILER;
-    case AJ_EXPANDIR_ATRASO: return ajustes_home_opera() ? AJ_HOME_LAYOUT : AJ_EXPANDIR;
-    case AJ_EXPANDIR_ZOOM: return AJ_EXPANDIR;   // Casa (2026-12-19)
+    // Casa (2026-12-27): on Opera the choice that never opens a card comes first, then the layout, which opens it at once.
+    case AJ_EXPANDIR_ATRASO: return ajustes_hero_coerente() && (!ajustes_home_opera() || ajustes_cartaz_foco() == AJ_FOCO_CRESCE) ? AJ_CARTAZ_FOCO : ajustes_home_opera() ? AJ_HOME_LAYOUT : AJ_EXPANDIR;
+    case AJ_EXPANDIR_ZOOM: return ajustes_hero_coerente() ? AJ_CARTAZ_FOCO : AJ_EXPANDIR;   // Casa (2026-12-19)
     case AJ_CW_OK: case AJ_CW_FONTE: case AJ_CW_PROXIMO: case AJ_CW_ESTILO: case AJ_CW_THUMB:
     case AJ_CW_FURTHEST: case AJ_CW_NAO_EXIBIDOS: case AJ_CW_ORDEM: case AJ_CW_RETIDO_TAMBEM:
     case AJ_CW_CONCLUIDO: case AJ_CW_MINIMO: return AJ_CW_LIGADO;
@@ -124,7 +127,7 @@ static int uxRequisito(int op) {
     case AJ_PROF_POSTERS: case AJ_PROF_CW: case AJ_PROF_EPS:
     case AJ_PROF_ELENCO: case AJ_PROF_TRAILERS: return AJ_PROF;
     case AJ_SEEKR_FITA: case AJ_SEEKR_AJUSTE: return AJ_SEEKR_LIGADO;
-    case AJ_MEDIDOR: return AJ_RELOGIO;
+    case AJ_MEDIDOR: case AJ_RELOGIO_DATA: return AJ_RELOGIO;   // Casa (2026-12-27): + date
     case AJ_SAIDA_PLAYER: return !lig(AJ_RELOGIO) ? AJ_RELOGIO : AJ_RETOMAR_AGORA;
     case AJ_MANTER_VIDEO: return !ajustes_retomar_agora() ? AJ_RETOMAR_AGORA : !lig(AJ_RELOGIO) ? AJ_RELOGIO : AJ_SAIDA_PLAYER;
     case AJ_TMDB_ITENS:   // Casa (2026-12-26)
@@ -166,7 +169,7 @@ static int uxLigarRequisitos(int op, int aplicar) {
   if (!aplicar || !res) return res;
   for (k = 0; k < n; k++)
     if (!definirValorDireto(ligar[k], 0)) {
-      uxNotificar(ligar[k] == AJ_SEEKR_LIGADO && !seekrChave[0] ? seekrPedirChave() :
+      uxNotificar(ligar[k] == AJ_SEEKR_LIGADO && seekrFaltaChave() ? seekrPedirChave() :
                   "Não foi possível salvar. O valor anterior foi mantido.");
       return 0;
     }
@@ -335,7 +338,7 @@ static void uxAplicar(void) {
     uxAvisoRisco = bit; uxConfirmar = 0; return;
   }
   if (!definirValorDireto(uxOp, uxPendente)) {
-    uxNotificar(uxOp == AJ_SEEKR_LIGADO && !seekrChave[0] ? seekrPedirChave() :
+    uxNotificar(uxOp == AJ_SEEKR_LIGADO && seekrFaltaChave() ? seekrPedirChave() :
                 "Não foi possível salvar. O valor anterior foi mantido.");
     return;
   }
@@ -357,7 +360,7 @@ static int uxAlternarDireto(int op) {
   uxOp = op;
   if (uxRiscoFinal(op, novo)) return 0;
   if (!definirValorDireto(op, novo)) {
-    uxNotificar(op == AJ_SEEKR_LIGADO && !seekrChave[0] ? seekrPedirChave() :
+    uxNotificar(op == AJ_SEEKR_LIGADO && seekrFaltaChave() ? seekrPedirChave() :
                 "Não foi possível salvar. O valor anterior foi mantido.");
     return 1;
   }

@@ -1341,9 +1341,11 @@ static int diagnosticoWorker(void *arg) {
     // The report goes out through its own send, with the execution correlated.
     // The general session log does not enter this path. It only counts as sent
     // with the `registro_id` of the response (avisos.c: extrairRegistroId).
+#ifndef NV_NUVIOFY
     d.enviado = avisos_enviar_diagnostico(d.id, d.relatorio,
                                           d.registroId, sizeof d.registroId);
     d.envioFalhou = !d.enviado;
+#endif   // Casa (2026-12-27): Nuviofy has no report server; the report stays in diagnostico-otimizacao.txt and in the log
   }
   if (atomic_load(&d.cancelado)) atomic_store(&d.estado, 3);
   else atomic_store(&d.estado, 2);
@@ -1867,7 +1869,7 @@ void diagnostico_cancelar_vazao(void) {
 
 // BUTTONS OF THE SPEED TEST RESULT. The full cycle and the "per add-on" only appear with MORE THAN 3 direct-link sources (with 3 or fewer the quick one has already measured all there are, just skipping repeated hosts); the "per add-on" still asks for at least 2 add-ons with a source, otherwise it would be the same test.
 enum { VB_RAPIDO, VB_CICLO, VB_ADDON, VB_N };
-static const char *const VB_ROTULO[VB_N] = { "Testar de novo", "Ciclo completo", "Por add-on" };
+static const char *const VB_ROTULO[VB_N] = { "Testar de novo", "Testar todas as fontes", "Uma fonte por addon" };
 
 static int addonsComFonte(void) {
   int i, n = 0;
@@ -1944,7 +1946,10 @@ void diagnostico_iniciar(void) {
   focoModo = 0;
   focoLinha = 0;
   sairTela = 0;
-  d.intro = !apresentacaoVista();
+  // Casa (2026-12-27): on the TV the first page already says what the introduction card said (network, history, undo),
+  // so it does not cover it any more; the command has the focus, Up goes to the two choices.
+  d.intro = telefoneui_ativo() ? !apresentacaoVista() : 0;
+  focoLinha = !telefoneui_ativo();
   dados_uuid(d.id, sizeof d.id);
   soVelocidade = 0;
   if (velocidadePedida) {
@@ -2038,16 +2043,22 @@ static void iniciarTeste(void) {
 
 enum { B_RETESTAR, B_RESTAURAR, B_SUGESTAO, B_REENVIAR, B_VELOCIDADE, B_OBJETIVO, B_N };
 static const char *const BOTAO_ROTULO[B_N] = {
-  "Testar de novo", "Restaurar anterior", "Aplicar sugestão", "Enviar de novo",
-  "Teste de velocidade", "Trocar objetivo"
+  "Testar de novo", "Voltar aos ajustes de antes", "Aplicar a sugestão", "Enviar de novo",
+  "Teste de velocidade", "Trocar a prioridade"
 };
 
 static int botaoVisivel(int b) {
   switch (b) {
     case B_RESTAURAR: return d.aplicacao == DA_MANTIDO || d.aplicacao == DA_RESTAURADO_SESSAO;
     case B_SUGESTAO: return d.sugEstado == DS_PROPOSTA;
+#ifdef NV_NUVIOFY
+    case B_REENVIAR: return 0;   // Casa (2026-12-27): no report server here (avisos.c): it could only ever fail
+#endif
+    case B_VELOCIDADE: return telefoneui_ativo();   // Casa (2026-12-27): on the TV it is the row above in the same list
+#ifndef NV_NUVIOFY
     case B_REENVIAR: return (d.envioFalhou || d.vazaoPendente) && d.relatorio[0] &&
                             !atomic_load(&d.enviando);
+#endif
     default: return 1;
   }
 }
@@ -2137,9 +2148,10 @@ void diagnostico_evento(const SDL_Event *e) {
     if (k == SDLK_DOWN) { focoLinha = 1; return; }
     if (k == SDLK_UP) { focoLinha = 0; return; }
     if (focoLinha == 1) {
-      if (k == SDLK_RETURN || k == SDLK_KP_ENTER) iniciarVazao();
+      if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { if (telefoneui_ativo()) iniciarVazao(); else iniciarTeste(); }
       return;
     }
+    if (!telefoneui_ativo() && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) { focoLinha = 1; return; }
   }
   if (k == SDLK_LEFT || k == SDLK_RIGHT) { focoModo = !focoModo; return; }
   if (k == SDLK_RETURN || k == SDLK_KP_ENTER) iniciarTeste();
@@ -2342,6 +2354,11 @@ static void desenharApresentacao(int primeiraAbertura) {
 void diagnostico_intro_primeira_vez(void) {
   if (introDecidido) return;
   introDecidido = 1;
+#ifdef NV_NUVIOFY
+  // Casa (2026-12-27): the card of the diagnostic came up by itself on the Home at the very first start and said the
+  // report is sent on its own, which Nuviofy never does. The test is presented on its own page only.
+  return;
+#endif
   introGlobal = !apresentacaoVista();
 }
 
@@ -3019,6 +3036,7 @@ void diagnostico_desenhar(Uint32 agora) {
       return;
     }
     if (est == 1) { dgAndamento(agora); return; }
+    if (est > 2) { dgParado(); return; }
     if (est == 2) {
       if (d.intro) gfx_opacidade_grupo = 0.16f;
       dgResultado();

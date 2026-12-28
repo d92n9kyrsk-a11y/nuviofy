@@ -26,9 +26,12 @@ float gfx_escala_ui(void) { return escalaUi; }
 static int medidor = 0;
 int ajustes_medidor_desempenho(void) { return medidor; }
 int ajustes_relogio_12h(void) { return 0; }
+int ajustes_relogio_data(void) { return 0; }   // Casa (2026-12-27): R85
 int ajustes_idioma(void) { return 0; }
 int cacheboost_suportado(void) { return 0; }
 int txt_largura(TxtEstilo e, const char *s) { (void)e; return (int)strlen(s) * 10; }
+// Casa (2026-12-28): titles and names are drawn by the _crua twins (text.h).
+int txt_largura_crua(TxtEstilo e, const char *s) { return txt_largura(e, s); }
 TxtLinha txt_linha(TxtEstilo e, const char *s, int r, int g, int b, int a) {
   TxtLinha l;
   (void)e; (void)r; (void)g; (void)b; (void)a;
@@ -38,6 +41,7 @@ TxtLinha txt_linha(TxtEstilo e, const char *s, int r, int g, int b, int a) {
   l.w = (int)strlen(s) * 10; l.h = 18;
   return l;
 }
+TxtLinha txt_linha_crua(TxtEstilo e, const char *s, int r, int g, int b, int a) { return txt_linha(e, s, r, g, b, a); }
 
 int main(void) {
   float base, dw, comMedidor;

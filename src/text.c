@@ -201,7 +201,38 @@ static double msIniQuadro;
 #define TXT_MS_QUADRO  24.0
 #define TXT_MAX_QUADRO 64
 
+// Casa (2026-12-27): THE BURST, off unless txt_rajada_config turns it on (files/dados/texto-rajada.txt, read once at start-up).
+// On the Mi Box a new screen asks for 40-70 lines, and the ceiling above spreads them over two or three frames of 30-90 ms each:
+// the page is up and its labels are still being written (owner, 18/12 and 27/12). The ceiling is right for a screen that is moving;
+// a screen that was STILL (the previous frame rasterized nothing) and suddenly asks for more than the ceiling is a new page, a sheet
+// or a modal, and there one longer frame with all the text reads better than three with holes. So that frame, and the next
+// `rajadaQuadros - 1`, get a higher ceiling (`rajadaMs`, `rajadaLinhas`). It is a switch and not a new default because the price is
+// the length of the first frame of a transition, and that has to be measured on the device before it is chosen.
+static int rajadaQuadros;                    // 0 = off; how many frames in a row get the raised ceiling
+static double rajadaMs = TXT_MS_QUADRO;
+static int rajadaLinhas = TXT_MAX_QUADRO;
+static int rajadaResta;                      // frames of raised ceiling still to come in the burst that is running
+static int quadroAntQuieto;                  // the previous frame rasterized nothing
+static int rajadaUsada;                      // this frame went past the normal ceiling (for the log line)
+static double rajadaGasto;                   // text time of that frame, kept here because main.c zeroes txt_ms before txt_novo_quadro
+void txt_rajada_config(int quadros, double ms, int linhas) {
+  if (quadros < 0) quadros = 0;
+  if (quadros > 4) quadros = 4;
+  if (ms < TXT_MS_QUADRO) ms = TXT_MS_QUADRO;
+  if (ms > 400.0) ms = 400.0;
+  if (linhas < TXT_MAX_QUADRO) linhas = TXT_MAX_QUADRO;
+  if (linhas > MAX_LINHAS / 2) linhas = MAX_LINHAS / 2;   // a burst never asks for more than half the table
+  rajadaQuadros = quadros; rajadaMs = ms; rajadaLinhas = linhas; rajadaResta = 0;
+  if (quadros) { printf("[txt-rajada] on: %d frame(s), %.0f ms, %d lines\n", quadros, ms, linhas); fflush(stdout); }
+}
+
 void txt_novo_quadro(void) {
+  if (rajadaQuadros) {
+    if (rajadaUsada) { printf("[txt-rajada] %d lines in %.1f ms\n", rastNesteQuadro, rajadaGasto); fflush(stdout); }
+    if (rajadaResta > 0) rajadaResta--;
+    quadroAntQuieto = rastNesteQuadro == 0;
+    rajadaUsada = 0;
+  }
   rastNesteQuadro = 0; quadroTxt++;
   msIniQuadro = txt_ms;
 }
@@ -419,6 +450,14 @@ static const struct { int corpo, peso; } ESTILOS[TXT_NFONTES] = {
   { NV_R_TXT_APOIO,  PESO_BOLD    },  // TXT_R_APOIO_B
   { NV_R_TXT_PAINEL_COD, PESO_MEDIUM },  // TXT_R_PAINEL
   { NV_R_TXT_PAINEL_COD, PESO_BOLD   },  // TXT_R_PAINEL_B
+  { NV_R_TXT_APOIO,  PESO_MONO_R },  // TXT_MONO24
+  { NV_R_TXT_APOIO,  PESO_MONO_B },  // TXT_MONO24B
+  // Casa (2026-12-27): the new sources screen (fontesnova.inc), in the order of the enum.
+  { NV_FT_FN_FILTRO, PESO_MEDIUM }, { NV_FT_FN_FILTRO, PESO_BOLD }, { NV_FT_FN_VALOR, PESO_BOLD },
+  { NV_FT_FN_LINHA, PESO_MEDIUM }, { NV_FT_FN_VOZ, PESO_MEDIUM }, { NV_FT_FN_VOZ, PESO_BOLD },
+  { NV_FT_FN_NOME, PESO_BOLD }, { NV_FT_FN_TIT, PESO_BOLD },  // TXT_FN_28 .. TXT_FN_42B
+  { NV_FT_FN_32, PESO_MEDIUM }, { NV_FT_FN_33, PESO_BOLD }, { NV_FT_FN_39, PESO_BOLD }, { NV_FT_FN_44, PESO_BOLD },
+  { NV_FT_FN_46, PESO_BOLD }, { NV_FT_FN_50, PESO_BOLD }, { NV_FT_FN_52, PESO_BOLD }, { NV_FT_FN_62, PESO_BOLD },   // TXT_FN_32 .. TXT_FN_62B
 };
 
 // BODY AND WEIGHT of a style, for testing and diagnostics (drawing does not use it: it goes straight to the per-style cache).
@@ -1615,13 +1654,19 @@ static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
   // Budget exceeded: returns empty and tries again on the next frame. The line appears one frame late instead of stalling the current one.
   if (rastNesteQuadro >= TXT_POR_QUADRO &&
       (rastNesteQuadro >= TXT_MAX_QUADRO || txt_ms - msIniQuadro >= TXT_MS_QUADRO)) {
-    txt_pendentes++;
-    return vazia;
+    // Casa (2026-12-27): the burst (see txt_rajada_config). With it off, rajadaQuadros is 0 and this is the old test.
+    int rajada = rajadaQuadros && (rajadaResta > 0 || quadroAntQuieto);
+    if (rajada && !rajadaResta) rajadaResta = rajadaQuadros;   // this frame is the first of the burst
+    if (!rajada || rastNesteQuadro >= rajadaLinhas || txt_ms - msIniQuadro >= rajadaMs) {
+      txt_pendentes++;
+      return vazia;
+    }
+    rajadaUsada = 1;
   }
   rastNesteQuadro++;
   int slot = livre;
   if (slot < 0) {
-    // Table full: only now does the full scan behind the LRU apply. This happens at most TXT_POR_QUADRO times per frame, not once per line.
+    // Table full: only now does the full scan behind the LRU apply. This happens at most as many times as the per-frame ceiling allows (TXT_MAX_QUADRO, or the burst's own ceiling when it is on), not once per line.
     unsigned long menor = ~0UL;
     for (int i = 0; i < MAX_LINHAS; i++)
       if (cache[i].ocupado == 1 && cache[i].quadroUso != quadroTxt &&
@@ -1665,6 +1710,7 @@ static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
   cache[slot].larg = w;
   txt_rasterizadas++;
   txt_ms += (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+  if (rajadaUsada) rajadaGasto = txt_ms - msIniQuadro;   // Casa (2026-12-27): only for the [txt-rajada] log line
   cache[slot].uso = ++relogio;
   cache[slot].quadroUso = quadroTxt;
   cache[slot].bytes = (long)cv->w * cv->h * 4;
@@ -1867,6 +1913,14 @@ TxtLinha txt_linha_familia(TxtEstilo estilo, const char *s, int r, int g,
   return linhaFamilia(estilo, i18n(s), r, g, b, a, familia, 0);
 }
 
+// Casa (2026-12-27): the text as it is, never looked up in the translations (see text.h).
+TxtLinha txt_linha_crua(TxtEstilo estilo, const char *s, int r, int g, int b, int a) {
+  return linhaFamilia(estilo, s, r, g, b, a, fonteInterface, 0);
+}
+int txt_largura_crua(TxtEstilo estilo, const char *s) {
+  return txt_largura_familia(estilo, s, fonteInterface);
+}
+
 void txt_desenhar(TxtLinha l, float x, float y) { txt_desenhar_alpha(l, x, y, 1.0f); }
 
 // PIXEL-SNAPPING ON THE SCREEN.
@@ -1945,6 +1999,10 @@ float txt_tracking(TxtEstilo estilo, const char *s, int r, int g, int b,
   float larg;
   TxtLinha l;
   if (!s || !*s) return 0.0f;
+  // Casa (2026-12-26): G605. Translated here like every other drawn line (txt_linha, txt_largura): the Editorial row
+  // title of the Home ("Continuar assistindo") and the other app captions drawn with tracking stayed in Portuguese.
+  // Text that is already translated, or a catalog/film name, misses the table and comes back unchanged.
+  s = i18n(s);
   // RTL captions must stay a joined, reordered line; tracking individual
   // codepoints breaks Arabic shaping and reverses the reading order.
   if (temRtl(s)) {
@@ -1998,11 +2056,10 @@ TxtLinha txt_linha_corta(TxtEstilo estilo, const char *s, int r, int g, int b,
                                  fonteInterface);
 }
 
-static TxtLinha cortaFamilia(TxtEstilo estilo, const char *s, int r, int g,
-                             int b, int a, float maxW, TxtFamilia familia,
-                             int enfase) {
-  // Translate BEFORE cutting: the cut measures the width and inserts the ellipsis, and measuring the Portuguese to draw the English puts the ellipsis in the wrong place, or cuts a text that would have fit whole.
-  s = i18n(s);
+// Casa (2026-12-27): `s` comes already translated (or raw, from txt_linha_corta_crua): this only cuts.
+static TxtLinha cortaPronta(TxtEstilo estilo, const char *s, int r, int g,
+                            int b, int a, float maxW, TxtFamilia familia,
+                            int enfase) {
   // Measures without rasterizing: only the FINAL line becomes a texture (see larguraLinha).
   if (!s || !*s || (float)larguraLinha(estilo, s, familia, enfase) <= maxW)
     return linhaFamilia(estilo, s, r, g, b, a, familia, enfase);
@@ -2027,6 +2084,18 @@ static TxtLinha cortaFamilia(TxtEstilo estilo, const char *s, int r, int g,
   return linhaFamilia(estilo, "\xe2\x80\xa6", r, g, b, a, familia, enfase);
 }
 
+static TxtLinha cortaFamilia(TxtEstilo estilo, const char *s, int r, int g,
+                             int b, int a, float maxW, TxtFamilia familia,
+                             int enfase) {
+  // Translate BEFORE cutting: the cut measures the width and inserts the ellipsis, and measuring the Portuguese to draw the English puts the ellipsis in the wrong place, or cuts a text that would have fit whole.
+  return cortaPronta(estilo, i18n(s), r, g, b, a, maxW, familia, enfase);
+}
+
+TxtLinha txt_linha_corta_crua(TxtEstilo estilo, const char *s, int r, int g,
+                              int b, int a, float maxW) {
+  return cortaPronta(estilo, s, r, g, b, a, maxW, fonteInterface, 0);
+}
+
 TxtLinha txt_linha_corta_familia(TxtEstilo estilo, const char *s, int r, int g,
                                  int b, int a, float maxW,
                                  TxtFamilia familia) {
@@ -2044,7 +2113,7 @@ static void desenhaBlocoLinha(TxtEstilo estilo, const char *s, int r, int g, int
                               int reticencias) {
   if (alpha <= 0.0f) return; // medida de bloco sem rasterizar
   if (!reticencias) {
-    TxtLinha l = txt_linha(estilo, s, r, g, b, 255);
+    TxtLinha l = txt_linha_crua(estilo, s, r, g, b, 255);
     txt_desenhar_alpha(l, x, y, alpha);
     return;
   }
@@ -2059,8 +2128,8 @@ static void desenhaBlocoLinha(TxtEstilo estilo, const char *s, int r, int g, int
     for (;;) {
       char teste[512];
       snprintf(teste, sizeof teste, "%s\xe2\x80\xa6", fim);
-      if (txt_largura(estilo, teste) <= larg) {
-        txt_desenhar_alpha(txt_linha(estilo, teste, r, g, b, 255), x, y, alpha);
+      if (txt_largura_crua(estilo, teste) <= larg) {
+        txt_desenhar_alpha(txt_linha_crua(estilo, teste, r, g, b, 255), x, y, alpha);
         return;
       }
       // Removes whole words first; a single long word falls back to UTF-8 codepoints, so an accent is never left half-done.
@@ -2075,7 +2144,7 @@ static void desenhaBlocoLinha(TxtEstilo estilo, const char *s, int r, int g, int
       fim[n] = 0;
       if (!n) break;
     }
-    { TxtLinha l = txt_linha(estilo, "\xe2\x80\xa6", r, g, b, 255);
+    { TxtLinha l = txt_linha_crua(estilo, "\xe2\x80\xa6", r, g, b, 255);
       txt_desenhar_alpha(l, x, y, alpha); }
   }
 }
@@ -2126,11 +2195,11 @@ size_t txt_token_tam(const char *s) {
   return (size_t)((const char *)q - s);
 }
 
+// Casa (2026-12-28): `s` comes already translated, because the line break is done on the final text, or raw. So its lines are
+// drawn as they are: a line that broke off ("Extras", alone on the second line of a title) is not a text of the app.
 static float txt_bloco_impl(TxtEstilo estilo, const char *s, int r, int g, int b,
                             float x, float y, float larg, float leading,
                             float alpha, int maxLinhas, int reticencias) {
-  // Same reason as the cut: the line break is done on the final text.
-  s = i18n(s);
   if (!s || !*s) return 0.0f;
   char linha[512]; linha[0] = 0;
   float usado = 0.0f;
@@ -2165,7 +2234,7 @@ static float txt_bloco_impl(TxtEstilo estilo, const char *s, int r, int g, int b
     memcpy(tentativa + nl, ini, np);
     tentativa[nl + np] = 0;
 
-    int mw = txt_largura(estilo, tentativa);
+    int mw = txt_largura_crua(estilo, tentativa);
     if (mw > larg && linha[0]) {
       if (reticencias && maxLinhas > 0 && nLinhas + 1 >= maxLinhas) {
         desenhaBlocoLinha(estilo, linha, r, g, b, x, y + usado, larg,
@@ -2174,7 +2243,7 @@ static float txt_bloco_impl(TxtEstilo estilo, const char *s, int r, int g, int b
       }
       // did not fit: closes the current line and restarts with the word
       if (alpha > 0.0f) {
-        TxtLinha l = txt_linha(estilo, linha, r, g, b, 255);
+        TxtLinha l = txt_linha_crua(estilo, linha, r, g, b, 255);
         txt_desenhar_alpha(l, x, y + usado, alpha);
       }
       usado += leading; nLinhas++;
@@ -2183,7 +2252,7 @@ static float txt_bloco_impl(TxtEstilo estilo, const char *s, int r, int g, int b
       // A lone "·" separator at the start of the new line is left over from the line above ("... RELEASE ·" / "· NETFLIX"): whoever separates has already stayed up there. It disappears.
       if (np == 2 && (unsigned char)ini[0] == 0xC2 && (unsigned char)ini[1] == 0xB7)
         linha[0] = 0;
-      if (reticencias && txt_largura(estilo, linha) > larg) {
+      if (reticencias && txt_largura_crua(estilo, linha) > larg) {
         desenhaBlocoLinha(estilo, linha, r, g, b, x, y + usado, larg,
                           alpha, 1);
         return usado + leading;
@@ -2203,7 +2272,7 @@ static float txt_bloco_impl(TxtEstilo estilo, const char *s, int r, int g, int b
         return usado + leading;
       }
       if (linha[0] && alpha > 0.0f) {
-        TxtLinha l = txt_linha(estilo, linha, r, g, b, 255);
+        TxtLinha l = txt_linha_crua(estilo, linha, r, g, b, 255);
         txt_desenhar_alpha(l, x, y + usado, alpha);
       }
       usado += leading; nLinhas++;
@@ -2217,7 +2286,7 @@ static float txt_bloco_impl(TxtEstilo estilo, const char *s, int r, int g, int b
                         alpha, 1);
     else {
       if (alpha > 0.0f) {
-        TxtLinha l = txt_linha(estilo, linha, r, g, b, 255);
+        TxtLinha l = txt_linha_crua(estilo, linha, r, g, b, 255);
         txt_desenhar_alpha(l, x, y + usado, alpha);
       }
     }
@@ -2229,13 +2298,27 @@ static float txt_bloco_impl(TxtEstilo estilo, const char *s, int r, int g, int b
 float txt_bloco(TxtEstilo estilo, const char *s, int r, int g, int b,
                 float x, float y, float larg, float leading, float alpha,
                 int maxLinhas) {
-  return txt_bloco_impl(estilo, s, r, g, b, x, y, larg, leading, alpha,
+  return txt_bloco_impl(estilo, i18n(s), r, g, b, x, y, larg, leading, alpha,
                         maxLinhas, 0);
 }
 
 float txt_bloco_corta(TxtEstilo estilo, const char *s, int r, int g, int b,
                       float x, float y, float larg, float leading,
                       float alpha, int maxLinhas) {
+  return txt_bloco_impl(estilo, i18n(s), r, g, b, x, y, larg, leading, alpha,
+                        maxLinhas, 1);
+}
+
+// Casa (2026-12-28): the same two with the text as it is (see txt_linha_crua).
+float txt_bloco_crua(TxtEstilo estilo, const char *s, int r, int g, int b,
+                     float x, float y, float larg, float leading, float alpha,
+                     int maxLinhas) {
+  return txt_bloco_impl(estilo, s, r, g, b, x, y, larg, leading, alpha,
+                        maxLinhas, 0);
+}
+float txt_bloco_corta_crua(TxtEstilo estilo, const char *s, int r, int g, int b,
+                           float x, float y, float larg, float leading,
+                           float alpha, int maxLinhas) {
   return txt_bloco_impl(estilo, s, r, g, b, x, y, larg, leading, alpha,
                         maxLinhas, 1);
 }

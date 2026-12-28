@@ -24,6 +24,31 @@ void imgsub_gl_limpar(void) {
   gfx_tex_esquecer(0);
 }
 
+// Casa (2026-12-28): beside the sources panel the pictures keep their size and stay inside a band of this width in
+// the middle of the screen (the player moves the drawing); only a wider one shrinks, from its bottom edge.
+static float largMax;
+void imgsub_largura_maxima(float w) { largMax = w; }
+static void caber(const ImgsubQuadro *f, float *x, float *y, float *w, float *h) {
+  float x0 = 1e9f, x1 = -1e9f, y1 = -1e9f, k, c, meia;
+  int i;
+  if (largMax <= 0.0f || f->tela_w <= 0 || f->tela_h <= 0) return;
+  for (i = 0; i < f->n; i++) {
+    float a = *x + *w * f->obj[i].x / f->tela_w, b = a + *w * f->obj[i].w / f->tela_w;
+    float d = *y + *h * (f->obj[i].y + f->obj[i].h) / f->tela_h;
+    if (a < x0) x0 = a;
+    if (b > x1) x1 = b;
+    if (d > y1) y1 = d;
+  }
+  if (x1 - x0 < 1.0f) return;
+  k = x1 - x0 > largMax ? largMax / (x1 - x0) : 1.0f;
+  c = (x0 + x1) * 0.5f; meia = (largMax - (x1 - x0) * k) * 0.5f;
+  { float alvo = c, m = NV_TELA_W * 0.5f;
+    if (alvo < m - meia) alvo = m - meia;
+    if (alvo > m + meia) alvo = m + meia;
+    *x = alvo + (*x - c) * k; *w *= k;
+    *y = y1 + (*y - y1) * k; *h *= k; }
+}
+
 int imgsub_desenhar(double t, float x, float y, float w, float h, float alpha) {
   ImgsubQuadro *f;
   int i, ok = 0;
@@ -52,6 +77,7 @@ int imgsub_desenhar(double t, float x, float y, float w, float h, float alpha) {
     gfx_tex_esquecer(0);
     id = f->id;
   }
+  caber(f, &x, &y, &w, &h);
   for (i = 0; i < f->n && f->tela_w > 0 && f->tela_h > 0; i++) {
     GfxRect r = {x + w * f->obj[i].x / f->tela_w, y + h * f->obj[i].y / f->tela_h,
                  w * f->obj[i].w / f->tela_w, h * f->obj[i].h / f->tela_h};

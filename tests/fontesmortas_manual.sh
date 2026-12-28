@@ -22,6 +22,7 @@ cc "${flags[@]}" "${sources[@]}" tests/fontesmortas_manual.c "$dir/video.o" \
 [ -e /opt/homebrew/lib/libSDL3.dylib ] && ln -sf /opt/homebrew/lib/libSDL3.dylib "$dir/libSDL3.dylib"
 if [ "$#" -gt 0 ]; then "$dir/teste" "$@"; else
   "$dir/teste"
+  "$dir/teste" pick   # Casa (2026-12-27): a source picked by hand is never replaced; the case existed and was not run
   "$dir/teste" aviso
   "$dir/teste" tardia
   "$dir/teste" desconhecida

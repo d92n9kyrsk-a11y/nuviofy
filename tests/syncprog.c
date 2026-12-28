@@ -160,6 +160,17 @@ static void pullAceitaOsFormatosDoServidor(void) {
   assert(s.lastWatchedMs == 1757000150000LL);
   assert(!porChave("tt9990000").chave[0]);
   puts("ok  pull: ISO e numero, ms e s, id composto, retem sem catalogo");
+
+  // Casa (2026-12-26): G600. A series row without episode stays a series (content_type), not a movie.
+  zerar();
+  proximaResposta =
+    "[{\"content_id\":\"tt8111088\",\"content_type\":\"series\",\"season\":null,\"episode\":null,"
+    "  \"position\":539840,\"duration\":3111936,\"last_watched\":1797689097660}]";
+  assert(syncprog_puxar() == 1);
+  { int casaram = -1; syncprog_aplicar(&casaram); }
+  s = porChave("tt8111088");
+  assert(s.chave[0] && !strcmp(s.tipo, "series"));
+  puts("ok  pull: serie sem episodio continua serie");
 }
 
 static void rollbackNaoAcontece(void) {

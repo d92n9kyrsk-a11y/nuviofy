@@ -77,6 +77,8 @@
 #include "detail.h"
 #include "badges.h"
 #include "listas.h"
+#include "descoberta.h"
+#include "sync.h"
 #include "teclado.h"
 #include "trakt.h"
 #include "simkl.h"
@@ -87,9 +89,11 @@
 #include "focus.h"
 #include "anim.h"
 #include "revela.h"
+#include "sagoma.h"
 #include "layout.h"
 #include "segurar.h"
 #include "ajustes.h"
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
 #include "nlanc.h"
 #include "ctxmenu.h"
 #define NV_TXT_TELA   // NV_TELA_W/H = virtual screen size of the text scale (escala.h)
@@ -293,7 +297,9 @@ static int bibTinta2(void) { return 205; }
 // ACCOUNT library (sync_pull_library), posted there by contalib.c.
 // "Coleção" = OWN, and only Trakt has it. "Listas" = sets, not titles.
 enum { MODO_SALVOS, MODO_NUVEM, MODO_LISTAS, BIB_N_MODOS };
-static const char *ROT_MODO[BIB_N_MODOS] = { "Salvos", "Coleção", "Listas" };
+// Casa (2026-12-27): a key of its own. "Coleção" alone is also the Home folders, and Italian names the two apart
+// (Collezione = owned on Trakt, Raccolta = folders).
+static const char *ROT_MODO[BIB_N_MODOS] = { "Salvos", "Coleção do Trakt", "Listas" };
 
 // Seletor "Tipo": os mesmos valores do web.
 enum { TIPO_TODOS, TIPO_FILME, TIPO_SERIE, BIB_N_TIPOS };
@@ -340,6 +346,17 @@ static int totalModo = 0;
 // How many titles each title mode has (Salvos, Colecao), for the count of the
 // segmented selector. Rebuilt in reconstruir(), never per frame.
 static int contaModo[2];
+// Casa (2026-12-27): the page is in place from its first frame (sagoma.h): cells of the final size where titles are still coming.
+//   titPronto   this mode's titles are known: it has some, or every source answered and there are none. Stays for the session, so
+//               a later refresh of the Home never turns an empty tab back into a loading one.
+//   contaCifre  how many digits this profile's count had the last time, so the filters beside it do not shift when it comes.
+//   filtroId    which title each cell of `filtro` holds: the catalog indexes are only good until the catalog is replaced.
+static int titPronto[2];
+static int contaCifre[2];
+static unsigned filtroId[CAT_MAX + SALVOS_MAX];
+static unsigned catRevVista, catItensVista;
+static Uint32 catVistoEm;
+static int remapPreserva;
 static Foco foco;
 
 void biblioteca_teste_foco(int *fileira, int *coluna, int *acao) {
@@ -397,8 +414,11 @@ static void lerPref(void) {
   if (p == prefPerfil) return;
   prefPerfil = p;
   exibicao = VIS_CARTAZ;
+  contaCifre[0] = contaCifre[1] = 0;
   b = dados_ler(arquivoPref());
   if (!b) return;
+  { const char *s = strstr(b, "cifre\t");
+    if (s) sscanf(s + 6, "%d\t%d", &contaCifre[0], &contaCifre[1]); }
   { const char *s = strstr(b, "exibicao\t");
     if (s) exibicao = atoi(s + 9) ? VIS_LISTA : VIS_CARTAZ; }
   free(b);
@@ -407,7 +427,7 @@ static void gravarPref(void) {
   char txt[160];
   snprintf(txt, sizeof txt,
            "# Exibicao da Biblioteca neste perfil. 0 = cartazes, 1 = lista.\n"
-           "exibicao\t%d\n", exibicao);
+           "exibicao\t%d\ncifre\t%d\t%d\n", exibicao, contaCifre[0], contaCifre[1]);
   dados_gravar(arquivoPref(), txt);
 }
 
@@ -722,7 +742,7 @@ static int contarModo(int m) {
   nContados = 0;
   for (int i = 0; i < n; i++) {
     const CatItem *ci = cat_item(i);
-    if (!ci) continue;
+    if (!ci || nv_idade_oculta(ci)) continue;   // Casa (2026-12-27): R81
     if (!(m == MODO_SALVOS ? salvoNaFonte(ci) : (ci->naColecao || comprado[i]))) continue;
     if (jaNoFiltro(ci->imdb)) continue;
     if (nContados < CAT_MAX) contados[nContados++] = i;
@@ -755,7 +775,7 @@ static void reconstruirFonte(int novaFonte) {
   nContados = 0;
   for (int i = 0; i < n; i++) {
     const CatItem *ci = cat_item(i);
-    if (!ci) continue;
+    if (!ci || nv_idade_oculta(ci)) continue;   // Casa (2026-12-27): R81
     // "Salvos" = WANT TO WATCH (Trakt watchlist). "Coleção" = OWN.
     //
     // The two modes showed almost the SAME list: both included ci->naLista, so
@@ -794,6 +814,7 @@ static void reconstruirFonte(int novaFonte) {
     for (int k = salvos_n() - 1; k >= 0 && nFiltro < (int)(sizeof filtro / sizeof filtro[0]); k--) {
       const SalvoItem *s = salvos_item(k);
       if (!s || !s->id[0] || cat_indice_por_imdb(s->id) >= 0) continue;
+      if (nv_idade_oculta_id(s->id, ehSerieSalvo(s))) continue;   // Casa (2026-12-27): R81
       totalModo++;
       locaisFora++;
       if (tipo == TIPO_FILME && ehSerieSalvo(s)) { exclTipo++; continue; }
@@ -826,7 +847,14 @@ static void reconstruirFonte(int novaFonte) {
       filtro[j + 1] = v;
     }
   }
-  remapear(0);
+  for (int i = 0; i < nFiltro; i++) {
+    const CatItem *c = filtro[i] >= 0 ? cat_item(filtro[i]) : NULL;
+    const SalvoItem *s = filtro[i] < 0 ? salvos_item(-filtro[i] - 1) : NULL;
+    char id[64];
+    salvos_id_titulo(c ? c->imdb : s ? s->id : "", id, sizeof id);
+    filtroId[i] = sagoma_hash(id);
+  }
+  remapear(remapPreserva);
   // One line per assembly, not per frame: it tells a filter apart from a window/scroll.
   // The remote sources already arrive merged in naLista; do not add their logs up.
   printf("[biblioteca] perfil=%d modo=%d tipo=%d ocultar=%d exibicao=%d "
@@ -840,6 +868,64 @@ static void reconstruirFonte(int novaFonte) {
 
 static void reconstruir(void) {
   reconstruirFonte(ajustes_fonte_biblioteca());
+}
+
+// Casa (2026-12-27): THE CATALOG CHANGED WHILE THE GRID IS ON THE SCREEN. It was only read on entering, so whoever opened the
+// Library early kept "your next session starts here" until leaving and coming back. Now the titles take the places that were
+// waiting; the ones already on the screen stay where they are, and new ones go after them until the next visit or filter.
+static void reconstruirFermo(void) {
+  static unsigned antes[CAT_MAX + SALVOS_MAX];
+  static int novo[CAT_MAX + SALVOS_MAX];
+  static unsigned char preso[CAT_MAX + SALVOS_MAX];
+  int nAntes = nFiltro, k = 0, ini = gradeIni(), nc = colunas();
+  int focada = foco.fileira >= ini ? (foco.fileira - ini) * nc + foco.coluna : -1;
+  unsigned idFoco = focada >= 0 && focada < nAntes ? filtroId[focada] : 0;
+  memcpy(antes, filtroId, (size_t)nAntes * sizeof antes[0]);
+  remapPreserva = 1;
+  reconstruir();
+  remapPreserva = 0;
+  if (!nAntes || !nFiltro) return;
+  memset(preso, 0, (size_t)nFiltro);
+  for (int i = 0; i < nAntes; i++) {
+    // Nothing moved up to here in the usual case: look at the same place first.
+    int j = i < nFiltro && !preso[i] && filtroId[i] == antes[i] ? i : 0;
+    while (j < nFiltro && (preso[j] || filtroId[j] != antes[i])) j++;
+    if (j < nFiltro) { preso[j] = 1; novo[k++] = j; }
+  }
+  for (int j = 0; j < nFiltro; j++) if (!preso[j]) novo[k++] = j;
+  for (int i = 0; i < k; i++) antes[i] = filtroId[novo[i]];
+  for (int i = 0; i < k; i++) novo[i] = filtro[novo[i]];
+  memcpy(filtro, novo, (size_t)k * sizeof filtro[0]);
+  memcpy(filtroId, antes, (size_t)k * sizeof filtroId[0]);
+  for (int i = 0; idFoco && i < k; i++)
+    if (filtroId[i] == idFoco && ini + i / nc < foco.nFileiras) { foco.fileira = ini + i / nc; foco.coluna = i % nc; break; }
+}
+
+static int cifre(int v) { int n = 1; while (v > 9) { v /= 10; n++; } return n; }
+
+static void seguirCatalogo(Uint32 agora) {
+  // Read BEFORE the revisions: once nothing is being assembled, what was published is already counted in them.
+  static IdadeAttesa eta;   // Casa (2026-12-28): in a kids profile the ages too, or it would say "empty" and then fill
+  int chegando = nv_idade_attesa(&eta, desc_montando() || sync_estado() == SYNC_RODANDO, agora);
+  unsigned rev = cat_revisao(), itens = cat_revisao_itens();
+  int falta = !titPronto[0] || !titPronto[1], muda = 0;
+  if (rev != catRevVista || (falta && (!chegando || (itens != catItensVista && agora - catVistoEm > 250u)))) {
+    catRevVista = rev; catItensVista = itens; catVistoEm = agora;
+    if (modo == MODO_LISTAS) { contaModo[0] = contarModo(MODO_SALVOS); contaModo[1] = contarModo(MODO_NUVEM); }
+    else reconstruirFermo();
+  }
+  if (!falta) return;
+  for (int a = 0; a < 2; a++) if (contaModo[a] > 0 || !chegando) titPronto[a] = 1;
+  for (int a = 0; a < 2 && !chegando; a++)
+    if (contaCifre[a] != cifre(contaModo[a])) { contaCifre[a] = cifre(contaModo[a]); muda = 1; }
+  if (muda) gravarPref();
+}
+
+// The content of the grid on the screen is still on its way.
+static int gradeVem(void) {
+  if (estado() == EST_ITENS) return lst_itens_carregando();
+  if (estado() == EST_LISTAS) return lst_carregando();
+  return !titPronto[modo];
 }
 
 static void atualizarFonte(void) {
@@ -868,6 +954,7 @@ void biblioteca_abrir_sessao(void) {
   pedido = -1; sair = 0; temAberta = 0; buscaAberta = 0;
   okDesde = 0;
   prefPerfil = -1;
+  titPronto[0] = titPronto[1] = 0;
 }
 int biblioteca_iniciar(void) {
   // Zeroed ONCE per process, and not on every entry.
@@ -884,6 +971,7 @@ int biblioteca_iniciar(void) {
   memset(animModo, 0, sizeof animModo);
   memset(animPick, 0, sizeof animPick);
   sair = 0; pedido = -1;
+  catRevVista = cat_revisao(); catItensVista = cat_revisao_itens();
   reconstruir();
   // The focus is born on the mode bar: whoever enters is still choosing the cut.
   foco.fileira = BIB_FIL_MODO;
@@ -944,7 +1032,17 @@ static void alternarExibicao(void) {
   remapear(0);
 }
 
+// Casa (2026-12-27): closing a list goes back to the row it was opened from; it used to land on the first list, so
+// looking through ten lists meant walking down again after each one. Found by identity: the lists may have been reloaded.
+static float listasScroll;
+static int mesmaLista(const LstLista *a, const LstLista *b) {
+  return a->fonte == b->fonte && a->traktId == b->traktId && !strcmp(a->colId, b->colId) &&
+         !strcmp(a->estado, b->estado) && !strcmp(a->titulo, b->titulo) &&
+         (!b->midia[0] || !a->midia[0] || !strcmp(a->midia, b->midia));
+}
+
 static void fecharAberta(void) {
+  int i;
   temAberta = 0;
   // The message was from the action done INSIDE the list ("Adicionada à Home"). Keeping it
   // alive in the list of lists makes it look like a reply to what the person just did; it
@@ -953,6 +1051,13 @@ static void fecharAberta(void) {
   remapear(0);
   foco.fileira = BIB_FIL_GRADE;
   foco.coluna = 0;
+  for (i = 0; estado() == EST_LISTAS && i < nCelulas; i++) {
+    const LstLista *l = lst_lista(i);
+    int f = BIB_FIL_GRADE + i / colunas();
+    if (!l || !mesmaLista(&aberta, l)) continue;
+    if (f < foco.nFileiras) { foco.fileira = f; foco.coluna = i % colunas(); scrollY = listasScroll; }
+    break;
+  }
 }
 
 static void abrirLista(int i) {
@@ -961,6 +1066,7 @@ static void abrirLista(int i) {
   aberta = *l;
   snprintf(abertaMidia, sizeof abertaMidia, "%s",
            l->midia[0] ? l->midia : "MOVIE");
+  if (!temAberta) listasScroll = scrollY;
   temAberta = 1;
   acaoSel = 0;
   recado[0] = 0;
@@ -1174,7 +1280,7 @@ static void biblioteca_evento_(const SDL_Event *e) {
     }
     if (e->type == SDL_KEYDOWN && ehOk && !e->key.repeat) {
       int dentro = estado() == EST_ITENS ? foco.fileira >= 1 : foco.fileira >= BIB_FIL_GRADE;
-      okDesde = dentro && celulaEmFoco() >= 0 ? (SDL_GetTicks() | 1u) : 0;
+      okDesde = dentro && celulaEmFoco() >= 0 ? segurar_desde() : 0;
     } else if (e->type == SDL_KEYDOWN && !ehOk) okDesde = 0;
   }
   if (e->type != SDL_KEYDOWN) return;
@@ -1183,6 +1289,9 @@ static void biblioteca_evento_(const SDL_Event *e) {
       k == SDLK_DELETE) {
     // Inside a list, Back returns TO THE LIST OF LISTS before closing the screen: the
     // reverse of the move that took us there.
+    // Casa (2026-12-27): from down in a grid Back first goes up to its first row, as on the Home, and only then leaves.
+    { int primeira = estado() == EST_ITENS ? 1 : BIB_FIL_GRADE;
+      if (foco.fileira > primeira) { foco.fileira = primeira; foco.coluna = 0; return; } }
     if (temAberta) fecharAberta(); else sair = 1;
     return;
   }
@@ -1273,6 +1382,10 @@ static void biblioteca_atualizar_(float dt, Uint32 agora) {
   (void)agora;
   lerPref();
   atualizarFonte();
+  seguirCatalogo(agora);
+  { static unsigned idadeRev;   // Casa (2026-12-27): R81
+    unsigned rev = nv_idade_revisao();
+    if (rev != idadeRev) { idadeRev = rev; if (modo != MODO_LISTAS) reconstruirFermo(); } }   // what is on screen does not move
   if (teclado_aberto()) teclado_atualizar(dt, agora);
   if (buscaAberta && !teclado_aberto()) {
     // The result is CONSUMED ON READ (contract of teclado.h): asking twice would start two
@@ -1506,6 +1619,10 @@ static float marcaTraktLargura(float h) {
   return h * ap;
 }
 
+// Casa (2026-12-27): the wordmark is on its way: its place stays empty for those few frames. The word "TRAKT" used to come first
+// and then turn into the logo.
+static int marcaTraktVem(void) { return !marcaTraktLargura(1.0f) && sagoma_vem(extras_caminho_marca_nome("trakt_wordmark")); }
+
 static float marcaTrakt(float x, float y, float h, int tinta, float alpha) {
   const char *cam = extras_caminho_marca_nome("trakt_wordmark");
   GLuint t;
@@ -1549,19 +1666,28 @@ static void txtEsc(TxtLinha l, float x, float y, float esc, float a) {
 
 // THE SEGMENTED SELECTOR OF THE MODES (.seg of the mockup, the same as in Fontes and Social): a pill container
 // with 5 inset, each mode with 20 inset and the COUNT in gray beside it ("Salvos 14"), the open mode on a segment
-// one step lighter and, with the focus on it, the full pill in the accent. The widths come from the text. The
-// count of Listas only appears when the module already has the lists from the source; before that a "0" would
-// be a lie.
+// one step lighter and, with the focus on it, the full pill in the accent. The widths come from the text.
+// Casa (2026-12-27): Listas has no count here any more: it only came once its tab had been opened, and it pushed the three
+// filters sideways. The line under the title already says how many lists there are.
 static void textoModo(int a, char *num, size_t n) {
-  int v = a == MODO_LISTAS ? lst_n() : contaModo[a];
   num[0] = 0;
-  if (a != MODO_LISTAS || v > 0) snprintf(num, n, "%d", v);
+  if (a != MODO_LISTAS && (titPronto[a] || contaModo[a] > 0)) snprintf(num, n, "%d", contaModo[a]);
+}
+// Casa (2026-12-27): the count keeps the room of two digits, or of as many as this profile had the last time, so the filters
+// beside it stand where they will be before the number is known.
+static float larguraConta(int a) {
+  char t[8];
+  int n = cifre(contaModo[a]), i;
+  if (a == MODO_LISTAS) return 0.0f;
+  if (!titPronto[a] && contaCifre[a] > n) n = contaCifre[a];
+  n = n < 2 ? 2 : n > 6 ? 6 : n;
+  for (i = 0; i < n; i++) t[i] = '8';
+  t[n] = 0;
+  return (float)txt_linha(BIB_ST_N, t, 93, 93, 93, 255).w * BIB_ESC_N;
 }
 static float larguraModo(int a) {
-  char num[16];
   float w = (float)txt_linha(BIB_ST_MODO, ROT_MODO[a], 140, 140, 140, 255).w * BIB_ESC_MODO;
-  textoModo(a, num, sizeof num);
-  if (num[0]) w += 9.0f + (float)txt_linha(BIB_ST_N, num, 93, 93, 93, 255).w * BIB_ESC_N;
+  if (a != MODO_LISTAS) w += 9.0f + larguraConta(a);
   w += BIB_SEG_ITEM_PADX * 2.0f;
   return bibRetrato() ? fminf(w, (hdrW() - BIB_SEG_PAD * 2.0f - BIB_SEG_ITEM_GAP * (BIB_N_MODOS - 1)) / BIB_N_MODOS) : w;
 }
@@ -1644,7 +1770,8 @@ static void desenhaModos(void) {
       txtEsc(ln, r.x + BIB_SEG_ITEM_PADX + (float)l.w * BIB_ESC_MODO + 9.0f,
              r.y + (r.h + (float)l.h * BIB_ESC_MODO) * 0.5f - (float)ln.h * BIB_ESC_N - 1.0f,
              BIB_ESC_N, 1.0f);
-    }
+    } else if (a != MODO_LISTAS && !bibRetrato())
+      sagoma_linha(r.x + BIB_SEG_ITEM_PADX + (float)l.w * BIB_ESC_MODO + 9.0f, r.y, larguraConta(a), r.h * 0.72f, 1.0f);
     x += w + BIB_SEG_ITEM_GAP;
   }
   // O fio vertical entre o seletor e os filtros (1 x 34, branco a 12%).
@@ -1800,15 +1927,13 @@ static void desenhaVazio(void) {
     // items of this one. Reusing it here said "conecte sua conta do Trakt" ("connect your Trakt account") inside a public
     // list that needs no account at all: seen in the capture, not deduced.
     dica = "↑ Voltar às ações   ·   Voltar: lista de listas";
-    if (lst_itens_carregando()) { l1 = "Carregando os títulos"; l2 = "Um instante."; }
-    else { l1 = "Nada nesta lista";
-           l2 = "Uma lista do Trakt vem por tipo: experimente trocar entre Filmes e Séries."; }
+    l1 = "Nada nesta lista";
+    l2 = "Uma lista do Trakt vem por tipo: experimente trocar entre Filmes e Séries.";
   } else if (estado() == EST_LISTAS) {
     // THE SOURCE WARNING COMES FROM THE MODULE and says what is missing (no Trakt account, no Simkl link, nothing
     // pinned). A generic sentence here would hide exactly the information that solves it.
     const char *av = lst_aviso();
-    if (lst_carregando()) { l1 = "Carregando listas"; l2 = "Um instante."; }
-    else if (av[0])       { l1 = "Nada para mostrar aqui"; l2 = av; }
+    if (av[0])            { l1 = "Nada para mostrar aqui"; l2 = av; }
     else                  { l1 = "Nada para mostrar aqui";
                             l2 = "Escolha outra fonte no seletor acima."; }
   } else {
@@ -1897,15 +2022,15 @@ static void desenhaCartaz(const CatItem *ci, GfxRect base, float f, float a,
       // Casa (2026-12-22): 24 REAL px, two lines and the same weight with and without the focus: only the colour
       // changes, so the title neither breaks differently nor opens a second line when the focus arrives.
       int ct = f > 0.5f ? 255 : 156;
-      txt_bloco_corta(TXT_R_APOIO, ci->titulo, ct, ct, ct, base.x, ty, base.w,
+      txt_bloco_corta_crua(TXT_R_APOIO, ci->titulo, ct, ct, ct, base.x, ty, base.w,
                       nv_r_medida(31.0f, gfx_escala()), a, 2);
     } else if (f > 0.5f) {
       // In focus: 18/600 white (the Bold of 18, without reduction), in up to two lines: "Killers of the Flower Moon" whole,
       // as in the mockup.
-      txt_bloco_corta(TXT_HERO_SEC, ci->titulo, 255, 255, 255, base.x, ty, base.w,
+      txt_bloco_corta_crua(TXT_HERO_SEC, ci->titulo, 255, 255, 255, base.x, ty, base.w,
                       22.0f, a, 2);
     } else {
-      TxtLinha tl = txt_linha_corta(TXT_HERO_META, ci->titulo, 156, 156, 156, 255,
+      TxtLinha tl = txt_linha_corta_crua(TXT_HERO_META, ci->titulo, 156, 156, 156, 255,
                                     base.w / BIB_ESC_TIT);
       txtEsc(tl, base.x, ty, BIB_ESC_TIT, a);
     }
@@ -1932,7 +2057,8 @@ static int ehPalavraDeTipo(const char *seg) {
                              "Programa de TV", "TV Show", "Show" };
   size_t i;
   for (i = 0; i < sizeof T / sizeof T[0]; i++)
-    if (!strcasecmp(seg, T[i])) return 1;
+    // Casa (2026-12-27): the genre arrives with the type already in the language of the app ("Film", "Serie TV").
+    if (!strcasecmp(seg, T[i]) || !strcasecmp(seg, i18n(T[i]))) return 1;
   return 0;
 }
 
@@ -2040,8 +2166,10 @@ static void linhaMeta(const CatItem *ci, char *dst, size_t n) {
 
 // The IMDb badge is the same helper used on the other screens. Without a rating, the column does not get a decorative
 // dash: the focused line only gets a chevron, which visually answers the OK that opens; at rest the space stays clean.
+// Casa (2026-12-27): the room of a rating is always kept, so the bar and the text of the row do not move when one arrives.
 static float larguraNota(const CatItem *ci) {
-  return ci && ci->nota > 0 ? badge_imdb_largura(ci->nota) : BIB_CHEV_W;
+  float w = fmaxf(badge_imdb_largura(88), BIB_CHEV_W);
+  return ci && ci->nota > 0 ? fmaxf(w, badge_imdb_largura(ci->nota)) : w;
 }
 
 static void desenhaNota(const CatItem *ci, float xDir, float yCentro,
@@ -2092,7 +2220,7 @@ static void desenhaNota(const CatItem *ci, float xDir, float yCentro,
 //
 // MEMORY: the thumbnail asks tex_obter_larg(96), not tex_obter: the decoding ceiling comes from the drawn width, and only the
 // VISIBLE line gets here.
-static void desenhaLinhaTitulo(const CatItem *ci, float y, float f, float a) {
+static void desenhaLinhaTitulo(const CatItem *ci, float y, float f, float a, Uint32 agora) {
   GfxRect r = { bibX(), y, bibW(), BIB_LIN_H };
   int cor = superficieLinha(r, raioPx(BIB_TV_OU(NV_R_RAIO_CARD, 18.0f), r.w, r.h), f, a);
   int sr, sg, sb;
@@ -2107,12 +2235,13 @@ static void desenhaLinhaTitulo(const CatItem *ci, float y, float f, float a) {
   GLuint tex = arte ? tex_obter_larg(arte, BIB_LIN_MINI_W) : 0;
   float raioMini = raioPx(8.0f, mini.w, mini.h);
   tintaSecundaria(cor, &sr, &sg, &sb);
+  float aArte = sagoma_revela(arte, tex != 0, agora);
+  if (!tex || aArte < 0.999f) sagoma_arte(arte, mini, raioMini, a);
   if (tex) {
     gfx_tex_aspect_atual = tex_aspecto(arte);
-    gfx_rect(mini, tex, GFX_CARD, 0.0f, 0.0f, 0.0f, raioMini, 0, 0, 0, a);
+    gfx_rect(mini, tex, GFX_CARD, 0.0f, 0.0f, 0.0f, raioMini, 0, 0, 0, a * aArte);
     gfx_tex_aspect_atual = 0.0f;
-  } else gfx_cor(mini, raioMini, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G,
-                 NV_COR_ESQUELETO_B, a);
+  }
   if (!ci) return;
   if (ajustes_selo_visto() && cat_visto(ci))
     badges_selo_visto(mini.x, mini.y, mini.w, a);
@@ -2147,7 +2276,7 @@ static void desenhaLinhaTitulo(const CatItem *ci, float y, float f, float a) {
     TxtLinha t, sl, ss = { 0, 0, 0 };
     linhaMeta(ci, sub, sizeof sub);
     if (larg < 80.0f) larg = 80.0f;
-    t = txt_linha_corta(TXT_HEADLINE, ci->titulo, cor, cor, cor, 255, larg);
+    t = txt_linha_corta_crua(TXT_HEADLINE, ci->titulo, cor, cor, cor, 255, larg);
     sl = txt_linha_corta(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), sub, sr, sg, sb, 255, larg);
     if (f > 0.5f && ci->sinopse[0])
       // Casa (2026-12-22): 24 REAL px, unless the person chose a size of their own for the synopses.
@@ -2185,7 +2314,7 @@ static int gradeMista(void) {
 // not report): writing "0 títulos" where the data does not exist is inventing data.
 static void subtituloLista(const LstLista *l, char *dst, size_t n) {
   char qt[48] = "";
-  if (l->itens >= 0)
+  if (l->itens >= 0 && !nv_idade_ativa())   // Casa (2026-12-28): R81: the source counts the hidden titles too
     snprintf(qt, sizeof qt, "%d %s", l->itens,
              i18n(l->itens == 1 ? "título" : "títulos"));
   if (l->autor[0] && qt[0]) snprintf(dst, n, "%s" NV_R_SEP "%s", l->autor, qt);
@@ -2202,6 +2331,7 @@ static float seloFonte(const LstLista *l, float x, float y, float h,
   if (l->fonte == LST_TRAKT) {
     float w = marcaTrakt(x, y, h, tinta, a * 0.95f);
     if (w > 0.0f) return w;
+    if (marcaTraktVem()) return h * 320.0f / 122.0f;
   }
   tintaSecundaria(tinta, &sr, &sg, &sb);
   { TxtLinha t = txt_linha(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), rotuloFonte(l->fonte), sr, sg, sb, 255);
@@ -2233,7 +2363,7 @@ static void desenhaCartaoLista(const LstLista *l, GfxRect r, float f, float a) {
     int linhas = (int)floorf((rodapeY - y - 6) / BIB_LC_ENTRE);
     if (linhas < 1) linhas = 1;
     if (linhas > 2) linhas = 2;
-    txt_bloco(TXT_CALLOUT, l->titulo, cor, cor, cor, r.x + BIB_LC_PAD, y, larg, BIB_LC_ENTRE, a, linhas);
+    txt_bloco_crua(TXT_CALLOUT, lst_nome(l), cor, cor, cor, r.x + BIB_LC_PAD, y, larg, BIB_LC_ENTRE, a, linhas);
     txt_desenhar_alpha(apoio, apoioX, rodapeY, a * .95f);
     if (fixada) txt_desenhar_alpha(fx, r.x + r.w - BIB_LC_PAD - fx.w, rodapeY, a * .95f);
     return;
@@ -2241,7 +2371,7 @@ static void desenhaCartaoLista(const LstLista *l, GfxRect r, float f, float a) {
   // TITLE IN UP TO TWO LINES. With four cards of 414 the name already came out cut ("Harry Potter…"), and narrowing to five would
   // make that worse, so the density was only possible AFTER the title could break. `txt_bloco` returns the height used, so a one-line
   // name leaves no gap: the support line moves up with it.
-  y += txt_bloco_corta(TXT_R_CORPO_B, l->titulo, cor, cor, cor,
+  y += txt_bloco_corta_crua(TXT_R_CORPO_B, lst_nome(l), cor, cor, cor,
                  r.x + BIB_LC_PAD, y, larg, BIB_LC_ENTRE, a, 2);
   // FIXADA is a WORD to read, so it goes in TXT_CAPTION2 and not in the TXT_MINI of 15 px: the DESIGN.md is explicit: that size is for
   // a BADGE, not for text, and the reading floor of this base is 21/22 px.
@@ -2282,7 +2412,7 @@ static void desenhaLinhaLista(const LstLista *l, float y, float f, float a) {
     if (telefoneui_ativo() && lst_fixada(l)) {
       TxtLinha fx = txt_linha_corta(TXT_CAPTION2, i18n("FIXADA"), cor, cor, cor, 255, (xDir - tx) * .25f);
       float fxX = xDir - s2.w - 24 - fx.w;
-      TxtLinha t = txt_linha_corta(TXT_CALLOUT, l->titulo, cor, cor, cor, 255, fxX - 24 - tx);
+      TxtLinha t = txt_linha_corta_crua(TXT_CALLOUT, lst_nome(l), cor, cor, cor, 255, fxX - 24 - tx);
       txt_desenhar_alpha(t, tx, y + (BIB_LL_H - t.h) * .5f, a);
       txt_desenhar_alpha(fx, fxX, y + (BIB_LL_H - fx.h) * .5f, a * .95f);
       txt_desenhar_alpha(s2, xDir - s2.w, y + (BIB_LL_H - s2.h) * .5f, a * .95f);
@@ -2292,7 +2422,7 @@ static void desenhaLinhaLista(const LstLista *l, float y, float f, float a) {
     // long name.
     int fixada = lst_fixada(l);
     TxtLinha fx = fixada ? txt_linha(TXT_R_APOIO, i18n("FIXADA"), cor, cor, cor, 255) : (TxtLinha){0};
-    TxtLinha t = txt_linha_corta(TXT_R_CORPO, l->titulo, cor, cor, cor, 255,
+    TxtLinha t = txt_linha_corta_crua(TXT_R_CORPO, lst_nome(l), cor, cor, cor, 255,
                                  xDir - (float)s2.w - 60.0f - (fixada ? (float)fx.w + 32.0f : 0.0f) - tx);
     txt_desenhar_alpha(t, tx, y + (BIB_LL_H - (float)t.h) * 0.5f, a);
     txt_desenhar_alpha(s2, xDir - (float)s2.w,
@@ -2306,9 +2436,9 @@ static void desenhaLinhaLista(const LstLista *l, float y, float f, float a) {
 // levels deep needs to see where they are, not the app's name.
 static void desenhaCabecalho(void) {
   char caminho[260];
-  const char *tit = "Biblioteca";
+  const char *tit = i18n("Biblioteca");
   if (temAberta) {
-    snprintf(caminho, sizeof caminho, "%s  ›  %s", i18n("Listas"), aberta.titulo);
+    snprintf(caminho, sizeof caminho, "%s  ›  %s", i18n("Listas"), lst_nome(&aberta));
     tit = caminho;
   }
   // Layout Dinamica: "Biblioteca" is in the menu pill of the bar. With an open list, the name of the list is left over, beside the pill
@@ -2322,17 +2452,17 @@ static void desenhaCabecalho(void) {
         // Casa (2026-12-15): the top bar is centred, so the list name cannot sit beside it: with a list open the
         // "Lists > name" path stays at the left corner, cut short before the bar; otherwise the bar names the screen.
         if (temAberta) {
-          TxtLinha t = txt_linha_corta(TXT_TITULO2, tit, 245, 245, 243, 255, fmaxf(120.0f, px - 24.0f - hdrX()));
+          TxtLinha t = txt_linha_corta_crua(TXT_TITULO2, tit, 245, 245, 243, 255, fmaxf(120.0f, px - 24.0f - hdrX()));
           txt_desenhar(t, hdrX(), BIB_TOPO);
         }
       } else if (temAberta) {
         float x0 = px + pw + NV_MENU_PILULA_VAO / hs;
-        TxtLinha t = txt_linha_corta(TXT_HEADLINE, aberta.titulo, 255, 255, 255, 255,
+        TxtLinha t = txt_linha_corta_crua(TXT_HEADLINE, lst_nome(&aberta), 255, 255, 255, 255,
                                      hdrX() + hdrW() - 320.0f - x0);
         txt_desenhar(t, x0, py + (ph - t.h) * 0.5f);
       }
     } else {
-      TxtLinha t = txt_linha_corta(TXT_TITULO2, tit,
+      TxtLinha t = txt_linha_corta_crua(TXT_TITULO2, tit,
                                    245, 245, 243, 255, hdrW() - 320.0f);
       txt_desenhar(t, hdrX(), BIB_TOPO);
     } }
@@ -2374,6 +2504,7 @@ static void desenhaCabecalho(void) {
           marcaTrakt(hdrDir() - w, yBase - hMarca + hMarca * 0.125f, hMarca, 255, BIB_TV_OU(NV_R_TXT_A3, 0.42f));
           return;
         }
+        if (marcaTraktVem()) return;
       }
       if (!telefoneui_ativo()) {
         TxtLinha m = txt_linha(TXT_R_APOIO_B, f, 140, 140, 140, 255);
@@ -2390,11 +2521,17 @@ static void desenhaCabecalho(void) {
 static void desenhaResumo(void) {
   char resumo[220];
   const char *txt = resumo;
+  // Casa (2026-12-27): "0 titles" before the answer is not a count: a bar on the same line until it is known.
+  if (!nCelulas && gradeVem() && !(recadoAte > 0.0f && recado[0])) {
+    TxtLinha t = txt_linha(TXT_TITULO2, "Hg", 255, 255, 255, 255), i = txt_linha(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), "Hg", 140, 140, 140, 255);
+    sagoma_linha(hdrX(), BIB_TOPO + (float)t.h + 2.0f, 300.0f, (float)i.h, 1.0f);
+    return;
+  }
   if (recadoAte > 0.0f && recado[0]) txt = recado;
   else if (temAberta) {
+    // Casa (2026-12-27): always the same sentence: that more is coming is said by the skeletons in the grid.
     snprintf(resumo, sizeof resumo, "%d %s" NV_R_SEP "%s", nCelulas,
-             i18n(nCelulas == 1 ? "título" : "títulos"),
-             i18n(lst_itens_carregando() ? "Carregando" : "Voltar: lista de listas"));
+             i18n(nCelulas == 1 ? "título" : "títulos"), i18n("Voltar: lista de listas"));
   } else if (modo == MODO_LISTAS) {
     snprintf(resumo, sizeof resumo, "%d %s", nCelulas,
              i18n(nCelulas == 1 ? "lista" : "listas"));
@@ -2449,17 +2586,53 @@ static void barraHold(GfxRect r, float a) {
     // Casa (2026-12-22): 24 REAL px on the TV, on up to three lines rising from the track. Only over a poster, which has
     // the room: on a list card or on a row the sentence fell on top of its own text, there the track alone answers.
     if (!telefoneui_ativo()) {
-      const char *txt = h >= 1.0f ? "Solte para abrir opções" : "Segure para opções";
+      const char *txt = "Segure para opções";
       float le = nv_r_medida(31.0f, gfx_escala()), alt;
       if (r.h < BIB_POSTER_H * 0.9f) return;
       alt = txt_bloco_corta(TXT_R_APOIO, txt, 225, 228, 235, bx, 0.0f, bw, le, 0.0f, 3);
       txt_bloco_corta(TXT_R_APOIO, txt, 225, 228, 235, bx, trilho.y - 8.0f - alt, bw, le, 0.92f * a, 3);
       return;
     }
-    { TxtLinha dica = txt_linha(TXT_MINI, h >= 1.0f ? "Solte para abrir opções"
-                                                     : "Segure para opções",
+    { TxtLinha dica = txt_linha(TXT_MINI, "Segure para opções",
                                 225, 228, 235, 255);
       txt_desenhar_alpha(dica, bx, trilho.y - 8.0f - (float)dica.h, 0.92f * a); } }
+}
+
+// Casa (2026-12-27): the cells still on their way, from cell `da` to the bottom of the screen, on the same grid as the real ones.
+// Rows and list cards use their real surface, so only the bars change when the content comes.
+static void desenhaSagome(int da, float gy, float gcy, float passoC, float passoL) {
+  int nc = colunas(), listas = estado() == EST_LISTAS;
+  float leitura = nv_r_medida(31.0f, gfx_escala());
+  for (int i = da; ; i++) {
+    int c = i % nc;
+    float y = gy + (float)(i / nc) * passoL - scrollY, x = bibX() + (float)c * passoC;
+    float a = anim_clamp((y + alturaLinha() - gcy) / BIB_FADE, 0.0f, 1.0f);
+    if (y > BIB_GRADE_BASE) break;
+    if (a <= 0.005f) continue;
+    if (exibicao == VIS_LISTA && listas) {
+      GfxRect r = { bibX(), y, bibW(), BIB_LL_H };
+      superficieLinha(r, raioPx(BIB_TV_OU(NV_R_RAIO_CARD, 14.0f), r.w, r.h), 0.0f, a);
+      sagoma_linha(r.x + 24.0f, y + (r.h - 40.0f) * 0.5f, 420.0f, 40.0f, a);
+      sagoma_linha(r.x + r.w - 24.0f - 200.0f, y + (r.h - leitura) * 0.5f, 200.0f, leitura, a);
+    } else if (exibicao == VIS_LISTA) {
+      GfxRect r = { bibX(), y, bibW(), BIB_LIN_H };
+      GfxRect mini = { r.x + BIB_LIN_PAD, y + (BIB_LIN_H - BIB_LIN_MINI_H) * 0.5f, BIB_LIN_MINI_W, BIB_LIN_MINI_H };
+      float tx = mini.x + mini.w + BIB_LIN_TX_GAP, h = 44.0f;
+      superficieLinha(r, raioPx(BIB_TV_OU(NV_R_RAIO_CARD, 18.0f), r.w, r.h), 0.0f, a);
+      sagoma_caixa(mini, raioPx(8.0f, mini.w, mini.h), a);
+      sagoma_linha(tx, y + (r.h - h - 7.0f - leitura) * 0.5f, 420.0f, h, a);
+      sagoma_linha(tx, y + (r.h - h - 7.0f - leitura) * 0.5f + h + 7.0f, 300.0f, leitura, a);
+    } else if (listas) {
+      GfxRect r = { x, y, larguraCartaoLista(), BIB_LC_H };
+      pilula(r, raioPx(BIB_TV_OU(NV_R_RAIO_CARD, 20.0f), r.w, r.h), 0.0f, 0);
+      sagoma_linha(r.x + BIB_LC_PAD, y + BIB_LC_PAD, (r.w - BIB_LC_PAD * 2.0f) * 0.72f, BIB_LC_ENTRE, a);
+      sagoma_linha(r.x + BIB_LC_PAD, y + r.h - BIB_LC_PAD - leitura, (r.w - BIB_LC_PAD * 2.0f) * 0.44f, leitura, a);
+    } else {
+      GfxRect r = { x, y, BIB_CARD_W, BIB_POSTER_H };
+      sagoma_caixa(r, raioPx(1.4f * ajustes_raio_poster_px(), r.w, r.h), a);
+      sagoma_linha(x, y + r.h + BIB_TIT_GAP, r.w * 0.72f, leitura, a);
+    }
+  }
 }
 
 static void biblioteca_desenhar_(Uint32 agora) {
@@ -2485,7 +2658,9 @@ static void biblioteca_desenhar_(Uint32 agora) {
     desenhaResumo();
     ESCALA_MIN_FIM(); }
 
-  if (nCelulas == 0) {
+  int vem = gradeVem();
+  if (nCelulas == 0 && vem) ondaArmada = 0;   // the content takes these places: no second entrance over the skeletons
+  if (nCelulas == 0 && !vem) {
     desenhaVazio();
     if (teclado_aberto()) teclado_desenhar(agora);
     gfx_borda_foco_atual = 1.0f;
@@ -2574,7 +2749,7 @@ static void biblioteca_desenhar_(Uint32 agora) {
           if (estado() == EST_ITENS) ci = lst_item(i, &tmp) ? &tmp : NULL;
           else                       ci = itemFiltro(filtro[i], &tmp);
           if (exibicao == VIS_LISTA) {
-            desenhaLinhaTitulo(ci, ty, f, ac);
+            desenhaLinhaTitulo(ci, ty, f, ac, agora);
             if (i == celulaEmFoco()) barraHold((GfxRect){ bibX(), ty, bibW(), BIB_LIN_H }, ac);
           } else {
             GfxRect rp = { bibX() + c * passoC, ty, BIB_CARD_W, BIB_POSTER_H };
@@ -2592,6 +2767,7 @@ static void biblioteca_desenhar_(Uint32 agora) {
   gfx_foco_grupo_fim();
   }
   tex_pedido_fora(0);
+  if (vem) desenhaSagome(nCelulas, gy, gcy, passoC, passoL);
   gfx_sem_recorte();
   if (teclado_aberto()) teclado_desenhar(agora);
   gfx_borda_foco_atual = 1.0f;

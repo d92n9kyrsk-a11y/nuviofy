@@ -24,6 +24,7 @@ void faixas_abrir(void);
 // icon for each, and always opening on audio made both look like the same button.
 void faixas_abrir_em(int col);
 int  faixas_aberta(void);
+void faixas_fechar(void);   // Casa (2026-12-28): at once, the player it belongs to is gone
 // The subtitle sheet is shown as a STYLE BAR at the top (focus on the Estilo
 // column): the player draws the subtitle where it will play, with a preview line
 // when there is no speech at that moment.

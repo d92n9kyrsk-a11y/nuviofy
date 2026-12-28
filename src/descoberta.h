@@ -14,6 +14,7 @@
 #include "catalogo.h"
 #include "colecoes.h"
 #include "perfisessao.h"
+#include "idadefiltro.h"   // Casa (2026-12-27): R81
 
 // Releases the manifest body cache between cycles and resets the discovery state. Call it on
 // logout, together with addons_esquecer/fil_esquecer: the cache belongs to the account that left
@@ -110,6 +111,12 @@ void desc_ocultar_vistos_atualizar(void);
 // The same catalog badge state for a meta received from outside it: known history or local progress. Only the movie type
 // can be excluded, never series/channel.
 int desc_filme_visto(const CatItem *item);
+// Casa (2026-12-27): R81: what the lists leave out, seen films (when the person asked for it) and titles for adults in a kids
+// profile. desc_oculta_algo: something is being left out; desc_oculta_revisao: what is left out may have changed.
+int ajustes_ocultar_filmes_vistos(void);
+static inline int desc_oculta_algo(void) { return (ajustes_ocultar_filmes_vistos() ? 1 : 0) | (nv_idade_ativa() ? 2 : 0); }
+static inline int desc_oculta(const CatItem *it) { return nv_idade_oculta(it) || (ajustes_ocultar_filmes_vistos() && desc_filme_visto(it)); }
+static inline unsigned desc_oculta_revisao(void) { return cat_revisao_itens() + nv_idade_revisao() * 2654435761u; }
 
 // Reads the TMDB key (art/tmdb.txt). Without it the cast stays with names only, no photo or character.
 void desc_tmdb(const char *dirArte);
@@ -261,10 +268,13 @@ int  desc_vertudo_item(int i, CatItem *dst);
 // Catalog received, before the watched filter (#366). So that caches derived from the Vitrine keep the movies that must
 // come back when the setting is turned off.
 int  desc_vertudo_n_bruto(void);
+int  desc_vertudo_n_espera(void);   // Casa (2026-12-28): hidden from a kids profile only until their age is known
 int  desc_vertudo_item_bruto(int i, CatItem *dst);
 // Changes together with the visible projection, including when only the identities change (same number of cards): order,
 // caches and the saved focus must readjust.
 unsigned desc_vertudo_revisao(void);
+// Which catalog the reader is on: another value means somebody else opened a different one.
+unsigned desc_vertudo_geracao(void);
 int  desc_vertudo_carregando(void);
 // 1 when the last page came back short: there is nothing more to request.
 int  desc_vertudo_fim(void);
@@ -276,6 +286,14 @@ void desc_episodios_pendente(void);
 void desc_episodios_garantir(int indiceItem);
 int desc_episodios_precarregar(int indiceItem);   // -1 ocupado, 0 nada a pedir, 1 pediu
 int desc_episodios_carregando(int indiceItem);
+// Casa (2026-12-27): 1 while the title's cast is not the final one yet. It lasts longer than desc_episodios_carregando:
+// the sheet arrives first with the bare names, the whole list with the photos follows in a second publication.
+int desc_elenco_carregando(int indiceItem);
+// Casa (2026-12-27): 1 = the episodes of this season have their final name, minutes, synopsis and photo; 0 = a better source is still
+// on its way. The page draws the skeleton of the card until then. desc_ep_temporada_vista says which season is on screen (-1 none),
+// so that one is completed first.
+int desc_ep_pronto(int indiceItem, int temporada);
+void desc_ep_temporada_vista(int temporada);
 double desc_espera_ep_ms(void);   // Casa (2026-12-23): the page's waits on the episode lock since the last call
 // Fills `nota` (x10) and the `sinopse` in the requested language (#150) of the eps of the given season from the TMDB JSON of
 // /tv/<id>/season/<n>. Pure; returns how many episodes changed.
@@ -336,6 +354,14 @@ int  desc_meta_n_episodios(const char *corpo);
 // Fetches the meta of a title that the catalog does NOT have and appends it to the end. Does not block. It serves an actor's
 // credit and the "More like this" item: without it, anything outside the owner's catalog would not open.
 void desc_pedir_titulo(const char *imdb);
+// Casa (2026-12-26): G600. With a known type ("movie"/"series"): the item of that type, never the other one with the same id.
+void desc_pedir_titulo_tipo(const char *imdb, const char *tipo);
+// Casa (2026-12-26): G600. 1 when the page's worker proved the open title has the other type; the main thread then
+// reopens it with desc_pedir_titulo_tipo. CONSUMES the request.
+int  desc_reabrir_pegar(char *id, size_t nid, char *tipo, size_t ntipo);
+// Casa (2026-12-28): B71, animepar.h. The catalog index of the WHOLE series the open title is one season of ("kitsu:50021" ->
+// tt27432264), once the page's worker has confirmed the match in this session; -1 otherwise. Cheap for any other id.
+int  desc_anime_serie(const char *id);
 // The same, starting from the TMDB id, which is what an actor's credit carries. `tipo` is "movie" or "tv". It resolves the IMDb
 // through external_ids before asking for the meta: one extra call, only when the owner opens the credit.
 void desc_pedir_titulo_tmdb(long tmdbId, const char *tipo);
@@ -357,6 +383,7 @@ int desc_scout_similares_ler(CatItem *v, int max, char *de, size_t n);
 typedef struct { char de[120]; int tipo; } DescScoutMotivo;   // 1 = liked, 2 = watched, 0 = no title to name
 unsigned desc_scout_versao(void);        // changes with every new list; 0 = none for this profile
 int desc_scout_lista(CatItem *dst, DescScoutMotivo *mot, int max);
+int desc_scout_ocupado(void);            // Casa (2026-12-27): the list is being worked out right now
 int desc_scout_refazer(void);            // works the list out again in the background; 0 = busy
 // Aired episodes of each season of a series, for "how far did you get?". The ticket goes back to the
 // reader, which answers -1 while waiting and 0 when nobody knows.

@@ -4,7 +4,8 @@
 // WHY IT DOES NOT LIVE IN THE NORMAL FRAME LOOP: on the Mi Box the first Home frames hold the GL thread for up to 4.3 s
 // with the opening on screen (measured, 2026-12-26). Anything animated by that thread would freeze there. So the animation
 // has its own Android surface on top of the app, its own thread and its own GL context, starts together with the
-// activity (before the C core) and uses the time the app spends loading: it adds nothing to the start.
+// activity (before the C core) and uses the time the app spends loading: it adds little to the start (see
+// docs/vault/Codice/Apertura di Natale.md for the measures).
 //
 // The core below is plain GLES2 with no Android in it, so tests/natal.sh draws it on the PC and compares it with the
 // approved film.
@@ -20,6 +21,7 @@ int natal_quer(const char *ajustes, int mes, int dia);   // `ajustes` = text of 
 // ---- app side (abertura.c). Outside Android these always say "not here".
 int  natal_cobre(void);                          // 1 while the animation covers (or is about to cover) the opening
 int  natal_visivel(void);                        // 1 while it is really on screen: the app may already draw below it
+int  natal_inteira(void);                        // 0 while it is on screen and the hat has not come to rest yet: worth waiting for
 int  natal_sair(uint32_t ms, int zoom);          // the app is ready below: leave in `ms`, through the play or fading.
                                                  // 0 = it never got on screen, and now it will not: the app does its own exit
 

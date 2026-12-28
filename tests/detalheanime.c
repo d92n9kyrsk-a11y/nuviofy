@@ -29,6 +29,7 @@ int ajustes_ocultar_filmes_vistos(void) { return 0; }    // #366: descoberta.c l
 #include "../src/descoberta.c"
 #include "nvtmp.h"
 Uint32 SDL_GetTicks(void) { return 0; }
+void ondever_pais(char *out, unsigned capacity) { if (capacity > 2) { out[0] = 'I'; out[1] = 'T'; out[2] = 0; } }   // R84
 #include "../src/progresso.h"
 #include <assert.h>
 #include <stdio.h>
@@ -80,6 +81,7 @@ char *dados_caminho(char *dst, unsigned size, const char *name) {
 // Casa (2026-12-18): descoberta.c saves the episode list with dados_gravar_leve since f56034f8e; nothing is written here.
 int dados_gravar_leve(const char *n, const char *c) { (void)n; (void)c; return 1; }
 char *dados_ler(const char *n) { (void)n; return NULL; }
+int dados_gravar(const char *n, const char *c) { (void)n; (void)c; return 1; }   // Casa (2026-12-28): animepar.c
 // Casa (2026-12-18): descoberta.c reads Floppy's Continue Watching and the TVDB episode videos; no Floppy here.
 int floppy_ativo(void) { return 0; }
 int floppy_continuar(CatItem *saida, int max) { (void)saida; (void)max; return 0; }
@@ -348,6 +350,7 @@ static int pediu(const char *trecho) {
   return 0;
 }
 int arte_reserva_episodios(const char *imdb, const char *corpo) { (void)imdb; (void)corpo; return 0; }
+int arte_reserva_foto_episodio(const char *url, const char *imdb, int t, int e, const char *alt) { (void)url; (void)imdb; (void)t; (void)e; (void)alt; return 0; }
 
 static void limparCacheMeta(void) {
   int i;
@@ -414,6 +417,31 @@ static void catalogoDe(const char *imdb, const char *tipo, const char *titulo,
   snprintf(it.titulo, sizeof it.titulo, "%s", titulo);
   snprintf(it.origem, sizeof it.origem, "%s", origem);
   cat_definir_tudo(&it, 1, NULL, 0);
+}
+
+// Casa (2026-12-28): B71. The same with a date on every episode: the first on day `dia` of 2024, one a week, and
+// season t starts 30 weeks after season t-1.
+static void corpoDatado(char *b, size_t n, const char *id, const int *cont, int nt, int dia) {
+  size_t k = (size_t)snprintf(b, n, "{\"meta\":{\"id\":\"%s\",\"type\":\"series\",\"name\":\"Serie\","
+                              "\"poster\":\"https://p.test/p.jpg\",\"background\":\"https://p.test/f.jpg\","
+                              "\"description\":\"D.\",\"cast\":[\"Uno\"],\"videos\":[", id);
+  int t, e, prim = 1;
+  for (t = 0; t < nt; t++)
+    for (e = 1; e <= cont[t] && k < n; e++, prim = 0) {
+      time_t q = (time_t)1704067200 + (time_t)(dia + t * 210 + (e - 1) * 7) * 86400;
+      char d[40];
+      strftime(d, sizeof d, "%Y-%m-%dT12:00:00.000Z", gmtime(&q));
+      k += (size_t)snprintf(b + k, n - k, "%s{\"id\":\"%s:%d:%d\",\"season\":%d,\"episode\":%d,\"name\":\"E%d\","
+                            "\"released\":\"%s\"}", prim ? "" : ",", id, t + 1, e, t + 1, e, e, d);
+    }
+  if (k < n) snprintf(b + k, n - k, "]}}");
+  assert(k + 4 < n);
+}
+
+static const char *findCerto;
+static int nFind;
+static void findSecondo(const char *u) {
+  if (strstr(u, "themoviedb.org/3/find/") && ++nFind == 2) tmdbFind = findCerto;
 }
 
 static void abrir(void) {
@@ -486,27 +514,49 @@ int main(void) {
     assert(cat_n_episodios(0) == 3); }
   puts("ok  anime vira serie pelo /meta: 3 episodios, 2 temporadas, sem Jancso");
 
-  // 3) Cache by type: the movie body stored for the same id does NOT serve the
-  //    series. Simulates the sequence of the log: opened as a movie, then as a series.
-  limparCacheMeta();
-  catalogoCom("tt13293588", "movie", "Mushoku Tensei: Jobless Reincarnation");
-  abrir();
-  assert(pediu("/meta/movie/tt13293588.json"));
-  catalogoCom("tt13293588", "series", "Mushoku Tensei: Jobless Reincarnation");
-  abrir();
-  assert(pediu("/meta/series/tt13293588.json"));   // did not read the movie one
-  assert(cat_n_episodios(0) == 3);
-  assert(cat_item(0)->direcao[0] == 0);
+  // 3) Casa (2026-12-28): since G600 a "movie" Cinemeta knows as a series is not laid out as a movie: nothing of the
+  //    movie is asked, and the page is asked again as a series (desc_reabrir_pegar).
+  { char id[24] = "", tipo[8] = "";
+    limparCacheMeta();
+    catalogoCom("tt13293588", "movie", "Mushoku Tensei: Jobless Reincarnation");
+    abrir();
+    assert(!pediu("/meta/movie/tt13293588.json"));
+    assert(cat_n_episodios(0) == 0 && cat_item(0)->direcao[0] == 0);
+    assert(desc_reabrir_pegar(id, sizeof id, tipo, sizeof tipo));
+    assert(!strcmp(id, "tt13293588") && !strcmp(tipo, "series"));
+    assert(!desc_reabrir_pegar(id, sizeof id, tipo, sizeof tipo)); }   // once
+  puts("ok  serie elencata come film: si riapre come serie, niente scheda del film");
+  //    Cache by type: the movie body stored for the same id does NOT serve the series (log 2043).
+  { char chave[96], id[24], tipo[8];
+    limparCacheMeta();
+    desc_meta_chave(chave, sizeof chave, "movie", "tt13293588");
+    metaCacheGuardar(chave, META_FILME_ERRADO);
+    catalogoCom("tt13293588", "series", "Mushoku Tensei: Jobless Reincarnation");
+    abrir();
+    assert(pediu("/meta/series/tt13293588.json"));   // did not read the movie one
+    assert(cat_n_episodios(0) == 3);
+    assert(cat_item(0)->direcao[0] == 0);
+    assert(!desc_reabrir_pegar(id, sizeof id, tipo, sizeof tipo)); }
   puts("ok  cache do /meta separa filme e serie do mesmo id");
 
-  // 4) Filme de verdade: um pedido, /meta/movie, tipo intacto.
-  limparCacheMeta();
-  catalogoCom("tt0111161", "movie", "The Shawshank Redemption");
-  abrir();
-  assert(nPedidos >= 1 && strstr(pedidos[0], "/meta/movie/tt0111161.json"));
-  assert(!pediu("/meta/series/"));
-  assert(!strcmp(cat_item(0)->tipo, "movie"));
-  assert(!strcmp(cat_item(0)->direcao, "Frank Darabont"));
+  // 4) A real movie: Cinemeta is asked once whether it is a series (G600) and says no; then /meta/movie, type intact.
+  { char id[24], tipo[8];
+    limparCacheMeta();
+    rota("cinemeta.strem.io/meta/series/tt0111161.json", "{\"meta\":{}}");
+    catalogoCom("tt0111161", "movie", "The Shawshank Redemption");
+    abrir();
+    assert(pediu("/meta/series/tt0111161.json") && pediu("/meta/movie/tt0111161.json"));
+    assert(!strcmp(cat_item(0)->tipo, "movie"));
+    assert(!strcmp(cat_item(0)->direcao, "Frank Darabont"));
+    assert(!desc_reabrir_pegar(id, sizeof id, tipo, sizeof tipo));
+    //    Opened again: the answer is remembered, one request only, to the movie.
+    limparCacheMeta();
+    catalogoCom("tt0111161", "movie", "The Shawshank Redemption");
+    abrir();
+    assert(nPedidos >= 1 && strstr(pedidos[0], "/meta/movie/tt0111161.json"));
+    assert(!pediu("/meta/series/"));
+    assert(!strcmp(cat_item(0)->tipo, "movie") && !strcmp(cat_item(0)->direcao, "Frank Darabont"));
+    nRotas = 0; }
   puts("ok  filme continua um pedido so a /meta/movie");
 
   // 5) An id that is not from IMDb does not go to Cinemeta (nor becomes the "kitsu" key).
@@ -700,7 +750,20 @@ int main(void) {
     e = cat_episodio(0, 1);
     assert(!strcmp(e->nome, "Getting Ahead of Myself"));              /* generico fica de fora */
     assert(!strcmp(e->sinopse, "English 2"));
+    assert(!pediu("themoviedb.org/3/tv/94664/"));                     /* never the catalog's wrong id */
     puts("ok  #176: com TMDB num idioma nao ingles o nome do episodio vem traduzido; generico nao entra");
+
+    // 12b) Casa (2026-12-28): the first /find does not answer and the cast's one does: the catalog's id is not used in between.
+    { const char *certo = tmdbFind;
+      nFind = 0; findCerto = certo; tmdbFind = NULL;
+      pedidoMetaHook = findSecondo;
+      limparCacheMeta();
+      catalogoCom("tt13293588", "series", "Jobless Reincarnation");
+      abrir();
+      pedidoMetaHook = NULL; tmdbFind = certo;
+      assert(nFind == 2 && !pediu("themoviedb.org/3/tv/94664/") && pediu("themoviedb.org/3/tv/555/season/1?"));
+      assert(!strcmp(cat_episodio(0, 0)->sinopse, "TMDB 1")); }
+    puts("ok  /find muto alla prima passata: l'id sbagliato del catalogo non si usa");
 
     // 13) WITH the preference and TMDB also enabled: the addon sends and TMDB only fills
     //     what stayed empty (it does not override the addon's text).
@@ -1104,6 +1167,95 @@ int main(void) {
     nPedidos = 0; fioEpVivo = 1; buscarEps(NULL);
     assert(!pediu("kitsu.test"));
     puts("ok  ARM: kitsu -> imdb -> Cinemeta quando o addon nao serve; falha lembrada");
+
+    // 28b) Casa (2026-12-28): B71. "The Apothecary Diaries" from AniSync's MAL Watchlist: its sheet is one season, always
+    //      called 1. The whole series is found by the dates and enters the catalog, for app.c to open; the sheet of the
+    //      entry is shown as always. With no certain match nothing else happens.
+    { static char parte[8192], serie[32768];
+      const int tre[3] = { 24, 24, 12 }, uma[1] = { 12 };
+      int alvo;
+      AnimePar par;
+      nFake = 1;
+      fake[0] = (FakeAddon){ "AniSync", "https://anisync.test/SEGREDO", "org.anisync", "kitsu:", 0 };
+      corpoDatado(serie, sizeof serie, "tt27432264", tre, 3, 0);
+      corpoDatado(parte, sizeof parte, "kitsu:50021", uma, 1, 420);   // the dates of season 3
+      assert(desc_anime_serie("kitsu:50021") == -1);
+      tipoFalhaAte = 0;   // a failed request of the cases above still holds the 120 s pause
+      limparCacheMeta(); nRotas = 0;
+      rota("anisync.test/SEGREDO/meta/series/kitsu:50021.json", parte);
+      rota("arm.haglund.dev/api/v2/ids?source=kitsu&id=50021", "{\"kitsu\":50021,\"imdb\":\"tt27432264\"}");
+      rota("/meta/series/tt27432264.json", serie);
+      catalogoDe("kitsu:50021", "series", "The Apothecary Diaries", "org.anisync");
+      abrir();
+      assert(cat_n_episodios(0) == 12 && !strcmp(cat_item(0)->imdb, "kitsu:50021"));
+      alvo = desc_anime_serie("kitsu:50021");
+      assert(alvo > 0 && !strcmp(cat_item(alvo)->imdb, "tt27432264") && !strcmp(cat_item(alvo)->tipo, "series"));
+      assert(animepar_da_parte("kitsu:50021", &par) && par.temp == 3 && par.ini == 1 && par.n == 12);
+      puts("ok  B71: la stagione aperta da AniSync trova la serie intera, stagione 3");
+      // Opened again: known, no request for the series.
+      abrir();
+      assert(!pediu("arm.haglund.dev") && !pediu("tt27432264") && desc_anime_serie("kitsu:50021") == alvo);
+      // The entry has another number of episodes (still airing): matched again.
+      { static char m[8192]; const int undici[1] = { 11 };
+        corpoDatado(m, sizeof m, "kitsu:50021", undici, 1, 420);
+        limparCacheMeta(); rotas[0].resp = m;
+        abrir();
+        assert(animepar_da_parte("kitsu:50021", &par) && par.n == 11 && desc_anime_serie("kitsu:50021") == alvo); }
+      puts("ok  B71: riaperta non richiede la serie; se cambia il numero di episodi la ricontrolla");
+
+      // Other dates: not certain. Nothing but the sheet of today.
+      corpoDatado(parte, sizeof parte, "kitsu:50896", uma, 1, 2000);
+      limparCacheMeta(); nRotas = 0;
+      rota("anisync.test/SEGREDO/meta/series/kitsu:50896.json", parte);
+      rota("arm.haglund.dev/api/v2/ids?source=kitsu&id=50896", "{\"kitsu\":50896,\"imdb\":\"tt27432264\"}");
+      rota("/meta/series/tt27432264.json", serie);
+      catalogoDe("kitsu:50896", "series", "Altro", "org.anisync");
+      abrir();
+      assert(pediu("/meta/series/tt27432264.json") && cat_n() == 1 && cat_n_episodios(0) == 12);
+      assert(desc_anime_serie("kitsu:50896") == -1 && !animepar_da_parte("kitsu:50896", &par));
+      abrir();
+      assert(!pediu("/meta/series/tt27432264.json"));
+      puts("ok  B71: date diverse, resta la scheda dell'add-on e non richiede piu'");
+
+      // The network failed: the sheet of today, and the next opening (after the pause) tries again.
+      corpoDatado(parte, sizeof parte, "kitsu:50897", uma, 1, 420);
+      limparCacheMeta(); nRotas = 0;
+      rota("anisync.test/SEGREDO/meta/series/kitsu:50897.json", parte);
+      rota("arm.haglund.dev/api/v2/ids?source=kitsu&id=50897", "{\"kitsu\":50897,\"imdb\":\"tt27432264\"}");
+      rota("/meta/series/tt27432264.json", NULL);
+      catalogoDe("kitsu:50897", "series", "Altro", "org.anisync");
+      abrir();
+      assert(cat_n_episodios(0) == 12 && desc_anime_serie("kitsu:50897") == -1);
+      tipoFalhaAte = 0; rotas[2].resp = serie;
+      abrir();
+      assert(desc_anime_serie("kitsu:50897") > 0);
+      puts("ok  B71: rete caduta, resta la scheda dell'add-on e poi riprova");
+
+      // The shorts of the series carry its "tt" in the sheet and its dates; ARM does not know them as part of it.
+      corpoDatado(parte, sizeof parte, "kitsu:49258", uma, 1, 420);
+      limparCacheMeta(); nRotas = 0;
+      rota("anisync.test/SEGREDO/meta/series/kitsu:49258.json", parte);
+      rota("arm.haglund.dev/api/v2/ids?source=kitsu&id=49258", "{\"kitsu\":49258,\"imdb\":\"tt27432264\",\"media\":\"SPECIAL\"}");
+      rota("/meta/series/tt27432264.json", serie);
+      catalogoDe("kitsu:49258", "series", "Break Time", "org.anisync");
+      abrir();
+      assert(cat_n_episodios(0) == 12 && desc_anime_serie("kitsu:49258") == -1 && !animepar_da_parte("kitsu:49258", &par));
+      // A sheet that cannot say (no dates) does not make a known pair forgotten.
+      { static char m[8192]; char *d;
+        corpoDatado(m, sizeof m, "kitsu:50021", uma, 1, 420);
+        while ((d = strstr(m, "\"released\""))) memcpy(d, "\"xeleased\"", 10);
+        limparCacheMeta(); nRotas = 0;
+        rota("anisync.test/SEGREDO/meta/series/kitsu:50021.json", m);
+        rota("/meta/series/tt27432264.json", serie);
+        catalogoDe("kitsu:50021", "series", "The Apothecary Diaries", "org.anisync");
+        abrir();
+        assert(animepar_da_parte("kitsu:50021", &par)); }
+      puts("ok  B71: i corti non sono la serie; una scheda senza date non fa dimenticare la coppia");
+
+      // Films and ordinary series never enter this road.
+      assert(desc_anime_serie("tt27432264") == -1 && desc_anime_serie("kitsu:50021:3") == -1 && desc_anime_serie("") == -1 &&
+             desc_anime_serie(NULL) == -1);
+      tipoFalhaAte = 0; }
 
     // 29) Um pedido por fonte e por abertura.
     nFake = 2;

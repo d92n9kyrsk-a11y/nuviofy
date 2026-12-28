@@ -493,6 +493,34 @@ int main(void) {
      "tmdb idioma: so coreano = nenhum fundo do TMDB (fica a arte atual)");
   idiomaTmdb = "pt-BR";
   resposta = NULL;
+  // Casa (2026-12-27): THE PHOTO OF AN EPISODE FROM ANOTHER HOST (MasterChef Italia: the addon's photo host did not resolve). The
+  // still of TMDB, then the other source's photo, then metahub's; the picture of the series is nobody's business here.
+  { const char *morta = "https://addon.invalid/puntata/4.jpg", *altra = "https://altra.example/s14e4.jpg", *sola = "https://addon.invalid/puntata/5.jpg";
+    arte_fonte_cache_limpar();
+    OK(arte_reserva_url(morta, s, sizeof s) == 0, "foto episodio: url non registrata");
+    OK(arte_reserva_foto_episodio(morta, "tt2352789", 14, 4, altra) == 1 && arte_reserva_foto_episodio(sola, "tt2352789:14:5", 14, 5, "") == 1, "foto episodio: registra");
+    resposta = "{\"movie_results\":[],\"tv_results\":[{\"id\":45016}]}"; respostaEp = "{\"still_path\":\"/quattro.jpg\"}";
+    OK(arte_reserva_url(morta, s, sizeof s) == 1 && !strcmp(s, "https://image.tmdb.org/t/p/original/quattro.jpg"), "foto episodio: prima TMDB");
+    respostaEp = "{\"still_path\":null}";
+    OK(arte_reserva_url(morta, s, sizeof s) == 1 && !strcmp(s, altra), "foto episodio: poi l'altra fonte");
+    OK(arte_reserva_url(sola, s, sizeof s) == 1 && !strcmp(s, "https://episodes.metahub.space/tt2352789/14/5/w780.jpg"), "foto episodio: poi metahub");
+    chave = "";
+    OK(arte_reserva_url(morta, s, sizeof s) == 1 && !strcmp(s, altra), "foto episodio: anche senza chiave TMDB");
+    chave = "CHAVE";
+    // An id from an addon, not from IMDb: only the other source is left, and with none there is nothing to keep.
+    OK(arte_reserva_foto_episodio("https://a.invalid/1.jpg", "kitsu:1376", 1, 1, altra) == 1 &&
+       arte_reserva_url("https://a.invalid/1.jpg", s, sizeof s) == 1 && !strcmp(s, altra), "foto episodio: id di un addon");
+    OK(arte_reserva_foto_episodio("https://a.invalid/2.jpg", "kitsu:1376", 1, 2, NULL) == 0, "foto episodio: nessuna altra strada");
+    // Far more episodes than the table holds: the last ones are still there, and nothing is lost of what they say.
+    for (int i = 1; i <= 9000; i++) { char u[80], v[80];
+      snprintf(u, sizeof u, "https://m.invalid/%d.jpg", i); snprintf(v, sizeof v, "https://n.example/%d.jpg", i);
+      arte_reserva_foto_episodio(u, "kitsu:9", 1 + i / 100, 1 + i % 100, v); }
+    int persi = 0;
+    for (int i = 8901; i <= 9000; i++) { char u[80], v[80];
+      snprintf(u, sizeof u, "https://m.invalid/%d.jpg", i); snprintf(v, sizeof v, "https://n.example/%d.jpg", i);
+      if (arte_reserva_url(u, s, sizeof s) != 1 || strcmp(s, v)) persi++; }
+    OK(persi == 0, "foto episodio: le ultime 100 restano");
+    resposta = respostaEp = NULL; }
   printf("%s\n", falhas ? "artereserva: FALHOU" : "artereserva: ok");
   return falhas ? 1 : 0;
 }

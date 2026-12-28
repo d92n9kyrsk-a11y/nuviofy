@@ -78,11 +78,11 @@ int vazao_host(const char *u, char *h, size_t n) {
 // 15-25, 1080p WEB-DL 5-10. The step uses the OPTIMUM, which already has the
 // headroom for the scene peak.
 const char *vazao_dica(int otimoKbps) {
-  if (otimoKbps >= 60000) return "Remux 4K deve tocar sem parar.";
-  if (otimoKbps >= 30000) return "4K WEB-DL e remux 1080p sem parar; remux 4K pode pausar.";
-  if (otimoKbps >= 15000) return "4K WEB-DL leve ou 1080p; evite remux.";
-  if (otimoKbps >= 6000) return "Prefira 1080p WEB-DL; 4K pode pausar.";
-  return "Prefira 720p ou 1080p leve.";
+  if (otimoKbps >= 60000) return "Esta TV aguenta até o 4K mais pesado";
+  if (otimoKbps >= 30000) return "O 4K normal toca bem, o mais pesado pode parar";
+  if (otimoKbps >= 15000) return "O 1080p e o 4K leve tocam bem";
+  if (otimoKbps >= 6000) return "Melhor o 1080p: o 4K pode parar";
+  return "Melhor o 720p ou um 1080p leve";
 }
 
 // ---------------------------------------------------------------------------

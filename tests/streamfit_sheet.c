@@ -38,6 +38,28 @@ int ctxhold_evento(CtxHold *h,const SDL_Event *e,int c) { (void)h;(void)e;(void)
 float txt_bloco(TxtEstilo e,const char *s,int r,int g,int b,float x,float y,float w,float lh,float alpha,int n) {
  (void)e;(void)r;(void)g;(void)b;(void)x;(void)y;(void)w;(void)n;(void)alpha;return s&&s[0]?lh:0;
 }
+// Casa (2026-12-28): titles and names are drawn by the _crua twins (text.h).
+float txt_bloco_crua(TxtEstilo e,const char *s,int r,int g,int b,float x,float y,float w,float lh,float alpha,int n) { return txt_bloco(e, s, r, g, b, x, y, w, lh, alpha, n); }
+// Casa (2026-12-27): the new sources screen (fontesnova.inc) and the language rule live in streams.c too. This fixture
+// checks the old sheet, so the new one stays off (stream_folha_nova is never called) and only has to link.
+AddEstado addons_estado(void) { return ADD_PRONTO; }
+int addons_ocupado(void) { return 0; }
+int ajustes_animacoes_reduzidas(void) { return 0; }
+const CatItem *cat_item(int i) { (void)i; return NULL; }
+int cat_id_stream(int i,int t,int e,char *dst,unsigned tam) { (void)i;(void)t;(void)e;if(tam)dst[0]=0;return 0; }
+int dados_gravar(const char *nome,const char *conteudo) { (void)nome;(void)conteudo;return 1; }
+char *dados_ler(const char *nome) { (void)nome;return NULL; }
+int debrid_sabido_fora(const char *hash) { (void)hash;return 0; }
+void debrid_tb_conferir_cedo(const char *const *hashes,int count) { (void)hashes;(void)count; }
+int debrid_tb_pronto(void) { return 0; }
+int fonteregra_no_escopo(const FonteRegraCfg *c,int plugin) { (void)c;(void)plugin;return 1; }
+int fontesmortas_tipo(const Stream *s) { (void)s;return 0; }
+int partes_arquivo_de(const char *alvo,PartesPonto *p) { (void)alvo;(void)p;return 0; }
+int partes_sessao_indice(void) { return -1; }
+int perfis_ativo(void) { return 1; }
+void player_episodio_atual(int *t,int *e) { if(t)*t=0;if(e)*e=0; }
+const char *player_id_canal(void) { return ""; }
+int player_indice(void) { return -1; }
 static int streamfitpassiva_test_ok(int v) { return v; }
 
 Uint32 SDL_GetTicks(void) { return (Uint32)fakeNow; }
@@ -139,12 +161,14 @@ TxtLinha txt_linha_corta(TxtEstilo e,const char *s,int r,int g,int b,int a,float
   if(drawnN<4){snprintf(drawn[drawnN].text,sizeof drawn[0].text,"%s",s);drawn[drawnN].room=room;drawn[drawnN++].w=l.w;}
   return l;
 }
+TxtLinha txt_linha_corta_crua(TxtEstilo e,const char *s,int r,int g,int b,int a,float room) { return txt_linha_corta(e, s, r, g, b, a, room); }
 void txt_desenhar_alpha(TxtLinha l,float x,float y,float a) {
   (void)a;for(int i=0;i<drawnN;i++) if(drawn[i].w==l.w && !drawn[i].y) {drawn[i].x=x;drawn[i].y=y;return;}
 }
 TxtLinha txt_linha(TxtEstilo estilo,const char *s,int r,int g,int b,int a) {
   (void)estilo;(void)r;(void)g;(void)b;(void)a;TxtLinha l={0};l.w=(int)strlen(s)*8;return l;
 }
+TxtLinha txt_linha_crua(TxtEstilo estilo,const char *s,int r,int g,int b,int a) { return txt_linha(estilo, s, r, g, b, a); }
 static Stream source(int id,long mb,uint64_t exact,int h) {
   Stream s={0};s.altura=h;s.mp4=1;s.fileIdx=-1;s.tamanhoMB=mb;s.tamanhoBytes=exact;
   snprintf(s.url,sizeof s.url,"https://media.invalid/%d.mp4",id);
@@ -345,8 +369,10 @@ static void threeSourceExample(void) {
   puts("AIOStreams example: PASS (Balanced=2, Maximum quality=2, Quick start=3; From addon=1 then2 then3 on failure)");
 }
 int main(void) {
-  Stream sources[5]={source(0,50000,sizeAt(50000),2160),source(1,10000,sizeAt(10000),2160),
-    source(2,10000,sizeAt(10000),2160),source(3,70000,0,2160),source(4,80000,sizeAt(50000),1080)};
+  // Casa (2026-12-27): heavy for the 20 Mbps network below but under the 40 Mbps ceiling of Balanced (23/12), which would
+  // put them at the bottom before any measurement: this section is about the measured network only.
+  Stream sources[5]={source(0,30000,sizeAt(38000),2160),source(1,10000,sizeAt(10000),2160),
+    source(2,10000,sizeAt(10000),2160),source(3,32000,0,2160),source(4,33000,sizeAt(38000),1080)};
   int speed[8]={20000,20000,20000,20000,20000,20000,20000,20000};
   streamfit_limpar();stream_definir_alvo("tt1");stream_fit_duracao("tt1",7200,SF_DUR_METADATA);
   stream_definir_lista(sources,5);stream_folha_abrir();

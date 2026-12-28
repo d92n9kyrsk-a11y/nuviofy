@@ -48,6 +48,7 @@ float gfx_poster_k(void) { return 1 / scale; }
 int cartazPadrao(void) { return 0; }
 float escalaCartazPadrao(void) { return 1; }
 float escalaDoAjuste(void) { return 1; }
+float colDeitadaK(void) { return 1; }
 float escalaPosterTelefone(void) { return 1; }
 int telefoneui_ativo(void) { return 0; }
 #define NV_PAD_CARTAZ_W 260
@@ -93,17 +94,18 @@ int main(void) {
 
 def rows():
     text = source('biblioteca.c')
-    defines = '\n'.join(line for line in text.splitlines() if re.match(r'#define BIB_(POSTER_H|TIT_GAP|LINHA_PASSO|FOCO_ESCALA)\s', line))
+    defines = '\n'.join(line for line in text.splitlines() if re.match(r'#define BIB_(POSTER_H|TIT_GAP|TIT_H|LINHA_PASSO|FOCO_ESCALA)\s', line))
     ccheck('''
 static float scale = 1;
 float gfx_poster_k(void) { return 1 / scale; }
+#define BIB_TV_OU(tv, other) (tv)   // Casa (26/12/2026): the TV, two title lines
 ''' + defines + '''
 int main(void) {
-  assert(fabsf(BIB_LINHA_PASSO - 422) < .001f);
+  assert(fabsf(BIB_LINHA_PASSO - 446) < .001f);
   float scales[] = {.85f,.9f,1,1.1f,1.2f,1.3f};
   for (int i = 0; i < 6; i++) {
     scale = scales[i];
-    float captionBottom = BIB_POSTER_H + BIB_TIT_GAP + 14 + 52;
+    float captionBottom = BIB_POSTER_H + BIB_TIT_GAP + 14 + BIB_TIT_H;
     float nextTop = BIB_LINHA_PASSO - BIB_POSTER_H * BIB_FOCO_ESCALA / 2;
     assert(nextTop >= captionBottom);
   }

@@ -331,6 +331,87 @@ static void persistence(const char *dir) {
   puts("settings: OFF/3 defaults, stable addon instances, save/reload, validation and failed-save rollback PASS");
 }
 
+// Casa (2026-12-27): the preferred audio (lingua 3) before the order of services and add-ons; a lower level only when no
+// route is left for a higher one, and then from the first service again.
+static void language_first(void) {
+  FonteFalhaConfig cfg = config(1, 1);
+  for (int i = 0; i < 4; i++) cfg.limites[i] = 3;
+  cfg.addon[0].limite = cfg.addon[1].limite = 5;
+  FonteFalhaCandidata c[] = {
+    candidate(1, 1, A, 0, "eng/0"), candidate(2, 1, B, 1, "ita/0"), candidate(3, 1, A, 0, "plain/0"),
+    candidate(4, 0, B, 1, "https://ita.invalid/x")};
+  c[0].lingua = 1; c[1].lingua = 3; c[2].lingua = 2; c[3].lingua = 3;
+  FonteFalhaSessao *s = session(&cfg, 3, -1);
+  attempt(s, c, 4, 1, 0, 2); attempt(s, c, 4, 1, 1, 2);
+  attempt(s, c, 4, 1, -1, 4);
+  attempt(s, c, 4, 1, 0, 3); attempt(s, c, 4, 1, 1, 3);
+  attempt(s, c, 4, 1, 0, 1); attempt(s, c, 4, 1, 1, 1);
+  status(s, c, 4, 1, FONTEFALHA_FIM); fontefalha_sessao_liberar(s);
+  s = session(&cfg, 3, 1);             // the person's own source first, then the language
+  attempt(s, c, 4, 1, 0, 1); attempt(s, c, 4, 1, 0, 2);
+  fontefalha_sessao_liberar(s);
+  for (int i = 0; i < 4; i++) c[i].lingua = 0;   // no language asked: add-on order, as always
+  s = session(&cfg, 3, -1);
+  attempt(s, c, 4, 1, 0, 1); attempt(s, c, 4, 1, 0, 3); attempt(s, c, 4, 1, 0, 2);
+  fontefalha_sessao_liberar(s);
+  // The last attempt of a service, or of an add-on, is for the source less sure of the audio (lingua 1, ready to play)...
+  FonteFalhaCandidata m[] = {
+    candidate(1, 1, A, 0, "ita1/0"), candidate(2, 1, A, 0, "ita2/0"), candidate(3, 1, A, 0, "ita3/0"),
+    candidate(4, 1, A, 0, "ita4/0"), candidate(5, 1, B, 1, "eng/0")};
+  for (int i = 0; i < 4; i++) m[i].lingua = 3;
+  m[4].lingua = 1;
+  cfg.addon[0].limite = cfg.addon[1].limite = 10;
+  s = session(&cfg, 3, -1);
+  attempt(s, m, 5, 1, 0, 1); attempt(s, m, 5, 1, 0, 2); attempt(s, m, 5, 1, 1, 1); attempt(s, m, 5, 1, 1, 2);
+  attempt(s, m, 5, 1, 0, 5); attempt(s, m, 5, 1, 1, 5);
+  status(s, m, 5, 1, FONTEFALHA_FIM); fontefalha_sessao_liberar(s);
+  // The add-ons are still answering: the kept place does not make the other service wait.
+  s = session(&cfg, 3, -1);
+  attempt(s, m, 5, 0, 0, 1); attempt(s, m, 5, 0, 0, 2); attempt(s, m, 5, 0, 1, 1);
+  fontefalha_sessao_liberar(s);
+  cfg.limites[0] = 10; cfg.addon[0].limite = 3; strcpy(m[4].addon, A); m[4].ordemAddon = 0;
+  s = session(&cfg, 1, -1);
+  attempt(s, m, 5, 1, 0, 1); attempt(s, m, 5, 1, 0, 2); attempt(s, m, 5, 1, 0, 5);
+  status(s, m, 5, 1, FONTEFALHA_FIM); fontefalha_sessao_liberar(s);
+  // ...not for one still to be downloaded (lingua 0), which comes after everything.
+  m[4].lingua = 0;
+  s = session(&cfg, 1, -1);
+  attempt(s, m, 5, 1, 0, 1); attempt(s, m, 5, 1, 0, 2); attempt(s, m, 5, 1, 0, 3);
+  status(s, m, 5, 1, FONTEFALHA_FIM); fontefalha_sessao_liberar(s);
+  cfg.limites[0] = 3; cfg.addon[0].limite = 10; m[0].lingua = 0; m[4].lingua = 1;
+  s = session(&cfg, 1, -1);
+  attempt(s, m, 5, 1, 0, 2); attempt(s, m, 5, 1, 0, 3); attempt(s, m, 5, 1, 0, 5);
+  fontefalha_sessao_liberar(s);
+  // A limit of one has no last place to keep.
+  cfg.limites[0] = 1; m[0].lingua = 3;
+  s = session(&cfg, 1, -1);
+  attempt(s, m, 5, 1, 0, 1); status(s, m, 5, 1, FONTEFALHA_FIM); fontefalha_sessao_liberar(s);
+  // Two sources equally sure of the audio: the heavy one waits for the light one, even behind a later add-on and with a
+  // direct link; it still comes before a source less sure of the audio.
+  { cfg.limites[0] = 3; cfg.addon[0].limite = cfg.addon[1].limite = 10;
+    FonteFalhaCandidata h[] = {
+      candidate(1, 1, A, 0, "itaheavy/0"), candidate(2, 0, B, 1, "https://italight.invalid/x"), candidate(3, 1, A, 0, "eng/0")};
+    h[0].lingua = 3; h[0].pesada = 1; h[1].lingua = 3; h[2].lingua = 1;
+    s = session(&cfg, 1, -1);
+    attempt(s, h, 3, 1, -1, 2); attempt(s, h, 3, 1, 0, 1); attempt(s, h, 3, 1, 0, 3);
+    status(s, h, 3, 1, FONTEFALHA_FIM); fontefalha_sessao_liberar(s);
+    // The kept last place compares the audio only: it is not spent on the heavy one.
+    FonteFalhaCandidata g[] = {
+      candidate(1, 1, A, 0, "l1/0"), candidate(2, 1, A, 0, "l2/0"), candidate(3, 1, A, 0, "l3/0"),
+      candidate(4, 1, A, 0, "heavy/0"), candidate(5, 1, B, 1, "eng/0")};
+    for (int i = 0; i < 4; i++) g[i].lingua = 3;
+    g[3].pesada = 1; g[4].lingua = 1;
+    s = session(&cfg, 1, -1);
+    attempt(s, g, 5, 1, 0, 1); attempt(s, g, 5, 1, 0, 2); attempt(s, g, 5, 1, 0, 5);
+    status(s, g, 5, 1, FONTEFALHA_FIM); fontefalha_sessao_liberar(s);
+    // No language asked: the weight changes nothing here, add-on order as always.
+    for (int i = 0; i < 3; i++) h[i].lingua = 0;
+    s = session(&cfg, 1, -1);
+    attempt(s, h, 3, 1, 0, 1); attempt(s, h, 3, 1, 0, 3); attempt(s, h, 3, 1, -1, 2);
+    fontefalha_sessao_liberar(s); }
+  puts("preferred audio before services and add-ons, last place kept, heavy after light PASS");
+}
+
 int main(int argc, char **argv) {
   assert(argc == 2);
   fontefalha_addon_chave("https://aio.invalid/same-name/secret-config-a/manifest.json", A, sizeof A);
@@ -340,6 +421,6 @@ int main(int argc, char **argv) {
   fontefalha_addon_chave("https://aio.invalid/same-name/secret-config-a/manifest.json", repeated, sizeof repeated);
   assert(strlen(A) == 32 && !strcmp(A, repeated) && strcmp(A, B) && strcmp(A, C));
   persistence(argv[1]); provider_first(); exhausted_and_partial(); first_counts_and_next_links();
-  duplicate_routes_and_urls(); direct_and_legacy(); manual_success(); snapshot_and_cancel();
+  duplicate_routes_and_urls(); direct_and_legacy(); manual_success(); snapshot_and_cancel(); language_first();
   puts("fontefalha: all policy and persistence regressions PASS"); return 0;
 }

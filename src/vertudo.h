@@ -23,6 +23,7 @@ typedef enum {
   VT_LAY_FILEIRAS,                // Casa (2026-12-18): Home-like rows, one per group of the catalog
   VT_LAY_N
 } VtLayout;
+#define VT_ARQUIVO_ESCOLHA "colecao-exibicao-p%d.txt"   // "<folder>\t<VtLayout>" per line, one file per profile
 void vertudo_colecao(const ColFolder *folder);
 
 // Opens with the catalog of a home row.
@@ -45,4 +46,8 @@ int  vertudo_pediu_menu(void);
 // Position of the focused card in the grid (tests: the focus returns to the same card
 // after the poster's menu).
 int  vertudo_foco(void);
+// Casa (2026-12-27): a studio logo of a title page opened this list: Back returns to that title. Call right after
+// vertudo_colecao; vertudo_pediu_titulo is 1 once, when the list closed with Back.
+void vertudo_devolver_ao_titulo(void);
+int  vertudo_pediu_titulo(void);
 #endif

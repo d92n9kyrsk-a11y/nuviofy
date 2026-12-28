@@ -47,15 +47,44 @@ typedef struct {
   const char *titulo;
   const char *genero;
   const char *meta;
+  // Casa (2026-12-27): the card as it is painted in this frame, whole: its panel or sheet, its zoom and the press included (`rect` is the
+  // picture alone). The poster menu's panel starts from here and comes back here.
+  GfxRect cartao;
+  GfxRect inteiro;  // the same at rest, without zoom or press: what a menu lines up with, or it would tremble with the spring
+  float raio;       // its corner, px
+  float anel;       // thickness of its focus ring, 0 = it has none, or not one a plain ring can stand for
+  float anelCor[3];
+  float pressao;    // 0..1: the light of the held OK is around it
+  int quadrado;     // a Highlight card (4:3): the panel keeps its picture
+  int naTela;       // the Home is on screen now: from the Library the same title must not start from a card nobody sees
 } HomeItem;
 
 int  home_iniciar(const char *dirArte);
 int  home_cartao_foco_por_cima(int indice); // repinta o cartao focado (menu do cartaz)
+// Casa (2026-12-27): home_ctx.inc. The menu takes the focused card: the next drawing of the Home leaves it out, and its titles go by `k`
+// (0..1) where the rectangles `q` (px of the screen) reach them. Then it paints it itself; `anel` 0 = without its focus ring. 0 when the
+// Home has no such card in this frame.
+void home_cartao_cobrir(int indice, const GfxRect *q, int n, float k);
+int  home_cartao_sopra(int indice, float alfa, int anel);
 int  home_item_focado(HomeItem *out);      // 0 if the focus has not been drawn yet
 // Rectangle (real screen) of the focused card in any row, stack and folder included. 0 with no focused card in this frame (highlight, empty row).
 int  home_ancora_foco(GfxRect *out);
 // Is there a row built? It lets the app know the catalog ARRIVED after startup, not only that it existed when opening.
 int  home_tem_fileiras(void);
+// Casa (2026-12-27): home_plano.inc. The rows this profile's Home had when it last settled, so that the next one gives each its place from
+// the first frame. homeplano.c keeps them on disk and says when a load begins (`dar`) and when nothing else is coming (`fim`).
+#define HOME_PLANO_MAX 96
+typedef struct {
+  char chave[192], titulo[96], catTipo[8];
+  int n, tipo, forma, estiloCol, tiposPastas, catalogo;   // catalogo = an add-on's: the queue may leave it out
+  float escala, fator;
+  int faltou;   // starts in a row in which its add-on did not answer (homeplano.c)
+} HomePlanoFila;
+void home_plano_dar(const HomePlanoFila *v, int n, int assinatura);
+void home_plano_fim(void);
+int  home_plano_ler(HomePlanoFila *v, int max, int *assinatura);   // 0 = not settled, nothing to keep
+int  home_plano_tem(const char *chave);
+int  home_plano_serve(const HomePlanoFila *p);   // may this row still come, with today's settings?
 void home_evento(const SDL_Event *e);
 void home_atualizar(float dt, Uint32 agora);
 // Stage: the veil over the whole screen with the light on the focused title; above everything on the home (the bar included), before the
@@ -122,6 +151,7 @@ int  home_quer_sair(void);
 // Casa (2026-12-23): 1 once when the person confirmed the exit with Back. home_quer_sair stays for the system quit.
 int  home_pediu_sair(void);
 int  home_pediu_abrir(void);   // OK pressionado: consome o pedido
+int  home_abriu_do_cartaz(void);   // Casa (2026-12-27): R82: that request came from a poster of the rows (not from the highlight); consumes it
 int  home_foco_retomada(void); // card focado e de retomada (OK nele toca)
 int  home_pediu_tocar(void);   // OK on a resume card with "OK on the card" = Resume
 int  home_pediu_menu(void);    // LEFT in the first column: calls the menu

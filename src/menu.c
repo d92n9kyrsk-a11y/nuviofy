@@ -171,6 +171,7 @@ static int visiveis(void) {
 #define NV_MENU_FOCOS_TV   (NV_MENU_FOCOS + NV_MENU_ST_MAX)
 
 static int   pediuTrocar = 0;
+static int   pediuPerfil = -1, pediuPerfilAj;   // Casa (2026-12-27): R85, the profile menu of the top bar
 static int   aberto  = 0;
 static int   destino = MENU_INICIO;
 static int   destinoAnt = MENU_INICIO;   // Casa (2026-12-15): see menu_destino_anterior
@@ -435,11 +436,14 @@ static void desenhaBarra(float e, float a, int focos, float entrada) {
   gfx_sem_recorte();
 }
 
+static void pfmZerar(void), pfmFechar(void), pfmAbrir(void), pfmAtualizar(float dt);
+static int pfmTecla(SDL_Keycode k, int repete);   // Casa (2026-12-27): menu_perfil.inc
 int menu_iniciar(void) {
 #ifdef NV_TOUCH_UI
   tvToqueLimpar();
 #endif
   aberto = 0; destino = MENU_INICIO; linha = MENU_INICIO; mudou = 0;
+  pfmZerar();
   desliza = 0.0f; expande = 0.0f; expandeV = 0.0f;
   for (int i = 0; i < MENU_N; i++) animFoco[i] = 0.0f;
   return 1;
@@ -475,7 +479,7 @@ static void menu_abrir_base(void) {
   buscaOk = buscaLongo = 0;
   sobre = semRail = 0;   // abertura comum; menu_abrir_sobre liga depois
 }
-void menu_fechar(void) { aberto = 0; linha = destino; }
+void menu_fechar(void) { pfmFechar(); aberto = 0; linha = destino; }
 static float tvPilAlfa = 1.0f, tvPilAlvo = 1.0f, tvAbre = 0.0f, tvAbreV = 0.0f;   // Apple TV bar (defined here for menu_abrir_lateral)
 static float latPilAlvo = 1.0f;
 static int latMedida;   // Casa (2026-12-12): the width of the side panel holds until the next opening
@@ -524,8 +528,8 @@ int menu_topo_posicao(int d) {
 }
 const char *menu_rotulo(int d) {
   // Casa (07/12/2026): Nuviofy names, as in Nuvio Arc.
-  // Casa (2026-12-11): the owner renamed Scout to "Discover" everywhere (key already translated).
-  if (ajustes_home_nuviofy() && d == MENU_EXPLORAR) return "Descobrir";
+  // Casa (2026-12-27): no special name for MENU_EXPLORAR any more. "Descobrir" only here gave the screen two names (the
+  // menu said one, its own title and Settings the other); now "Explorar" itself reads Discover / Scopri everywhere.
   if (ajustes_home_nuviofy() && d == MENU_GUIA) return "TV";
   return (d >= 0 && d < MENU_N) ? ROTULOS[d] : "";
 }
@@ -536,6 +540,9 @@ const char *menu_rotulo(int d) {
 static int tvPastaDoFoco(int foco);
 static int tvPastasTotal(const int **v);
 static void escolher(void) {
+  // Casa (2026-12-27): R85. In the top bar the profile circle opens its small menu right under it (menu_perfil.inc); the
+  // side menus still go to the choice screen.
+  if (linha == MENU_RODAPE && topo()) { pfmAbrir(); return; }
   escolheu = 1;
   if (linha >= MENU_ST0) {
     // Streaming folder (Dinamica layout): opens the collection, without switching tab.
@@ -559,6 +566,9 @@ int menu_pediu_trocar(void) { int p = pediuTrocar; pediuTrocar = 0; return p; }
 // Casa (2026-12-15): Settings > Profile showed the active profile and OK on it did nothing; the owner
 // expected the profile chooser. Settings asks for it through the same request the side menu uses.
 void menu_pedir_trocar(void) { pediuTrocar = 1; }
+// Casa (2026-12-27): R85, what was chosen in the profile menu of the top bar.
+int menu_pediu_perfil(void) { int i = pediuPerfil; pediuPerfil = -1; return i; }
+int menu_pediu_ajustes_perfil(void) { int p = pediuPerfilAj; pediuPerfilAj = 0; return p; }
 int menu_pediu_colecao(void) { int c = pediuColecao; pediuColecao = -1; return c; }
 int menu_pediu_spotlight(void) { int p = pediuSpot; pediuSpot = 0; return p; }
 
@@ -578,6 +588,7 @@ void menu_evento(const SDL_Event *e) {
   tvToqueLimpar();
 #endif
   SDL_Keycode k = e->key.keysym.sym;
+  if (pfmTecla(k, e->key.repeat)) return;   // Casa (2026-12-27): R85, the profile menu has the keys while it is open
   // OK on Buscar only arms; the firmware's repeat (holding OK sends separate KEYDOWNs)
   // does not re-arm it.
   if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && linha == MENU_BUSCAR) {
@@ -600,10 +611,10 @@ void menu_evento(const SDL_Event *e) {
     return;
   }
 
-  // Over the title page, RIGHT is the way back to it (owner, 03/10):
-  // choosing there would close the page just by leaving the bar.
-  if (k == SDLK_RIGHT && (sobre || lat)) { menu_fechar(); return; }
-  if (k == SDLK_RIGHT || k == SDLK_RETURN || k == SDLK_KP_ENTER) { escolher(); return; }
+  // Casa (2026-12-27): on every Home: Right closes the bar and only OK opens an entry. In Essential it opened whatever
+  // was under the cursor, so leaving the bar changed the screen.
+  if (k == SDLK_RIGHT) { menu_fechar(); return; }
+  if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { escolher(); return; }
   if (tvAtivo()) {
     // Order of the Apple TV bar: header (profile), Buscar, Inicio, ...
     int lista[NV_MENU_FOCOS_TV], n = tvOrdem(lista), p = 0, i;
@@ -639,7 +650,7 @@ void menu_atualizar(float dt, Uint32 agora) {
     lat = 0; tvPilAlvo = latPilAlvo; tvPilAlfa = 0.0f;
   }
   if (tvAtivo()) { tvAtualizar(dt); return; }
-  if (topo()) topoAtualizar(dt);
+  if (topo()) { topoAtualizar(dt); pfmAtualizar(dt); }
   // Collapsed and settled costs nothing: no spring, no loop over the destinations.
   // The shape (`expande`, underdamped spring) and the veil (`desliza`, straight ramp)
   // settle at different times; zeroing only "if desliza == 0" left a remainder of
@@ -681,12 +692,38 @@ void menu_atualizar(float dt, Uint32 agora) {
   }
 }
 
+// Casa (2026-12-27): THE BLUE DOT OF WHAT IS NEW on the Settings icon (novidades_ajustes.inc says when). The gear with a
+// bite (tools/icone-novita.py: same fractions of the 26 px icon) stops 3 px before the 14 px dot: empty space, no rim.
+// On an icon in the dark ink of a light selection the dot takes the darker blue. `perto` brings it closer to a gear
+// that leaves a margin in its file. Returns what is left for the whole gear.
+static float novidade;
+void menu_ajustes_novidade(float a) { novidade = a; }
+static void novidadePonto(float cx, float cy, float d, int escuro, float a) {
+  static const float COR[2][3] = { { 0.039f, 0.518f, 1.0f }, { 0.0f, 0.220f, 0.722f } };   // #0A84FF, #0038B8
+  const float *c = COR[escuro];
+  gfx_cor((GfxRect){cx - d * 0.5f, cy - d * 0.5f, d, d}, 0.5f, c[0], c[1], c[2], a * novidade);
+}
+static float novidadeIcone(const char *mordido, float perto, float cx, float cy, float s, float r, float g, float b, float a) {
+  const float k = s / 26.0f;
+  if (novidade <= 0.004f) return a;
+  gfx_icone((GfxRect){cx-s*.5f, cy-s*.5f, s, s}, mordido, r, g, b, a * novidade);
+  if (a > 0.0f) novidadePonto(cx + 13.0f * perto * k, cy - 11.0f * perto * k, 14.0f * k, r + g + b < 1.5f, fminf(1.0f, a / 0.72f));
+  return a * (1.0f - novidade);
+}
+// The same dot where Settings is a word (the homes other than Nuviofy and Opera): inside the right margin of its pill,
+// so nothing is measured again when it comes and goes.
+static void novidadePilula(int d, GfxRect p, float margem, float tinta, float a) {
+  if (d == MENU_AJUSTES && novidade * a > 0.004f)
+    novidadePonto(p.x + p.w - margem * 0.5f, p.y + p.h * 0.5f, fminf(14.0f, margem * 0.6f), tinta < 0.5f, a);
+}
+
 // Same vectors as the official sidebar, rasterized at build time and tinted by the shader.
 static void icone(int d, float cx, float cy, float s, float r, float g, float b, float a) {
   // `portal` is already an embedded SVG and reads as an entry to a discovery;
   // keeping the real icon avoids inventing an SDF glyph and duplicating the one for Busca.
   static const char *nomes[MENU_N] = {"menu_home", "portal", "menu_guide", "menu_search", "menu_library", "menu_agenda", "menu_profile", "menu_settings", "aj_film", "aj_tv-minimal-play", "aj_trophy"};   // Casa (2026-12-22): R38, trophy
   if (d < 0 || d >= MENU_N) return;
+  if (d == MENU_AJUSTES) a = novidadeIcone("menu_settings_nov", 0.8f, cx, cy, s, r, g, b, a);
   gfx_icone((GfxRect){cx-s*.5f, cy-s*.5f, s, s}, nomes[d], r, g, b, a);
 }
 
@@ -696,6 +733,7 @@ static void icone(int d, float cx, float cy, float s, float r, float g, float b,
 static void iconeTraco(int d, float cx, float cy, float s, float r, float g, float b, float a) {
   static const char *nomes[MENU_N] = {"mt_inicio", "mt_explorar", "mt_guia", "mt_busca", "mt_biblioteca", "mt_agenda", "mt_perfil", "mt_ajustes", "aj_film", "aj_tv-minimal-play", "aj_trophy"};   // Casa (2026-12-22): R38, trophy
   if (d < 0 || d >= MENU_N) return;
+  if (d == MENU_AJUSTES) a = novidadeIcone("mt_ajustes_nov", 1.0f, cx, cy, s, r, g, b, a);
   gfx_icone((GfxRect){cx-s*.5f, cy-s*.5f, s, s}, nomes[d], r, g, b, a);
 }
 
@@ -771,7 +809,7 @@ static void desenhaRodape(const MenuGeo *g, float e, float alpha, float foco, fl
     // reading floor at 3 m still accepts for a sentence.
     int emFoco = foco > 0.5f;
     int c = emFoco ? 255 : 243;
-    TxtLinha nome = txt_linha_corta(TXT_BODY, p ? p->nome : "Sua conta", c, c - (emFoco ? 0 : 1),
+    TxtLinha nome = txt_linha_corta_crua(TXT_BODY, p ? p->nome : i18n("Sua conta"), c, c - (emFoco ? 0 : 1),
                                     c - (emFoco ? 0 : 4), 255, txMax);
     TxtLinha acao = txt_linha_corta(TXT_CAPTION2, "Trocar de perfil", 243, 242, 239, 255, txMax);
     float alto = nome.h + MK(2.0f) + acao.h, y0 = cy - alto * 0.5f;
@@ -801,12 +839,64 @@ float menu_barra_borda(void) {
 }
 
 static void menu_desenharCorpo_(Uint32 agora);
+#ifdef NV_TOUCH_UI
+// Casa (2026-12-26): B56 (Reddit Nattan2222222, phone: "the search bar does not show"). Held upright the phone has no top bar
+// (ajustes_menu_topo is off in portrait) and the collapsed menu draws nothing: Search could only be reached with a swipe
+// from the left edge, which nothing on screen announces and which Android's own Back gesture takes first. The Home now
+// shows a small pill in that empty corner: menu and Search. Same material as the top bar and the clock island. Phone only
+// (layout_modo_mobile); never in the Dinamica layout, which has its own pill, nor next to a bar or a rail on screen.
+#define TEL_X      40.0f   // px of the REAL screen (short side 1080), like the island: they do not follow the menu's scale
+#define TEL_Y      NV_CHROME_TOP
+#define TEL_H      88.0f   // ends at 120: the rows without a highlight are cut at 132 (corteFileiras)
+#define TEL_BOTAO  104.0f  // width of each half
+#define TEL_ICONE  42.0f
+#define TEL_FOLGA  24.0f   // extra touch area around it, about 48 dp in all
+static int telHome;
+void menu_telefone_home(int naHome) { telHome = naHome; }
+static int telPilula(void) {
+  return layout_modo_mobile() && telHome && !tvAtivo() && !topo() && !railFixa() &&
+         (NV_LAYOUT_REAL_H > NV_LAYOUT_REAL_W || ajustes_nuv_sem_barra());
+}
+int menu_telefone_direita(float *x) {
+  if (!telPilula()) return 0;
+  *x = TEL_X + 2.0f * TEL_BOTAO;
+  return 1;
+}
+static void telAbrir(int a, int b) { (void)a; (void)b; ponteiro_borda_ativar(); }
+static void telBuscar(int a, int b) {
+  (void)a; (void)b;
+  if (aberto) return;
+  linha = MENU_BUSCAR;
+  escolher();
+}
+static void telDesenhar(void) {
+  float k = 1.0f / NV_MENU_ESCALA, a, cy;
+  GfxRect r;
+  if (!telPilula()) return;
+  a = 1.0f - anim_suave(limita01(desliza));   // it gives way to the panel and comes back with it
+  if (a <= 0.01f) return;
+  r = (GfxRect){ TEL_X * k, TEL_Y * k, 2.0f * TEL_BOTAO * k, TEL_H * k };
+  cy = r.y + r.h * 0.5f;
+  gfx_vidro_camada = 1; gfx_chrome(r, 0.5f, a); gfx_vidro_camada = 0;
+  gfx_icone((GfxRect){ r.x + (TEL_BOTAO - TEL_ICONE) * 0.5f * k, cy - TEL_ICONE * 0.5f * k, TEL_ICONE * k, TEL_ICONE * k },
+            "aj_menu", NV_MENU_FG_R, NV_MENU_FG_G, NV_MENU_FG_B, a);
+  iconeTraco(MENU_BUSCAR, r.x + TEL_BOTAO * 1.5f * k, cy, TEL_ICONE * k, NV_MENU_FG_R, NV_MENU_FG_G, NV_MENU_FG_B, a);
+  // Same condition as the edge swipe: nothing else on top of the Home. Registered after the invisible strip of the
+  // collapsed rail (28 px), so a touch near the edge at this height is the pill's.
+  if (aberto || !ponteiro_borda_registrada()) return;
+  ponteiro_alvo(0.0f, 0.0f, (TEL_X + TEL_BOTAO) * k, (TEL_Y + TEL_H + TEL_FOLGA) * k, NULL, telAbrir, 0, 0);
+  ponteiro_alvo((TEL_X + TEL_BOTAO) * k, 0.0f, (TEL_BOTAO + TEL_FOLGA) * k, (TEL_Y + TEL_H + TEL_FOLGA) * k, NULL, telBuscar, 0, 0);
+}
+#endif
 // Enlarged layer at the fixed factor of the menu (NV_MENU_ESCALA): the body draws in its
 // own virtual screen.
 void menu_desenhar(Uint32 agora) {
   float ant = gfx_escala();
   gfx_escala_sair(NV_MENU_ESCALA);   // FIXED factor, not the one of the Interface size
   menu_desenharCorpo_(agora);
+#ifdef NV_TOUCH_UI
+  telDesenhar();
+#endif
   gfx_escala_sair(ant);
 }
 static void menu_desenharCorpo_(Uint32 agora) {
@@ -1064,8 +1154,8 @@ static GfxRect tvPilula(void) {
 // Casa (2026-12-15): rectangle of the top bar track in REAL px, filled by topoAtualizar (that already measures the strip
 // every frame, so the screens asking for it pay nothing). 0 until the first update: the screens then use the fixed band.
 static float topoRetaCache[4];
-// Casa (2026-12-18): when the top bar was last really drawn (alpha > 0), its left edge and the right edge of the
-// profile circle, in REAL px, for Opera's clock island (menu_topo_esquerda).
+// Casa (2026-12-18): when the top bar was last really drawn (alpha > 0), its left edge and where the room to its left
+// starts, in REAL px (menu_topo_esquerda).
 static Uint32 topoVistoEm;
 static float topoVistoX, topoVistoAv, topoVistoXD;
 // Casa (2026-12-19): the right edge of the bar, same rules: the pill is centred again (ff5ae118a), so Opera's wide
@@ -1073,6 +1163,16 @@ static float topoVistoX, topoVistoAv, topoVistoXD;
 int menu_topo_direita(float *xd) {
   if (!topoVistoEm || SDL_GetTicks() - topoVistoEm > 150u) return 0;
   if (xd) *xd = topoVistoXD;
+  return 1;
+}
+// Casa (2026-12-27): R85, the clock's place: the height of the bar (circle and track), and the left edge of the profile
+// circle while the bar is there or on its way in; 0 as soon as it leaves, so the clock goes back to its corner with it.
+static float topoVistoPf;
+static unsigned topoVistoQ;   // the frame it was drawn in: one frame slower than 150 ms put the clock over the circle
+int menu_topo_perfil(float *x) {
+  if (!topoVistoEm || (SDL_GetTicks() - topoVistoEm > 150u && gfx_quadro_n - topoVistoQ > 1u)) return 0;
+  if (!(tvPilAlvo > 0.0f || aberto || desliza > 0.01f)) return 0;
+  if (x) *x = topoVistoPf;
   return 1;
 }
 int menu_topo_esquerda(float *x, float *avatarDir) {
@@ -1135,7 +1235,7 @@ static float latLargura(void) {
   gfx_escala_sair(NV_MENU_ESCALA);
   tvRelogio(hora, sizeof hora);
   for (i = 0; hora[i]; i++) if (hora[i] >= '0' && hora[i] <= '9') hora[i] = '8';   // the widest minute
-  larg = (float)txt_largura(TXT_PG_RELOGIO, p ? p->nome : "Sua conta") + 14.0f +
+  larg = (float)txt_largura_crua(TXT_PG_RELOGIO, p ? p->nome : i18n("Sua conta")) + 14.0f +
          (float)txt_largura(TXT_DET_META2, hora);
   for (i = 0; i < MENU_N; i++)
     if (tvMostra(tvOrd(i)) && (w = (float)txt_largura(TXT_TV_ROTULO, tvRotulo(tvOrd(i)))) > larg) larg = w;
@@ -1280,8 +1380,8 @@ static void tvCirculoPasta(const ColFolder *pf, float cx, float cy, float alfa) 
   }
 }
 
-static void tvAvatar(GfxRect av, float alfa) {
-  const ContaPerfil *p = perfis_item_ativo();
+// Casa (2026-12-27): R85, of any profile and in the given style: the profile menu shows them all.
+static void avatarDe(const ContaPerfil *p, GfxRect av, TxtEstilo es, float alfa) {
   // As the menu avatar: by the width it is drawn at (tex_obter_larg).
   GLuint tex = (p && p->avatarUrl[0]) ? tex_obter_larg(p->avatarUrl, av.w) : 0;
   if (tex) {
@@ -1294,10 +1394,11 @@ static void tvAvatar(GfxRect av, float alfa) {
     corAvatar(p ? p->corHex : NULL, &cr, &cg, &cb);
     gfx_cor(av, 0.5f, cr, cg, cb, alfa);
     tvIniciais(p ? p->nome : NULL, ini, sizeof ini);
-    { TxtLinha l = txt_linha(TXT_CAPTION2, ini, 255, 255, 255, 255);
+    { TxtLinha l = txt_linha(es, ini, 255, 255, 255, 255);
       txt_desenhar_alpha(l, av.x + (av.w - l.w) * 0.5f, av.y + (av.h - l.h) * 0.5f, alfa); }
   }
 }
+static void tvAvatar(GfxRect av, float alfa) { avatarDe(perfis_item_ativo(), av, TXT_CAPTION2, alfa); }
 
 // Darkens ONLY the left side: vertical bands of solid color with the alpha falling in small
 // steps until it vanishes at x ~ 900. Each pixel is painted ONCE and by the cheapest
@@ -1497,7 +1598,7 @@ static void tvDesenhar(void) {
       tvAvatar(av, ac);
       tvRelogio(hora, sizeof hora);
       rel = txt_linha(TXT_DET_META2, hora, cRel, cRel, cRel, 255);
-      nome = txt_linha_corta(TXT_PG_RELOGIO, p ? p->nome : "Sua conta", c, c, c, 255,
+      nome = txt_linha_corta_crua(TXT_PG_RELOGIO, p ? p->nome : i18n("Sua conta"), c, c, c, 255,
                              Q.x + Q.w - 24.0f - txt_largura_fixa(TXT_DET_META2, hora) - 16.0f - (Q.x + TV_PAD_X + TV_ROT_X));
       txt_desenhar_alpha(nome, Q.x + TV_PAD_X + TV_ROT_X, cyCab - nome.h * 0.5f, ac);
       txt_desenhar_alpha(rel, Q.x + Q.w - 24.0f - rel.w, cyCab - rel.h * 0.5f, ac);
@@ -1575,9 +1676,9 @@ static void tvDesenhar(void) {
 // TOP BAR (#461, ajustes_menu_topo; Moderna and Padrao layouts): the tab strip of
 // PlxNative (rust-modules/ui/src/widgets.rs, draw_tab_row,
 // TabStrip, Capsule; GPL-3.0-or-later, (c) 2026 Gleb Linnik and contributors,
-// commit 9d2777fe; see docs/CREDITS.md). The PROFILE is a standalone circle in the left corner,
+// commit 9d2777fe; see docs/CREDITS.md). The PROFILE is a standalone circle in the right corner,
 // the glass TRACK sits in the center embracing the pills (text label; Busca is a square pill
-// with only the icon, at the right end), and the clock island, in the right corner, shares the same
+// with only the icon, at the right end), and the clock island, just left of the profile circle, shares the same
 // center line with both. Closed it only appears on the HOME with the focus on the highlight
 // (home_topo_fracao, via menu_pilula_mostrar): on other screens the corner belongs to their title and the bar opens over it. With no fixed rail the content uses the full width.
 // ===========================================================================
@@ -1587,7 +1688,10 @@ static void tvDesenhar(void) {
 #define TP(v)          TK((v) * 0.9f)
 // A27: the track, the avatar chip and the clock island are one 60 px line
 // (NV_CHROME_*), the tab capsules 48 inside a 6 px inset, pad 22, gap 2.
-#define TOPO_X         TK(NV_CHROME_EDGE)
+// Casa (2026-12-27): R85, the profile circle was in the left corner. Now it is in the right one, and the clock stands
+// TOPO_PERFIL_VAO to its left (ilha.c, menu_topo_perfil).
+#define TOPO_PERFIL_VAO 16.0f       // px of the REAL screen
+#define TOPO_X         (NV_TELA_W - TK(NV_CHROME_EDGE) - TOPO_H)
 // Casa (2026-12-18): Opera's bar is Debrid Stream's 74 px line (profile circle and track), kept on the clock's
 // centre line (62) so the clock island stays aligned with it.
 #define TOPO_CHROME_H  (ajustes_home_opera() ? 74.0f : NV_CHROME_H)
@@ -1604,7 +1708,7 @@ static void tvDesenhar(void) {
 #define TOPO_VAO_MIN   TOPO_VAO
 #define TOPO_PAD_MIN   TP(10.0f)
 #define TOPO_TXT       TXT_BODY     // the body of the rail labels
-#define TOPO_RELOGIO   ((NV_ILHA_MARGEM_D * gfx_escala_ui_base() + ilha_relogio_largura() + 16.0f) / NV_MENU_ESCALA)
+#define TOPO_RELOGIO   ((NV_ILHA_MARGEM_D * gfx_escala_ui_base() + TOPO_CHROME_H + TOPO_PERFIL_VAO + ilha_relogio_largura() + 16.0f) / NV_MENU_ESCALA)
 
 // THE CAPSULES TRAVEL between the pills (their Capsule::step): a critically damped spring on the left
 // edge AND on the width (a wide pill becomes narrow without jumping) and another on the alpha, which is how it enters and leaves the row. The SELECTION one marks the page (destination), the FOCUS one follows the control. Stiffness 240
@@ -1614,6 +1718,8 @@ static void tvDesenhar(void) {
 #define TOPO_K_CAP_A   17.3205f     // sqrt(300)
 #define TOPO_POUSA_A   0.02f
 typedef struct { float x, vx, w, vw, a, va; int em; } TopoCapsula;
+float menu_topo_altura(void) { return TOPO_CHROME_H; }
+#include "menu_perfil.inc"
 static TopoCapsula topoSel = { .em = -1 }, topoFoc = { .em = -1 };
 
 // Items of the pill, from left to right: the destinations in enum order, and Busca last. The profile is not included: it is the standalone circle.
@@ -1654,11 +1760,12 @@ static int topoIndice(const int *ordem, int n, int id) {
   return -1;
 }
 
-// LEFT/RIGHT: the profile circle is the first in the row, the pill comes after.
+// LEFT/RIGHT: the pills, then the profile circle, the last on the right.
+// Casa (2026-12-27): R85, in every home: Nuviofy had no circle at all, and there the profile was only in the side panel.
 static void topoMover(int dir) {
   int ordem[NV_MENU_FOCOS + 1], n = 0, k, p = 0;
-  if (!ajustes_home_nuviofy() || ajustes_home_opera()) ordem[n++] = MENU_RODAPE;   // Nuviofy has no profile circle; Opera has it (Casa 2026-12-18)
-  n += topoLista(ordem + n);
+  n = topoLista(ordem);
+  ordem[n++] = MENU_RODAPE;
   for (k = 0; k < n; k++) if (ordem[k] == linha) p = k;
   p += dir;
   if (p >= 0 && p < n) linha = ordem[p];
@@ -1809,6 +1916,7 @@ static void topoDesenhar(void) {
   const int est = gfx_lg_estilo(1);
   topoDesenharEm();
   gfx_lg_estilo(est);
+  pfmDesenhar();   // Casa (2026-12-27): R85, the profile menu, over the bar
 }
 static void topoDesenharEm(void) {
   TopoTira t;
@@ -1828,9 +1936,10 @@ static void topoDesenharEm(void) {
   // and when closing it goes back there.
   a = fmaxf(tvPilAlfa, anim_suave(desliza));
   if (a > 0.01f) {   // Casa (2026-12-18): see menu_topo_esquerda
-    topoVistoEm = SDL_GetTicks();
+    topoVistoEm = SDL_GetTicks(); topoVistoQ = gfx_quadro_n;
     topoVistoX = (x0 - TOPO_TRILHA) * NV_MENU_ESCALA;
-    topoVistoAv = (TOPO_X + TOPO_H) * NV_MENU_ESCALA;
+    topoVistoAv = NV_CHROME_EDGE;   // Casa (2026-12-27): R85, nothing to the left of the pill any more
+    topoVistoPf = TOPO_X * NV_MENU_ESCALA;
     topoVistoXD = (g.x + g.w) * NV_MENU_ESCALA;   // Casa (2026-12-19): see menu_topo_direita
   }
   if (a <= 0.01f) {
@@ -1847,15 +1956,16 @@ static void topoDesenharEm(void) {
     ponteiro_alvo(g.x, g.y, g.w, g.h, NULL, NULL, 0, 0);
   }
   desenhaMaterial(&g, a);
-  if (!ajustes_home_nuviofy() || ajustes_home_opera()) {   // Casa (07/12/2026): Nuviofy has no profile circle; Opera has it, top left (2026-12-18)
-    desenhaMaterial(&gAv, a);
-    // The profile: the avatar is the size of a pill, inside its track circle
-    // (CHIP_D = TAB_PILL_H); on focus it gets the light ring.
-    fAv = focos ? animFoco[MENU_RODAPE] : 0.0f;
-    tvAvatar((GfxRect){ gAv.x + TOPO_TRILHA, gAv.y + TOPO_TRILHA, TOPO_PILULA_H, TOPO_PILULA_H }, a);
-    if (fAv > 0.01f) gfx_vidro_borda((GfxRect){ gAv.x, gAv.y, gAv.w, gAv.h }, 0.5f, .75f * fAv * a);
-    if (ponteiro_ativo() && a > 0.5f) ponteiro_alvo(gAv.x, gAv.y, gAv.w, gAv.h, ponteiroLinha, NULL, MENU_RODAPE, 0);
-  }
+  // Casa (2026-12-27): R85, in every home, Nuviofy included.
+  desenhaMaterial(&gAv, a);
+  // The profile: the avatar is the size of a pill, inside its track circle
+  // (CHIP_D = TAB_PILL_H); on focus it gets the light ring.
+  fAv = focos ? animFoco[MENU_RODAPE] : 0.0f;
+  tvAvatar((GfxRect){ gAv.x + TOPO_TRILHA, gAv.y + TOPO_TRILHA, TOPO_PILULA_H, TOPO_PILULA_H }, a);
+  // Casa (2026-12-27): R85: the glass border (1 px at a sixth of white, none with "Glass outline" off) did not show where
+  // the focus was. The focus here is a ring as in the approved picture, in the colour of the tabs' focus capsule.
+  if (fAv > 0.01f) gfx_anel((GfxRect){ gAv.x, gAv.y, gAv.w, gAv.h }, 0.5f, TK(NV_ANEL_FOCO), NV_R_FOCO_R, NV_R_FOCO_G, NV_R_FOCO_B, fAv * a);
+  if (ponteiro_ativo() && a > 0.5f) ponteiro_alvo(gAv.x, gAv.y, gAv.w, gAv.h, ponteiroLinha, NULL, MENU_RODAPE, 0);
   // Casa (2026-12-19): with glass on, the focus capsule is Liquid Glass UI's GlassLens (glass-tabs.tsx + glass-lens.tsx,
   // gfx_lg_lente_*): it rests as the solid capsule on the tab under the cursor and, when the cursor moves, travels to
   // the next one as their clear lens (refraction, magnify, dispersion), frosting again as it lands.
@@ -1919,6 +2029,7 @@ static void topoDesenharEm(void) {
     else {
       TxtLinha l = txt_linha_corta(TOPO_TXT, topoRotulo(i), 255, 255, 255, 255, t.rotMax);
       txt_desenhar_tom(l, r.x + (r.w - l.w) * 0.5f, y + (TOPO_PILULA_H - l.h) * 0.5f, tr, tg, tb, ta);
+      novidadePilula(i, r, t.pad, tr, a);
     }
   }
   gfx_sem_recorte();
@@ -1939,6 +2050,7 @@ static void topoDesenharEm(void) {
         else {
           TxtLinha l = txt_linha_corta(TOPO_TXT, topoRotulo(i), 255, 255, 255, 255, t.rotMax);
           txt_desenhar_tom(l, r.x + (r.w - l.w) * 0.5f, y + (TOPO_PILULA_H - l.h) * 0.5f, 0x12 / 255.0f, 0x13 / 255.0f, 0x16 / 255.0f, fa);
+          novidadePilula(i, r, t.pad, 0.0f, fa);
         }
       }
       gfx_sem_recorte();

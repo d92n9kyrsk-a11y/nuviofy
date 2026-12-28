@@ -1,41 +1,9 @@
-// Casa (2026-12-14): "CONTINUE WATCHING" ON THE NUVIOFY HOME, in the owner's three shapes
-// (ajustes_cw_visual): Pills, Episode and Panel. Included by home.c after the card drawing.
+// Casa (2026-12-14): "CONTINUE WATCHING" ON THE NUVIOFY HOME. Included by home.c after the card drawing.
 //
-// What the three share: the focused card zooms into a large 16:9 one with the episode's picture sharp and the
-// title, the episode and the time left written over its foot, the progress is a red bar along the whole
-// bottom edge, 1/15 of the card tall (owner's request, 2026-12-15), and the text boxes have fixed widths, so
-// nothing is measured again while the card moves. Pills and Episode open
-// in place (the springs of two neighbours add up to one, so the cards after them never bounce); in the
-// Panel the open card stays still and the titles travel through it.
-//
-// Casa (2026-12-15): a fourth shape, ZOOM, the new default (owner's items 22-23): none of the three convinced
-// him. The 16:9 card keeps its picture SHARP (no blurred foot, only a dark gradient low down to read the text),
-// grows 1.7x under the focus like Netflix/Apple TV, and the cards after it make room on the same spring.
+// Casa (2026-12-27): G610, the four shapes the owner chose (ajustes_cw_visual): Glass, Side by side, Large and Zoom, one
+// language for all. Opera's shape is drawn by home.c (operaCw). Pills, Episode and Panel are gone.
 
-#define CWN_PLAY      64.0f
-#define CWN_MARGEM    28.0f
-#define CWN_BARRA    (1.0f / 15.0f)   // of the card's height
 #define CWN_ARTE_W   560.0f   // one size of art for closed and open: never decoded twice
-#define CWN_LOGO_H    66.0f   // the title's logo box on the open card
-#define CWN_LOGO_W   340.0f
-#define CWN_LOGO_FH   46.0f   // Casa (2026-12-15): the logo box on the CLOSED zoom card (320x180)
-#define CWN_LOGO_FW  190.0f
-#define CWN_LOGO_EH   74.0f   // Casa (2026-12-16): the logo box ON the closed Episode card (288x162): owner wants it
-#define CWN_LOGO_EW  256.0f   //   readable from the couch; the height was the real cap (46 px left wide logos tiny)
-#define CWN_LOGO_ZH   82.0f   // Casa (2026-12-16): the same on the closed Zoom card (320x180)
-#define CWN_LOGO_ZW  288.0f
-#define CWN_LOGO_LW  260.0f   // Casa (2026-12-15): the logo box in Pills and Episode (two name lines tall)
-
-// Casa (2026-12-15): 1 when the title's logo is already a texture (the smaller one decoded counts).
-static int cwnTemLogo(const CatItem *ci, float maxW) {
-  const char *u = logotitulo_url(ci, maxW);
-  return u && tex_obter_logo_larg_qualquer(u, maxW) && tex_aspecto(u) > 0.01f;
-}
-// Casa (2026-12-15): the texts of Continue watching were too small to read from the sofa (owner). The capsule
-// ("New episode") and the "S1 E2" badge go from 15 px in a 26 px pill to 20 px bold in a 32 px one; the
-// pills' title takes up to two lines of 26 px bold (was one of 24) over a 24 px episode line (was 18).
-#define CWN_CHIP_H        32.0f
-#define CWN_PIL_NOME_LEAD 30.0f
 
 typedef struct {
   const CatItem *ci;    // what the card announces (the next episode, when the last one is over)
@@ -80,31 +48,12 @@ static void cwnArte(const CwCarta *k, GLuint t, GfxRect q, float raioPx, float a
     gfx_card_forcar_cover_atual = 0.0f;
   }
 }
-// The clip inside the row's: never above `corte`, which is where the rows begin.
-static void cwnRecorte(float x, float y, float w, float h, float corte) {
-  if (y < corte) { h -= corte - y; y = corte; }
-  if (x < 0.0f) { w += x; x = 0.0f; }
-  gfx_recorte(x, y, fmaxf(w, 0.0f), fmaxf(h, 0.0f));
-}
-// The progress: a red bar along the bottom edge, from side to side. It is the bottom strip of the card's own
-// rounded shape, so it follows the corners; on the pills the filling runs along the part that is not curve.
-static void cwnProgresso(GfxRect q, float raio, float p, float a, float corte) {
-  const float h = q.h * CWN_BARRA, y = q.y + q.h - h, v = raio - h * 0.5f;
-  const float beira = v > 0.0f ? raio - sqrtf(fmaxf(raio * raio - v * v, 0.0f)) : 0.0f;
-  if (p <= 0.0f || a <= 0.004f) return;
-  // Casa (2026-12-15): the owner's exact red, #E50914, over a see-through dark track for the part not seen.
-  cwnRecorte(q.x, y, q.w, h, corte);
-  gfx_cor(q, raio / q.h, 0.0f, 0.0f, 0.0f, 0.55f * a);
-  cwnRecorte(q.x, y, beira + (q.w - 2.0f * beira) * p + (p >= 0.995f ? beira : 0.0f), h, corte);
-  gfx_cor(q, raio / q.h, 229.0f / 255.0f, 9.0f / 255.0f, 20.0f / 255.0f, a);
-  gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte);
-}
 // Casa (2026-12-15): `maxW` = the widest the capsule may be (padding included). A longer translation is cut
 // with an ellipsis instead of spilling out of the card; the height is unchanged. Callers pass widths taken
 // from the CLOSED card, so the cut does not move while the card grows.
-static float cwnChip(const char *chave, float x, float y, float a, float maxW) {
-  TxtLinha t = txt_linha_corta(TXT_G20B, chave, 12, 13, 17, 255, fmaxf(maxW - 24.0f, 1.0f));
-  float w = t.w + 24.0f, h = CWN_CHIP_H;
+static float cwnChip(TxtEstilo st, float h, const char *chave, float x, float y, float a, float maxW) {
+  TxtLinha t = txt_linha_corta(st, chave, 12, 13, 17, 255, fmaxf(maxW - 24.0f, 1.0f));
+  float w = t.w + 24.0f;
   gfx_cor((GfxRect){ x, y, w, h }, 0.5f, 1, 1, 1, 0.94f * a);
   txt_desenhar_alpha(t, x + 12.0f, y + (h - t.h) * 0.5f, a);
   return w;
@@ -113,12 +62,6 @@ static const char *cwnNovoTexto(int novo) { return novo == 2 ? "Nova temporada" 
 
 static int cwnSerie(const CatItem *ci) {
   return !strcmp(ci->tipo, "series") && ci->temporada > 0 && ci->episodio > 0;
-}
-static void cwnEpisodio(const CatItem *ci, int comNome, char *dst, size_t cap) {
-  if (!cwnSerie(ci)) snprintf(dst, cap, "%s", i18n("Filme"));
-  else if (comNome && ci->nomeEpisodio[0])
-    snprintf(dst, cap, "S%d E%d  ·  %s", ci->temporada, ci->episodio, ci->nomeEpisodio);
-  else snprintf(dst, cap, "S%d E%d", ci->temporada, ci->episodio);
 }
 // "51 min left · ends at 23:27", "Up next", "Airs Oct 21".
 static void cwnTempo(const CatItem *ci, char *dst, size_t cap) {
@@ -149,153 +92,265 @@ static void cwnTempo(const CatItem *ci, char *dst, size_t cap) {
   snprintf(dst, cap, "%d%%", ci->progresso);
 }
 
-// The inside of the open card: three lines standing on the bar and the play button on the right.
-static void cwnAberta(const CwCarta *k, GfxRect q, float textoW, float a) {
-  char linha[288];
-  const float d = CWN_PLAY, tx = q.x + CWN_MARGEM;
-  const float base = q.y + q.h * (1.0f - CWN_BARRA) - 18.0f;
-  float ty, t3h, cx, cy;
-  TxtLinha t1, t2, t3;
-  if (!k->ci || a <= 0.004f) return;
-  t1 = txt_linha_corta(TXT_LOG_T34, k->ci->titulo, 255, 255, 255, 255, textoW);
-  cwnEpisodio(k->ci, 1, linha, sizeof linha);
-  // Casa (2026-12-15): episode line 24 px bold (was 21) and time line 24 px (was 19): read from the sofa.
-  t2 = txt_linha_corta(TXT_W20_24B, linha, 255, 255, 255, 255, textoW);
-  cwnTempo(k->ci, linha, sizeof linha);
-  t3 = txt_linha_corta(TXT_HERO_META_G, linha, 255, 255, 255, 255, textoW);
-  t3h = k->novo ? CWN_CHIP_H : t3.h;
-  // Casa (2026-12-15): the title's logo in place of its written name (owner's request). The box is fixed
-  // (CWN_LOGO_H whenever the title has a logo url), so nothing moves when the file arrives; until then, or
-  // without a logo, the name fills the same box.
-  const float logoW = fminf(textoW, CWN_LOGO_W);
-  const float h1 = logotitulo_url(k->ci, logoW) ? CWN_LOGO_H : t1.h;
-  ty = base - (h1 + t2.h + t3h + 12.0f);
-  cx = q.x + q.w - CWN_MARGEM - CWN_PLAY * 0.5f; cy = base - CWN_PLAY * 0.5f;
-  gfx_rect((GfxRect){ cx - d * 0.5f, cy - d * 0.5f, d, d }, 0, GFX_DISCO, 0, 0, 0, 0, 1, 1, 1, 0.95f * a);
-  { float l = 26.0f * d / CWN_PLAY;
-    gfx_rect((GfxRect){ cx - l * 0.5f + 2.0f, cy - l * 0.5f, l, l }, 0, GFX_PLAY, 0, 0, 0, 0,
-             11 / 255.0f, 12 / 255.0f, 16 / 255.0f, a); }
-  if (h1 == t1.h) txt_desenhar_alpha(t1, tx, ty, a);
-  else logotitulo_desenhar(k->ci, k->ci->titulo, TXT_LOG_T34, tx, ty, logoW, h1, textoW, a);
-  txt_desenhar_alpha(t2, tx, ty + h1 + 6.0f, 0.92f * a);
-  ty += h1 + t2.h + 12.0f;
-  if (k->novo) cwnChip(cwnNovoTexto(k->novo), tx, ty, a, textoW);
-  else txt_desenhar_alpha(t3, tx, ty, 0.80f * a);
+// Casa (2026-12-27): G610, THE FOUR SHAPES THE OWNER CHOSE (Glass, Side by side, Large, Zoom), one language: the
+// white play disc of the hero, the focus outline touching the card, corners of 24, texts of regras_ui.h (29 and 24
+// real px), "S1E4 · 32 min left", white progress instead of the fixed red.
+// `e` = one real pixel of these measures in the layer the home draws on (text layer and row size included).
+// Every inner clip nests in the row's (gfx_recorte_dentro), so nothing here needs to know where the rows begin.
+#define CWN_LOGO_Q 300.0f      // the only width the logo is asked at: closed and open share the texture
+#define NV_CW_LADO_COR 0.078f, 0.086f, 0.106f   // the panel of Side by side
+#define CWN_LINHA   36.0f      // the box of a line of text
+static float cwnMix(float a, float b, float t) { return a + (b - a) * t; }
+// 0..1 with a small bounce near the end (peak 1.08), stateless: it runs on the card's own spring.
+static float cwnBalzo(float t) {
+  t = anim_clamp(t, 0.0f, 1.0f) - 1.0f;
+  return fmaxf(0.0f, 1.0f + t * t * (2.5f * t + 1.5f));
 }
-// What lies between the sharp picture and the text: only the foot of the picture melts into its blurred copy
-// (in steps, too close to each other to be seen) and gets darker.
-#define CWN_FUSAO 8
-static void cwnPe(const CwCarta *k, GfxRect q, float raio, float a, float corte) {
-  GLuint b;
-  // A closed card asks for no blur; the shared cache has 16 places and the hero uses them too.
+static void cwnPlay(float cx, float cy, float d, float a) {
+  const float ic = d * 0.42f;
+  if (d < 2.0f || a <= 0.004f) return;
+  gfx_cor((GfxRect){ cx - d * 0.5f, cy - d * 0.5f, d, d }, 0.5f, NV_R_PLAY_DISCO, NV_R_PLAY_DISCO_A * a);
+  gfx_icone((GfxRect){ cx - ic * 0.42f, cy - ic * 0.5f, ic, ic }, "play", NV_R_PLAY_TINTA, a);
+}
+// Casa (2026-12-28): what comes here is a title or has already been through i18n, so it is not translated (again).
+static TxtLinha cwnTexto(TxtEstilo st, const char *s, float maxW) {
+  return txt_linha_corta_crua(st, s, 244, 242, 238, 255, fmaxf(maxW, 1.0f));
+}
+static void cwnEscrita(TxtLinha t, float x, float cy, float a) { txt_desenhar_alpha(t, x, cy - (float)t.h * 0.5f, a); }
+// A line uncovered from below inside its own box, from the point `da` of the opening on: no dissolve. It waits until the
+// logo has made room for it.
+static void cwnScopre(TxtLinha t, float x, float y, float e, float da, float ab, float a) {
+  const float linha = CWN_LINHA * e, h = fmaxf(linha, (float)t.h);   // the letters do not shrink with the Compact row
+  int antes[5];
+  if (ab <= da) return;
+  y -= (h - linha) * 0.5f;
+  gfx_recorte_dentro((GfxRect){ x - 1.0f, y, (float)t.w + 3.0f, h }, antes);
+  cwnEscrita(t, x, y + h * 0.5f + (1.0f - cwnPasso01((ab - da) / (1.0f - da))) * h * 1.1f, a);
+  gfx_recorte_volta(antes);
+}
+// The title's logo standing on `base`, one size open or closed; the written name, never wider than `tw`,
+// only when there is no logo: one on its way leaves the place empty (G609, logoattesa.h).
+static void cwnMarca(const CatItem *ci, float x, float base, float bw, float bh, float tw, float a) {
+  const char *u = logotitulo_url(ci, CWN_LOGO_Q);
+  const GLuint t = u ? tex_obter_logo_larg_qualquer(u, CWN_LOGO_Q) : 0;
+  const float asp = t ? tex_aspecto(u) : 0.0f;
+  float pn, p;
+  logotitulo_passo(ci, u, CWN_LOGO_Q, asp > 0.01f, &pn, &p);
   if (a <= 0.004f) return;
-  b = k->tex ? gfx_desfocado(k->tex, k->arte) : 0;
-  if (b) {
-    const float y0 = q.h * 0.44f, dy = q.h * 0.22f / CWN_FUSAO;
-    for (int i = 1; i <= CWN_FUSAO; i++) {
-      const float y = y0 + dy * (float)(i - 1), h = i == CWN_FUSAO ? q.h - y : dy;
-      cwnRecorte(q.x, q.y + y, q.w, h, corte);
-      cwnArte(k, b, q, raio, a * k->aArte * cwnPasso01((float)i / CWN_FUSAO) * 0.92f);
-    }
-    gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte);
+  const float lead = 34.0f;
+  const float alto = pn > 0.0f && (float)txt_largura_crua(TXT_R_SECAO, ci->titulo) > tw
+                   ? txt_bloco_corta_crua(TXT_R_CORPO_B, ci->titulo, 244, 242, 238, 0.0f, 0.0f, tw, lead, 0.0f, 2) : 0.0f;
+  // A long name takes two lines, never the three dots first. The card does not grow with the letters: at the largest text two
+  // lines may not fit under its top edge, and only then the name stays on one.
+  if (alto > 0.0f && alto <= bh * 1.3f) {
+    txt_bloco_corta_crua(TXT_R_CORPO_B, ci->titulo, 244, 242, 238, x, base - alto, tw, lead, a * pn, 2);
+  } else if (pn > 0.0f) {
+    const TxtLinha n = cwnTexto(alto > 0.0f ? TXT_R_CORPO_B : TXT_R_SECAO, ci->titulo, tw);
+    cwnEscrita(n, x, base - (float)n.h * 0.5f, a * pn);
   }
-  gfx_veu_base(q, raio / q.h, 0.80f, 0.66f * a);
+  if (asp > 0.01f) {
+    float w = fminf(bw, tw), h = w / asp;   // Casa (2026-12-28): a wide logo stops where the name would, inside the smaller card
+    if (h > bh) { h = bh; w = h * asp; }
+    gfx_tex_aspect_atual = 0.0f;
+    gfx_rect((GfxRect){ x, base - h, w, h }, t, tex_marca_escura(u) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0.0f, 1, 1, 1, a * p);
+  }
 }
-
-// Casa (2026-12-15): the ZOOM foot. The picture stays sharp: only one dark gradient from the bottom edge, a
-// little taller and darker as the card opens (ab) so the three lines of the open card read on any picture.
-// No blurred copy is asked for, so this shape also spares the shared blur cache and the frame.
-static void cwnPeZoom(GfxRect q, float raio, float ab, float aA) {
-  // Casa (2026-12-16): taller and a bit darker when closed, for the bigger logo (was 0.42 / 0.50).
-  gfx_veu_base(q, raio / q.h, 0.60f + 0.06f * ab, 0.58f + 0.26f * aA);
+static void cwnDurata(int min, int longa, char *dst, size_t cap) {
+  if (min >= 60) snprintf(dst, cap, i18n(longa ? "%d h %02d min restantes" : "%d h %02d min"), min / 60, min % 60);
+  else snprintf(dst, cap, i18n(longa ? "%d min restantes" : "%d min"), min);
 }
-
-static void cwnFechada(const CwCarta *k, int vis, GfxRect q, float raio, float a, float corte) {
-  char linha[288];
-  if (!k->ci || a <= 0.004f) return;
-  if (vis == AJ_CW_VISUAL_PILULAS) {
-    const float mini = 180.0f * q.h / 150.0f, tx = q.x + mini + 24.0f;
-    // Casa (2026-12-15): the text width comes from the CLOSED height, not from q.h, which grows while the
-    // card opens: measured on q.h, the cut ("...") moved at every frame and each cut was a new text texture.
-    const float miniFechada = 180.0f * cwvMedida(CWV_H) / 150.0f;
-    float tw = larguraDe(FILEIRA_CONTINUE) - miniFechada - 24.0f - 30.0f, ty;
-    TxtLinha t2;
-    char l1[256], l2[256];
-    float h2, ye;
-    cwnRecorte(q.x, q.y, fminf(mini, q.w), q.h, corte);
-    cwnArte(k, k->texClara, (GfxRect){ q.x, q.y, mini + raio, q.h }, raio, a * k->aArte);
-    cwnRecorte(q.x, q.y, q.w, q.h, corte);
-    cwnEpisodio(k->ci, 1, linha, sizeof linha);
-    t2 = txt_linha_corta(TXT_HERO_META_G, linha, 255, 255, 255, 255, tw);
-    h2 = k->novo ? CWN_CHIP_H : t2.h;
-    // Casa (2026-12-15): the block always reserves TWO title lines and is centred on that, so the episode line
-    // stands at the same height on every card; a one-line title sits right on top of it (bottom-anchored).
-    ty = q.y + (q.h - 2.0f * CWN_PIL_NOME_LEAD - 6.0f - h2) * 0.5f;
-    ye = ty + 2.0f * CWN_PIL_NOME_LEAD + 6.0f;
-    // Casa (2026-12-15): the title's LOGO in place of the written name on every shape, not only Zoom (owner:
-    // "why are there no title logos on Continue watching?"). It fills the two-line box the name reserves, so
-    // nothing below it moves; until the logo is decoded, or without one, the name stays as it was.
-    if (cwnTemLogo(k->ci, fminf(tw, CWN_LOGO_LW)))
-      logotitulo_desenhar(k->ci, "", TXT_V2_LN_B, tx, ty, fminf(tw, CWN_LOGO_LW), 2.0f * CWN_PIL_NOME_LEAD, 0.0f, a);
-    else {
-      nomeQuebra(TXT_V2_LN_B, k->ci->titulo, tw, l1, sizeof l1, l2, sizeof l2);
-      nomeAbaixo(TXT_V2_LN_B, CWN_PIL_NOME_LEAD, k->ci->titulo, 255, 255, 255,
-                 tx, ye - 6.0f - (l2[0] ? 2.0f : 1.0f) * CWN_PIL_NOME_LEAD, tw, 0, a);
+// What the card says: `curta` "32 min", `longa` "32 min left", `fim` "Ends at 00:40" (or empty).
+typedef struct { char ep[24], curta[64], longa[96], fim[64], nome[256]; } CwDizer;
+static void cwnDizer(const CwCarta *k, CwDizer *d) {
+  const CatItem *ci = k->ci;
+  memset(d, 0, sizeof *d);
+  if (cwnSerie(ci)) {
+    snprintf(d->ep, sizeof d->ep, "S%dE%d", ci->temporada, ci->episodio);
+    snprintf(d->nome, sizeof d->nome, "%s", ci->nomeEpisodio);
+  }
+  if (k->novo) snprintf(d->curta, sizeof d->curta, "%s", i18n(cwnNovoTexto(k->novo)));
+  else if (ci->progresso > 0 && ci->restanteMin > 0) {
+    const time_t t = time(NULL) + (time_t)ci->restanteMin * 60;
+    struct tm lt;
+    char hh[8];
+    cwnDurata(ci->restanteMin, 0, d->curta, sizeof d->curta);
+    cwnDurata(ci->restanteMin, 1, d->longa, sizeof d->longa);
+    localtime_r(&t, &lt);
+    snprintf(hh, sizeof hh, "%02d:%02d", lt.tm_hour, lt.tm_min);
+    snprintf(d->fim, sizeof d->fim, i18n("Termina às %s"), hh);
+  } else cwnTempo(ci, d->curta, sizeof d->curta);
+  if (!d->longa[0]) snprintf(d->longa, sizeof d->longa, "%s", d->curta);
+}
+static void cwnUnisci(char *dst, size_t cap, const char *a, const char *b) {
+  snprintf(dst, cap, "%s%s%s", a, a[0] && b[0] ? NV_R_SEP : "", b);
+}
+// The glass capsule that fills up with the progress; `disco` = the play disc grown at its left end (0 = none).
+static void cwnCapsula(GfxRect q, float prog, float disco, float e, float a) {
+  // Casa (2026-12-27): the soft front is a plain rectangle, so it only starts where the capsule is already straight (half its
+  // height): started inside the curve its corners stuck out by two pixels on a title barely begun. Hence the least filling.
+  const float d = q.h * anim_clamp(disco, 0.0f, 1.0f), cheio = fmaxf(d + (q.w - d) * prog, q.h * 0.5f + fminf(12.0f * e, q.h * 0.27f));
+  const float ponta = fminf(36.0f * e, cheio - q.h * 0.5f);
+  if (a <= 0.004f) return;
+  gfx_cor(q, 0.5f, NV_R_CAPSULA, NV_R_CAPSULA_A * a);
+  if (prog > 0.0f) {
+    int antes[5];
+    // The front of the filling is soft over its last 36 px; near the round ends it stays inside the capsule.
+    const int morbida = prog < 0.995f && ponta > 4.0f * e && cheio <= q.w - q.h * 0.15f;
+    // Both halves are clipped at the SAME place, counted from the left of the screen: the clip cuts its width to whole
+    // pixels, and counted from the capsule it left a dark line of one pixel between them.
+    const float taglio = q.x + (prog >= 0.995f ? q.w + 2.0f : morbida ? cheio - ponta : cheio);
+    gfx_recorte_dentro((GfxRect){ 0.0f, q.y - 2.0f, taglio, q.h + 4.0f }, antes);
+    gfx_cor(q, 0.5f, NV_R_CHEIO, NV_R_CHEIO_A * a);
+    gfx_recorte_volta(antes);
+    if (morbida) {
+      gfx_recorte_dentro((GfxRect){ taglio, q.y - 2.0f, ponta + 2.0f, q.h + 4.0f }, antes);
+      gfx_rect((GfxRect){ taglio - 1.0f, q.y, ponta + 1.0f, q.h }, 0, GFX_VEU_CSS, 0.0f, 2.0f, 1.0f, 0.0f, NV_R_CHEIO, NV_R_CHEIO_A * a);
+      gfx_recorte_volta(antes);
     }
-    if (k->novo) cwnChip(cwnNovoTexto(k->novo), tx, ye, a, tw);
-    else txt_desenhar_alpha(t2, tx, ye, 0.78f * a);
-    gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte);
-  } else if (vis == AJ_CW_VISUAL_EPISODIO) {
-    TxtLinha e;
-    float ew;
-    cwnRecorte(q.x, q.y, q.w, q.h, corte);
-    cwnEpisodio(k->ci, 0, linha, sizeof linha);
-    // Casa (2026-12-15): the "S1 E2" badge in 20 px bold (was 15) in a 32 px pill.
-    e = txt_linha(TXT_G20B, linha, 255, 255, 255, 255);
-    ew = e.w + 22.0f;
-    gfx_cor((GfxRect){ q.x + 12.0f, q.y + 10.0f, ew, CWN_CHIP_H }, 10.0f / CWN_CHIP_H, 0, 0, 0, 0.60f * a);
-    txt_desenhar_alpha(e, q.x + 23.0f, q.y + 10.0f + (CWN_CHIP_H - e.h) * 0.5f, a);
-    if (k->novo) cwnChip(cwnNovoTexto(k->novo), q.x + 12.0f + ew + 8.0f, q.y + 10.0f, a,
-                        larguraDe(FILEIRA_CONTINUE) - 12.0f - ew - 8.0f - 12.0f);
-    gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte);
-    // Casa (2026-12-15): the title's LOGO now sits ON the picture, bottom-left, standing on the progress bar over a
-    // soft dark gradient, as on the Zoom card (owner: no names or logos UNDER the card). Fixed box
-    // (CWN_LOGO_FW x CWN_LOGO_FH); the written name fills the same box until the logo arrives or when there is none.
-    { const float tw = larguraDe(FILEIRA_CONTINUE) - 2.0f * 16.0f;
-      // Casa (2026-12-16): bigger box (owner: logo still too small) and the logo STANDS on the bar: the box
-      // height follows the logo's own aspect, so a thin wide logo does not float in the middle of the picture.
-      const float lw = fminf(tw, CWN_LOGO_EW), base = q.y + q.h * (1.0f - CWN_BARRA) - 8.0f;
-      const char *lu = logotitulo_url(k->ci, lw);
-      const float asp = lu && tex_obter_logo_larg_qualquer(lu, lw) ? tex_aspecto(lu) : 0.0f;
-      const float bh = asp > 0.01f ? fminf(CWN_LOGO_EH, lw / asp) : 40.0f;
-      gfx_veu_base(q, raio / q.h, 0.62f, 0.70f * a);
-      cwnRecorte(q.x, q.y, q.w, q.h, corte);
-      logotitulo_desenhar(k->ci, k->ci->titulo, TXT_W20_24B, q.x + 16.0f, base - bh, lw, bh, tw, a);
-      gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte); }
-  } else if (vis == AJ_CW_VISUAL_ZOOM) {
-    // Casa (2026-12-15): the closed zoom card only says WHICH title it is (an episode still alone is often not
-    // recognisable), on the gradient, standing on the bar. The width comes from the CLOSED card, never q.w, so
-    // the cut does not change (and no new text texture is made) while the card grows and this fades out.
-    const float tw = larguraDe(FILEIRA_CONTINUE) - 2.0f * 16.0f;
-    // Casa (2026-12-15): the title's LOGO instead of the written name (owner's request, seen on the TV), in a
-    // FIXED box (CWN_LOGO_FW x CWN_LOGO_FH, aspect kept) standing on the bar. Until the logo arrives, or when
-    // the title has none, the name is drawn left-aligned in the SAME box (logotitulo_desenhar), so the swap moves
-    // nothing and has no fade. The box never reaches the "New episode" chip, which sits at the top-left.
-    // Casa (2026-12-16): bigger box (owner: logos still small on Zoom too), standing on the bar like Episode.
-    const float lw = fminf(tw, CWN_LOGO_ZW), base = q.y + q.h * (1.0f - CWN_BARRA) - 8.0f;
-    const char *lu = logotitulo_url(k->ci, lw);
-    const float asp = lu && tex_obter_logo_larg_qualquer(lu, lw) ? tex_aspecto(lu) : 0.0f;
-    const float bh = asp > 0.01f ? fminf(CWN_LOGO_ZH, lw / asp) : 40.0f;
-    cwnRecorte(q.x, q.y, q.w, q.h, corte);
-    // Casa (2026-12-15): the written fallback in 24 px bold (was 20), same box.
-    logotitulo_desenhar(k->ci, k->ci->titulo, TXT_W20_24B, q.x + 16.0f, base - bh, lw, bh, tw, a);
-    if (k->novo) cwnChip(cwnNovoTexto(k->novo), q.x + 12.0f, q.y + 10.0f, a, larguraDe(FILEIRA_CONTINUE) - 24.0f);
-    gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte);
-  } else if (k->novo) cwnChip(cwnNovoTexto(k->novo), q.x + 10.0f, q.y + q.h - CWN_CHIP_H - 10.0f, a,
-                           larguraDe(FILEIRA_CONTINUE) - 20.0f);
+  }
+  cwnPlay(q.x + d * 0.5f, q.y + q.h * 0.5f, q.h * disco, a);   // from the left end, so it never touches the text
+}
+// The common progress: a white bar 6 tall with round ends over a faint track.
+static void cwnBarra(float x, float y, float w, float e, float p, float a) {
+  const float h = 6.0f * e;
+  if (p <= 0.0f || a <= 0.004f || w < h) return;
+  gfx_cor((GfxRect){ x, y, w, h }, 0.5f, NV_R_CHEIO, NV_R_CHEIO_A * a);
+  gfx_cor((GfxRect){ x, y, fmaxf(w * p, h), h }, 0.5f, NV_R_FOCO_R, NV_R_FOCO_G, NV_R_FOCO_B, a);
+}
+// Casa (2026-12-27): the cards stand ON the row: one height, open or closed, so nothing here changes size. In Glass and Side the capsule
+// is 48 tall and its text 29 in both states; opening adds the play disc and the word "left".
+#define CWN_CAPS   48.0f
+#define CWN_LOGO_H 60.0f
+// What the capsule says. `ab` 0 = the short text; opening, the disc pushes it to the right and "left" is uncovered. A language that
+// writes "left" before the number has no common start: there it changes halfway. `lw` = the closed capsule, `W` = the open one.
+static void cwnCapsulaDiz(const CwCarta *k, const CwDizer *d, GfxRect c, float lw, float W, float disco, float ab, float e, float a) {
+  const float tx = c.x + 18.0f * e + c.h * fminf(disco, 1.0f), spazio = W - c.h - 36.0f * e;
+  const int comum = !strncmp(d->longa, d->curta, strlen(d->curta));
+  char s[96 + 24 + 8];
+  int dentro[5];
+  TxtLinha b, t;
+  float v;
+  cwnCapsula(c, k->prog, disco, e, a);
+  cwnUnisci(s, sizeof s, d->ep, d->curta);
+  b = cwnTexto(TXT_R_CORPO, s, lw - 36.0f * e);
+  if (ab < 0.002f) { cwnEscrita(b, tx, c.y + c.h * 0.5f, a); return; }
+  cwnUnisci(s, sizeof s, d->ep, d->longa);
+  t = cwnTexto(TXT_R_CORPO, s, 4000.0f);
+  if ((float)t.w > spazio) {   // large letters or a long language: "left" goes, never the three dots
+    cwnUnisci(s, sizeof s, d->ep, d->curta);
+    t = cwnTexto(TXT_R_CORPO, s, spazio);
+  }
+  if (ab < (comum ? 0.35f : 0.5f)) t = b;
+  v = comum ? cwnMix((float)b.w, (float)t.w, cwnPasso01((ab - 0.35f) / 0.65f)) : (float)t.w;
+  gfx_recorte_dentro((GfxRect){ tx - 1.0f, c.y, fmaxf(fminf(v + 2.0f, c.x + c.w - 14.0f * e - tx), 0.0f), c.h }, dentro);
+  cwnEscrita(t, tx, c.y + c.h * 0.5f, a);
+  gfx_recorte_volta(dentro);
+}
+// Everything over the picture. `lw`,`W` = the closed and the open width: what belongs to the open card stands still while the edge uncovers it.
+static void cwnDentro(const CwCarta *k, int vis, GfxRect q, float lw, float W, float raio, float e, float ab, float a) {
+  const float giu = q.y + q.h, disco = cwnBalzo((ab - 0.35f) / 0.65f);
+  CwDizer d;
+  char s[288];
+  TxtLinha t;
+  int antes[5];
+  if (!k->ci || a <= 0.004f) return;
+  cwnDizer(k, &d);
+  // A little larger than the card: the clip cuts to whole pixels and left a bright thread of picture at the edge.
+  gfx_recorte_dentro((GfxRect){ q.x - 2.0f, q.y - 2.0f, q.w + 5.0f, q.h + 5.0f }, antes);
+  if (vis == AJ_CW_VISUAL_VIDRO) {
+    const float m = 12.0f * e, h = CWN_CAPS * e;
+    gfx_veu_base(q, raio / q.h, 0.80f, 0.74f * a);   // the same open or closed: the picture stays in sight
+    cwnMarca(k->ci, q.x + 24.0f * e, giu - 70.0f * e, CWN_LOGO_Q * e, CWN_LOGO_H * e, lw - 48.0f * e, a);
+    cwnCapsulaDiz(k, &d, (GfxRect){ q.x + m, giu - m - h, q.w - 2.0f * m, h }, lw - 2.0f * m, W - 2.0f * m, disco, ab, e, a);
+  } else if (vis == AJ_CW_VISUAL_LADO) {
+    // Closed, it is the Glass card. The picture never moves nor grows: the panel comes out from its right side. What the closed
+    // card says leaves whole, pushed down through the edge, while the shade over the picture lightens.
+    const float sai = cwnPasso01(ab / 0.45f), desce = sai * 150.0f * e, px = q.x + lw + 24.0f * e, pw = W - lw - 52.0f * e;
+    if (sai < 0.999f) {
+      const float m = 12.0f * e, h = CWN_CAPS * e;
+      int dentro[5];
+      const GfxRect arte = { q.x, q.y, lw, q.h };
+      gfx_veu_base(arte, raio / q.h, 0.80f, 0.74f * a * (1.0f - sai));
+      if (sai > 0.0f) gfx_recorte_dentro(arte, dentro);
+      cwnMarca(k->ci, q.x + 24.0f * e, giu - 70.0f * e + desce, CWN_LOGO_Q * e, CWN_LOGO_H * e, lw - 48.0f * e, a);
+      cwnCapsulaDiz(k, &d, (GfxRect){ q.x + m, giu - m - h + desce, lw - 2.0f * m, h }, lw - 2.0f * m, 0.0f, 0.0f, 0.0f, e, a);
+      if (sai > 0.0f) gfx_recorte_volta(dentro);
+    }
+    if (px < q.x + q.w - raio) {
+      // The capsule grows with the edge of the card, always whole and 28 px inside it; the edge uncovers the logo and the line.
+      const float ch = CWN_CAPS * e, larg = fminf(pw, q.x + q.w - 28.0f * e - px), alt = fminf(ch, larg);
+      int dentro[5];
+      // Kept off the round corner while the card opens (the clip is square): 0.3 of the radius is where the arc passes.
+      gfx_recorte_dentro((GfxRect){ q.x, q.y, q.w - raio * 0.3f, q.h - raio * 0.3f }, dentro);
+      cwnMarca(k->ci, px, giu - 114.0f * e, CWN_LOGO_Q * e, 48.0f * e, pw, a);
+      // The episode, or when a film ends.
+      if (d.nome[0] || d.fim[0]) cwnScopre(cwnTexto(TXT_R_CORPO_B, d.nome[0] ? d.nome : d.fim, pw), px, giu - 108.0f * e, e, 0.80f, ab, a);
+      gfx_recorte_volta(dentro);
+      if (alt > 2.0f)
+        cwnCapsulaDiz(k, &d, (GfxRect){ px, giu - 18.0f * e - (ch + alt) * 0.5f, larg, alt }, pw, pw, cwnBalzo((ab - 0.50f) / 0.50f),
+                      fmaxf(ab, 0.01f), e, a);
+    }
+  } else if (vis == AJ_CW_VISUAL_GRANDE) {
+    // Already big at rest: opening sideways only lengthens the bar and brings up the play disc.
+    gfx_veu_base(q, raio / q.h, 0.70f, 0.78f * a);
+    cwnMarca(k->ci, q.x + 24.0f * e, giu - 58.0f * e, CWN_LOGO_Q * e, 66.0f * e, lw - 48.0f * e, a);
+    cwnUnisci(s, sizeof s, d.ep, d.curta);
+    t = cwnTexto(TXT_R_APOIO, s, k->prog > 0.0f ? 300.0f * e : lw - 48.0f * e);
+    cwnEscrita(t, q.x + 24.0f * e, giu - 32.0f * e, 0.92f * a);
+    { const float bw = q.w - 66.0f * e - (float)t.w;
+      cwnBarra(q.x + q.w - 24.0f * e - bw, giu - 35.0f * e, bw, e, k->prog, a); }
+    cwnPlay(q.x + q.w - 56.0f * e, giu - 90.0f * e, 64.0f * e * disco, a);
+  } else {   // Zoom
+    // The logo keeps its size and makes room for the two lines; a title not begun has no bar to stay clear of.
+    const float m = 24.0f * e, riposo = k->prog > 0.0f ? 38.0f : 24.0f;
+    gfx_veu_base(q, raio / q.h, cwnMix(0.64f, 0.96f, ab), cwnMix(0.62f, 0.84f, ab) * a);
+    cwnMarca(k->ci, q.x + m, giu - cwnMix(riposo, 106.0f, ab) * e, CWN_LOGO_Q * e, CWN_LOGO_H * e, lw - 2.0f * m, a);
+    if (k->novo && ab < 0.55f) {   // the open card says it in its second line: the chip leaves whole, through the top
+      int dentro[5];
+      if (ab > 0.0f) gfx_recorte_dentro(q, dentro);
+      cwnChip(TXT_R_APOIO, 40.0f * e, cwnNovoTexto(k->novo), q.x + 12.0f * e, q.y + 12.0f * e - cwnPasso01(ab / 0.55f) * 56.0f * e, a, lw - 24.0f * e);
+      if (ab > 0.0f) gfx_recorte_volta(dentro);
+    }
+    if (ab > 0.0f) {
+      const float larg = W - 128.0f * e;
+      // A film has no episode to name: how much is left takes that line, and when it ends stays under it.
+      if (d.ep[0]) cwnUnisci(s, sizeof s, d.ep, d.nome); else snprintf(s, sizeof s, "%s", d.longa);
+      cwnScopre(cwnTexto(TXT_R_CORPO_B, s, larg), q.x + m, giu - 102.0f * e, e, 0.80f, ab, a);
+      if (d.ep[0]) cwnUnisci(s, sizeof s, d.longa, d.fim); else snprintf(s, sizeof s, "%s", d.fim);
+      t = cwnTexto(TXT_R_APOIO, s, 4000.0f);
+      if ((float)t.w > larg) { cwnUnisci(s, sizeof s, d.curta, d.fim); t = cwnTexto(TXT_R_APOIO, s, larg); }
+      cwnScopre(t, q.x + m, giu - 68.0f * e, e, 0.80f, ab, 0.85f * a);
+      cwnPlay(q.x + q.w - 56.0f * e, giu - 74.0f * e, 64.0f * e * disco, a);
+    }
+    cwnBarra(q.x + m, giu - 24.0f * e, q.w - 2.0f * m, e, k->prog, a);
+  }
+  gfx_recorte_volta(antes);
+}
+// The picture of Side by side: it stands still, whole, and melts to the right into the panel.
+static void cwnArteLado(const CwCarta *k, GfxRect q, float lw, float raio, float e, float ab) {
+  const GfxRect arte = { q.x, q.y, lw, q.h };
+  const float s = 110.0f * e * ab, v = ab > 0.002f ? 1.0f : 0.0f;   // solid as soon as it shows: the page never comes through
+  gfx_cor(q, raio / q.h, NV_CW_LADO_COR, v);
+  if (k->aArte < 0.999f)
+    gfx_cor(arte, raio / q.h, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f);
+  cwnArte(k, k->texClara, arte, raio, k->aArte);
+  if (s > 1.0f)
+    gfx_rect((GfxRect){ arte.x + arte.w - s, q.y, s + 1.0f, q.h }, 0, GFX_VEU_CSS, 0.0f, 3.0f, 1.0f, 0.0f, NV_CW_LADO_COR, v);
 }
 
-static void cwnPublicar(const CwCarta *k, GfxRect q) {
+// Casa (2026-12-27): the card in focus, with all it takes to paint it once more: the poster menu takes it over (home_ctx.inc).
+typedef struct {
+  int tem, r, vis;
+  GfxRect q;
+  float lw, W, raio, e, ab, dip, foco;   // `dip` the press, `foco` 0..1 the ring
+  CwCarta k;
+  char arte[NV_TEX_URL_MAX];
+} CwFoco;
+static CwFoco cwnFoco;
+static GfxRect cwnEncolhe(GfxRect q, float k) {
+  return (GfxRect){ q.x + q.w * (1.0f - k) * 0.5f, q.y + q.h * (1.0f - k) * 0.5f, q.w * k, q.h * k };
+}
+static void cwnPublicar(const CwCarta *k, GfxRect q, float dip, float raio, float anel, float pressao) {
   const CatItem *ci = cat_item_exato(k->idx);
   itemFoco.indice = k->idx;
   itemFoco.rect   = q;
@@ -304,6 +359,9 @@ static void cwnPublicar(const CwCarta *k, GfxRect q) {
   itemFoco.genero = ci ? ci->genero : NULL;
   itemFoco.meta   = ci ? ci->meta : NULL;
   publicarItemFoco();
+  itemFoco.cartao = cwnEncolhe(q, dip);   // Casa (2026-12-27)
+  itemFoco.raio = raio * dip; itemFoco.anel = anel * dip; itemFoco.pressao = pressao;
+  itemFoco.anelCor[0] = itemFoco.anelCor[1] = itemFoco.anelCor[2] = 1.0f;
 }
 static float cwnEntra(int r, float ordem, Uint32 agora) {
   if (!filEntraEm[r]) return 1.0f;
@@ -316,145 +374,73 @@ static int cwnPedido(float x, float w, float vel) {
   return (vel > 0.0f && x > NV_TELA_W) || (vel < 0.0f && x < 0.0f) ? 3 : 2;
 }
 
-static GfxRect cwnEncolhe(GfxRect q, float k) {
-  return (GfxRect){ q.x + q.w * (1.0f - k) * 0.5f, q.y + q.h * (1.0f - k) * 0.5f, q.w * k, q.h * k };
+// One card, whole. A clip set by the caller is lost when it is pressed (gfx_sem_transformar).
+static void cwnPinta(const CwFoco *f, int anel) {
+  const CwCarta *k = &f->k;
+  const GfxRect q = f->q;
+  const int preme = f->dip < 0.9995f;
+  if (preme) gfx_transformar(q.x + q.w * 0.5f, q.y + q.h * 0.5f, f->dip, 0.0f, 0.0f);
+  if (f->vis == AJ_CW_VISUAL_LADO) cwnArteLado(k, q, f->lw, f->raio, f->e, f->ab);
+  else {
+    if (k->aArte < 0.999f)
+      gfx_cor(q, f->raio / q.h, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f);
+    cwnArte(k, k->texClara, q, f->raio, k->aArte);
+  }
+  cwnDentro(k, f->vis, q, f->lw, f->W, f->raio, f->e, f->ab, 1.0f);
+  veuFileira(f->r, q, f->raio / q.h);   // Casa (2026-12-17): row without the focus at 70% (home.c)
+  // Casa (2026-12-26): the outline setting holds here too; the card opens, and that marks it
+  if (anel && f->foco > 0.01f && ajustes_borda_foco())
+    gfx_anel_fora(q, f->raio / q.h, 0.0f, NV_R_CARD_FOCO_BORDA * f->e, 1, 1, 1, f->foco);
+  if (preme) gfx_sem_transformar();
 }
 static void desenhaContinuaNuv(int r, float cardY, float corte, float grupoFil, Uint32 agora) {
-  static CwCarta k;   // one at a time: each card is loaded, drawn and forgotten
+  static CwFoco f;   // one at a time: each card is loaded, drawn and forgotten, but for the one in focus (cwnFoco)
+  CwCarta *const k = &f.k;
   const int vis = ajustes_cw_visual(), n = fileiras[r].n;
-  const float passo = passoFil(r), lw = larguraFil(r), H = alturaAbertaCw(r);
+  const float passo = passoFil(r), lw = larguraFil(r);
   const float esc = lw / larguraDe(FILEIRA_CONTINUE);   // the row's own size (Compact/Large)
-  const float W = cwvMedida(CWV_AW) * esc, hc = cwvMedida(CWV_H) * esc;
-  const float raioF = cwvMedida(CWV_RAIO) * esc, raioA = cwvMedida(CWV_ARAIO) * esc;
+  const float W = cwvMedida(CWV_AW) * esc, h = cwvMedida(CWV_H) * esc, raio = cwvMedida(CWV_RAIO) * esc;
+  // Casa (2026-12-27): `e` = one real pixel of the measures.
+  const float e = gfx_poster_k() * esc;
   const int naFila = !focoHero && foco.fileira == r;
   // The card gives way under the finger as a block, by two thirds of what the posters do: it is a big one.
   const float dip = naFila ? 1.0f - (1.0f - okEscala()) * 0.66f : 1.0f;
-  const float textoW = W - CWN_MARGEM * 2.0f - CWN_PLAY - 20.0f;
   if (n < 1 || passo <= 0.0f) return;
   tex_grade_movendo(fabsf(velX[r]) > 120.0f);
   tex_grade_velocidade(velX[r] / passo);
 
-  if (vis != AJ_CW_VISUAL_PAINEL) {
-    float soma = 0.0f;
-    for (int c = 0; c < n; c++) {
-      const float ab = anim_clamp(cwZoom[r][c], 0.0f, 1.0f);
-      float x = homeFileiraX(r, c) + soma, w = lw + (W - lw) * ab, h = hc + (H - hc) * ab;
-      const float raio = raioF + (raioA - raioF) * ab;
-      const int emFoco = naFila && foco.coluna == c;
-      float entra, aF, aA;
-      GfxRect q;
-      soma += (W - lw) * ab;
-      if (x > NV_TELA_W + lw * 1.5f) break;
-      if (x + w < -lw * 1.5f && !emFoco) continue;
-      tex_pedido_fora(emFoco ? 0 : cwnPedido(x, w, velX[r]));
-      entra = cwnEntra(r, (float)c - scrollX[r] / passo, agora);
-      gfx_opacidade_grupo = grupoFil * entra;
-      q = (GfxRect){ x, cardY + (1.0f - entra) * NV_ENTRA_DY, w, h };
-      cwnCarregar(&k, r, c, agora);
-      alvoCard(q.x, q.y, q.w, q.h, r, c);
-      if (emFoco) cwnPublicar(&k, q);
-      // The blurred copies of the cards one key away are made while nothing moves.
-      // Casa (2026-12-15): not for Zoom, which never draws them.
-      if (vis != AJ_CW_VISUAL_ZOOM && naFila && k.tex && abs(c - foco.coluna) <= 1) (void)gfx_desfocado(k.tex, k.arte);
-      if (x + w < 0.0f || x > NV_TELA_W) continue;
-      if (emFoco && dip < 0.9995f) gfx_transformar(q.x + q.w * 0.5f, q.y + q.h * 0.5f, dip, 0.0f, 0.0f);
-      aF = 1.0f - cwnPasso01(ab / 0.55f);
-      aA = cwnPasso01((ab - 0.20f) / 0.60f);
-      if (vis == AJ_CW_VISUAL_PILULAS) {
-        if (aA < 0.999f) {
-          gfx_cor(q, raio / q.h, 1, 1, 1, 0.06f * (1.0f - aA));
-          gfx_anel(q, raio / q.h, 1.5f, 1, 1, 1, 0.16f * (1.0f - aA));
-        }
-        if (aA > 0.004f) {
-          gfx_cor(q, raio / q.h, 0.11f, 0.115f, 0.13f, aA);
-          cwnArte(&k, k.texClara, q, raio, aA * k.aArte);
-        }
-      } else {
-        if (k.aArte < 0.999f)
-          gfx_cor(q, raio / q.h, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f);
-        cwnArte(&k, k.texClara, q, raio, k.aArte);
-      }
-      if (vis == AJ_CW_VISUAL_ZOOM) cwnPeZoom(q, raio, ab, aA);   // Casa (2026-12-15): sharp picture, gradient only
-      else cwnPe(&k, q, raio, aA, corte);
-      cwnFechada(&k, vis, q, raio, aF, corte);
-      cwnProgresso(q, raio, k.prog, 1.0f, corte);
-      veuFileira(r, q, raio / q.h);   // Casa (2026-12-17): row without the focus at 70% (home.c)
-      if (aA > 0.004f) {
-        cwnRecorte(q.x, q.y, q.w, q.h, corte);
-        cwnAberta(&k, q, textoW, aA);
-        gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte);
-      }
-      { const int pil = vis == AJ_CW_VISUAL_PILULAS;
-        const float an = animFoco[r][c];
-        if (an > 0.01f && ajustes_borda_foco())   // Casa (2026-12-26): the outline setting holds here too; the card opens, and that marks it
-          gfx_anel_fora(q, raio / q.h, pil ? 4.0f : 5.0f, pil ? 3.0f : 4.0f, 1, 1, 1, (pil ? 0.90f : 1.0f) * an); }
-      if (emFoco && gfx_transformado()) { gfx_sem_transformar(); gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte); }
-      if (emFoco && cliqueNoCard(r, c)) desenhaClique(cwnEncolhe(q, dip), raio * dip, corte);
-      if (emFoco && pressaoNoCard(r, c)) desenhaAnelPressao(cwnEncolhe(q, dip), raio * dip, corte);
+  float soma = 0.0f;
+  for (int c = 0; c < n; c++) {
+    const float ab = anim_clamp(cwZoom[r][c], 0.0f, 1.0f);
+    float x = homeFileiraX(r, c) + soma, w = lw + (W - lw) * ab;
+    const int emFoco = naFila && foco.coluna == c;
+    float entra;
+    int coperta;
+    GfxRect q;
+    soma += (W - lw) * ab;
+    if (x > NV_TELA_W + lw * 1.5f) break;
+    if (x + w < -lw * 1.5f && !emFoco) continue;
+    tex_pedido_fora(emFoco ? 0 : cwnPedido(x, w, velX[r]));
+    entra = cwnEntra(r, (float)c - scrollX[r] / passo, agora);
+    gfx_opacidade_grupo = grupoFil * entra;
+    q = (GfxRect){ x, cardY + (1.0f - entra) * NV_ENTRA_DY, w, h };
+    cwnCarregar(k, r, c, agora);
+    alvoCard(q.x, q.y, q.w, q.h, r, c);
+    if (emFoco) cwnPublicar(k, q, dip, raio, ajustes_borda_foco() ? NV_R_CARD_FOCO_BORDA * e : 0.0f, pressaoNoCard(r, c) ? okAnelA : 0.0f);
+    if (x + w < 0.0f || x > NV_TELA_W) continue;
+    f.r = r; f.vis = vis; f.q = q; f.lw = lw; f.W = W; f.raio = raio; f.e = e; f.ab = ab;
+    f.dip = emFoco ? dip : 1.0f; f.foco = animFoco[r][c];
+    coperta = emFoco && cobreCard(k->idx);
+    if (!coperta) cwnPinta(&f, 1);
+    if (emFoco) {   // Casa (2026-12-27): kept for the poster menu, with nothing in it that the next card writes over
+      cwnFoco = f; cwnFoco.tem = 1;
+      if (k->ci == &k->copia) cwnFoco.k.ci = &cwnFoco.k.copia;
+      if (k->arte) { snprintf(cwnFoco.arte, sizeof cwnFoco.arte, "%s", k->arte); cwnFoco.k.arte = cwnFoco.arte; }
+      if (f.dip < 0.9995f) gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte);
     }
-  } else {
-    // PANEL. `p` is the title in the panel, with a fraction while it travels.
-    const float p = anim_clamp(scrollX[r] / passo, 0.0f, (float)(n - 1));
-    const float ab = anim_clamp(animFocoFil[r], 0.0f, 1.0f), x0 = homeConteudoX() + bordaX(r);
-    const float pw = lw + (W - lw) * ab, ph = hc + (H - hc) * ab, raio = raioF + (raioA - raioF) * ab;
-    const float entra0 = cwnEntra(r, 0.0f, agora);
-    const GfxRect painel = { x0, cardY + (H - ph) * 0.5f + (1.0f - entra0) * NV_ENTRA_DY, pw, ph };
-    const float aA = cwnPasso01((ab - 0.25f) / 0.65f), folga = passo - lw + 2.0f * ab;
-    int c0 = (int)p;
-    // The titles still to come, first: the next one slides in under the panel.
-    for (int c = c0 + 1; c < n; c++) {
-      const float d = (float)c - p, x = x0 + pw + folga + (d - 1.0f) * passo;
-      float entra;
-      GfxRect q;
-      if (x > NV_TELA_W + passo * 2.0f) break;
-      tex_pedido_fora(cwnPedido(x, lw, velX[r]));
-      entra = cwnEntra(r, d, agora);
-      gfx_opacidade_grupo = grupoFil * entra;
-      q = (GfxRect){ x, cardY + (H - hc) * 0.5f + (1.0f - entra) * NV_ENTRA_DY, lw, hc };
-      cwnCarregar(&k, r, c, agora);
-      alvoCard(q.x, q.y, q.w, q.h, r, c);
-      if (naFila && k.tex && c - foco.coluna == 1) (void)gfx_desfocado(k.tex, k.arte);
-      if (x > NV_TELA_W) continue;
-      if (k.aArte < 0.999f)
-        gfx_cor(q, raioF / q.h, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f);
-      cwnArte(&k, k.texClara, q, raioF, k.aArte);
-      cwnProgresso(q, raioF, k.prog, 1.0f, corte);
-      cwnFechada(&k, vis, q, raioF, 1.0f, corte);
-    }
-    gfx_opacidade_grupo = grupoFil * entra0;
-    tex_pedido_fora(0);
-    if (dip < 0.9995f) gfx_transformar(painel.x + pw * 0.5f, painel.y + ph * 0.5f, dip, 0.0f, 0.0f);
-    gfx_cor(painel, raio / ph, 0.075f, 0.078f, 0.09f, 1.0f);
-    for (int c = c0; c <= c0 + 1 && c < n; c++) {
-      const float d = (float)c - p, aq = cwnPasso01(1.0f - fabsf(d));
-      const GfxRect cont = { x0 + d * pw, painel.y, pw, ph };
-      if (aq <= 0.0f) continue;
-      cwnCarregar(&k, r, c, agora);
-      // The ground melts from one picture to the other in place; what is written travels.
-      cwnArte(&k, k.texClara, painel, raio, (c > c0 ? aq : 1.0f) * k.aArte);
-      cwnPe(&k, painel, raio, aA * (c > c0 ? aq : 1.0f), corte);
-      cwnProgresso(painel, raio, k.prog, aq, corte);
-      if (aA < 0.999f) cwnFechada(&k, vis, painel, raio, (1.0f - aA) * aq, corte);
-      if (aA > 0.004f) {
-        cwnRecorte(painel.x, painel.y, painel.w, painel.h, corte);
-        cwnAberta(&k, cont, textoW, aA);
-        gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte);
-      }
-    }
-    if (naFila && foco.coluna < n) {
-      cwnCarregar(&k, r, foco.coluna, agora);
-      alvoCard(painel.x, painel.y, painel.w, painel.h, r, foco.coluna);
-      cwnPublicar(&k, painel);
-      if (foco.coluna > 0) {   // and the one on the way back
-        const char *u = arte_por_identidade(fileiraItemIndice(&fileiras[r], foco.coluna - 1), 3);
-        GLuint t = u ? tex_obter_larg(u, CWN_ARTE_W * gfx_poster_k()) : 0;
-        if (t) (void)gfx_desfocado(t, u);
-      }
-    }
-    if (animFocoFil[r] > 0.01f && ajustes_borda_foco()) gfx_anel_fora(painel, raio / ph, 5.0f, 4.0f, 1, 1, 1, ab);
-    if (gfx_transformado()) { gfx_sem_transformar(); gfx_recorte(0.0f, corte, NV_TELA_W, NV_TELA_H - corte); }
-    if (naFila && cliqueNoCard(r, foco.coluna)) desenhaClique(cwnEncolhe(painel, dip), raio * dip, corte);
-    if (naFila && pressaoNoCard(r, foco.coluna)) desenhaAnelPressao(cwnEncolhe(painel, dip), raio * dip, corte);
+    if (coperta) continue;
+    if (emFoco && cliqueNoCard(r, c)) desenhaClique(cwnEncolhe(q, dip), raio * dip, corte);
+    if (emFoco && pressaoNoCard(r, c)) desenhaAnelPressao(cwnEncolhe(q, dip), raio * dip, corte);
   }
   gfx_opacidade_grupo = grupoFil;
   tex_pedido_fora(0);

@@ -19,7 +19,14 @@ static void ordered(HeroCopyLayout p, float btnH, float btnGap,
 
 int main(void) {
   assert(NV_FT_HERO_SIN == 22 && NV_LD_HERO_SIN == 30);
-  assert(heroSinEstilo() == TXT_HERO_SIN && heroSinEntrelinha() == 30);
+  // Casa (2026-12-27): Opera (the factory Home) and the largest highlight size have plot steps of their own; the rest
+  // follows "Large plot". This block is the one of the styles the coherent highlight does not cover.
+  if (ajustes_home_opera()) assert(heroSinEstilo() == TXT_SINOPSE_28 && heroSinEntrelinha() == 40);
+  else if (ajustes_hero_tamanho() == 2) assert(heroSinEstilo() == TXT_SINOPSE_28 && heroSinEntrelinha() == 38);
+  else {
+    assert(heroSinEstilo() == (ajustes_hero_sinopse_grande() ? TXT_HERO_SIN_GRANDE : TXT_HERO_SIN));
+    assert(heroSinEntrelinha() == (ajustes_hero_sinopse_grande() ? 32 : 30));
+  }
   static CatItem c;
   snprintf(c.logoIdiomaUrl, sizeof c.logoIdiomaUrl,
            "https://image.tmdb.org/t/p/original/title.png");
@@ -67,7 +74,8 @@ int main(void) {
       float b = NV_SHELF_TOP - NV_HERO_COPY_GAP - 24, bh = NV_HERO_BOTAO_COMPACTO_H;
       HeroCopyLayout on = heroCopyLayout(b, sh, 1, 1, 0, lh, bh, NV_HOME_HERO_BOTAO_GAP, 24, 1.0f, 0);
       HeroCopyLayout off = heroCopyLayout(b, sh, 1, 1, 0, lh, bh, NV_HOME_HERO_BOTAO_GAP, 24, 0.0f, 0);
-      assert(off.logoHeight == on.logoHeight);
+      // Casa (2026-12-27): with the larger factory text the slot trims the logo, and the two sums round differently.
+      assert(fabsf(off.logoHeight - on.logoHeight) < 0.01f);
       assert(fabsf(off.synopsis + sh - b) < 0.01f);
       assert(fabsf(on.synopsis + sh + NV_HOME_HERO_BOTAO_GAP + bh - b) < 0.01f);
       assert(off.logo > on.logo);

@@ -13,7 +13,8 @@ static void layout(int n) {
   snprintf(cam, sizeof cam, "%s/ajustes.txt", dados_dir());
   f = fopen(cam, "w");
   assert(f);
-  fprintf(f, "homeLayoutLocal %d\n", n);
+  // Casa (2026-12-27): the other layouts read as Nuviofy, which has the top bar: without a pill only with "Top bar" off.
+  fprintf(f, "homeLayoutLocal %d\nbarraTopoLocal 1\n", n);
   fclose(f);
   ajustes_dir(dados_dir());
 }
@@ -34,7 +35,7 @@ int main(void) {
   // And the block still ends above the footer notice.
   assert(rCartao(0).y + rCartao(0).h < PF_AVISO_Y);
 
-  layout(1);   // any other layout: the top left is free
+  layout(4);   // Nuviofy without its top bar: the top left is free
   assert(!menu_pilula_rect(&px, &py, &pw, &ph));
   assert(pfDy() == 0.0f);
   assert(PF_TOPO == 56.0f && PF_NUM_Y == 212.0f && PF_CARD_Y == 356.0f);

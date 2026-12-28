@@ -21,7 +21,9 @@
 #include <unistd.h>
 
 #define rede_baixar_bin redeTeste
+#define voltaPos voltaPosTex   // Casa (2026-12-27): detail.c has its own voltaPos
 #include "../src/tex_cache.c"
+#undef voltaPos
 #undef rede_baixar_bin
 #include "../src/detail.c"
 

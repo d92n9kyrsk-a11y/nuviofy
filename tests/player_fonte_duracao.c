@@ -31,6 +31,12 @@ static int aviso(void) {
   const char *t = player_shot_toast_texto(SDL_GetTicks());
   return strstr(t, "outra obra") != NULL || strstr(t, "different title") != NULL;
 }
+// Casa (2026-12-27): auto-play now changes source 8 s after the warning ("Keep this source"), not on the same frame.
+static int troca(void) {
+  assert(!player_pediu_proxima_fonte());
+  player_atualizar(.016f, SDL_GetTicks() + 8100);
+  return player_pediu_proxima_fonte();
+}
 static void abrir(int esperado, int real, int automatico, int filme) {
   CatItem c = {0}; CatEp ep = {0};
   // Sem IMDb: fixture local nao pede metadados nem intro pela rede.
@@ -46,7 +52,7 @@ static void abrir(int esperado, int real, int automatico, int filme) {
 int main(void) {
   assert(SDL_Init(SDL_INIT_TIMER) == 0); dados_iniciar(""); ling_local_legenda("none");
   abrir(24, 64, 1, 0); assert(aviso());
-  assert(player_pediu_proxima_fonte() == 2); assert(!player_pediu_proxima_fonte());
+  assert(troca() == 2); assert(!player_pediu_proxima_fonte());
   quadro(); assert(!player_pediu_proxima_fonte());
   // Nova fonte do mesmo episodio: avisa, mas o salto automatico ja foi gasto.
   player_definir_fonte("https://example.invalid/next.mp4"); quadro();
@@ -60,24 +66,24 @@ int main(void) {
   abrir(24, 48, 1, 0); assert(!aviso()); // razao EXATA 2 nao dispara
   abrir(24, 12, 1, 0); assert(!aviso()); // razao EXATA .5 nao dispara
   abrir(12, 2, 1, 0); assert(!aviso()); // diferenca EXATA 10 min nao dispara
-  abrir(24, 8, 1, 0); assert(aviso()); assert(player_pediu_proxima_fonte() == 2);
+  abrir(24, 8, 1, 0); assert(aviso()); assert(troca() == 2);
   abrir(24, 0, 1, 0); assert(!aviso());
   dur = 64 * 60; player_atualizar(.016f, SDL_GetTicks() + 11000);
   assert(aviso()); assert(!player_pediu_proxima_fonte()); // tardio so avisa
   abrir(0, 64, 1, 0);
   CatEp corrente = {.temporada=1,.episodio=1}; strcpy(corrente.duracao, "24 min");
   cat_definir_episodios(0, &corrente, 1); quadro(); assert(aviso());
-  assert(player_pediu_proxima_fonte() == 2);
+  assert(troca() == 2);
   abrir(0, 64, 1, 1);
   CatItem filme = {0}; strcpy(filme.titulo, "Fixture"); strcpy(filme.tipo, "movie");
   strcpy(filme.meta, "24 min"); cat_definir(&filme, 1); quadro();
-  assert(aviso()); assert(player_pediu_proxima_fonte() == 2);
+  assert(aviso()); assert(troca() == 2);
   // Metadados chegam depois da duracao real; vizinhos concordantes sao fallback.
   abrir(0, 64, 1, 0);
   CatEp viz[2] = {{.temporada=1,.episodio=0}, {.temporada=1,.episodio=2}};
   strcpy(viz[0].duracao, "24 min"); strcpy(viz[1].duracao, "25 min");
   cat_definir_episodios(0, viz, 2); quadro(); assert(aviso());
-  assert(player_pediu_proxima_fonte() == 2);
+  assert(troca() == 2);
   abrir(0, 64, 1, 0); strcpy(viz[1].duracao, "60 min");
   cat_definir_episodios(0, viz, 2); quadro(); assert(!aviso());
   puts("PASS: fonte/duracao, manual, automatico uma vez, limiares, metadados tardios e vizinhos");

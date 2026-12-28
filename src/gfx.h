@@ -383,6 +383,10 @@ void gfx_sem_recorte(void);
 // and gfx_recorte_volta gives the previous one back. gfx_recorte alone replaces it and gfx_sem_recorte drops it.
 void gfx_recorte_dentro(GfxRect r, int antes[5]);
 void gfx_recorte_volta(const int antes[5]);
+// Casa (2026-12-27): everything drawn between the two is cut to `r` with round corners (raio in px of r): the Home's highlight,
+// whose pictures and texts slide inside a card that stays still. Do not nest; gfx_recorte inside it meets it.
+void gfx_moldura_abrir(GfxRect r, float raio);
+void gfx_moldura_fechar(void);
 
 int  gfx_snap_iniciar(int w, int h);
 
@@ -745,6 +749,7 @@ typedef struct {
   float p[5], v[5];           // the springs: the pace, then edge and size along the way, edge and size across it
   float conteudo;             // opacity of the content
   float rotulo;               // opacity of the control's own drawing
+  float foco;                 // Casa (2026-12-27): of the selected row's surface, over the content's (the shared selections take it themselves)
   float raio, zoom, ox, oy;   // corner in px; the content's scale and the point it is scaled about
   float fosco, sai;           // 0 the control's clear glass .. 1 the menu's; how far it sticks out of the control
   float gatilho;              // the control's height: the unit of the glass
@@ -752,6 +757,7 @@ typedef struct {
   unsigned int t;
   int aberta, viva;
   int deBarra;                // the caller's: it grows out of the bar's glass (gfx_chrome), not out of a button's
+  int peca;                   // Casa (2026-12-27): the caller's: it grows out of a card (ctxmenu.c), see lgMenuPeca
 } GfxMenuVidro;
 int  gfx_menu_vidro(GfxMenuVidro *m, GfxRect comando, float raioComando, GfxRect menu, float raioMenu, int aberta);
 void gfx_menu_vidro_corpo(const GfxMenuVidro *m, float a);
@@ -820,6 +826,14 @@ float gfx_vidro_lente_tira(int id, int tem, GfxRect aba, float raio, float ax, f
 // In the first pass only the buttons' glass reaches the screen; anything else the row does (pointer targets, state
 // kept for the next frame) is for the caller to keep for the second pass.
 int gfx_vidro_grupo(int id, int fase);
+// Casa (2026-12-27): between (id, 1) and the row: the point the lens is kept from, when it is not the row's first
+// button (that one may open and close), and the opacity it goes out with.
+void gfx_vidro_grupo_ancora(float ax, float ay, float a);
+// Casa (2026-12-27): buttons that open with their word (the player's). Before gfx_vidro_lente_tira, or in the first pass
+// of a gfx_vidro_grupo: the button the lens is on, or was last on, and where that one is NOW. While it is the same
+// button the lens is carried with it, whatever its size; only another button is a new place to go to. (Sent instead to
+// the place the button would have once open, the lens got there first and lay over the icons beside it.)
+void gfx_vidro_lente_dono(int dono, GfxRect agora);
 // Casa (2026-12-25): the focus of a list as ONE liquid selection that goes from row to row (the Bubble's liquid
 // movement; elsewhere these do nothing and every row draws its own focus as before). See gfx.c.
 //   gfx_foco_grupo(id, ax, ay);   // after the list's clip, before its rows; (ax, ay) scrolls with the rows
@@ -846,12 +860,16 @@ enum { GFX_FOCO_AJ_LISTA = 1, GFX_FOCO_AJ_MENU, GFX_FOCO_AJ_EDITOR, GFX_FOCO_AJ_
        // Casa (2026-12-26): the parts of a collection, the tinted rows of the episodes' menus, the subtitles' menu,
        // the sport list.
        GFX_FOCO_COLECAO, GFX_FOCO_EP_PAINEL, GFX_FOCO_EP_MENU, GFX_FOCO_LEG_MENU,
+       // Casa (2026-12-27): the new sources screen, one selection per part.
+       GFX_FOCO_FN_FILTROS, GFX_FOCO_FN_MELHOR, GFX_FOCO_FN_ORDEM, GFX_FOCO_FN_LISTA, GFX_FOCO_FN_POP,
+       GFX_FOCO_PERFIL_TOPO,   // Casa (2026-12-27): R85
        GFX_FOCO_LIVRE = 100 };
 void gfx_foco_grupo(int id, float ax, float ay);
 void gfx_foco_grupo_fim(void);
 int gfx_foco_viaja(GfxRect r, float raioPx, float f, float a, GfxFocoDesenho des);
 // For a list that keeps one focus surface of its own: where the selection is now (1), or 0: keep your own.
 int gfx_foco_gota(int id, int tem, GfxRect alvo, float ax, float ay, GfxRect *corpo);
+void gfx_foco_gota_fim(void);   // Casa (2026-12-27): that surface is drawn: nothing else is joined with what it leaves behind
 // The focused glass of gfx_vidro_botao_foco in a colour of the caller's (a white button whatever the theme).
 void gfx_vidro_botao_foco_cor(GfxRect r, float raio, float foco, const float cor[3], float a);
 // Casa (2026-12-19): Liquid Glass UI's GlassLens over a row of tabs: _passo moves it towards the chosen tab (1 while it
@@ -878,7 +896,7 @@ int  gfx_vidro_tinta(float foco);
 // gfx_vidro_botao_*) with ajustes_tinta_foco / ajustes_acento_tinta: in the iOS look that focus is a lens, not a pill
 // filled with the accent, so the dark ink of a light accent would sit on dark glass. White there; everywhere else
 // the ink they pass, untouched (gfx_vidro_tinta is 255 off the iOS look only when theirs is white too). Not for a
-// focus drawn solid (gfx_cor in the accent, gfx_foco_placa, plrui_pilula_foco_video): that keeps the accent's ink.
+// focus drawn solid (gfx_cor in the accent, gfx_foco_placa): that keeps the accent's ink.
 static inline int   gfx_vidro_tinta_sobre(int tinta)     { return gfx_vidro_tinta(1.0f) == 255 ? 255 : tinta; }
 static inline float gfx_vidro_tinta_sobre_f(float tinta) { return gfx_vidro_tinta(1.0f) == 255 ? 1.0f : tinta; }
 // Like gfx_vidro_painel, but with the wash and rim in the HIGHLIGHT COLOUR: the main action at rest (Play) and the state marks keep the theme visible.

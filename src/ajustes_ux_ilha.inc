@@ -112,6 +112,7 @@ static void aj2Dicas(const AjDica *d, int n, float x, float yBase, float w, floa
   aj2DicasLinha(d, n, x + 6.0f, yBase - 18.0f, TXT_V2_KBD18, 36, 40, 11, TXT_V2_24, 10, 24, 1, a);
 }
 static float aj2Previa(int op, float x, float y, float w) {
+  if (op == AJ_DET_ORIGEM || op == AJ_FONTE_ANTECIPAR) return ajPrevia(op, x, y, w);   // Casa (2026-12-26): these two have a scene of their own, one picture per value
   return ajPrevia(ajJuntaCena(op), x, y, w);   // 2.0.2: a cor tambem e a previa gerada. Casa (2026-12-26): a gathered row shows the scene of the setting that explains its value
 }
 // A COLUNA DA ARTE (A3): a previa da opcao em foco grande, sem ilha, com o
@@ -318,7 +319,9 @@ static void ajDesenharMais(int item, float y, float f, float a) {
   txt_desenhar_alpha(r, ln.x + 58.0f, yc - r.h * 0.5f, (f > 0.5f ? 1.0f : 0.85f) * aTx);
   aj2Chevron(xDir, yc, (f > 0.5f ? 0.7f : 0.32f) * aTx);
   x = xDir - 22.0f - 12.0f;
-  v = ajTxtC(TXT_V2_24, aberto ? i18n("Esconder") : resumo, x - (ln.x + 58.0f + r.w + 40.0f));
+  // Casa (2026-12-27): the blue dot of something new in there, its room free either way.
+  novPonto(ln.x + 58.0f + r.w, yc, novTom(f > 0.5f, 0), novMaisSecA[sec] * aTx);
+  v = ajTxtC(TXT_V2_24, aberto ? i18n("Esconder") : resumo, x - (ln.x + 58.0f + r.w + 40.0f + novVaoSec(sec)));
   txt_desenhar_alpha(v, x - v.w, yc - v.h * 0.5f, (f > 0.5f ? 0.75f : 0.45f) * aTx);
 }
 
@@ -561,6 +564,16 @@ static void ajConfirmacao(const char *kick, int alerta, const char *pergunta, co
     bx += ws + 12;
     wn = ajBotao(nao, NULL, bx, y, !focoSim, 1);
     ponteiro_alvo(bx, y, wn, 60, focar, NULL, 0, 0); }
+}
+
+// Casa (2026-12-27): the same window for every question of the app (confirma.h), so they all look and move alike.
+void ajustes_confirmacao_desenhar(const char *onde, const char *pergunta, const char *texto, const char *sim,
+                                  int focoSim, void (*focar)(int, int)) {
+  AJ_ESCALA_INI();
+  gfx_sem_recorte();
+  ajVeuModal();
+  ajConfirmacao(onde, 0, pergunta, texto, NULL, NULL, sim, "Cancelar", focoSim, focar);
+  AJ_ESCALA_FIM();
 }
 
 // Alvo cujo foco ja e o unico possivel: o clique e so o OK.
@@ -1228,8 +1241,9 @@ static void aj2EditorEscolha(GfxRect m) {
       }
       int semVinculo = uxOp == AJ_SALVOS_DEST && !ajustes_fonte_oferecida_f(i, trakt_ativo(), simkl_ativo(), floppy_ativo());
       int indisp = (uxOp == AJ_TEX_MB && texAcima(i)) || semVinculo;
-      TxtLinha l = ajTxtC(TXT_V2_ROT, t, lw - 210 - (textoX - r.x));
+      TxtLinha l = ajTxtC(TXT_V2_ROT, t, lw - 210 - (textoX - r.x) - novVaoEscolha(uxOp));
       txt_desenhar_alpha(l, textoX, r.y + (96 - l.h) * 0.5f, indisp ? 0.4f : foco ? 1.0f : 0.88f);
+      novPonto(textoX + l.w, r.y + 48.0f, novTom(foco, 0), novAEscolha(uxOp, i));   // Casa (2026-12-27): a new choice
       if (indisp) {
         char mot[96];
         TxtLinha m;
@@ -1758,7 +1772,7 @@ static void ajDesenharAddonsTeste(const AjAddonsVista *v) {
     L[i] = (AjSubLinha){ ai >= 0 ? addons_nome(ai) : "", apoio[i], NULL, ai >= 0 && addons_ativo(ai), 0, 0 };
   }
   ai = foco > 0 ? addonsui_teste_addon(foco) : -1;
-  { AjDica d[3] = { { "OK", foco == 0 ? (rodando ? "Testando…" : "Testar de novo") : ai >= 0 && addons_ativo(ai) ? "Desligar" : "Ligar" },
+  { AjDica d[3] = { { "OK", foco == 0 ? (rodando ? "Testando…" : "Testar de novo") : "Ligar ou desligar" },   // Casa (2026-12-27): "Ligar" alone is the account "Link" in every table
                     { "↑ ↓", "Navegar" }, { "Voltar", "Addons" } };
     ajSubLista(L, linhas, foco, d, 3, v->aviso, addonsui_ponteiro); }
   snprintf(k, sizeof k, "%s · %s", i18n("Fontes"), i18n("Addons"));
@@ -1786,7 +1800,7 @@ static void ajDesenharAddons(const AjAddonsVista *v) {
   if (um) {
     L[0] = (AjSubLinha){ "Usar este addon", "Desligado, o addon fica na conta mas nenhum dispositivo o consulta.", "aj_puzzle", v->addon >= 0 && addons_ativo(v->addon), 0, 1 };
     L[1] = (AjSubLinha){ "Alterar endereço", "Troca o endereço e mantém o lugar na lista.", "aj_pencil", -1, 0, 1 };
-    L[2] = (AjSubLinha){ "Remover addon", v->armado ? "OK de novo remove o addon" : "OK para remover", "aj_x", -1, 0, 1 };
+    L[2] = (AjSubLinha){ "Remover addon", "OK para remover", "aj_x", -1, 0, 1 };
   } else {
     static char apoio[128][96];
     int p = live ? 0 : 1;
@@ -1988,7 +2002,7 @@ static void desenhaFolhaHeroCat(void) {
   apoioIlhaOpaca(m, 36);   // Casa (2026-12-16): solid, the glass let the page behind show through
   snprintf(sub, sizeof sub, "%s", i18n("Escolha de onde vêm os títulos do destaque. Busque pelo nome do catálogo ou do addon."));
   { char k[160];
-    snprintf(k, sizeof k, "%s · %s", i18n("Ajustes"), i18n("Destaque"));
+    snprintf(k, sizeof k, "%s · %s", i18n("Ajustes"), i18n("Destaque do topo"));   // Casa (2026-12-27): "Destaque" alone is the row type
     topo = ajCabecalhoFolhaG(m, k, "Catálogos do destaque", sub, 0, 1); }
   base = m.y + m.h - 96.0f;
   for (i = 0; i < hcN; i++) {
@@ -2038,8 +2052,9 @@ static void desenhaFolhaHeroCat(void) {
         } else {
           int ix = hcL[i].idx;
           nome = fil_titulo(ix);
+          // Casa (2026-12-27): "Filmes"/"Séries" is translated before it joins the add-on name (the joined line is no key).
           snprintf(ap, sizeof ap, "%s%s%s", fil_linha_addon(ix), fil_linha_addon(ix)[0] && fil_linha_conteudo(ix)[0] ? " · " : "",
-                   fil_linha_conteudo(ix));
+                   i18n(fil_linha_conteudo(ix)));
           apoio = ap;
           marcado = !strcmp(fil_chave(ix), atual);
           // Casa: a segunda fonte tambem leva o selo, e o apoio diz "misturado".
@@ -2186,7 +2201,7 @@ static void desenhaFolhaFalha(void) {
     // Tapping the row edits its limit; reorder always has an explicit arrow.
     ponteiro_alvo_faixa(r.x, r.y, r.w, r.h, topo, base, faPont, contas?faContaFocar:NULL, i, contas?0:2);
     if (f) ajFocoLinha(r, 22.0f, 1.0f, 1.0f);
-    TxtLinha t = txt_linha_corta(TXT_V2_28, faItem[i].nome, AJ_TX, tw);
+    TxtLinha t = txt_linha_corta_crua(TXT_V2_28, faItem[i].nome, AJ_TX, tw);
     TxtLinha ap = ajTxtC(TXT_V2_24, faItem[i].apoio, tw);
     float ty = y + 40.0f - (t.h + (faItem[i].apoio[0] ? 4.0f + ap.h : 0.0f)) * 0.5f;
     txt_desenhar_alpha(t, r.x + 36.0f, ty, f ? 1.0f : 0.86f);
@@ -2379,7 +2394,7 @@ static void ajDesenharPlugins(const AjPluginsVista *v) {
       l->nome = "Alterar endereço"; l->icone = "aj_pencil"; l->apoio = "Troca o repositório por outro endereço.";
     } else if (i == 2) {
       l->nome = "Remover repositório"; l->icone = "aj_x";
-      l->apoio = v->armado ? "OK de novo remove o repositório" : "OK para remover";
+      l->apoio = "OK para remover";
     } else {
       PlugScraper sc;
       if (plugins_scraper(v->repo, i - 3, &sc)) {

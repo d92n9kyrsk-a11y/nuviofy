@@ -178,7 +178,8 @@ static void *buscar(void *arg) {
   snprintf(f->conhecido, sizeof f->conhecido, "%s", conhecido);
   { char data[64] = ""; size_t z;
     if (nasc[0]) desc_data_extenso(nasc, data, sizeof data);
-    snprintf(f->meta, sizeof f->meta, "Diretor");
+    // Casa (2026-12-27): translated here, because the finished line ("Diretor · Nascido em …") is no key of the table.
+    snprintf(f->meta, sizeof f->meta, "%s", i18n("Diretor"));
     z = strlen(f->meta);
     if (data[0]) z += snprintf(f->meta + z, sizeof f->meta - z, i18n(" · Nascido em %s"), data);
     if (lugar[0] && z < sizeof f->meta) snprintf(f->meta + z, sizeof f->meta - z, " \xc2\xb7 %s", lugar);

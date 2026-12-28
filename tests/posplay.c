@@ -13,6 +13,7 @@
 #include "intro.h"
 #include "descoberta.h"
 #include "extras.h"
+#include "reacao.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -126,8 +127,10 @@ int main(void) {
   assert(!posplay_visivel() && !posplay_pediu_episodio(&t, &e));
   puts("ok  Baixo devolve o player sem pedir episodio");
 
-  // Owner #256: factory default waits for OK, even at the end.
-  assert(!ajustes_proximo_auto() && ajustes_proximo_contagem() == 5);
+  // Owner #256: with the automatic next off it waits for OK, even at the end.
+  // Casa (2026-12-27): set here, because our factory default is on.
+  ajustes_shot_valor("proximoAutoLocal", 1);
+  assert(!ajustes_proximo_auto());
   posplay_fechar();
   aquecer(3600.0, 1);
   posplay_atualizar(0.016f, 1000, 3597.0, 3600.0, 1, 0, 1);
@@ -145,7 +148,8 @@ int main(void) {
       posplay_fechar();
       abrirPainel();
       assert(posplay_sobre_video());
-      assert(player_base_legenda(normal, posplay_sobre_video()) == 690.0f);
+      assert(posplay_base_legenda() < topoPainel() * gfx_escala_ui() && posplay_base_legenda() > 300.0f);   // Casa (2026-12-27): just above the panel
+      assert(player_base_legenda(normal, posplay_sobre_video()) == posplay_base_legenda());
       tecla(tec[k]);
       posplay_pediu_episodio(&t, &e);
       // a janela continua aberta (janelaSerie = 1) nos quadros seguintes
@@ -158,7 +162,8 @@ int main(void) {
     posplay_fechar();
     aquecer(3600.0, 1);
     posplay_atualizar(0.016f, 1000, 3597.0, 3600.0, 1, 0, 1);
-    assert(player_base_legenda(normal, posplay_sobre_video()) == 690.0f);
+    assert(posplay_base_legenda() < topoPainel() * gfx_escala_ui() && posplay_base_legenda() > 300.0f);   // Casa (2026-12-27): just above the panel
+      assert(player_base_legenda(normal, posplay_sobre_video()) == posplay_base_legenda());
     posplay_atualizar(0.016f, 1000 + 3100, 3600.0, 3600.0, 1, 0, 1);
     assert(player_base_legenda(normal, posplay_sobre_video()) == normal);
     posplay_pediu_episodio(&t, &e);
@@ -627,6 +632,56 @@ int main(void) {
     assert(player_regra_concluiu(3450.0, 3600.0, 3450.0)); // visto segue nos creditos
   }
   puts("ok  cena pos-creditos espera o fim; sem sinal avanca; visto permanece nos creditos");
+
+  // Casa (2026-12-27): THE THUMBS ARE THE FIRST ROW OF THE PANEL. UP goes there and the count stands still, OK rates the
+  // episode that is ENDING (not the next one) and goes back to "Start now", with the count where it was.
+  {
+    Uint32 resta;
+    char alvo[40];
+    posplay_fechar(); player_abrir(0, NULL); player_definir_episodio(5, 3);
+    aquecer(3600.0, 1);
+    posplay_atualizar(0.016f, 1000, 3450.0, 3600.0, 1, 0, 1);
+    assert(posplay_visivel() && comPergunta() && !naPergunta && fecharEm);
+    snprintf(alvo, sizeof alvo, "%s", votoAlvo);
+    assert(strstr(alvo, ":5:3") && voto < 0);
+    posplay_atualizar(0.016f, 2000, 3451.0, 3600.0, 1, 0, 1);
+    resta = fecharEm - 2000;
+    assert(tecla(SDLK_UP) == 1 && naPergunta && focoVoto == 1);
+    posplay_atualizar(0.016f, 2000, 3451.0, 3600.0, 1, 0, 1);
+    posplay_atualizar(0.016f, 60000, 3500.0, 3600.0, 1, 0, 1);
+    assert(posplay_visivel() && !fecharEm && !posplay_pediu_episodio(&t, &e));
+    assert(tecla(SDLK_RIGHT) == 1 && focoVoto == 2 && tecla(SDLK_RIGHT) == 1 && focoVoto == 2);
+    assert(tecla(SDLK_RETURN) == 1 && voto == 2 && !naPergunta && posplay_teste_foco() == 0);
+    assert(reacao_fila_nota(alvo) == 2 && !posplay_pediu_episodio(&t, &e));
+    // The same OK still held down (repeat = 0 on some firmwares): it must not start the next episode.
+    assert(tecla(SDLK_RETURN) == 1 && posplay_visivel() && !posplay_pediu_episodio(&t, &e));
+    posplay_atualizar(0.016f, 60016, 3500.0, 3600.0, 1, 0, 1);
+    assert(fecharEm == 60016 + resta);
+    // The chosen thumb again: the rating is taken back, and the focus stays to choose another one. DOWN leaves the row only.
+    assert(tecla(SDLK_UP) == 1 && focoVoto == 2 && tecla(SDLK_RETURN) == 1);
+    assert(voto < 0 && naPergunta && reacao_fila_nota(alvo) < 0);
+    assert(tecla(SDLK_RETURN) == 1 && voto < 0);   // still held: it must not rate again
+    { // The player asks this before the friend's message card: only the repeats of the OK that rated, never another key.
+      SDL_Event ev; memset(&ev, 0, sizeof ev); ev.type = SDL_KEYDOWN; ev.key.keysym.sym = SDLK_RETURN;
+      assert(posplay_ok_tenuto(&ev) == 1);
+      SDL_Delay(450); assert(posplay_ok_tenuto(&ev) == 0);
+      ev.key.repeat = 1; assert(posplay_ok_tenuto(&ev) == 1);
+      ev.key.keysym.sym = SDLK_RIGHT; assert(posplay_ok_tenuto(&ev) == 0); }
+    assert(tecla(SDLK_DOWN) == 1 && posplay_visivel() && !naPergunta);
+    // RIGHT is "Stay on the credits": OK there closes and asks for nothing.
+    assert(tecla(SDLK_RIGHT) == 1 && posplay_teste_foco() == 1 && tecla(SDLK_RETURN) == 1);
+    assert(!posplay_visivel() && !posplay_pediu_episodio(&t, &e));
+    posplay_atualizar(0.016f, 61000, 3501.0, 3600.0, 1, 0, 1);
+    assert(!posplay_visivel());
+    // Setting off: no thumbs, and UP does nothing.
+    posplay_fechar(); aquecer(3600.0, 1);
+    ajustes_shot_valor("reacaoCreditosLocal", 1);
+    posplay_atualizar(0.016f, 1000, 3450.0, 3600.0, 1, 0, 1);
+    assert(posplay_visivel() && !comPergunta() && tecla(SDLK_UP) == 0 && !naPergunta);
+    ajustes_shot_valor("reacaoCreditosLocal", 0);
+    player_encerrar(); posplay_fechar();
+    puts("ok  thumbs inside the panel: count held, rating saved and taken back, stay on the credits");
+  }
 
   // #556: zero e uma temporada real em todos os caminhos de Next.
   {

@@ -59,7 +59,7 @@ static const struct JNINativeInterface tab = { texto, solta };
 static JNIEnv env = &tab;
 
 static void grava(const char *t) { char c[600]; FILE *g; snprintf(c, sizeof c, "%s/ajustes.txt", PASTA); g = fopen(c, "wb"); assert(g); fputs(t, g); fclose(g); }
-static void novo(void) { atomic_store(&estado, PARADO); atomic_store(&sairMs, 0); atomic_store(&sairZoom, 0); atomic_store(&parar, 0); trocas = 0; registro[0] = 0; }
+static void novo(void) { atomic_store(&estado, PARADO); atomic_store(&sairMs, 0); atomic_store(&sairZoom, 0); atomic_store(&parar, 0); atomic_store(&pousou, 0); trocas = 0; registro[0] = 0; }
 static int quer(void) { return Java_casa_nuviofy_tv_AberturaNatal_nativeQuer(&env, NULL, (jstring)PASTA, (jstring)ARTE); }
 static void superficie(void) { Java_casa_nuviofy_tv_AberturaNatal_nativeSuperficie(&env, NULL, (jobject)1); }
 static void fecha(void) { Java_casa_nuviofy_tv_AberturaNatal_nativeParar(&env, NULL); }
@@ -73,12 +73,13 @@ int main(int c, char **v) {
   setvbuf(stdout, NULL, _IONBF, 0);
   assert(c == 3); PASTA = v[1]; ARTE = v[2]; HOJE = mktime(&tm);
   // The switch, the date and the missing file: nothing starts.
-  grava("aberturaNatalLocal 1\n"); novo(); assert(!quer() && !natal_cobre());
+  grava("aberturaNatalLocal 1\n"); novo(); assert(!quer() && !natal_cobre() && natal_inteira());
   grava("a 1\n"); novo(); HOJE -= 86400 * 30; assert(!quer()); HOJE += 86400 * 30;
   { const char *a = ARTE; ARTE = "/nada"; novo(); assert(!quer()); ARTE = a; }
   // The usual start: the app is ready after 3.4 s.
   novo(); assert(quer() && natal_cobre() && !natal_visivel()); assert(!quer());
-  superficie(); espera(3400); assert(natal_visivel() && natal_cobre());
+  superficie(); espera(1500); assert(natal_visivel() && !natal_inteira());   // still falling: the app is asked to wait
+  espera(1900); assert(natal_visivel() && natal_cobre() && natal_inteira());
   assert(natal_sair(400, 1) == 1); espera(100); assert(natal_cobre()); ateFim(3000); assert(!natal_cobre()); fecha();
   printf("usual start: %d swaps\n%s", trocas, registro); assert(strstr(registro, "fim:") && !strstr(registro, "sem "));
   // The app is faster than the animation, at several moments; the exit starts from the picture on screen.

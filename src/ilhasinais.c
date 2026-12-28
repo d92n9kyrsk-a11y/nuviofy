@@ -187,7 +187,7 @@ static void pedidosDeAmizade(void) {
     snprintf(chave, sizeof chave, "pedido:%s", primeiro.pub);
     snprintf(txt, sizeof txt, i18n("%s quer ser seu amigo"), ilha_forte(f, sizeof f, nome));
     snprintf(m.kicker, sizeof m.kicker, "%s", i18n("Pedido de amizade"));
-    snprintf(m.titulo, sizeof m.titulo, "%s", primeiro.apelido);
+    snprintf(m.titulo, sizeof m.titulo, "%s", primeiro.apelido); m.cru = 1;   // Casa (2026-12-28): a name, not translated
     snprintf(m.texto, sizeof m.texto, "%s", primeiro.bio);
     for (g = 0; g < REC_GENEROS_N && k < 3; g++)
       if (primeiro.generos & (1u << g)) snprintf(m.chips[k++], sizeof m.chips[0], "%s", i18n(rec_genero_rotulo(g)));

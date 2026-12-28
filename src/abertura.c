@@ -23,6 +23,9 @@
 #define AB_CENTRO_Y 540.0f
 // Never holds the home beyond this, whether art is arriving or not.
 #define ABERTURA_TETO_MS 1500u
+// Casa (2026-12-26): but the Christmas hat is let fall and settle (2.9 s from the moment the app is touched, most of them
+// already gone when we get here), if the app is faster than it. A key, or the Direct style, does not wait.
+#define AB_NATAL_TETO_MS 3500u
 
 // THE THREE STYLES (Settings > Appearance > "Abertura do app", 2.0 N1). Each one is
 // just a set of numbers for the SAME exit account, used by the real opening and by
@@ -59,7 +62,7 @@ static int fundoFica;
 
 void abertura_fundo_fica(int sim) { fundoFica = sim; }
 static int estado;          // 0 nao iniciou, 1 parada, 2 saindo, 3 acabou
-static Uint32 inicio, saidaEm;
+static Uint32 inicio, saidaEm, prontaEm;   // prontaEm: when Home could have opened, from `inicio` (for the log)
 static float escala = 1.0f, escalaVel;
 // Casa (2026-12-26): Christmas opening, drawn by its own surface above the app (natal.h). Here only the times stay.
 static int natalSai;        // 1 = it is doing the exit in our place
@@ -71,7 +74,7 @@ void abertura_iniciar(const char *dirArte) {
   char cam[600];
   SDL_Surface *s, *c;
   estado = 0;
-  natalSai = semMarca = 0;
+  natalSai = semMarca = 0; prontaEm = 0;
   arteCheia = 0;
   estiloAb = ajustes_abertura();
   marcaW = AB_MARCA_W;
@@ -118,7 +121,8 @@ int abertura_ativa(void) { return estado < 3; }
 static void acabar(void) {
   estado = 3;
   if (marca) { gfx_tex_esquecer(marca); glDeleteTextures(1, &marca); marca = 0; }
-  printf("[abertura] fim em %u ms\n", (unsigned)(SDL_GetTicks() - inicio));
+  printf("[abertura] fim em %u ms (pronta em %u, saida em %u)\n", (unsigned)(SDL_GetTicks() - inicio), (unsigned)prontaEm,
+         (unsigned)(saidaEm - inicio));
   fflush(stdout);
 }
 
@@ -136,7 +140,8 @@ int abertura_desenhar(Uint32 agora, float dt, int pendentes) {
     if (segura > 0 && passou < (Uint32)segura) pendentes = 1, passou = 0;
     // Leaves when the first frame's art has arrived (nothing in flight) or at the ceiling.
     if ((passou >= es.minMs && pendentes <= 0) || passou >= ABERTURA_TETO_MS) {
-      estado = 2; saidaEm = agora;
+      if (!prontaEm) prontaEm = passou ? passou : 1u;
+      if (es.minMs == 0u || passou >= AB_NATAL_TETO_MS || natal_inteira()) { estado = 2; saidaEm = agora; }
     }
   }
   // Casa (2026-12-26): with the Christmas animation above, the app underneath is drawn clean, without veil or mark, and

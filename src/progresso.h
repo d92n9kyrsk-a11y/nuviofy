@@ -88,6 +88,9 @@ int  prog_tocou(const char *imdb);
 // local. `r->perfil` is ignored: the active profile applies. Returns 1 when it applied (the caller then
 // updates the catalog).
 int  prog_aplicar_remoto(const ProgRegistro *r);
+// Casa (2026-12-28): B71. The same for a record of THIS TV copied under another id of the same work (animelevar.c): the newer
+// one always wins, even over a row not sent yet, because both are the person's own. The copy is not sent.
+int  prog_aplicar_copia(const ProgRegistro *r);
 
 // Pending rows of the active profile, for the push. Returns how many.
 int  prog_pendentes(ProgRegistro *saida, int max);

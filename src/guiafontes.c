@@ -113,8 +113,11 @@ static int idiomaEmVigor(void) {
   if (i > 0) return i;
   c = ling_audio_fonte(idiomaApp());
   if (!c[0]) return 1;
-  for (i = 2; i < ling_opcao_n(); i++)
-    if (i != LING_OPC_ORIGINAL && ling_casa(c, ling_opcao_codigo(i))) return i;
+  // Casa (2026-12-27): the same Spanish first, then any option of the family.
+  for (int solta = 0; solta < 2; solta++)
+    for (i = 2; i < ling_opcao_n(); i++)
+      if (i != LING_OPC_ORIGINAL && ling_casa(c, ling_opcao_codigo(i)) &&
+          (solta || ling_variante(c) == ling_variante(ling_opcao_codigo(i)))) return i;
   return 0;
 }
 static const char *idiomaNome(int op) {

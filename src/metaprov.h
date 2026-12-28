@@ -24,6 +24,8 @@ enum { METAPROV_NUVIO = 0, METAPROV_CINEMETA = 1 };
 #define METAPROV_NUVIO_S      3     // Nuvio catalogue deadline, in seconds
 #define METAPROV_PAUSA_S      60    // apos falha de REDE, o Nuvio descansa
 
+#define METAPROV_FIDUCIA      3     // Casa (2026-12-27): valid answers in a row that make Nuvio trusted again after a failure
+
 // Downloads `url` within `seg` seconds. Returns the body (malloc) ONLY for 2xx, otherwise NULL;
 // *st receives the HTTP code (0 = no network / timeout).
 typedef char *(*MetaprovGet)(const char *url, int seg, int *st, void *ctx);
@@ -53,6 +55,8 @@ int metaprov_busca_valida(const char *corpo);
 
 // /meta with fallback. `seg_cine` = the Cinemeta deadline (the caller's usual one).
 // *prov (optional) says who answered; NULL on body = nobody.
+// Casa (2026-12-27): after a network failure of Nuvio, `get` may be called from a second thread at the same time (one
+// probe, that can outlive this call): `ctx` has to stay valid. In the app it is always NULL.
 char *metaprov_meta_com(const char *tipo, const char *id, int seg_cine,
                         MetaprovGet get, void *ctx, int *prov);
 char *metaprov_meta(const char *tipo, const char *id, int seg_cine, int *prov);

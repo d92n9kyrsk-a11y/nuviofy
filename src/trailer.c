@@ -616,6 +616,19 @@ int trailer_continuar(GfxRect r, int som) {
   return 1;
 }
 
+// Casa (2026-12-27): R82, OK on the poster whose trailer is playing. Same source, so the same player goes on: only the window and
+// `cheia` change, and from here trailer_evento has the remote.
+int trailer_ampliar(int som) {
+  char f[sizeof fonteAtual];
+  if (!aberto || cheia || !fonteAtual[0]) return 0;
+  snprintf(f, sizeof f, "%s", fonteAtual);
+  noCartao = 0;
+  trailer_abrir(f, (GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, som, 1);
+  printf("[trailer] amplia %.60s %s\n", f, comSom ? "com som" : "mudo");
+  fflush(stdout);
+  return cheia;
+}
+
 int trailer_aberto(void)  { return aberto; }
 unsigned trailer_geracao(void) { return geracao; }
 int trailer_com_som(void) { return aberto && comSom; }
@@ -696,7 +709,9 @@ int trailer_evento(const SDL_Event *e) {
   k = e->key.keysym.sym;
   if (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == SDLK_BACKSPACE || k == SDLK_DELETE ||
       e->key.keysym.scancode == NV_SCANCODE_BACK) { trailer_fechar(); return 1; }
-  if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
+  // Casa (2026-12-27): the remote's Play/Pause key too, as in the player: here it did nothing.
+  if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE || k == SDLK_PAUSE || k == SDLK_AUDIOPLAY) {
+    if (e->key.repeat) return 1;   // held, it would flip on every repeat
 #ifdef __EMSCRIPTEN__
     trailer_js_cmd(trailer_js_pausado() ? "playVideo" : "pauseVideo");
 #else
@@ -773,7 +788,7 @@ void trailer_osd_desenhar(const char *titulo, float a) {
   gfx_veu_css((GfxRect){ 0, 0, NV_TELA_W, 260.0f }, 1, 1.38f, 1.0f, 0.52f * a);
   gfx_veu_css((GfxRect){ 0, NV_TELA_H - 300.0f, NV_TELA_W, 300.0f }, 0, 1.0f, 1.0f, 0.60f * a);
   { TxtLinha l1 = txt_linha(TXT_ILHA_NOME, "Trailer", 243, 242, 239, 255);
-    TxtLinha l2 = txt_linha_corta(TXT_ILHA_CORPO, titulo ? titulo : "", 243, 242, 239, 179, 900.0f);
+    TxtLinha l2 = txt_linha_corta_crua(TXT_ILHA_CORPO, titulo ? titulo : "", 243, 242, 239, 179, 900.0f);
     float w = 24.0f + 24.0f + 12.0f + (float)l1.w + (l2.w ? 12.0f + 1.0f + 12.0f + (float)l2.w : 0.0f) + 24.0f;
     GfxRect p = { 96.0f, 48.0f, w, 56.0f };
     float x = p.x + 24.0f, yc = p.y + 28.0f;

@@ -20,6 +20,7 @@
 //    phrase + what to do), and not a footer line that disappears in 4 s.
 #include "pessoas.h"
 #include "recomenda.h"
+#include "idadefiltro.h"   // Casa (2026-12-28): R81, a bare name cannot be checked
 #include "recenviar.h"
 #include "teclado.h"
 #include "gfx.h"
@@ -27,6 +28,7 @@
 #include "anim.h"
 #include "layout.h"
 #include "ajustes.h"
+#include "confirma.h"   // Casa (2026-12-27)
 #include "idioma.h"
 #include "tex_cache.h"
 #include "botoes.h"
@@ -118,7 +120,6 @@ static char  acaoPub[16];         // whose action is in progress/failed
 static int   acaoFalhou;          // 1 = a ultima acao em acaoPub falhou
 static char  feitoPub[16];        // quem acabou de mudar (a pilula acende)
 static Uint32 feitoAte;
-static int   confirmando = -1;    // indice de linha esperando o segundo OK
 static RecPerfil rasc;            // rascunho de "Meu perfil"
 static int   rascVivo;
 static char  cartaoPub[16];
@@ -168,7 +169,6 @@ static void irPara(int pg) {
 #ifdef NV_TOUCH_UI
   toquerol_limpar(&toque);
 #endif
-  confirmando = -1;
   memset(focoAnim, 0, sizeof focoAnim);
   memset(colAnim, 0, sizeof colAnim);
 }
@@ -180,7 +180,7 @@ static void abrirComum(void) {
   if (!aberto) memset(&pessoasJan, 0, sizeof pessoasJan);
   aberto = 1;
   aviso[0] = 0; avisoAte = 0; avisoErro = 0;
-  opAtual = 0; confirmando = -1; voltaPara = -1; tecladoPara = 0;
+  opAtual = 0; voltaPara = -1; tecladoPara = 0;
   acaoPub[0] = 0; acaoFalhou = 0; feitoPub[0] = 0;
   listaOrigem = 0; listaCarregando = 0; listaErro = 0;
   recomenda_soc_limpar();
@@ -286,7 +286,7 @@ static void contexto(char *dst, size_t tam, const RecPessoa *p) {
     return;
   }
   if (p->emComum > 0) snprintf(dst, tam, i18n("%d títulos em comum"), p->emComum);
-  else if (p->vendo[0]) snprintf(dst, tam, i18n("Assistiu recentemente: %s"), p->vendo);
+  else if (p->vendo[0] && !nv_idade_ativa()) snprintf(dst, tam, i18n("Assistiu recentemente: %s"), p->vendo);
   else snprintf(dst, tam, "%s", p->bio);
 }
 
@@ -391,8 +391,7 @@ static void montar(void) {
         if (!l) break;
         snprintf(l->pub, sizeof l->pub, "%s", pub);
         l->temPessoa = 1;
-        snprintf(l->sub, sizeof l->sub, "%s", confirmando == nL - 1 ? i18n("OK de novo para desbloquear")
-                                                                   : i18n("OK desbloqueia")); }
+        snprintf(l->sub, sizeof l->sub, "%s", i18n("OK desbloqueia")); }
     }
   } else if (pagina == PG_CARTAO) {
     RecPessoa c;
@@ -403,8 +402,7 @@ static void montar(void) {
       } else if (!strcmp(c.relacao, "enviado"))
         navL(A_CANCELAR, "aj_x", "Cancelar pedido", "Esperando a pessoa aceitar.");
       else if (strcmp(c.relacao, "amigo")) navL(A_PEDIR, "aj_user-plus", "Pedir amizade", NULL);
-      { Linha *l = navL(A_BLOQUEAR, "aj_shield", confirmando >= 0 ? "Bloquear? OK confirma" : "Bloquear",
-                        confirmando >= 0 ? NULL : "Desfaz a amizade e some da lista dela.");
+      { Linha *l = navL(A_BLOQUEAR, "aj_shield", "Bloquear", "Desfaz a amizade e some da lista dela.");
         if (l) l->perigo = 1; }
     }
   } else if (pagina == PG_PERFIL) {
@@ -427,7 +425,7 @@ static void montar(void) {
     l = navL(A_P_FOTO, "aj_image", "Mostrar minha foto", NULL); if (l) l->sw = rasc.foto ? 1 : 0;
     l = navL(A_P_REC, "aj_eye", "Mostrar o que assisti recentemente", NULL); if (l) l->sw = rasc.recentes ? 1 : 0;
     navL(A_P_ATIV, "aj_activity", "Atividade para amigos", rotuloAtiv(rasc.ativ));
-    l = navL(A_P_APAGAR, "aj_delete", confirmando >= 0 ? "Apagar tudo? OK confirma" : "Apagar meus dados sociais", NULL);
+    l = navL(A_P_APAGAR, "aj_delete", "Apagar meus dados sociais", NULL);
     if (l) l->perigo = 1;
   } else if (pagina == PG_GEN) {
     for (i = 0; i < REC_GENEROS_N; i++) {
@@ -506,7 +504,7 @@ static void ponteiroLinha(int i, int col) {
 #endif
   temCol = temColunaAcao(i);
   if (foco == i && (!temCol || coluna == col)) return;
-  foco = i; confirmando = -1;
+  foco = i;
   if (temCol) coluna = col;
 }
 int pessoas_teste_foco(int *col) { if (col) *col = coluna; return foco; }
@@ -559,6 +557,14 @@ static void acaoPessoa(const RecPessoa *p, int acao, Uint32 agora) {
   aviso[0] = 0;
 }
 
+// Casa (2026-12-27): the "yes" of the confirmation window (confirma.h), for the two actions that cannot be undone.
+static char confPub[16];
+static void confirmadoSim(int acao) {
+  if (acao == A_BLOQUEAR) { if (recomenda_bloquear(confPub)) opAtual = A_BLOQUEAR; return; }
+  recomenda_apagar_dados_sociais();
+  memset(&rasc, 0, sizeof rasc);
+  dizer(i18n("Seus dados sociais foram apagados."), SDL_GetTicks(), 3500);
+}
 static void aplicar(void) {
   Linha *l;
   Uint32 agora = SDL_GetTicks();
@@ -622,15 +628,14 @@ static void aplicar(void) {
       if (recomenda_recusar(cartaoPub)) opAtual = A_RECUSAR;
       return;
     case A_BLOQUEAR:
-      // TWO OKs: blocking drops the friendship on both sides, and a distracted OK
-      // must not be able to do that.
-      if (confirmando != foco) { confirmando = foco; return; }
-      confirmando = -1;
-      if (recomenda_cartao(&c) && recomenda_bloquear(c.pub)) opAtual = A_BLOQUEAR;
+      // Casa (2026-12-27): it asks first (confirma.h): blocking drops the friendship on both sides, and a distracted
+      // OK must not be able to do that.
+      if (!recomenda_cartao(&c)) return;
+      snprintf(confPub, sizeof confPub, "%s", c.pub);
+      confirma_abrir("Amigos", "Bloquear esta pessoa?", "Desfaz a amizade e some da lista dela.", "Bloquear", confirmadoSim, A_BLOQUEAR);
       return;
     case A_DESBLOQ:
-      if (confirmando != foco) { confirmando = foco; return; }
-      confirmando = -1;
+      // Unblocking takes nothing away and can be undone: no question.
       if (recomenda_desbloquear(l->pub)) opAtual = A_DESBLOQ;
       return;
     case A_P_PESQ:
@@ -647,11 +652,8 @@ static void aplicar(void) {
       recomenda_atividade_nivel(rasc.ativ);
       return;
     case A_P_APAGAR:
-      if (confirmando != foco) { confirmando = foco; return; }
-      confirmando = -1;
-      recomenda_apagar_dados_sociais();
-      memset(&rasc, 0, sizeof rasc);
-      dizer(i18n("Seus dados sociais foram apagados."), agora, 3500);
+      confirma_abrir("Meu perfil", "Apagar meus dados sociais?", "O seu perfil, os amigos e as recomendações são apagados. Não dá para desfazer.",
+                     "Excluir", confirmadoSim, A_P_APAGAR);
       return;
     case A_GEN:
       if (!(rasc.generos & (1u << l->n))) {
@@ -673,7 +675,6 @@ static void aplicar(void) {
 static void moverFoco(int passo) {
   int f = proxFocavel(foco + passo, passo);
   if (f >= 0) foco = f;
-  confirmando = -1;
 }
 
 void pessoas_evento(const SDL_Event *e) {
@@ -693,7 +694,6 @@ void pessoas_evento(const SDL_Event *e) {
   if (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == SDLK_BACKSPACE ||
       k == SDLK_DELETE || k == SDLK_LEFT ||
       e->key.keysym.scancode == NV_SCANCODE_BACK) {
-    if (confirmando >= 0) { confirmando = -1; return; }
     if (pagina == PG_GEN) { irPara(PG_PERFIL); return; }
     if (pagina == PG_CARTAO) {
       int volta = voltaPara;
@@ -782,7 +782,7 @@ static void concluiu(int est, Uint32 agora) {
       if (pagina == PG_CARTAO) { recomenda_ver_perfil(cartaoPub); opAtual = A_PESSOA + 1000; }
       break;
     case A_PESSOA + 1000:
-      irPara(PG_CARTAO); confirmando = -1;
+      irPara(PG_CARTAO);
       break;
     case A_CANCELAR:
       dizer(i18n("Pedido cancelado."), agora, 3000);
@@ -1029,7 +1029,7 @@ static float pilulaPessoa(float xd, float yc, const RecPessoa *p, float fCol, Ui
 static void nomeComSelo(TxtEstilo es, const char *nome, const char *selo, float x, float y,
                         float larg, float alfaNome, float a) {
   float sw = rec_selo_pessoa_largura(selo);
-  TxtLinha n = txtI(es, nome, sw > 0.0f ? larg - sw - 12.0f : larg);
+  TxtLinha n = txt_linha_corta_crua(es, nome, 243, 242, 239, 255, sw > 0.0f ? larg - sw - 12.0f : larg);
   txt_desenhar_alpha(n, x, y, a * alfaNome);
   if (sw > 0.0f) rec_selo_pessoa(x + (float)n.w + 12.0f, y + ((float)n.h - BADGE_H) * 0.5f + 1.0f, selo, a);
 }
@@ -1073,7 +1073,7 @@ static void desenhaPessoa(float x, float y, int i, Uint32 agora, float a) {
 static void desenhaNav(float x, float y, int i, float a) {
   const Linha *l = &linhas[i];
   float f = focoAnim[i], h = PE_H_NAV, yc = y + h * 0.5f, tx = x, fim = x + PE_INTERNO;
-  int alerta = confirmando == i || l->perigo;
+  int alerta = l->perigo;
   if (f > 0.01f) plrui_linha_foco(retLinha(x, y, h), 22.0f, f * a);
   if (l->temPessoa) {
     rec_avatar_estilo((GfxRect){ x, yc - 26.0f, 52.0f, 52.0f }, "", l->rot, l->pub, a, TXT_ILHA_INICIAL);

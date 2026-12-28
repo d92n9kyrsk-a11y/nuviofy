@@ -4,6 +4,7 @@
 #include "queda.h"
 #include "logpublica.h"   // Casa (2026-12-19): nativePublicar / nativePublicado
 #include "qr.h"           // Casa (2026-12-19): nativeQr
+#include "ondeparado.h"   // Casa (2026-12-26): nativeOndeParado
 #include <SDL2/SDL.h>
 #include <android/log.h>
 #include <jni.h>
@@ -703,7 +704,24 @@ static volatile long long quadrosFeitos;
 void android_etapa(const char *nome) {
   if (nome) __atomic_store_n(&etapaAtual, nome, __ATOMIC_RELEASE);
 }
-void android_quadro(void) { __atomic_add_fetch(&quadrosFeitos, 1, __ATOMIC_RELAXED); }
+void android_quadro(void) {
+  // Casa (2026-12-26): the first frame registers the SDL thread for ondeparado (where it is stuck, if it ever is).
+  static int registrado;
+  if (!registrado) { registrado = 1; ondeparado_registrar(); }
+  __atomic_add_fetch(&quadrosFeitos, 1, __ATOMIC_RELAXED);
+}
+
+// Casa (2026-12-26): Reddit Confident_Area, 2.1.7. The C loop froze with SDL RESUMED and the log could not say
+// where. UI thread; at most ~300 ms (the stack sample waits for the stuck thread to answer its signal).
+JNIEXPORT jstring JNICALL
+Java_casa_nuviofy_tv_NuvioActivity_nativeOndeParado(JNIEnv *env, jobject act) {
+  char b[900];
+  (void)act;
+  ondeparado_descrever(b, sizeof b);
+  // NewStringUTF wants modified UTF-8 (CheckJNI aborts on anything else): the line is kept to plain ASCII.
+  for (char *c = b; *c; c++) if ((unsigned char)*c >= 0x80) *c = '?';
+  return (*env)->NewStringUTF(env, b);
+}
 
 // Casa (2026-12-19): a line from the Java side (lifecycle, return watchdog) into nuvio.log. Called on the UI
 // thread, also while the C loop is stuck (black screen back from the background, Reddit Confident_Area):

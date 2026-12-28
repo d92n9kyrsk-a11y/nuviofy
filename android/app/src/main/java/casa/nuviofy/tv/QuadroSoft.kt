@@ -54,9 +54,8 @@ object QuadroSoft {
         return pares > 0 && saltos * 100 > pares * 12
     }
 
-    fun tirar(url: String, cabecalhos: String, posMs: Long, cancelado: () -> Boolean): Bitmap? {
-        val baixa = url.lowercase()
-        if (!baixa.startsWith("http") || baixa.contains(".m3u8") || baixa.contains(".mpd")) return null
+    // Casa (2026-12-27): one place for the connection and for the 10-bit check, MiniProva and MiniTv use them too.
+    internal fun fabricaHttp(cabecalhos: String): DefaultHttpDataSource.Factory {
         val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(6000).setReadTimeoutMs(6000)
         val props = HashMap<String, String>()
@@ -66,7 +65,21 @@ object QuadroSoft {
             if (nome.equals("User-Agent", true)) http.setUserAgent(valor) else if (nome.isNotEmpty()) props[nome] = valor
         }
         http.setDefaultRequestProperties(props)
-        val ex = MediaExtractorCompat(DefaultExtractorsFactory(), http)
+        return http
+    }
+
+    internal fun dezBits(fmt: MediaFormat): Boolean {
+        val perfil = if (fmt.containsKey(MediaFormat.KEY_PROFILE)) fmt.getInteger(MediaFormat.KEY_PROFILE) else 0
+        return fmt.getString(MediaFormat.KEY_MIME).equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true) &&
+            (perfil == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 ||
+             perfil == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
+             perfil == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus)
+    }
+
+    fun tirar(url: String, cabecalhos: String, posMs: Long, cancelado: () -> Boolean): Bitmap? {
+        val baixa = url.lowercase()
+        if (!baixa.startsWith("http") || baixa.contains(".m3u8") || baixa.contains(".mpd")) return null
+        val ex = MediaExtractorCompat(DefaultExtractorsFactory(), fabricaHttp(cabecalhos))
         try {
             ex.setDataSource(Uri.parse(url.substringBefore('#')), 0)
             var faixa = -1
@@ -89,12 +102,7 @@ object QuadroSoft {
             // software HEVC decoders died on Interstellar's 2160p HDR remux ("Released state") after 9 and 1 s, so the
             // exit frame took 17 s instead of 7; the Amlogic one then worked. Software stays as the fallback, and stays
             // first for 1080p 8-bit, where it is proven (1080p SDR HEVC: 6.4 s) and leaves the hardware alone.
-            val perfil = if (fmt.containsKey(MediaFormat.KEY_PROFILE)) fmt.getInteger(MediaFormat.KEY_PROFILE) else 0
-            val dezBits = mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true) &&
-                (perfil == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 ||
-                 perfil == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
-                 perfil == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus)
-            val hardPrimeiro = w > 1920 || h > 1088 || dezBits
+            val hardPrimeiro = w > 1920 || h > 1088 || dezBits(fmt)
             val nomes = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
                 .filter { c -> !c.isEncoder && !c.name.contains("secure") && c.supportedTypes.any { it.equals(mime, true) } }
                 .sortedBy { val soft = it.name.startsWith("c2.android.") || it.name.startsWith("OMX.google.")

@@ -7,6 +7,7 @@
 #define __ANDROID__ 1
 #include "../src/ajustes.c"
 #include <assert.h>
+#undef main   // SDL.h renames main when __ANDROID__ is set: the real test was never run, an empty stand-in took its place
 
 int main(int argc, char **argv) {
   char dir[] = "/tmp/nuvio-aj-junta-XXXXXX", *t;

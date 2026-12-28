@@ -23,7 +23,7 @@ const char *faixasmkv_canais(int c) {
 static void idiomaFinal(const VideoFaixa *f, const MkvFaixa *m, char *id, size_t t) {
   const char *peloNome = ling_do_nome(m->nome);
   snprintf(id, t, "%s", (m->idioma[0] && strcmp(m->idioma, "und")) ? m->idioma : f->idioma);
-  if (peloNome && (!id[0] || !ling_casa(peloNome, id))) snprintf(id, t, "%s", peloNome);
+  if (ling_nome_vence(peloNome, id)) snprintf(id, t, "%s", peloNome);
 }
 
 // Does the name repeat the language ("English", just one word)? Then it adds nothing.

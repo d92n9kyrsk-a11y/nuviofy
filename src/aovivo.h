@@ -37,6 +37,7 @@ typedef struct {
   char agoraTit[160], proxTit[160];
   time_t agoraIni, agoraFim, proxIni;
   float progresso;   // 0..1 of the program on air
+  int carregando;    // Casa (2026-12-27): the schedule is still on its way: its lines keep their places as skeletons
 } AoVivoEpg;
 // Pure choice over a list ORDERED by start: the program covering `t` (the one that started most recently, if
 // the grid overlaps) and the first one that starts when it ends. With no program covering `t`, the next one is

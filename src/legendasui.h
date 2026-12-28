@@ -58,6 +58,7 @@ typedef struct {
 // Draws the second document in the TOP band (primary stays at the bottom).
 // Must run before any primary early return so both show in every branch.
 void  legendasui_desenhar_secundaria(const LegendasGeo *g);
+void  legendasui_largura_maxima(float w);   // Casa (2026-12-28): 0 = the whole screen
 // R4: forgets the top band of the previous frame. The stacked mode draws the second
 // subtitle AFTER the primary, so the primary must not read last frame's band.
 void  legendasui_banda_zerar(void);

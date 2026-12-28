@@ -124,7 +124,10 @@ static int ajustesExtrasAplicar(const char *json, const char *web) {
   // Resolve device fields and provider scope before choosing shared filenames.
   int mudou = ajustesDeviceAplicar(json);
   if (!acharValor(json, json + strlen(json), "c_settings_v1", &a, &b) || *a != '{' ||
-      !acharValor(a, b, "values", &v, &f) || *v != '{') return mudou;
+      !acharValor(a, b, "values", &v, &f) || *v != '{') {
+    if (ajDeviceHeroScorri(json, dados_aparelho_id(), 0)) { gravar(); mudou++; }   // Casa (2026-12-27)
+    return mudou;
+  }
   int idiomaAntes = ajustes_idioma();
   ajustesSnapshotAtual();
   for (int i = 0; i < AJ_N; i++) if (ajustePortavel(i) && !ajusteAparelho(i) && !ajTocado[i]) {   // Casa (2026-12-26): see ajTocado
@@ -145,6 +148,7 @@ static int ajustesExtrasAplicar(const char *json, const char *web) {
     if (ajLegendaPrincipal(i)) { if (novo != ajLegendaValor(i)) mudou += ajLegendaDefinir(i, novo); }
     else if (valor[i] != novo) { valor[i] = novo; mudou++; }
   }
+  mudou += ajDeviceHeroScorri(json, dados_aparelho_id(), 0);   // Casa (2026-12-27): now that the Home is the account's
   for (int k = 0; k < 4; k++) {
     char key[24], nome[128] = "";
     snprintf(key, sizeof key, "store%d", k);

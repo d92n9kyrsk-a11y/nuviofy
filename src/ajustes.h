@@ -79,6 +79,8 @@ int  ajustes_menu_perfil(void);
 //              e 4:3 na hora; cartaz em pe so aberto por "Expandir poster").
 enum { AJ_TRAILER_CARTAZ_DESLIGADO = 0, AJ_TRAILER_CARTAZ_CHEIA = 1, AJ_TRAILER_CARTAZ_CARD = 2 };
 int  ajustes_trailer_cartaz(void);
+int  ajustes_relogio_data(void);   // Casa (2026-12-27): R85: the date under the hour, in the clock pill
+int  ajustes_ok_trailer(void);   // Casa (2026-12-27): R82: OK on the poster whose trailer is playing opens the trailer full screen
 // "Itens por fileira" da Home (#163): 12, 18 ou 24. Padrao 12.
 int  ajustes_itens_fileira(void);
 // Effects, all platforms/resolutions: 0 automatic, 1 full, 2 light, 3 minimal.
@@ -92,12 +94,15 @@ void ajustes_abrir_no_layout(void);
 // onde o OK comeca o pareamento.
 void ajustes_abrir_no_trakt(void);
 void ajustes_abrir_no_iptv(void);   // Casa (2026-12-12): from the empty TV guide
+void ajustes_abrir_no_perfil(void);   // Casa (2026-12-27): R85
 // Fontes e addons > Escolha da fonte, na linha "Espera pelos add-ons": o destino
 // do OK na explicacao da espera na ilha do player (#202).
 void ajustes_abrir_na_espera_fonte(void);
 // GUIA DE USO (Ajustes › Sobre e ajuda): a proxima abertura vai direto ao
 // guia.
 void ajustes_abrir_no_guia(void);
+// Casa (2026-12-28): the next opening goes straight to "Report a problem" (from the notice "closed by itself").
+void ajustes_abrir_no_relato(void);
 // O guia esta na tela (por cima das ilhas de Ajustes).
 int  ajustes_guia_aberto(void);
 // Os atalhos "Abrir o Guia de TV / a Biblioteca / a Agenda / o Explorar /
@@ -163,8 +168,7 @@ int ajustes_pausa_elenco(void);
 unsigned ajustes_pausa_espera_ms(void);
 int ajustes_classif_player(void);   // 1 = mostra a classificacao/guia parental no player (padrao)
 // "O que achou?" nos creditos (reacao.h). Ligado de fabrica.
-int ajustes_reacao_creditos(void);
-int ajustes_reacao_botao(void);      // Casa (2026-12-22): R30, 1 = "what did you think?" only from the Rate button of the end panel
+int ajustes_reacao_creditos(int serie);   // Casa (2026-12-27): 1 = the end panel carries the thumbs
 // Formato do player (4K, HDR, Atmos, idioma do audio). Estilo: PLR_FMT_*; padrao
 // Pilula; a posicao e outro ajuste (PLR_POS_*).
 enum { PLR_FMT_TEXTO = 0, PLR_FMT_PILULA, PLR_FMT_MARCAS, PLR_FMT_SELOS, PLR_FMT_OFF, PLR_FMT_N };
@@ -395,13 +399,13 @@ int   ajustes_hero_cheio(void);         // modernHeroFullScreenBackdropEnabled
 enum { AJ_HERO_ESTILO_CARROSSEL = 0, AJ_HERO_ESTILO_HORIZONTE = 1, AJ_HERO_ESTILO_GRADE = 2, AJ_HERO_ESTILO_CHEIO = 3,
        AJ_HERO_ESTILO_N = 4 };
 int   ajustes_hero_estilo(void);        // 0..3, AJ_HERO_ESTILO_*; clamped
-// Casa (2026-12-14): shape of "Continue watching" on the Nuviofy home (cwVisualLocal2). Append-only values.
-// Casa (2026-12-15): ZOOM (3) is the owner's new default (items 22-23 of the 15/12 test): a sharp 16:9 card that
-// grows a lot under the focus, the details written over its foot and a red progress bar.
-// Casa (2026-12-19): OPERA (4) brings Opera's Continue watching to the Nuviofy home (owner's request): standing
-// posters that open into the episode's still, a glass progress strip and the resume line under the focused card.
-enum { AJ_CW_VISUAL_PILULAS = 0, AJ_CW_VISUAL_EPISODIO = 1, AJ_CW_VISUAL_PAINEL = 2, AJ_CW_VISUAL_ZOOM = 3,
-       AJ_CW_VISUAL_OPERA = 4, AJ_CW_VISUAL_N = 5 };
+// Casa (2026-12-27): G610, shape of "Continue watching" (cwVisualLocal3; cwFormaOperaLocal2 on the Opera home). Append-only
+// values. The owner chose four with one language: Glass, the default (the card opens and a glass capsule fills up with the
+// progress), Side by side (picture and details next to each other), Large (big cards that only grow a bit), Zoom (the
+// details written over the picture). OPERA is the Opera home's own shape. Pills, Episode and Panel are gone: whoever had
+// one saved finds Glass (ajustes_carregar).
+enum { AJ_CW_VISUAL_VIDRO = 0, AJ_CW_VISUAL_LADO = 1, AJ_CW_VISUAL_GRANDE = 2, AJ_CW_VISUAL_ZOOM = 3, AJ_CW_VISUAL_OPERA = 4,
+       AJ_CW_VISUAL_N = 5 };
 int   ajustes_cw_visual(void);          // 0..4; clamped
 int   ajustes_cw_opera(void);           // Casa (2026-12-19): Continue watching drawn as Opera's (Opera home, or the Opera shape)
 int   ajustes_hero_cw(void);            // the hero follows "Continue watching" too (default on)
@@ -443,15 +447,16 @@ float ajustes_ilha_x(void);
 // A tela de addons (addonsui.c) desenhada no arranjo de Ajustes: indice,
 // folha com os addons e o inspetor do manifesto do addon em `foco`.
 // Casa (2026-12-12): nivel 0 = the list, 1 = the page of addon `addon`.
-typedef struct { int nivel, foco, addon, armado; const char *aviso; } AjAddonsVista;
+typedef struct { int nivel, foco, addon; const char *aviso; } AjAddonsVista;
 void  ajustes_desenhar_addons(const AjAddonsVista *v);
 // A tela de plugins (pluginsui.c, F09) no mesmo arranjo. nivel 0 = lista
 // (liga/desliga, adicionar, repositorios); 1 = scrapers do repositorio `repo`.
-typedef struct { int nivel, foco, repo, armado; const char *aviso; } AjPluginsVista;
+typedef struct { int nivel, foco, repo; const char *aviso; } AjPluginsVista;
 void  ajustes_desenhar_plugins(const AjPluginsVista *v);
 // 2.0.3: a lista de addons (0) ou de plugins (1) fechou: Ajustes reabre na
 // categoria dela, com o foco na linha que a abriu.
 void  ajustes_voltar_de_lista(int plugins);
+void  ajustes_voltar_da_ferramenta(void);   // the same, for the tools (diagnostics, speed, Live TV check, audio)
 // KIT DAS ILHAS (Glass UI) para as telas que saem de Ajustes: diagnostico,
 // teste de velocidade e diagnostico da Live TV. Mesmo material e mesmas pecas
 // da tela de Ajustes (ajustes_ux_ilha.inc).
@@ -729,7 +734,7 @@ int   ajustes_selo_visto_modo(void);   // 0 desligado, 1 icone (check), 2 escrit
 // #366: oculta filmes vistos so na descoberta, por perfil neste aparelho.
 // Desligado de fabrica; busca, biblioteca e historico nao sao filtrados.
 int   ajustes_ocultar_filmes_vistos(void);
-int   ajustes_hero_quadro(void);   // Casa (2026-12-22): R5, R32, the highlight as a framed banner of fixed height
+int   ajustes_hero_coerente(void);   // Casa (2026-12-27): 1 = this home's highlight is the coherent card (home_coerente.inc)
 int   ajustes_canais_home(void);   // Casa (2026-12-22): Live TV row on Home (R52)
 int   ajustes_bib_home(void);   // #507: Library row on Home
 void  ajustes_definir_ocultar_filmes_vistos(int ligado);
@@ -740,7 +745,7 @@ void  ajustes_definir_ocultar_filmes_vistos(int ligado);
 void  ajustes_seguro_iniciar(int caiu);
 int   ajustes_cw_ligado(void);          // continueWatchingEnabled
 int   ajustes_cw_ok_toca(void);         // OK no card: 1 = toca direto (cwOkLocal)
-int   ajustes_cw_estilo(void);          // 0 card, 1 largo (wide), 2 poster
+int   ajustes_cw_estilo(void);          // 0 card, 2 poster (the account's "wide" reads as card)
 int   ajustes_cw_thumb_episodio(void);  // useEpisodeThumbnailsInCw
 // AJ_CWF_*: 0 = todas (conta primeiro, Trakt e — com vinculo — Simkl
 // completando), 1 = so a conta Nuvio, 2 = so o Trakt, 3 = so o Simkl. Local: o
@@ -764,7 +769,10 @@ int   ajustes_cw_retido_tambem(void);   // 1 = o titulo da ilha/Retomar tambem f
 int   ajustes_canal_alfa(void);         // Casa (2026-12-14): 1 = update channel Alpha (pre-releases too), 0 = Beta
 int   ajustes_live_setas_lista(void);   // Casa (2026-12-15): 1 = Up/Down on a live channel open the list instead of zapping
 int   ajustes_selo_idade(void);         // Casa (2026-12-17): 0 = no age badge on the Title page, home cards and highlight
-int   ajustes_opera_sem_faixa(void);    // Casa (2026-12-22): R55, Opera without the short highlight above the rows
+enum { AJ_SCORRI_HERO, AJ_SCORRI_PRIMA, AJ_SCORRI_N };
+int   ajustes_hero_scorri(void);        // Casa (2026-12-27): what the highlight does while in the rows, AJ_SCORRI_*
+enum { AJ_FOCO_CRESCE, AJ_FOCO_LARGA, AJ_FOCO_CONTA, AJ_FOCO_N };
+int   ajustes_cartaz_foco(void);        // Casa (2026-12-27): what the poster in focus does on the coherent home: grows, opens to 16:9 (default), opens rating and plot
 int   ajustes_hero_parado(void);        // Casa (2026-12-17): 1 = the highlight does not follow the focused card nor rotate while in the rows
 int   ajustes_cartaz_tamanho(void);     // Casa (2026-12-17): poster size of the Nuviofy home rows, 0 small, 1 medium, 2 large
 int   ajustes_titulos_cartaz(void);     // Casa (2026-12-18): names under the Nuviofy home posters, 0 never, 1 focused card only, 2 all
@@ -772,6 +780,7 @@ int   ajustes_resumo_fontes(void);    // Casa (2026-12-18): 1 = Title page sourc
 int   ajustes_det_frases(void);       // Casa (2026-12-23): 1 = quotes (Wikiquote) on the Title page next to the production sheet (default); 0 = only the sheet
 int   ajustes_det_imersiva(void);     // Casa (2026-12-22): R34, 1 = immersive series Title page: compact hero, glass panel with Episodes | More info (off by default)
 int   ajustes_vidro_estilo(void);     // Casa (2026-12-24): the glass in use, in gfx's numbering: 0 Classic (the glass of before), 1 Pearl (default), 2 Bubble
+int   ajustes_vidro_bolha(void);      // Casa (2026-12-27): the glass of the Bubble, in gfx's numbering: 0 the first Bubble, 1 Crystal (default), 2 Smoke, 3 Opal
 int   ajustes_notas_secao(void);      // Casa (2026-12-22): R27, Ratings section of the Title page: 0 large cards, 1 one line, 2 off
 int   ajustes_selo_icones(void);        // Casa (2026-12-15): 1 = the Details badge line also shows the content icons (violence, sex, language...); the age badge itself is always shown
 int   ajustes_selo_oficial(void);       // Casa (2026-12-15): item 52, 1 = Details age badge shows the official Italian age (T/6+/14+/18+), 0 = old TV badges
@@ -800,6 +809,8 @@ int   ajustes_nuv_sem_barra(void);       // Casa (2026-12-20): Nuviofy/Opera hom
 int   ajustes_imagens_rapidas(void);     // Casa (2026-12-20): small metahub backgrounds on the cards (slow connections)
 int   ajustes_populares(void);          // Casa (2026-12-22): ready-made collections per streaming service (prontas.h)
 int   ajustes_canal_tv(void);           // Casa (2026-12-22): row on the home screen of Android TV (R49)
+int   ajustes_valores_de(int perfil);   // Casa (2026-12-28): 1 = the values in memory are this profile's (0 during a switch or while editing another one)
+int   ajustes_canal_tv_de(int perfil);  // Casa (2026-12-28): the same setting in the copy of any profile
 int   ajustes_avisos_relogio(void);     // Casa (2026-12-22): notices open from the clock's place, top right (R62)
 // Casa (2026-12-22): R38, goal alerts from the clock (sportgol.c); all six only matter with the Sport hub on.
 int   ajustes_gol_avisos(void);         // the alerts themselves (on by default)
@@ -813,6 +824,8 @@ int   ajustes_relogio_player(void);      // Casa (2026-12-21): clock pill always
 int   ajustes_grade_densa(void);         // Casa (2026-12-21): R26, two more columns in the See all Grid
 int   ajustes_imax(void);                // Casa (2026-12-21): R48, IMAX sources first within the resolution step
 int   ajustes_audio_noite(void);         // Casa (2026-12-21): R42 night mode (Android player compressor): 0 off, 1 light, 2 medium, 3 strong
+void  ajustes_definir_audio_noite(int nivel);        // Casa (2026-12-27): G665, from the player's Audio panel
+const char *ajustes_audio_noite_nome(int nivel);     // the level's word (Portuguese key), as in Settings
 int   ajustes_audio_falas(void);         // Casa (2026-12-22): R42 dialogue volume in dB: 0, 3, 6 or 9
 int   ajustes_mpv(void);                 // Casa (2026-12-22): R15 second player (Android): 0 off, 1 only when needed, 2 always
 int   ajustes_expandir_zoom(void);         // Casa (2026-12-19): the expanding poster only zooms (same cover), off by default
@@ -856,6 +869,7 @@ int         ajustes_tmdb_ligado(void);          // tmdb_enabled
 const char *ajustes_tmdb_idioma(void);          // "pt-BR", "en-US"… (TMDB)
 // Pais da grade do Guia de TV (#158): "" = automatico, senao "RO", "BR"...
 const char *ajustes_epg_pais(void);
+const char *ajustes_onde_pais(void);   // Casa (2026-12-27): R84,  or a text that starts with the ISO code of the country
 int ajustes_guia_ordem(void); // 0 category first, 1 account first
 int ajustes_guia_fonte(void); // 0 all, 1 Xtream, 2 M3U, 3 Stalker, 4 add-ons
 int         ajustes_tmdb_arte(void);            // tmdb_use_artwork
@@ -874,7 +888,7 @@ int         ajustes_tmdb_cw(void);              // tmdb_enrich_continue_watching
 int         ajustes_mdblist_ligado(void);       // mdblist_enabled
 // Miniaturas do Seekr na barra de tempo: ajuste ligado E chave definida.
 int         ajustes_seekr_ligado(void);
-int         ajustes_seekr_habilitado(void); // opcao local, inclusive sem chave
+int         ajustes_seekr_habilitado(void); // opcao local, inclusive sem chave (Android: miniaturas do proprio arquivo, miniloc.h)
 int         ajustes_seekr_fita(void);       // anterior/atual/seguinte
 int         ajustes_seekr_ajuste_s(void);   // sincronia, em segundos (-60..60)
 // `fonte` e um ExFonte de extras.h (trakt, imdb, tmdb, tomatoes, audience,
@@ -988,12 +1002,21 @@ int         ajustes_rapido_cor_atual(void);
 const char *ajustes_rapido_cor_atual_nome(void);
 int         ajustes_rapido_cor_definir(int i);
 
+// Casa (2026-12-27): draws the confirmation window of confirma.h over the frame, with the veil. `focar(1)` = go on,
+// `focar(0)` = cancel (pointer).
+void ajustes_confirmacao_desenhar(const char *onde, const char *pergunta, const char *texto, const char *sim,
+                                  int focoSim, void (*focar)(int, int));
+
 // Contas nativas compartilhadas (legado) ou uma copia separada por conta+perfil.
 int  ajustes_provedores_compartilhados(void);
 int  ajustes_definir_provedores_compartilhados(int compartilhados);
 void ajustes_provedores_abrir_sessao(void);
 int  ajustes_provedores_arquivo(char *dst, unsigned tam, const char *base);
 void ajustes_perfil_padrao(void);
+
+// Casa (2026-12-27): the blue dot on what is new (novidades_ajustes.inc). 0 to 1: how lit it is on the Settings icon.
+float ajustes_novidades_icone(void);
+void ajustes_novidades_gravar(void);   // app closing or going to the background
 
 #ifdef NV_SHOT_HOOKS
 int ajustes_shot_valor(const char *chave, int v);   // capturas: opcao pela chave

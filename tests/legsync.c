@@ -213,6 +213,15 @@ static void pilula_sequencia(int fim, int ok, int cancela) {
   now += 20; r = legsync_pil_passo(&p, &v, now, "OS", t, sizeof t); assert(r & LEGSYNC_PIL_ZERAR);
 }
 
+// Casa (2026-12-27): on an even millisecond the final notice closed in the same call that opened it (`agora | 1`).
+static void avisoNoMilissegundoPar(void) {
+  LegSyncPil p = { .rastreia = 1, .estado = LEGSYNC_PIL_SINCRONIZANDO, .desde = 1, .iniciou = 1 };
+  char t[200]; LegSyncVisao v = pv(LEGSYNC_ACEITA, 2);
+  int r = legsync_pil_passo(&p, &v, 10000, "OS", t, sizeof t);
+  assert(p.estado == LEGSYNC_PIL_APLICADA && p.final == 1 && !(r & LEGSYNC_PIL_ZERAR));
+  assert(!(legsync_pil_passo(&p, &v, 10016, "OS", t, sizeof t) & LEGSYNC_PIL_ZERAR));
+}
+
 // TCL regressions 10/10.
 static void regressaoTcl(int caso) {
   LegSyncVisao v; char texto[200]; const char *rot[8];
@@ -810,6 +819,7 @@ int main(int argc, char **argv) {
   v = legsync_visao(0);
   assert(v.fase == LEGSYNC_INDISPONIVEL && v.motivo == LEGSYNC_M_PLATAFORMA && !legsync_acao(LEGSYNC_ACAO_RAPIDA));
   legsync_destruir(); casos++;
+  avisoNoMilissegundoPar();
   pilula_sequencia(3, 1, 0); pilula_sequencia(3, 0, 0); pilula_sequencia(1, 0, 1); casos += 3;
   printf("legsync: %d casos ok\n", casos);
   return 0;

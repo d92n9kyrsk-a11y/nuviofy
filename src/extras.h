@@ -221,6 +221,7 @@ void        extras_hero_trailer_pedir(const char *imdb, int serie, long tmdbId);
 // lock stops home from combining n and a pointer from two generations during an A -> B -> A switch.
 int         extras_hero_trailer_obter(const char *imdb, char *dst, unsigned cap);
 int extras_hero_trailer_obter_i(const char *imdb, int i, char *dst, unsigned cap);  // Casa
+int         extras_hero_trailer_respondeu(const char *imdb);   // Casa: 0 while TMDB is still being asked about this title
 int         extras_hero_trailer_idioma_preferido(const char *imdb);  // same, for the hero
 int         extras_hero_trailer_idioma_preferido_i(const char *imdb, int i);  // Casa: i-th of the list
 #ifdef NUVIO_TRAILER_TEST

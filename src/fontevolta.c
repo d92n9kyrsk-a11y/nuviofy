@@ -1,4 +1,5 @@
 #include "fontevolta.h"
+#include "inicio.h"
 #include "mediaurl.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -398,6 +399,10 @@ int fontevolta_conferencia(void) {
   return e;
 }
 
+unsigned fontevolta_prazo_ms(const FontevoltaSinais *g, unsigned normal) {
+  return g && g->prepara && normal < INICIO_ABRE_PREPARA_MS ? INICIO_ABRE_PREPARA_MS : normal;
+}
+
 int fontevolta_decidir(const FontevoltaSinais *g, const char **motivo) {
   const char *m = NULL;
   if (motivo) *motivo = NULL;
@@ -406,7 +411,7 @@ int fontevolta_decidir(const FontevoltaSinais *g, const char **motivo) {
   // The debrid warning clip (30 s, no audio) PLAYS: only the duration gives it away.
   else if (g->pronto && g->duracao > 1.0 && g->duracao < 120.0) m = "clipe curto";
   else if (!g->pronto && g->conferencia == FV_FALHOU) m = "conferencia falhou";
-  else if (g->carregando && !g->quadro && g->desdeMs > FONTEVOLTA_PRAZO_MS) m = "prazo";
+  else if (g->carregando && !g->quadro && g->desdeMs > fontevolta_prazo_ms(g, FONTEVOLTA_PRAZO_MS)) m = "prazo";
   else if (g->pronto && !g->carregando && g->conferencia != FV_CONFERINDO) return FV_ABRIU;
   if (!m) return FV_ESPERAR;
   if (motivo) *motivo = m;

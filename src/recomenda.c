@@ -23,6 +23,7 @@
 #include "gfx.h"
 #include "text.h"
 #include "tex_cache.h"
+#include "sagoma.h"
 #include "anim.h"
 #include "layout.h"
 #include "idioma.h"
@@ -33,6 +34,7 @@
 #include "artemetahub.h"
 #include "perfis.h"
 #include "recresp.h"
+#include "idadefiltro.h"   // Casa (2026-12-28): R81
 #define NV_ESCALA_TELA_ATIVA   // measured from the screen of the active factor (escala.h)
 #include "escala.h"
 #include <stdio.h>
@@ -182,6 +184,9 @@ static const char *MODELOS[REC_MODELOS] = {
 static SDL_mutex *mtx;
 static SDL_Thread *fio;
 static int fioLigado, fioParar;
+// Casa (2026-12-27): 1 once this session's first round with the service is over, well or badly. See recomenda_primeira_volta.
+static SDL_atomic_t voltaFeita;
+static int voltaVuota;   // rounds in a row without an identity (guarded by mtx)
 
 static RecItem    itens[REC_MAX];
 static int        nItens;
@@ -568,10 +573,16 @@ void recomenda_iniciar(void) {
   avisarAlcance();
 }
 
+// Casa (2026-12-28): R81: in a kids profile a recommendation for adults does not exist for who reads the list: not in the count, not
+// in the position. The list itself keeps it, for when its age arrives. idadefiltro.c never calls back here, so asking under mtx is safe.
+static int recOculta(const RecItem *r) { return nv_idade_oculta_tipo(r->imdb, r->tipo); }
+
 int recomenda_n(void) {
-  int n;
+  int i, n = 0;
   if (!recomenda_ativo() || !mtx) return 0;
-  SDL_LockMutex(mtx); n = nItens; SDL_UnlockMutex(mtx);
+  SDL_LockMutex(mtx);
+  for (i = 0; i < nItens; i++) if (!recOculta(&itens[i])) n++;
+  SDL_UnlockMutex(mtx);
   return n;
 }
 
@@ -579,16 +590,17 @@ int recomenda_n_novas(void) {
   int i, n = 0;
   if (!recomenda_ativo() || !mtx) return 0;
   SDL_LockMutex(mtx);
-  for (i = 0; i < nItens; i++) if (!itens[i].visto) n++;
+  for (i = 0; i < nItens; i++) if (!itens[i].visto && !recOculta(&itens[i])) n++;
   SDL_UnlockMutex(mtx);
   return n;
 }
 
 int recomenda_item(int i, RecItem *saida) {
-  int ok = 0;
-  if (!recomenda_ativo() || !mtx || !saida) return 0;
+  int k, ok = 0;
+  if (!recomenda_ativo() || !mtx || !saida || i < 0) return 0;
   SDL_LockMutex(mtx);
-  if (i >= 0 && i < nItens) { *saida = itens[i]; ok = 1; }
+  for (k = 0; k < nItens && !ok; k++)
+    if (!recOculta(&itens[k]) && i-- == 0) { *saida = itens[k]; ok = 1; }
   SDL_UnlockMutex(mtx);
   return ok;
 }
@@ -934,7 +946,7 @@ void recomenda_marcar_vistas(void) {
   if (!recomenda_ativo() || !mtx) return;
   SDL_LockMutex(mtx);
   for (i = 0; i < nItens; i++) {
-    if (itens[i].visto) continue;
+    if (itens[i].visto || recOculta(&itens[i])) continue;   // Casa (2026-12-28): R81: not shown, so still new
     itens[i].visto = 1;
     mudou = 1;
     if (nVistoFila < REC_MAX) vistoFila[nVistoFila++] = itens[i].id;
@@ -1249,7 +1261,8 @@ int recomenda_cartao(RecPessoa *saida) {
   SDL_UnlockMutex(mtx);
   return ok;
 }
-int recomenda_cartao_n_recentes(void) { return nCartaoRec; }
+// Casa (2026-12-28): R81: these are names with no id, nothing to ask the age of, so a kids profile gets none.
+int recomenda_cartao_n_recentes(void) { return nv_idade_ativa() ? 0 : nCartaoRec; }
 int recomenda_cartao_recente(int i, char *titulo, size_t tam) {
   int ok = 0;
   if (!mtx || !titulo || !tam) return 0;
@@ -3529,7 +3542,7 @@ int recomenda_feed_item(int i, RecEvento *saida) {
   int ok = 0;
   if (!recomenda_ativo() || !mtx || !saida) return 0;
   SDL_LockMutex(mtx);
-  if (i >= 0 && i < nFeedN) { *saida = feedN[i]; ok = 1; }
+  if (i >= 0 && i < nFeedN && !nv_idade_oculta_tipo(feedN[i].imdb, feedN[i].midia)) { *saida = feedN[i]; ok = 1; }   // Casa (2026-12-28): R81
   SDL_UnlockMutex(mtx);
   return ok;
 }
@@ -3950,6 +3963,8 @@ static int fioLaco(void *arg) {
       if (falou) passo += (SDL_GetTicks() * 2654435761u >> 16) % (passo / 8);
       if (recTravarFio()) {
         proximoMs = SDL_GetTicks() + passo;
+        // Casa (2026-12-27): nobody signed in = nothing will come: three rounds without an identity end the wait too.
+        if (falou || ++voltaVuota >= 3) SDL_AtomicSet(&voltaFeita, 1);
         recDestravarFio();
       }
     }
@@ -3978,6 +3993,10 @@ void recomenda_verificar(void) {
     printf("[recomenda] sem fio para falar com o servico\n");
     fflush(stdout);
   }
+}
+
+int recomenda_primeira_volta(void) {
+  return recomenda_ativo() && fioLigado && !SDL_AtomicGet(&voltaFeita);
 }
 
 void recomenda_pedir_agora(void) {
@@ -4048,7 +4067,7 @@ void recomenda_abrir_cartao(void) {
   if (!recomenda_ativo() || !mtx || cartaoAberto) return;
   SDL_LockMutex(mtx);
   for (i = 0; i < nItens; i++)
-    if (!itens[i].visto) { achou = i; break; }
+    if (!itens[i].visto && !recOculta(&itens[i])) { achou = i; break; }
   if (achou >= 0) cartaoItem = itens[achou];
   SDL_UnlockMutex(mtx);
   if (achou >= 0) { cartaoMostrado = 1; cartaoAberto = 1; }
@@ -4224,12 +4243,17 @@ void rec_avatar(GfxRect a, const char *url, const char *nome, const char *id,
 void rec_avatar_estilo(GfxRect a, const char *url, const char *nome, const char *id,
                        float alfa, int estilo) {
   GLuint foto = (url && url[0]) ? tex_obter_larg(url, a.w) : 0;
+  float rv = sagoma_revela(url, foto != 0, SDL_GetTicks());
+  // Casa (2026-12-27): the letter is for who has no photo. While one is on its way the disc is a skeleton, and the photo
+  // fades in over it: letter and then photo was two faces for the same person.
+  if (!foto && sagoma_vem(url)) { sagoma_caixa(a, 0.5f, alfa); return; }
   // DARK SOCKET UNDERNEATH ALWAYS, as in perfilsel.c: while the photo has not arrived from the network, its place is a disc and
   // not a hole with the panel background showing through. A round hole reads as a defect.
   gfx_rect(a, 0, GFX_DISCO, 0, 0, 0, 0, 0.09f, 0.09f, 0.10f, alfa);
   if (foto) {
     gfx_tex_aspect_atual = tex_aspecto(url);
-    gfx_rect(a, foto, GFX_AVATAR, 0, 0, 0, 0, 1, 1, 1, alfa);
+    if (rv < 0.995f) sagoma_caixa(a, 0.5f, alfa);
+    gfx_rect(a, foto, GFX_AVATAR, 0, 0, 0, 0, 1, 1, 1, alfa * rv);
     gfx_tex_aspect_atual = 0.0f;
     return;
   }
@@ -4381,6 +4405,7 @@ void recomenda_abrir_sessao(void) {
   temPedido = 0; pedido[0] = 0; cartaoEntrada = 0.0f;
   fioSlugsTem = fioSlugsN = 0; fioSlugsMs = 0;
   pedidoAgora = 1; proximoMs = contatosMs = 0; recFalhas = 0;
+  voltaVuota = 0; SDL_AtomicSet(&voltaFeita, 0);
   SDL_UnlockMutex(mtx);
   recomenda_iniciar();
   SDL_LockMutex(mtx);

@@ -43,6 +43,7 @@ int  posplay_abrir_relacionados(int idxCatalogo);
 // 0 did not consume; 1 consumed; 2 consumed AND the player must show the controls
 // (and DOWN: takes the panel out of the way and gives back the time bar).
 int  posplay_evento(const SDL_Event *e);
+int posplay_ok_tenuto(const SDL_Event *e);   // 1 = repeat of the OK that just rated: drop it
 // `baseY` is the line ABOVE which the panel fits entirely: the top of what the
 // player already draws. Anchoring by the base, and not by a fixed y, is what stops the
 // panel from falling on top of the time bar.
@@ -51,6 +52,10 @@ int  posplay_desfocar_thumb(int idxCatalogo, int temporada, int episodio);
 void posplay_desenhar(Uint32 agora, float baseY);
 // The top of what the panel occupies (baseY when it is not on air).
 float posplay_topo(float baseY);
+// Casa (2026-12-27): 1 = the film's panel carries the thumbs too: it is taller, and the video stands back further (player.c).
+int  posplay_com_pergunta(void);
+// Where the subtitles end while the next-episode panel is up, in screen px.
+float posplay_base_legenda(void);
 // Teste do ponteiro (#99): o cartaz em foco (filme).
 int  posplay_teste_foco(void);
 // Closes and resets. Called when the player opens something else.

@@ -73,10 +73,44 @@ object TextosArranque {
         "zh-TW" to listOf("發布到 GitHub", "發布", "取消", "報告將發布在 dpaste.com：任何拿到連結的人都可以在 30 天內檢視。金鑰、密碼、私人伺服器位址、IP 和電子郵件位址會先被移除。", "正在上傳報告…", "用手機掃描：會開啟附有記錄檔連結的新 GitHub issue。請描述發生的情況並送出（需要 GitHub 帳號）。", "無法發布報告。請檢查網路連線後再試一次。", "公開記錄檔，保留 30 天：", "關閉"),
     )
 
+    // Casa (2026-12-26): "Restart" in the stuck dialog when SDL is RESUMED and the C thread is stuck for good.
+    private val EN3 = listOf("Restart")
+
+    private val T3 = mapOf(
+        "es" to listOf("Reiniciar"),
+        "fr" to listOf("Redémarrer"),
+        "de" to listOf("Neu starten"),
+        "nl" to listOf("Opnieuw starten"),
+        "pl" to listOf("Uruchom ponownie"),
+        "ro" to listOf("Repornește"),
+        "tr" to listOf("Yeniden başlat"),
+        "ru" to listOf("Перезапустить"),
+        "uk" to listOf("Перезапустити"),
+        "sv" to listOf("Starta om"),
+        "da" to listOf("Genstart"),
+        "nb" to listOf("Start på nytt"),
+        "cs" to listOf("Restartovat"),
+        "sk" to listOf("Reštartovať"),
+        "sl" to listOf("Znova zaženi"),
+        "hu" to listOf("Újraindítás"),
+        "lt" to listOf("Paleisti iš naujo"),
+        "bs" to listOf("Ponovo pokreni"),
+        "sr" to listOf("Ponovo pokreni"),
+        "bg" to listOf("Рестартирай"),
+        "el" to listOf("Επανεκκίνηση"),
+        "in" to listOf("Mulai ulang"),
+        "vi" to listOf("Khởi động lại"),
+        "ja" to listOf("再起動"),
+        "ar" to listOf("إعادة التشغيل"),
+        "zh" to listOf("重新启动"),
+        "zh-TW" to listOf("重新啟動"),
+    )
+
     fun de(en: String, l: Locale = Locale.getDefault()): String {
         val i = EN.indexOf(en)
         val i2 = EN2.indexOf(en)
-        if (i < 0 && i2 < 0) return en
+        val i3 = EN3.indexOf(en)
+        if (i < 0 && i2 < 0 && i3 < 0) return en
         val cod = when (val c = l.language) {
             "no", "nn" -> "nb"
             "id" -> "in"
@@ -84,6 +118,6 @@ object TextosArranque {
             "zh" -> if (l.script == "Hant" || l.country in setOf("TW", "HK", "MO")) "zh-TW" else "zh"
             else -> c
         }
-        return (if (i >= 0) T[cod]?.getOrNull(i) else T2[cod]?.getOrNull(i2)) ?: en
+        return (if (i >= 0) T[cod]?.getOrNull(i) else if (i2 >= 0) T2[cod]?.getOrNull(i2) else T3[cod]?.getOrNull(i3)) ?: en
     }
 }

@@ -27,6 +27,25 @@ static const char *PROG =
    "{\"number\":1,\"completed\":true},"
    "{\"number\":2,\"completed\":false}]}]}";
 
+// Casa (2026-12-28): "kitsu:1" and "kitsu:2" shared the key "kitsu", so one watched episode marked every anime.
+static void cadaAnimeTemAPropriaChave(void) {
+  vistoep_esquecer();
+  vistoep_definir("kitsu:50021", 1, 1, 1);
+  assert(vistoep_estado("kitsu:50021", 1, 1) == 1);
+  assert(vistoep_estado("kitsu:50021:1", 1, 1) == 1);
+  assert(vistoep_estado("kitsu:50021:1:7", 1, 1) == 1);
+  assert(vistoep_estado("kitsu:47083", 1, 1) == -1);
+  assert(!vistoep_conhecido("kitsu:47083"));
+  assert(vistoep_contar("mal:50021") == 0);
+  vistoep_definir("tmdb:94664", 2, 3, 1);
+  assert(vistoep_estado("tmdb:94665", 2, 3) == -1);
+  // The longest known prefix fits whole.
+  vistoep_definir("animecountdown:12345678", 1, 1, 1);
+  assert(vistoep_estado("animecountdown:12345679", 1, 1) == -1);
+  vistoep_esquecer();
+  puts("ok  every anime and every tmdb: title has its own watched key");
+}
+
 static void booleanosENumerosInvalidos(void) {
   const char *json =
     "{\"seasons\":[{\"number\":1,\"episodes\":["
@@ -267,6 +286,7 @@ int main(void) {
   ateAquiSoEnviaMudancas();
   booleanosENumerosInvalidos();
   loteSoContaMudancasEfetivas();
+  cadaAnimeTemAPropriaChave();
   puts("vistoep: tudo ok");
   return 0;
 }

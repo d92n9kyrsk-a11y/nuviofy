@@ -27,7 +27,8 @@ static int uxValorAtual(int op) {
   if(ajIptvGerenciador(op))return ajIptvQuantos(ajIptvTipo(op))?ajIptvAtualTipo(ajIptvTipo(op)):1;
   if (ajLegendaPrincipal(op)) return ajLegendaValor(op);
   if (ajFalhaBackend(op)) return ajFalhaValor(op);
-  if (op == AJ_SEEKR_LIGADO && !seekrChave[0]) return 1;
+  if (op == AJ_SEEKR_LIGADO && seekrFaltaChave()) return 1;
+  if (op == AJ_CW_ESTILO) return ajustes_cw_estilo();   // Casa (2026-12-27): a stored Wide shows as Card, with its mark in the list
   return op == AJ_FIL_LIMITE ? fil_limite_gravado() : valor[op];
 }
 
@@ -134,6 +135,12 @@ static void uxValorTexto(int op, int v, char *buf, size_t tam) {
     texto = i18n(texto);
   } else if (op == AJ_PLAYER_EXTERNO || op == AJ_PLAYER_ANIME) {
     texto = i18n(ppNome(op, v));
+  } else if (op == AJ_TRAILER_AUDIO) {
+    // Casa (2026-12-26): the table says 2 values but the list is built at run time (nValores): from the third on every
+    // language read "Automático", in the list of choices and next to the row.
+    texto = i18n(v >= 0 && v < nTrAud && V_TRAUD[v] ? V_TRAUD[v] : "Automático");
+  } else if (op == AJ_URL_LISTA) {
+    texto = i18n(urlNomeValor(v));   // Casa (2026-12-26): the server's name, as the help says; the table only has "1", "2"...
   } else if (op == AJ_SELOS_PACOTE) {
     texto = v > 0 && v <= selospacote_n() ? selospacote_nome(v - 1) : i18n("Do Nuvio");
   } else if (op == AJ_TEX_MB && v > 0 && v < o->n && texAcima(v)) {
@@ -218,12 +225,13 @@ static const char *uxSinonimos(int op) {
     case AJ_DV_MKV: return "dolby vision dv dovi mkv matroska perfil 8 5 hdr hdr10 experimental imagem cores";
     case AJ_CW_RETIDO_TAMBEM: return "continuar assistindo tambem ilha retomar agora fileira duplicar repetir aparecer dois lugares titulo continue watching also island resume";
     case AJ_RETOMAR_AGORA: return "retomar agora fileira janelinha janela canto miniatura pip cartao tirar esconder remover desligar duplicado repetido continuar assistindo resume now row mini window hide remove duplicate continue watching";   // Casa (2026-12-14)
-    case AJ_CW_VISUAL: return "formato continuar assistindo zoom pilulas episodio painel opera continue watching shape pills episode panel continua a guardare pillole pannello nuviofy";   // Casa (2026-12-15: + zoom; 2026-12-19: + opera)
+    case AJ_CW_VISUAL: return "formato continuar assistindo vidro lado a lado grande zoom opera continue watching shape glass side by side large continua a guardare vetro affiancato grande nuviofy";
     case AJ_HERO_CW: return "destaque hero continuar assistindo seguir continue watching follow continua a guardare segue nuviofy";   // Casa
     case AJ_LIVE_SETAS: return "cima baixo setas canal ao vivo trocar zapping lista canais up down arrows live channel zap list su giu frecce canale diretta elenco";   // Casa (2026-12-15)
     case AJ_FUNDO_NUV: return "fundo cor destaque esfumado background tint colour color hero sfondo colore sfumato nuviofy amoled oled preto black nero puro quase preto";   // Casa (2026-12-16: + amoled, near black)
     case AJ_HERO_ESTILO: return "estilo destaque hero topo carrossel suspenso horizonte programacao tela cheia nuviofy formato banner hero style floating carousel horizon lineup full screen";   // Casa (2026-12-14)
     case AJ_CANAL_ATUAL: return "canal atualizacao atualizar versao beta alfa alpha teste experimental pre lancamento novidades cedo update channel prerelease early access";   // Casa (2026-12-14)
+    case AJ_NOVIDADES_MARCAR: return "novidades novo novos marcar ponto bolinha azul atualizacao mudou esconder tirar new news what changed blue dot mark badge update hide novita pallino blu segna nuovo aggiornamento";   // Casa (2026-12-27)
     case AJ_HIST_CONTA: return "historico historico vistos progresso conta nuvio enviar scrobble simkl trakt perfil sincronizar sync history watched";
     case AJ_WETRAKR: return "wetrakr we trakr rastrear scrobble historico vistos assistido conta alternativa trakt tracker watched history";
     case AJ_FLOPPY: return "floppy diario self hosted servidor proprio scrobble historico vistos assistido alternativa trakt diary";
@@ -242,14 +250,15 @@ static const char *uxSinonimos(int op) {
     case AJ_ABERTURA_ADDON: return "addon add-on provedor fonte nome abertura cinema tela carregando tentativa provider name opening source";
     case AJ_TITULO_FIL: return "titulo fileira fileiras estilo classico ilha editorial acento pilula vidro home row title style island accent classic";
     case AJ_VIDRO_ESTILO: return "estilo vidro perola perla pearl bolha bolla bubble classico classic liquid glass stile vetro style aparencia aspetto look botoes pulsanti buttons reflexos riflessi";   // Casa (2026-12-24)
+    case AJ_VIDRO_BOLHA: return "vidro bolha vetro bolla bubble glass cristal cristallo crystal opala opale opal fume fumê smoke original originale material aparencia aspetto look reflexos riflessi";   // Casa (2026-12-27)
     case AJ_VIDRO_QUALIDADE: return "qualidade vidro automatica desempenho alta fumaca esfumacado desfoque fosco glass quality automatic performance high smoked blur";
     case AJ_FUNDO_DIN: case AJ_FUNDO_DIN_COR: return "fundo dinamica cinza cor imersivo apple tv background dynamic gray color immersive";
     case AJ_TMDB_CHAVE: return "chave tmdb api key token themoviedb elenco fotos logos trailers";
     case AJ_GUIA_FONTES: return "configurar configura fontes fonti sources setup guia guida guide assistente wizard primeiro passo comecar iniziare start addon add-on debrid torbox real-debrid chave chiave key link qr celular telefono phone nao abre non parte nothing plays";   // Casa (2026-12-22)
-    case AJ_CW_FORMA_OPERA: return "formato continuar assistindo opera zoom pilulas episodio painel continue watching shape style continua a guardare stile forma";   // Casa (2026-12-22)
-    case AJ_OPERA_FAIXA: return "destaque hero opera fileiras catalogo esconder ocultar tirar tela inteira hide highlight above rows full screen nascondere sopra le righe";   // Casa (2026-12-22)
+    case AJ_CW_FORMA_OPERA: return "formato continuar assistindo opera vidro lado a lado grande zoom continue watching shape style glass side by side large vetro affiancato continua a guardare stile forma";   // Casa (2026-12-22)
     case AJ_CANAIS_HOME: return "canais ao vivo na home fileira tv iptv live channels row canali in diretta nella home";   // Casa (2026-12-22)
-    case AJ_HERO_RIQUADRO: return "destaque em quadro fixo banner sinopse dois botoes hero framed banner fixed height plot two buttons riquadro fisso trama pulsanti";   // Casa (2026-12-22)
+    case AJ_HERO_SCORRI: return "destaque hero opera fileiras catalogo descer rolar esconder ocultar tirar tela inteira quadro fixo banner topo primeira hide highlight above rows full screen framed scroll down first row top scorri scendi nascondere sopra le righe riquadro fisso resta in alto prima riga";   // Casa (2026-12-27)
+    case AJ_CARTAZ_FOCO: return "cartaz poster foco selecionado crescer expandir abrir horizontal deitado vertical trailer nota sinopse painel card focused selected grow expand open landscape rating plot panel locandina selezionata cresce allarga espande orizzontale verticale voto trama scheda ingrandire";   // Casa (2026-12-27)
     case AJ_AVISOS_RELOGIO: return "avisos notificacoes lugar do relogio em cima canto notifications notices clock position top right legacy notifiche avvisi orologio in alto";   // Casa (2026-12-22)
     case AJ_CANAL_TV: return "fileira tela inicial da tv android tv canal canais launcher continuar assistindo home screen channel row watch next canale schermata iniziale";   // Casa (2026-12-22)
     case AJ_POPULARES: return "populares agora streaming netflix prime video disney hbo max apple tv paramount now colecoes prontas pais tendencias popular now collections country trending popolari ora raccolte piattaforme paese";   // Casa (2026-12-22)
@@ -341,6 +350,7 @@ static const char *uxSinonimos(int op) {
     case AJ_PLAYER_EXTERNO: return "player externo interno perguntar vlc mx outro app video external ask";
     case AJ_BUFFER: return "buffer tamanho memoria 64 128 256 mb travando carregando rede instavel stats nerds";
     case AJ_CACHE_SEEK: return "cache seek buffer disco armazenamento voltar avancar travando carregando";
+    case AJ_ONDE_PAIS: return "pais regiao onde assistir ver streaming netflix prime video disney hbo max servicos vpn country region where to watch paese dove guardare guardarlo servizi piattaforme pays land";   // Casa (2026-12-27)
     case AJ_TMDB_IDIOMA: return "idioma metadados titulo sinopse traducao tmdb";
     case AJ_HERO_GENERO: return "genero destaque hero logo titulo categoria esconder mostrar card genre";
     case AJ_HERO_SINOPSE: return "sinopse destaque hero texto descricao resumo esconder mostrar synopsis description";
@@ -355,6 +365,8 @@ static const char *uxSinonimos(int op) {
     case AJ_HERO_DURACAO: return "duracao tempo destaque hero runtime minutos horas esconder mostrar";
     case AJ_HERO_TRAILER: return "trailer trailers destaque topo hero autoplay automatico";
     case AJ_FOCO_TRAILER: return "trailer trailers cartaz poster foco autoplay";
+    case AJ_RELOGIO_DATA: return "data dia calendario relogio hora date day calendar clock giorno orologio fecha reloj datum";   // Casa (2026-12-27)
+    case AJ_OK_TRAILER: return "trailer ok clique tela cheia cartaz abrir fullscreen click schermo intero locandina pantalla completa";   // Casa (2026-12-27)
     case AJ_DET_TRAILER_AUTO: return "trailer trailers pagina titulo detalhes autoplay automatico";
     case AJ_DET_TRAILER: return "trailer trailers botao manual";
     case AJ_HERO_TRAILER_SOM: case AJ_DET_TRAILER_SOM:
@@ -419,11 +431,12 @@ static const char *uxCaminhoAntigo(int op) {
     case AJ_IDIOMA: return "Idioma";
     // 2.0.3: Cartazes e arte + Trailers viraram Cartazes e trailers; Desempenho
     // desta TV virou Esta TV; Conta e perfis virou Conta e servicos.
-    case AJ_HERO_TRAILER: case AJ_FOCO_TRAILER: case AJ_DET_TRAILER_AUTO: case AJ_DET_TRAILER:
+    case AJ_HERO_TRAILER: case AJ_FOCO_TRAILER: case AJ_OK_TRAILER: case AJ_DET_TRAILER_AUTO: case AJ_DET_TRAILER:
     case AJ_HERO_TRAILER_SOM: case AJ_DET_TRAILER_SOM: case AJ_TRAILER_FONTE: case AJ_HERO_TRAILER_ESPERA:
     case AJ_TRAILER_QUAL: case AJ_TRAILER_ASPECTO: case AJ_TRAILER_ZOOM_TPK: case AJ_LOGO_TRAILER:  case AJ_TRAILER_AUDIO:
       return "Trailers";
     case AJ_EXPANDIR_ZOOM: // Casa (2026-12-19)
+    case AJ_CARTAZ_FOCO:   // Casa (2026-12-27)
     case AJ_MENU_CARTAZ: case AJ_EXPANDIR: case AJ_EXPANDIR_ATRASO: case AJ_BORDA_FOCO: case AJ_GRAD_CLASSICO:
     case AJ_LARGURA_DP: case AJ_RAIO_DP: case AJ_PROF: case AJ_PROF_BORDA: case AJ_PROF_BRILHO:
     case AJ_PROF_COBERTURA: case AJ_PROF_POSTERS: case AJ_PROF_CW: case AJ_PROF_EPS: case AJ_PROF_ELENCO:

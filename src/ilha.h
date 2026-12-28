@@ -100,6 +100,7 @@ typedef struct {
   int  resultado;
   int  pct[3];
   int  escolha;
+  int  cru;                 // Casa (2026-12-28): 1 = `titulo` is a film or a series, never looked up in the translations
 } IlhaModal;
 
 // The full notice. `texto` accepts EMPHASIS: the stretch between two ILHA_FORTE is set in bold
@@ -234,6 +235,8 @@ void ilha_ancorar(float x, float y, int daDireita);
 void ilha_posicionar(int guia);
 // Casa (2026-12-22): the top of the clock's pill, in the island's own (scaled) units: whoever draws in its body starts here.
 float ilha_topo(void);
+// Casa (2026-12-27): R85, the height of the clock at rest in the same units: the top bar's while the menu is at the top.
+float ilha_altura(void);
 
 void ilha_desenhar(Uint32 agora);
 // 1 when a notice or activity is open (the clock alone does not count).

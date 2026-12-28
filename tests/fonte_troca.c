@@ -25,7 +25,8 @@ static void rebuild_cw(void) {
   cat_trocar_continuar(cw, 2);
   rebuilt++;
 }
-static void consumirFolhaTocar(int *t, int *e) { (void)t; (void)e; }
+static int otherEp;                                 // the sheet was asked for another episode's card
+static void consumirFolhaTocar(int *t, int *e) { if (otherEp) { *t = 2; *e = otherEp; } }
 static void diagnostico_cancelar_vazao(void) {}
 static void switch_source(void) {
 #include "fonte_troca_app.inc"
@@ -42,10 +43,70 @@ static void fixture(void) {
   CatEp ep = {.temporada = 2, .episodio = 4};
   cat_definir_episodios(1, &ep, 1);
   player_abrir(1, NULL); player_definir_episodio(2, 4);
-  comVideo = duracaoReal = 1; esperandoFonte = erroFonte = 0;
+  comVideo = duracaoReal = retomadaAplicada = 1; esperandoFonte = erroFonte = 0;
   zerarAssistido();
   posSeg = 1620; duracaoSeg = 1800; assistidoSeg = 10;
   basePos = baseDur = basePct = 0; baseTocou = 0;
+}
+// Casa (2026-12-28): the second the new source starts from; -1 = the saved progress decides.
+static double switched(double pos, double dur) {
+  posSeg = (float)pos; duracaoSeg = (float)dur;
+  duracaoReal = 1; retomadaAplicada = 1; assistidoSeg = 10;
+  switch_source();
+  return retomarFonteSeg;
+}
+static void seen(double pos) {                      // one frame of the player with the film running there
+  posSeg = (float)pos; duracaoSeg = 1800; duracaoReal = retomadaAplicada = 1; assistidoSeg = 10;
+  pontoBomAnotar();
+}
+static void same_second(void) {
+  fixture(); assert(switched(1790 - 60, 1800) == 1730);     // 96 %: the title counted as finished and restarted
+  assert(retomarPct == 0);                                 // (which is what the saved progress alone would have done)
+  fixture(); assert(switched(12, 1800) == 12);              // 0.7 %: 0 as a whole number
+  assert(retomarPct == 0);
+  fixture(); assert(switched(0, 1800) == 0);                // the person went back to the beginning
+  fixture(); assert(switched(1798, 1800) == -1);            // it had ended: from the beginning, as before
+  // Another episode's sheet: the point of this one is not its point.
+  fixture(); otherEp = 5; assert(switched(900, 1800) == -1); otherEp = 0;
+  // A provider's clip while the film was going to 50:00, and with no point at all.
+  fixture(); player_definir_retomada_fonte(3000); assert(switched(6, 30) == 3000);
+  fixture(); player_definir_retomada_fonte(30); posSeg = 60; duracaoSeg = 100; assistidoSeg = 1000;   // not a clip any more
+  switch_source(); assert(retomarFonteSeg == -1);
+  fixture(); assert(switched(6, 30) == -1);
+  // Still opening after a failure: the point it was going to. "From the beginning" holds as well.
+  fixture(); player_definir_retomada_fonte(1234.5); assistidoSeg = 0; retomadaAplicada = 0;
+  switch_source(); assert(retomarFonteSeg == 1234.5);
+  fixture(); player_do_inicio(); assistidoSeg = 0; retomadaAplicada = 0; posSeg = 0;
+  switch_source(); assert(retomarFonteSeg == 0);
+  fixture(); assistidoSeg = 0; retomadaAplicada = 0; posSeg = 0;
+  switch_source(); assert(retomarFonteSeg == -1);
+  // The source failed in the last minutes. The error card on Android goes back to waiting before the sources open, so
+  // nothing of the playback is left: the last second seen has to be there all the same.
+  fixture(); seen(1700); erroFonte = 1; posSeg = 0;
+  player_voltar_a_esperar(); switch_source(); assert(retomarFonteSeg == 1700);
+  // The same after a first change at 0:30: the point is the last second seen, not the one of that change.
+  fixture(); player_definir_retomada_fonte(30); seen(80); erroFonte = 1; posSeg = 0;
+  player_voltar_a_esperar(); switch_source(); assert(retomarFonteSeg == 80);
+  // "From the beginning", 50 s seen, then it fails.
+  fixture(); player_do_inicio(); seen(50); erroFonte = 1;
+  player_voltar_a_esperar(); switch_source(); assert(retomarFonteSeg == 50);
+  // The next source was still opening: it has shown nothing yet, 0 is not where the person is.
+  fixture(); seen(900); player_voltar_a_esperar(); esperandoFonte = 0; comVideo = 1; zerarAssistido(); posSeg = 0;
+  switch_source(); assert(retomarFonteSeg == 900);
+  // The point inside one file of a film in parts is not a point of the film.
+  fixture(); player_do_inicio(); player_definir_retomada_fonte(600); player_ponto_de_parte();
+  assistidoSeg = 0; retomadaAplicada = 0; posSeg = 0;
+  switch_source(); assert(retomarFonteSeg == -1);
+  // Part 1 had started as an ordinary source, then the other parts were found: 20 s is a point of that file, not of the film.
+  fixture(); seen(20);
+  { ParteArq f[2] = {{0}}; PartesLista l = {0}; char a[64];
+    l.n = 2; l.arq = f; l.atual = 0; alvoStream(a, sizeof a);
+    partes_sessao_iniciar(a, &l, 0); assert(partesAtiva());
+    seen(1500); partes_sessao_parar("the test"); assistidoSeg = 0; retomadaAplicada = 0; posSeg = 0; }
+  switch_source(); assert(retomarFonteSeg == -1);
+  // Another title: nothing of the one before.
+  fixture(); seen(900); player_abrir(2, NULL); assert(player_ponto_troca() == -1);
+  puts("PASS: another source of the same episode starts from the same second");
 }
 int main(void) {
   assert(SDL_Init(SDL_INIT_TIMER) == 0);
@@ -53,6 +114,7 @@ int main(void) {
   fixture();
   switch_source();
   assert(rebuilt == 1);
+  assert(retomarFonteSeg == 1620);
   assert(idbase_len(item()->imdb) == strlen(SERIES));
   assert(!strncmp(item()->imdb, SERIES, strlen(SERIES)));
   int t, e; player_episodio_atual(&t, &e);
@@ -69,5 +131,6 @@ int main(void) {
   fixture(); player_encerrar();
   assert(vistoep_estado(SERIES, 2, 4) == 1);
   puts("PASS: ordinary exit at 90% still marks watched");
+  same_second();
   SDL_Quit();
 }

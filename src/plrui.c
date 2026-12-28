@@ -101,7 +101,8 @@ static void pilulaFoco(GfxRect r, float a, int video) {
   // Casa (2026-12-19): with glass on, the focused pill is Liquid Glass UI's tinted GlassButton glass, the same as every
   // other button (gfx_vidro_botao_lente: no swell, these sit in clipped strips and rows). Its ink stays the accent's
   // contrast ink (gfx_vidro_tinta == ajustes_tinta_foco).
-  if (!video && ajustes_vidro()) { gfx_vidro_botao_lente(r, 0.5f, 1.0f, a); return; }
+  // Casa (2026-12-27): and over the video, where the lens is the look (gfx_lg_glisse).
+  if (ajustes_vidro() && (!video || gfx_lg_glisse())) { gfx_vidro_botao_lente(r, 0.5f, 1.0f, a); return; }
   ajustes_acento(&ar, &ag, &ab);
   gfx_rect((GfxRect){ r.x - 22.0f, r.y - 4.0f, r.w + 44.0f, r.h + 40.0f }, 0, GFX_SOMBRA,
            1.0f, 0, 0, 0.5f, ar, ag, ab, 0.42f * a);
@@ -184,8 +185,8 @@ void plrui_vidro_liquido_grupo(int id, GfxRect r, GfxRect corpo, float raioPx, f
   vidroLiquidoAro(r, raio, a);
 }
 // Casa (2026-12-22): under the lens of the iOS look (gfx_lg_glisse, gfx.h) the ink is white, as gfx_vidro_tinta answers.
-// Only for a label over plrui_pilula_foco (the lens, with glass on): over plrui_pilula_foco_video or a fill of one's
-// own the ink is ajustes_tinta_foco.
+// Only for a label over plrui_pilula_foco or plrui_pilula_foco_video (the lens, with glass on; the second since
+// 2026-12-27): over a fill of one's own the ink is ajustes_tinta_foco.
 int plrui_tinta(void) { return gfx_lg_glisse() ? 255 : ajustes_tinta_foco(); }
 
 void plrui_decimal(char *s) {
@@ -212,7 +213,9 @@ static float botao(float x, float y, const char *rotulo, const char *icone, floa
   // pode trocar de cor a cada passo (cache), entao a tinta troca no ponto medio.
   // Casa (2026-12-22): in the iOS look of the glass the focus is the library's lens OVER the button, so the resting
   // body stays whole under it (it does not fade out while the lens fades in) and comes first.
-  if (!video && gfx_lg_glisse()) {
+  // Casa (2026-12-27): over the video too. The owner, on the player's buttons: "in the player I would use the same style
+  // the icons have now": the pill filled with the accent was the last focus of its own kind.
+  if (gfx_lg_glisse()) {
     plrui_botao_repouso(r, a);
     if (f > 0.005f) plrui_pilula_foco(r, a * f);
   } else {
@@ -225,9 +228,7 @@ static float botao(float x, float y, const char *rotulo, const char *icone, floa
     else plrui_botao_repouso(r, a * (1.0f - f));
   }
   }
-  // Casa (2026-12-22): over the video the focus stays the pill filled with the accent (plrui_pilula_foco_video), so
-  // its ink is the accent's also in the iOS look, now that the look is on everywhere.
-  if (f > 0.5f) c = video ? ajustes_tinta_foco() : plrui_tinta();
+  if (f > 0.5f) c = plrui_tinta();   // Casa (2026-12-27): white under the lens; without it plrui_tinta is the accent's ink
   if (icone) {
     float k = c / 255.0f;
     gfx_icone((GfxRect){ tx, y + (BT_H - BT_ICONE) * 0.5f, BT_ICONE, BT_ICONE }, icone, k, k, k, a);
@@ -536,16 +537,22 @@ void plrui_trilho(GfxRect r, float frac, float cr, float cg, float cb, float a) 
     gfx_cor((GfxRect){ r.x, r.y, r.w * frac, r.h }, r.w * frac >= r.h ? 0.5f : 0.0f, cr, cg, cb, a);
 }
 
-static void anelPontos(float cx, float cy, float d, int cinza, int sombra, Uint32 agora, float a);
+static void anelPontos(float cx, float cy, float ra, float esp, int cinza, int sombra, Uint32 agora, float a);
 void plrui_anel(float cx, float cy, float d, int cinza, Uint32 agora, float a) {
-  anelPontos(cx, cy, d, cinza, 0, agora, a);
+  anelPontos(cx, cy, d * 0.5f - 4.0f, d / 9.0f, cinza, 0, agora, a);
+}
+// Casa (2026-12-27): the same arc around something large (the avatar being opened). d / 9 is right for a small
+// spinner and far too thick there, so the stroke comes from the caller and `d` is the outer diameter. White at full
+// strength over its own soft shadow, because it sits on the poster wall and not on a panel.
+void plrui_anel_esp(float cx, float cy, float d, float esp, Uint32 agora, float a) {
+  anelPontos(cx, cy, d * 0.5f, esp, 0, 1, agora, a);
 }
 // Casa (11/12/2026): the ring was 12 dots stepping every 83 ms, which read as
 // jerky on the TV. Now one smooth arc (gfx_arco, one quad) that spins while its
 // head runs ahead and its tail catches up, over a faint track: the modern
 // "material" spinner. Reduced motion keeps a still quarter arc.
-static void anelPontos(float cx, float cy, float d, int cinza, int sombra, Uint32 agora, float a) {
-  float cr = 0.953f, cg = 0.949f, cb = 0.937f, ra = d * 0.5f - 4.0f, esp = d / 9.0f;
+static void anelPontos(float cx, float cy, float ra, float esp, int cinza, int sombra, Uint32 agora, float a) {
+  float cr = 0.953f, cg = 0.949f, cb = 0.937f;
   float ini = 0.0f, frac = 0.25f;
   GfxRect r = { cx - ra, cy - ra, ra * 2.0f, ra * 2.0f };
   if (!cinza && !sombra) ajustes_acento(&cr, &cg, &cb);   // solto: branco, o acento some em cena clara
@@ -607,6 +614,12 @@ float plrui_tempo_fixo(TxtEstilo est, const char *s, float x, float y, int cr, i
     w += c;
   }
   return w;
+}
+
+float plrui_total_fixo(TxtEstilo est, const char *dur, float x, float y, float alpha) {
+  const float barra = (float)txt_largura(est, "/ ");
+  if (alpha > 0.0f) txt_desenhar_alpha(txt_linha(est, "/", 243, 242, 239, 255), x, y, alpha * 0.5f);
+  return barra + plrui_tempo_fixo(est, dur, x + barra, y, 243, 242, 239, alpha * 0.5f);
 }
 
 void plrui_limpar_sep(char *s) {

@@ -3,6 +3,11 @@
 #include <assert.h>
 
 int desc_vertudo_n_bruto(void) { return 0; }
+unsigned desc_vertudo_geracao(void) { return 0; }   // Casa (2026-12-28): R81, read by the projection of listas.c
+int desc_vertudo_fim(void) { return 1; }
+int desc_vertudo_erro(void) { return 0; }
+int desc_vertudo_carregando(void) { return 0; }
+void desc_vertudo_mais(void) {}
 int desc_vertudo_item_bruto(int i, CatItem *d) { (void)i; (void)d; return 0; }
 void check_library_grid(int expected);
 static char *fixture;

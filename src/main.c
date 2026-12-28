@@ -55,6 +55,8 @@
 #ifdef NV_ANDROID
 // Casa (2026-12-17): consecutive bare full-hole frames (see the swap in the main loop); a window event restarts it.
 static int furoSeguidos;
+// Casa (2026-12-26): 1 between SDL's DIDENTERBACKGROUND and the resume: the main loop draws nothing (issue #31).
+static int androidNoFundo;
 #endif
 #include "perftv.h"
 #include "vertudo.h"
@@ -109,6 +111,7 @@ static int furoSeguidos;
 #include "addons.h"
 #include "watchstate_envio.h"
 #include "ajustes.h"
+#include "canaistv.h"   // Casa (2026-12-28)
 #include "perfiltv.h"
 #include "corviva.h"
 #include "catalogo.h"
@@ -868,6 +871,24 @@ EM_ASYNC_JS(void, nv_ceder_quadro, (int ui), {
 #define NV_ETAPA(n) ((void)0)
 #endif
 static int nvPrimeiroQuadroFeito;
+// Casa (2026-12-27): two EXPERIMENTS on text that arrives after its page, both off unless the file
+// files/dados/texto-rajada.txt asks for them (read once at start-up, so a build ships them with no effect and
+// they are measured on the device without rebuilding). One line each, any order:
+//   rajada <frames 1-4> <ms of text 24-400> <lines 64-256>   the burst of text.c (txt_rajada_config)
+//   cancelo <ms 0-600>                                       the whole-screen gate below (txtCanceloMs)
+// Deleting the file, with the app stopped, puts everything back.
+static int txtCanceloMs;
+static void textoRajadaLer(void) {
+  char *s = dados_ler("texto-rajada.txt"), *p;
+  int q = 0, l = 0, c = 0; double ms = 0.0;
+  if (!s) return;
+  if ((p = strstr(s, "rajada")) != NULL && sscanf(p, "rajada %d %lf %d", &q, &ms, &l) == 3) txt_rajada_config(q, ms, l);
+  if ((p = strstr(s, "cancelo")) != NULL && sscanf(p, "cancelo %d", &c) == 1) {
+    txtCanceloMs = c < 0 ? 0 : (c > 600 ? 600 : c);
+    if (txtCanceloMs) { printf("[txt-cancelo] on: %d ms\n", txtCanceloMs); fflush(stdout); }
+  }
+  free(s);
+}
 #ifdef __EMSCRIPTEN__
 static int window_primeiro_quadro_feito(void) { return nvPrimeiroQuadroFeito; }
 #endif
@@ -1687,6 +1708,7 @@ int main(int argc, char **argv) {
   if (barra) *barra = 0;
   NV_ETAPA("txt_iniciar");
   txt_iniciar(dirRec, (float)dw / NV_TELA_W);
+  textoRajadaLer();   // Casa (2026-12-27): see txtCanceloMs
   // A MESMA escala vai para o cache de texturas: e ela que decide o teto de
   // decodificacao de cada arte a partir da largura com que o card a desenha.
   // Sem isto todo card decodificava com o teto unico de 640 e o cache batia no
@@ -2021,7 +2043,15 @@ int main(int argc, char **argv) {
                trailer_aberto(), trailer_pausado(), video_ativo(), video_tocando(), rssMB());
         fflush(stdout);
       }
+#ifdef NV_ANDROID
+      // Casa (2026-12-26): see androidNoFundo below. Only SDL's own pause sends DIDENTERBACKGROUND (our synthetic
+      // checkpoints push WILLENTERBACKGROUND), and SDL sends WILLENTERFOREGROUND right after its resume wait.
+      if (e.type == SDL_APP_DIDENTERBACKGROUND) androidNoFundo = 1;
+      else if (e.type == SDL_APP_WILLENTERFOREGROUND || e.type == SDL_APP_DIDENTERFOREGROUND) androidNoFundo = 0;
+#endif
       player_ciclo_evento(e.type);
+      if (e.type == SDL_APP_WILLENTERBACKGROUND) ajustes_novidades_gravar();   // Casa (2026-12-27)
+      if (e.type == SDL_APP_WILLENTERBACKGROUND) canaistv_fundo();   // Casa (2026-12-28): after the player saved its progress
       // Casa (05/12/2026): the home trailer stops when the app is hidden
       // (system screensaver, screen off, another app), like NuvioTV does on
       // ON_PAUSE. A trailer could be heard playing under the screensaver.
@@ -2092,6 +2122,16 @@ int main(int argc, char **argv) {
       }
       app_evento(&e);
     }
+#ifdef NV_ANDROID
+    // Casa (2026-12-26): issue #31 (Xiaomi TV S Pro, MediaTek): back from the Home with a paused 4K HDR10 film the
+    // C loop never drew again. SDL parks this thread (EGL context released, then a wait for the resume) two event
+    // pumps AFTER the one that delivered DIDENTERBACKGROUND, so the loop used to draw and swap up to two more
+    // frames on a surface the system is taking away; and if the park is not done within 500 ms, SDL destroys the
+    // EGL surface from the UI thread while this thread still has it current (onNativeSurfaceDestroyed, "context
+    // probably still active"). A busy GPU (4K HDR video) makes that frame slow. Nothing is visible once in the
+    // background, so go straight back to the pump: no GL call until SDL resumes us.
+    if (androidNoFundo) { SDL_Delay(2); continue; }
+#endif
     central_tecla_quadro(SDL_GetTicks(), entregarCh);
     teclasInjetadas(app_evento);
 #ifdef NV_TOUCH_UI
@@ -2339,6 +2379,7 @@ int main(int argc, char **argv) {
     fClr = NV_DT(t0);
     t0 = NV_T0();
     txt_novo_quadro();
+    const int txtPend0 = txt_pendentes;   // Casa (2026-12-27): for the whole-screen gate (txtCanceloMs)
     ponteiro_quadro(agora);
     app_desenhar(agora);
     QDPASSO("des-sobre");   // Casa (2026-12-23): the bar, the menus and the sheets drawn after the pages
@@ -2425,15 +2466,37 @@ int main(int argc, char **argv) {
         fflush(stdout);
         furoLog = agF; furoPulados = furoTotal = 0;
       } }
+    // Casa (2026-12-27): WHOLE-SCREEN TEXT GATE, off by default (txtCanceloMs, see textoRajadaLer). A frame in
+    // which text.c refused lines for lack of budget is a page with holes in its labels: it is not presented, the
+    // complete frame before it stays on screen and the loop goes straight to the next one, where the missing
+    // lines are rasterized. So a new page appears whole, a few tens of ms later, instead of being written in
+    // front of the viewer. The hold has a ceiling (after it the frames are presented as they are, and no new
+    // hold starts until a frame is whole again), and it never applies to the player, the splash or a frame that
+    // was not going to be presented anyway. Skipping a swap is the same thing the bare-hole rule above does.
+    { static Uint32 canceloDesde; static unsigned canceloN;
+      if (txtCanceloMs > 0 && txt_pendentes != txtPend0 && nvPrimeiroQuadroFeito && !abertura_ativa() &&
+          !player_aberto()) {
+        Uint32 agC = SDL_GetTicks();
+        if (!canceloDesde) { canceloDesde = agC ? agC : 1u; canceloN = 0; }
+        if (!semTroca && agC - canceloDesde < (Uint32)txtCanceloMs) { semTroca = 2; canceloN++; }
+      } else {
+        if (canceloDesde && canceloN) {
+          printf("[txt-cancelo] held %u frame(s), %u ms\n", canceloN, (unsigned)(SDL_GetTicks() - canceloDesde));
+          fflush(stdout);
+        }
+        canceloDesde = 0;
+      } }
     if (!semTroca) SDL_GL_SwapWindow(win);
 #else
+    (void)txtPend0;
     SDL_GL_SwapWindow(win);
 #endif
 #ifndef __EMSCRIPTEN__
     { unsigned wait = player_frame_wait(playerUi, SDL_GetTicks() - frameStarted);
 #ifdef NV_ANDROID
       // Casa (2026-12-17): no swap means no vsync wait: keep the loop at about 60 Hz on its own.
-      if (semTroca && SDL_GetTicks() - frameStarted < 16u) wait = 16u - (SDL_GetTicks() - frameStarted);
+      if (semTroca == 1 && SDL_GetTicks() - frameStarted < 16u) wait = 16u - (SDL_GetTicks() - frameStarted);
+      if (semTroca == 2) wait = 0;   // Casa (2026-12-27): a frame held by the text gate goes straight to the next one
 #endif
       if (wait) SDL_Delay(wait); }
 #else
@@ -2812,6 +2875,7 @@ int main(int argc, char **argv) {
   // Motor P2P embutido: cancela e espera o destroy por ate P2PM_SAIDA_MS; o
   // cache so e apagado depois do destroy (ou no proximo inicio). No-op sem motor.
   p2pmotor_saida();
+  ajustes_novidades_gravar();   // Casa (2026-12-27)
   ajustes_log_vazar_tudo();
   corviva_gravar_se_preciso(1);
   tex_encerrar();

@@ -39,6 +39,7 @@ static int tVtAberta(void);
 #include "../src/busca.c"
 #include "dados.h"
 #include <SDL2/SDL_image.h>
+#include <assert.h>
 
 static int falhas;
 #define OK(c) do { if (!(c)) { falhas++; printf("FAIL line %d: %s (painel %d foco %d/%d nFil %d genN %d)\n", \
@@ -78,6 +79,9 @@ static int tVtItem(int i, CatItem *d) {
   snprintf(d->imdb, sizeof d->imdb, "tt9%06d", i);
   snprintf(d->tipo, sizeof d->tipo, "%s", rT);
   snprintf(d->titulo, sizeof d->titulo, "%s %d", rG[0] ? rG : "Titolo", i + 1);
+  // Casa (2026-12-27): NUVIO_LOC = a folder of posters (0.jpg, 1.jpg, ...), for captures with real pictures.
+  if (getenv("NUVIO_LOC")) snprintf(d->poster, sizeof d->poster, "%s/%d.jpg", getenv("NUVIO_LOC"), i % 18);
+  snprintf(d->meta, sizeof d->meta, "%d", 2026 - i);
   return 1;
 }
 static void chega(void) {   // the page asked for arrives
@@ -106,11 +110,13 @@ static void publicar(const char *base, const char *m) {
 
 static GLuint fbo, fboTex;
 static const char *pasta;
+static int intero;   // Casa (2026-12-27): whole pixels only for a capture; the other frames are for the state of the page
 static void quadro(void) {
   SDL_PumpEvents();
   txt_novo_quadro(); tex_novo_quadro(); tex_bombear(12); gfx_novo_quadro();
   busca_atualizar(1.0f / 60.0f, SDL_GetTicks());
   glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+  glViewport(0, 0, intero ? 1920 : 192, intero ? 1080 : 108);
   glClearColor(0.051f, 0.051f, 0.051f, 1.0f); glClear(GL_COLOR_BUFFER_BIT);
   busca_desenhar(SDL_GetTicks());
 }
@@ -129,6 +135,7 @@ static void foto(const char *nome) {
   char c[600];
   if (!pasta || !pasta[0]) return;
   for (int i = 0; i < 40; i++) { quadro(); SDL_Delay(12); }
+  intero = 1; quadros(4); intero = 0;
   pix = malloc(1920 * 1080 * 4);
   glReadPixels(0, 0, 1920, 1080, GL_RGBA, GL_UNSIGNED_BYTE, pix);
   s = SDL_CreateRGBSurfaceWithFormat(0, 1920, 1080, 32, SDL_PIXELFORMAT_RGBA32);
@@ -169,11 +176,12 @@ int main(int argc, char **argv) {
   tex_iniciar(32);
   gfx_icones_dir("deploy/app/art");
   dados_iniciar(dir);
+  ajustes_dir(dir);   // before there is a file: the values of a new install
   { char c[700];   // the language of the captures (idiomacod.h)
     FILE *f;
     const char *li = getenv("NUVIO_SHOT_IDIOMA");
     snprintf(c, sizeof c, "%s/ajustes.txt", dir);
-    if (li && (f = fopen(c, "w"))) { fprintf(f, "idioma %s\n", li); fclose(f); } }
+    if (li && (f = fopen(c, "w"))) { fprintf(f, "idioma %s\n", li); fclose(f); ajustes_dir(dir); assert(ajustes_idioma() == atoi(li)); } }   // ajustes_dir reads the file, not ajustes_iniciar
   ajustes_iniciar();
   { CatItem base;
     memset(&base, 0, sizeof base);

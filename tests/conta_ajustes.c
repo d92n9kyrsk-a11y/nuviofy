@@ -14,6 +14,7 @@
 #include <string.h>
 #include <unistd.h>   // mkdtemp
 #include "ajustes.h"
+#include "dados.h"
 
 static int falhas;
 static void confere(const char *o_que, int obtido, int esperado) {
@@ -240,6 +241,9 @@ int main(void) {
     int n;
     if (!mkdtemp(dir)) { falhas++; goto fim; }
     snprintf(cam, sizeof cam, "%s/ajustes.txt", dir);
+    // Casa (2026-12-27): without a data folder the one-time step that puts the white accent back (since 2026-12-07) leaves
+    // no mark and runs at every load. A folder with the mark is a TV already in use, which is the case under test.
+    setenv("NUVIO_DADOS", dir, 1); dados_iniciar(""); dados_gravar("aparencia-20.txt", "1\n");
     f = fopen(cam, "w");
     fputs("selected_theme 12\n", f); fclose(f);        // From the art (13, Stylized Dynamic, came out in b6e14d69)
     ajustes_dir(dir);

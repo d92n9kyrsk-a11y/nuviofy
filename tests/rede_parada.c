@@ -1,5 +1,7 @@
 // Ver tests/rede_parada.sh.
 #include "rede.h"
+#include "negcache.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +35,23 @@ static int falhas;
 static void conferir(int ok, const char *o_que, unsigned long ms) {
   printf("%s  %s (%lu ms)\n", ok ? "ok  " : "FALHOU", o_que, ms);
   if (!ok) falhas++;
+}
+
+// Casa (2026-12-27): B66, the search drops the requests of the previous word.
+static volatile int larga;
+static void *largar(void *a) { (void)a; usleep(300 * 1000); larga = 1; return NULL; }
+static char *pedirLargado(const char *url, unsigned long *ms) {
+  pthread_t t;
+  unsigned long t0 = agoraMs();
+  char *r;
+  larga = 0;
+  pthread_create(&t, NULL, largar, NULL);
+  rede_cancelar_com(&larga);
+  r = rede_baixar(url, 6);
+  rede_cancelar_com(NULL);
+  *ms = agoraMs() - t0;
+  pthread_join(t, NULL);
+  return r;
 }
 
 int main(int argc, char **argv) {
@@ -91,6 +110,25 @@ int main(int argc, char **argv) {
   rede_teto = 0;
   conferir(r && n == 1000, "teto de bytes: corte de proposito sem segunda tentativa", ms);
   free(r);
+
+  // E. The server took the request and says nothing: dropped within about a second, not after the 6 s.
+  { char u[200];
+    snprintf(u, sizeof u, "http://127.0.0.1:%d/muto", porta);
+    r = pedirLargado(u, &ms);
+    conferir(!r && ms < 2500, "E. dropped request comes back at once", ms);
+    free(r);
+    r = pedir("/img/e.jpg", 4, &n, &ms);
+    conferir(r && n == 65536, "E. the next request of the same thread works", ms);
+    free(r);
+    // Cinemeta is on the list of hosts that get a pause after a failure (negcache.inc): a request WE
+    // dropped is not one. The proxy brings its name to the local server.
+    snprintf(u, sizeof u, "http://127.0.0.1:%d", porta);
+    setenv("http_proxy", u, 1);
+    r = pedirLargado("http://v3-cinemeta.strem.io/muto", &ms);
+    conferir(!r && ms > 250 && ms < 2500, "E. dropped Cinemeta request comes back at once", ms);
+    conferir(!negcache_barra("http://v3-cinemeta.strem.io/altro", (long)time(NULL)),
+             "E. and does not put Cinemeta on pause", 0);
+    unsetenv("http_proxy"); }
 
   if (falhas) { printf("rede_parada: %d falha(s)\n", falhas); return 1; }
   printf("rede_parada: tudo ok\n");

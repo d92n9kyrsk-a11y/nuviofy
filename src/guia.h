@@ -80,6 +80,8 @@ void guia_alternar_favorito(const char *id);
 int  guia_programa_faixa(const char *id, time_t de, time_t ate, EpgProg *out, int cap);
 // Casa (2026-12-22): R38 (Sport hub). The same strip by guide index (see guia_canal_campos).
 int  guia_programa_faixa_i(int i, time_t de, time_t ate, EpgProg *out, int cap);
+// Casa (2026-12-27): the schedule of this channel is still on its way (the player keeps the places of its lines).
+int  guia_grade_carregando(const char *id);
 int  guia_programa_proximo(const char *id, time_t t, int k, EpgProg *p);
 int  guia_programa_agora(const char *id, time_t t, EpgProg *p);
 // Casa (2026-12-22): the same, for the channel of ONE source (guia_canal_chave): the same id can exist in two lists.

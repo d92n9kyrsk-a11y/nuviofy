@@ -11,7 +11,7 @@
 # to the nearest segment. A round-capped, round-joined stroke IS the set of points within half the
 # stroke width of the path, so the distance gives the exact shape and a clean one-pixel edge.
 #
-# Only <path> with M L H V A C Z (both cases) is read: enough for the icons added so far. Anything
+# Only <path> with M L H V A C Z (both cases) and <rect> are read: enough for the icons added so far. Anything
 # else stops with an error instead of drawing a wrong icon.
 #
 # Use: python3 tools/icone-lucide.py trophy
@@ -162,12 +162,22 @@ def main():
         raise SystemExit("use: icone-lucide.py <lucide name>")
     nome = sys.argv[1]
     svg = (DIR / "lucide" / (nome + ".svg")).read_text(encoding="utf-8")
-    outros = set(re.findall(r"<(circle|rect|line|polyline|polygon|ellipse)\b", svg))
+    outros = set(re.findall(r"<(circle|line|polyline|polygon|ellipse)\b", svg))
     if outros:
         raise SystemExit("element not supported: %s" % ", ".join(sorted(outros)))
     k = LADO / GRADE
     segs = []
     for d in re.findall(r'<path[^>]*\sd="([^"]+)"', svg):
+        for (ax, ay), (bx, by) in segmentos(d):
+            segs.append((ax * k, ay * k, bx * k, by * k))
+    # Casa (2026-12-27): R85, `lock`: a <rect> with round corners is the same stroke, written as a path.
+    for t in re.findall(r"<rect\b[^>]*>", svg):
+        v = {a: float(b) for a, b in re.findall(r'\b(x|y|width|height|rx|ry)="([^"]+)"', t)}
+        x, y, w, h = v.get("x", 0.0), v.get("y", 0.0), v["width"], v["height"]
+        r = v.get("rx", v.get("ry", 0.0))
+        d = "M%g %gH%gA%g %g 0 0 1 %g %gV%gA%g %g 0 0 1 %g %gH%gA%g %g 0 0 1 %g %gV%gA%g %g 0 0 1 %g %gZ" % (
+            x + r, y, x + w - r, r, r, x + w, y + r, y + h - r, r, r, x + w - r, y + h, x + r, r, r, x, y + h - r,
+            y + r, r, r, x + r, y)
         for (ax, ay), (bx, by) in segmentos(d):
             segs.append((ax * k, ay * k, bx * k, by * k))
     if not segs:

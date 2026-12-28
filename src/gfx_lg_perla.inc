@@ -134,7 +134,7 @@ static int lgPerlaPronto(void) {
   int i;
   if (lgPerlaProg) return 1;
   if (lgPerlaFalhou || !lgPronto()) return 0;
-  lgPerlaProg = lgPrograma(LG_COMP_VS, LG_PERLA_FS);
+  lgPerlaProg = lgPrograma("perla", LG_COMP_VS, LG_PERLA_FS);
   if (!lgPerlaProg) { printf("[lg] perla: programa nao montou, vidro de antes\n"); fflush(stdout); lgPerlaFalhou = 1; return 0; }
   for (i = 0; i < LG_PE_N; i++) lgPerlaLoc[i] = glGetUniformLocation(lgPerlaProg, LG_PERLA_NOMES[i]);
   glUseProgram(lgPerlaProg);

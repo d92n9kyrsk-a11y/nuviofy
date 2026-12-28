@@ -177,6 +177,9 @@ IGNORAR_FUNCAO = {
     # tambem ficam em portugues no vetor e so viram ingles no desenho. i18n()
     # aqui prenderia a lista no idioma de quando a tela abriu.
     "ajustes.c:167",
+    # Casa (2026-12-27): guiafontes.c idiomaNome() returns the raw name; its callers pass it through i18n() or to
+    # rotulo(), which translates while drawing.
+    "guiafontes.c",
 }
 
 def achar_rotulo_sem_i18n(txt, linha_de, ctx_fn, re_desenho, re_nao_e_tela, nome_arq):
@@ -263,6 +266,29 @@ def contexto(txt, i):
 # "nao sei o que e": sem esta lista a ferramenta nao pode virar teste, e sem
 # virar teste ela nao impede a proxima regressao.
 IGNORAR = {
+    # Casa (2026-12-27): the 65 warnings of section 1 and the 2 of section 2 checked one by one in the source; none
+    # is UI text without a translation.
+    # - host names compared in rede.c / logpublica.c
+    "alldebrid.com", "api.alldebrid.com", "api.github.com", "api.mdblist.com", "api.real-debrid.com",
+    "api.simkl.com", "api.wetrakr.com", "debrid-link.com", "dpaste.com", "github.com", "githubusercontent.com",
+    "google.com", "googleapis.com", "googlevideo.com", "imdb.com", "ko-fi.com", "kofi.com", "mdblist.com",
+    "offcloud.com", "opensubtitles.com", "raw.githubusercontent.com", "real-debrid.com", "simkl.com",
+    "stremio.com", "thetvdb.com", "tvmaze.com", "youtube.com", "ytimg.com",
+    # - words searched in other people's texts (trailerbusca, generocat, buscanorm, sportrep): comparison data
+    " episodio ", " français ", " temporada ", " tráiler ", "Todos los géneros", "das ", "décembre", "février", "résumé",
+    # - step names and reasons that only go to the log (QDPASSO, [simkl], [gol], [guia], [trailer], [logrede])
+    "; perfil ou conta trocou no meio", "abrir-episodios", "antes-abrir", "deixou de seguir", "des-antes", "des-entre",
+    "des-sobre", "des-tela", "entre-upd-des", "espaco do Pictorium invalido", "espera-catalogo", "jogo na tela",
+    "m3u sem cabecalho", "m3u sem canais", "m3u-erro", "nao abriu", "sem resposta", "sem-chave", "tmdb-sem-chave",
+    "tmdb-sem-chave-dito",
+    # - file names, a shader uniform (natal.c), an internal key (detail.c) and the made-up player of the goal sample
+    "audio-conta-nv.txt", "legenda-teste.txt", "tela", "titulo", "L. Martínez", "Lautaro Martínez",
+    # - browser user agents (trailerytb.c)
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+    "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+    # - "60%." and "80%." are plain text of a returned help line, not a printf format; both keys are in idioma_tab.h
+    "Avisa o MDBList do que está tocando: o título aparece como em andamento e fica marcado como visto ao passar de 80%. Usa a chave do MDBList. Desligado por padrão.",
+    "Quanto os painéis de vidro deixam a imagem aparecer. Menos é mais transparente, mais é mais escuro e fácil de ler. O padrão é 60%.",
     "catalogo-*.bin",                # androidcache.c: cache filename pattern, never UI text
     "ltv-fontes.txt", "ltv-fontes-p%d.txt",  # ltv.c: preference filenames, never UI labels
     "daqui em diante",  # episodios.c nomeModo: so no log [visto] menu, nunca rotulo
@@ -386,6 +412,10 @@ IGNORAR = {
     "biblioteca.h", "catalogo.h", "fileiras.h", "perfil.h", "legenda.h",
     "perfil.txt",                   # #include e nome de arquivo
     "perfil-infantil.txt", "perfil-ajustes-travados.txt",  # profile state filenames, never UI
+    # Casa (2026-12-28): three false alarms of the merged 2.1.8 branches, none of them a UI word to translate.
+    "canal-tv-perfil.txt",          # canaistv.c CTV_DONO: owner of the TV launcher row, a filename
+    "IS · Ísland",                  # ajustes.c V_ONDE_PAIS: country names stay in their own language
+    "Español (Latinoamérica)",      # streams.c: a language name written in that language
     "com.webos.media.client.nuvio", # id do cliente LS2
     "abrir", "buscar", "erro",      # nomes de operacao do bridge JS (video_tizen.c)
     "fontes", "legenda", "mais", "nao", "poster",  # chaves internas, nao rotulo

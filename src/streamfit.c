@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/time.h>
 
@@ -15,6 +16,7 @@ typedef struct {
 static Historico historico[STREAMFIT_HOSTS_MAX];
 static uint64_t redeAtual;
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
+static void (*ouvinte)(uint64_t, int, uint64_t);   // Casa (2026-12-27): set once at start
 
 // Strict authority parsing: refuse truncation rather than merging hosts.
 // Credentials are skipped, path/query never stored. Ports remain distinct
@@ -63,6 +65,22 @@ void streamfit_limpar(void) {
   pthread_mutex_unlock(&trava);
 }
 
+// Casa (2026-12-27): a server of the house (Plex, Jellyfin) says nothing about the line to the internet.
+static int hostDeCasa(const char *h) {
+  char b[STREAMFIT_HOST_MAX];
+  int a, c, d, e, z = 0;
+  size_t n;
+  snprintf(b, sizeof b, "%s", h);
+  if (b[0] == '[') return b[1] == 'f' || !strncmp(b, "[::1]", 5);
+  b[strcspn(b, ":")] = 0; n = strlen(b);
+  if (!strchr(b, '.') || (n > 6 && !strcmp(b + n - 6, ".local")) || (n > 4 && !strcmp(b + n - 4, ".lan"))) return 1;
+  if (sscanf(b, "%d.%d.%d.%d%n", &a, &c, &d, &e, &z) != 4 || b[z]) {
+    // "192-168-1-5.<hash>.plex.direct"
+    if (n < 12 || strcmp(b + n - 12, ".plex.direct") || sscanf(b, "%d-%d-%d-%d", &a, &c, &d, &e) != 4) return 0;
+  }
+  return a == 10 || a == 127 || (a == 192 && c == 168) || (a == 172 && c >= 16 && c < 32) || (a == 169 && c == 254) ||
+         (a == 100 && c >= 64 && c < 128);
+}
 static int registrar(int origem, uint64_t rede, const char *url, const int *kbps, int n, uint64_t fim) {
   char host[STREAMFIT_HOST_MAX];
   int usados = 0, ix = -1, livre = -1, antigo = 0;
@@ -93,8 +111,20 @@ static int registrar(int origem, uint64_t rede, const char *url, const int *kbps
     h->kbps[h->n] = kbps[i]; h->quando[h->n++] = fim;
   }
   h->recente = fim; h->origem = origem;
+  void (*ouve)(uint64_t, int, uint64_t) = ouvinte;
+  int copia[STREAMFIT_AMOSTRAS_MAX], nc = h->n;
+  memcpy(copia, h->kbps, (size_t)nc * sizeof *copia);
   pthread_mutex_unlock(&trava);
+  if (ouve && !hostDeCasa(host)) {
+    VazaoResumo r;
+    if (vazao_resumir(copia, nc, &r)) ouve(rede, r.p20Kbps, fim);   // outside the lock: it writes a file
+  }
   return usados;
+}
+void streamfit_ao_medir(void (*ouve)(uint64_t, int, uint64_t)) {
+  pthread_mutex_lock(&trava);
+  ouvinte = ouve;
+  pthread_mutex_unlock(&trava);
 }
 int streamfit_diagnostico(uint64_t rede, const char *url, const int *kbps, int n, uint64_t fim) {
   return registrar(SF_ORIGEM_DIAGNOSTICO, rede, url, kbps, n, fim);

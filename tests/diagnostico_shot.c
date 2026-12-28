@@ -109,14 +109,21 @@ int main(int argc, char **argv) {
     snprintf(caminho, sizeof caminho, "%s/ajustes.txt", dir);
     f = fopen(caminho, "w");
     assert(f);
-    fprintf(f, "idioma %d\nanimacoes 0\n", pt ? 0 : 1);
+    fprintf(f, "idioma %d\nanimacoes 0\n", (getenv("NUVIO_SHOT_IDIOMA") ? atoi(getenv("NUVIO_SHOT_IDIOMA")) : pt ? 0 : 1));
     // NUVIO_SHOT_TEMA / NUVIO_SHOT_VIDRO=0: o acento e o material da captura.
     if (getenv("NUVIO_SHOT_TEMA")) fprintf(f, "selected_theme %s\n", getenv("NUVIO_SHOT_TEMA"));
     if (getenv("NUVIO_SHOT_VIDRO")) fprintf(f, "vidroLocal %d\n", *getenv("NUVIO_SHOT_VIDRO") == '0' ? 1 : 0);
     fclose(f); }
   ajustes_dir(dir);
+#ifdef NV_LINUX_DESKTOP
+  // Casa (2026-12-27): on Linux the shaders are GLES2 (gl_compat.h), and so is the context.
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
   w = SDL_CreateWindow("Nuvio: captura do diagnostico", 0, 0, 64, 64,
                        SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
   assert(w);

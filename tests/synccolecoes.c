@@ -5,6 +5,10 @@
 #define main syncordem_main
 #define sessao_rpc syncordem_rpc
 #define sessao_tabela syncordem_tabela
+// Casa (2026-12-26): sync.c asks through nuvem_*_com; syncordem's doubles went to its own answers and the collections
+// of this test never arrived.
+#define nuvem_rpc_com syncordem_nuvem_rpc_com
+#define nuvem_tabela syncordem_nuvem_tabela
 #define col_definir_json syncordem_col_stub
 #define col_revisao syncordem_col_rev_stub
 #define col_resposta_valida syncordem_col_valida_stub
@@ -15,6 +19,8 @@
 #undef main
 #undef sessao_rpc
 #undef sessao_tabela
+#undef nuvem_rpc_com
+#undef nuvem_tabela
 #undef col_definir_json
 #undef col_revisao
 #undef col_resposta_valida
@@ -50,6 +56,8 @@ char *sessao_tabela(const char *table, const char *query, int *status) {
   }
   return syncordem_tabela(table, query, status);
 }
+char *nuvem_rpc_com(const char *f, const char *c, const char *t, int *s) { (void)t; return sessao_rpc(f, c, s); }
+char *nuvem_tabela(const char *f, const char *q, const char *t, int *s) { (void)t; return sessao_tabela(f, q, s); }
 static void folder(const char *id) {
   assert(col_n() == 1 && col_folder(0));
   assert(!strcmp(col_folder(0)->id, id));

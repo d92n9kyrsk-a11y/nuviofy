@@ -1,6 +1,6 @@
 #!/bin/bash
 # The preview scene of every setting, one picture per value, and how much each one changes (see the .c).
-#   bash tests/ajustes_cenas.sh <folder>     (SO=KEY1,KEY2: only those; MODO=filme: a video; MODO=misura: do the texts fit, in every language; MODO=telas: the whole screen at every text size; LAYOUT=n: another Home)
+#   bash tests/ajustes_cenas.sh <folder>     (SO=KEY1,KEY2: only those; MODO=filme: a video; MODO=misura: do the texts fit, in every language; MODO=telas: the whole screen at every text size; LAYOUT=n: another Home; TEMPO=s: another moment)
 # OBJ=<folder> keeps the compiled objects between runs.
 SAIDA="${1:-${SAIDA:-/tmp/cenas}}"; mkdir -p "$SAIDA"
 set -eu
@@ -26,7 +26,7 @@ ls src/*.c src/dts/*.c | grep -v '^src/main.c$\|^src/ajustes.c$' | xargs -P "${J
   o="$OBJ/$(echo {} | tr / _).o"; [ -n "$(find "$o" -newer {} 2>/dev/null)" ] && { [ {} != src/idioma.c ] || [ -z "$(find src -name "idioma*" -newer "$o" | head -1)" ]; } || cc $FL -c {} -o "$o"' 
 LIB="$(pkg-config --libs sdl2 SDL2_image SDL2_ttf glesv2 egl zlib) -ldl -pthread -lm"
 cc $FL -O1 -I"$OBJ/finti" -DAJUSTES_TESTE -c tests/ajustes_cenas.c -o "$OBJ/cenas.o"
-cc "$OBJ/cenas.o" "$OBJ"/src_*.o -o "$OBJ/cenas" $LIB 2>&1 | grep -o 'undefined reference to `[A-Za-z0-9_]*' | sort -u |
+cc "$OBJ/cenas.o" "$OBJ"/src_*.o -o "$OBJ/cenas" $LIB 2>&1 | grep -o 'undefined reference to `[A-Za-z0-9_]*' | sort -u | grep -v '`main$' |
   sed 's/.*`\(.*\)/long \1() { return 0; }/' > "$OBJ/vazio_cenas.c"
 cc -w "$OBJ/cenas.o" "$OBJ/vazio_cenas.c" "$OBJ"/src_*.o -o "$OBJ/cenas" $LIB
 DADOS="$(mktemp -d)"

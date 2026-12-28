@@ -47,7 +47,7 @@
 #define CC_BOTAO_H 104.0f
 #define CC_BOTAO_R  22.0f
 #define CC_ICONE    26.0f
-#define CC_INFO_H   NV_ILHA_H   // a faixa de cima: a linha de informacao e a hora
+#define CC_INFO_H   ilha_altura()   // a faixa de cima: a linha de informacao e a hora
 #define CC_TOC_H    62.0f       // "Tocando agora", uma linha
 #define CC_LINHA_H  50.0f       // linha da lista de edicao
 #define CC_LINHA_GAP 4.0f
@@ -529,7 +529,7 @@ static void linhaInfo(float x, float yc, float wMax, float a) {
     }
     gfx_cor((GfxRect){ x, yc - 6.0f, 12.0f, 12.0f }, 0.5f, pr, pg, pb, a);
     x += 20.0f;
-    n = txt_linha_corta(TXT_ILHA_SUB, p->nome, 243, 242, 239, 255, wMax * 0.45f);
+    n = txt_linha_corta_crua(TXT_ILHA_SUB, p->nome, 243, 242, 239, 255, wMax * 0.45f);
     txt_desenhar_alpha(n, x, yc - (float)n.h * 0.5f, 0.9f * a);
     x += (float)n.w;
     x += sep(x, yc, a);
@@ -554,7 +554,7 @@ static void cartaoTocando(GfxRect r, const char *tit, const char *meta, float a)
   superficie(r, 16.0f, 0.0f, a);
   gfx_icone((GfxRect){ r.x + 14.0f, r.y + (r.h - 32.0f) * 0.5f, 32.0f, 32.0f }, "aj_circle-play",
             0.953f, 0.949f, 0.937f, 0.85f * a);
-  { TxtLinha t = txt_linha_corta(TXT_ILHA_ITEM, tit[0] ? tit : "Tocando agora", 243, 242, 239, 255, tw);
+  { TxtLinha t = txt_linha_corta_crua(TXT_ILHA_ITEM, tit[0] ? tit : i18n("Tocando agora"), 243, 242, 239, 255, tw);
     TxtLinha m = txt_linha_corta(TXT_ILHA_HORA, meta, 243, 242, 239, 255, tw);
     float hy = r.y + (r.h - (float)t.h - (meta[0] ? 2.0f + (float)m.h : 0.0f)) * 0.5f;
     txt_desenhar_alpha(t, tx, hy, a);

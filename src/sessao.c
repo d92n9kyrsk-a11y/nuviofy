@@ -344,7 +344,7 @@ static int sessaoAnonima(void) {
   if (resp && st >= 200 && st < 300 && guardarTokens(resp, 1)) { free(resp); return 1; }
   printf("[sessao] sessao anonima: HTTP %d class=%s\n", st, loginClasse(st));
   if (falhaServidor(st)) erroServidor(st);
-  else snprintf(erro, sizeof erro, "sessao anonima recusada (HTTP %d)", st);
+  else snprintf(erro, sizeof erro, i18n("sessão anônima recusada (HTTP %d)"), st);   // Casa (2026-12-27)
   free(resp);
   return 0;
 }

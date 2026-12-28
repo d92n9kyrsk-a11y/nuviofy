@@ -360,6 +360,11 @@ char *rede_baixar_st(const char *url, int segundos, const char *const *cabecalho
 char *rede_baixar_st_retry(const char *url, int segundos, const char *const *cabecalhos,
                            int *status, int *retryAfter);
 
+// Casa (2026-12-27): B66, the plain requests of THIS thread stop when *cancela becomes 1 (checked at every
+// block received and about once a second while waiting) and answer NULL. NULL = back to normal: always
+// call it when done, the setting lasts as long as the thread.
+void rede_cancelar_com(volatile int *cancela);
+
 // GET with measurement per request. It does not share the ceiling, state or accumulators
 // with other requests; the diagnostic probe may call this in series or on
 // different threads without mixing the numbers.

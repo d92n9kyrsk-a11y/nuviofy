@@ -296,7 +296,7 @@ static void spSaltoOrdenar(void) {
 }
 
 static void spAdd(const MapaObra *o) {
-  if (spN >= SP_MAX || !o->titulo[0] || !spTipoOk(o) || spRepetido(o) || spEstaFora(o)) return;
+  if (spN >= SP_MAX || !o->titulo[0] || !spTipoOk(o) || spRepetido(o) || spEstaFora(o) || exOculta(o)) return;
   spItens[spN++] = *o;
 }
 
@@ -333,13 +333,37 @@ static void spMontarParaVoce(void) {
     if (spCatNaoVisto(i) && mapa_obra_do_catalogo(i, &o)) spAdd(&o);
 }
 
+// Casa (2026-12-27): WHAT IS ON SCREEN DOES NOT CHANGE BY ITSELF. The deck is put together again whenever the catalog or the
+// taste list grows, and with it changed the six posters under "Depois te mostro", the card behind, and the text and reason of the
+// title being read. The titles on screen now keep their places and their words; the new ones join behind them.
+static void spFicar(MapaObra *novo, const MapaObra *velho) {
+  const MapaObra n = *novo;
+  *novo = *velho;
+  novo->catIndice = n.catIndice;   // the catalog moved
+  // What was missing fills in on the spot.
+  if (!novo->imdb[0]) snprintf(novo->imdb, sizeof novo->imdb, "%s", n.imdb);
+  if (!novo->poster[0]) snprintf(novo->poster, sizeof novo->poster, "%s", n.poster);
+  if (!novo->fundo[0]) snprintf(novo->fundo, sizeof novo->fundo, "%s", n.fundo);
+  if (!novo->sinopse[0]) snprintf(novo->sinopse, sizeof novo->sinopse, "%s", n.sinopse);
+  if (!novo->tmdb) novo->tmdb = n.tmdb;
+  if (!novo->ano) novo->ano = n.ano;
+  if (!novo->nota) { novo->nota = n.nota; novo->votos = n.votos; }
+}
+
+static unsigned spIdadeRev;
 static void spMontar(void) {
+  static MapaObra fila[SP_FILA_N];
+  static int abaAnt = -1;
   MapaObra atual;
-  int temAtual = spCol >= 0 && spCol < spN;
+  int temAtual = spCol >= 0 && spCol < spN, nFila = 0;
   if (temAtual) atual = spItens[spCol];
+  if (temAtual && abaAnt == spAba)   // another tab is another strip: only the current title stays, if it belongs there
+    for (int i = spCol + 1; i < spN && nFila < SP_FILA_N; i++) fila[nFila++] = spItens[i];
+  abaAnt = spAba;
   spForaCarregar();
   spLerGosto();
   spN = 0;
+  spIdadeRev = nv_idade_revisao();   // Casa (2026-12-27): R81
   if (spChipSel <= 0 || spChipSel > climas.n) {
     spChipSel = 0;
     for (int i = 0; i < spSimN; i++) spAdd(&spSim[i].o);
@@ -357,16 +381,26 @@ static void spMontar(void) {
   spCol = 0;
   for (int i = 0; temAtual && i < spN; i++)
     if (spMesma(&spItens[i], &atual)) {
+      spFicar(&spItens[i], &atual);
       atual = spItens[i];
       memmove(&spItens[1], &spItens[0], (size_t)i * sizeof spItens[0]);
       spItens[0] = atual;
+      for (int q = 0, p = 1; q < nFila; q++)
+        for (int j = p; j < spN; j++)
+          if (spMesma(&spItens[j], &fila[q])) {
+            spFicar(&spItens[j], &fila[q]);
+            fila[q] = spItens[j];
+            memmove(&spItens[p + 1], &spItens[p], (size_t)(j - p) * sizeof spItens[0]);
+            spItens[p++] = fila[q];
+            break;
+          }
       return;
     }
   spPerg = 0;   // the title it was asking about is gone
 }
 
 // Reason in the "why" box (rules from Arc, see docs/scout-arc-mappa.md).
-static const char *spPorque(const MapaObra *o) {
+static const char *spPorqueCalcular(const MapaObra *o) {
   static char de[200];
   for (int i = 0; i < spSimN; i++)
     if (spMesma(&spSim[i].o, o)) {
@@ -382,6 +416,19 @@ static const char *spPorque(const MapaObra *o) {
   if (o->votos > 0 && o->votos <= teto && o->nota >= 75) return i18n("Pouco visto e bem avaliado");
   if (o->nota >= 70) return i18n("Novo para você e bem avaliado");
   return i18n("Novo para você");
+}
+
+// Casa (2026-12-27): worked out once per title on screen: the taste list landing later rewrote the line under the reader's eyes.
+static char spPorqueDe[40], spPorqueTx[200];
+static const char *spPorque(const MapaObra *o) {
+  char k[40];
+  const char *id = o->imdb[0] ? o->imdb : o->titulo;
+  snprintf(k, sizeof k, "%d:%.30s:%d", ajustes_idioma(), id, spChipSel);
+  if (strcmp(k, spPorqueDe) || !spPorqueTx[0]) {
+    snprintf(spPorqueTx, sizeof spPorqueTx, "%s", spPorqueCalcular(o));
+    snprintf(spPorqueDe, sizeof spPorqueDe, "%s", k);
+  }
+  return spPorqueTx;
 }
 
 static const char *spChipNome(int k) {
@@ -432,7 +479,9 @@ static int spParecido(const char *a, const char *b) {
     while (n && a[n - 1] == ' ') n--;
     if (n > 2 && n < sizeof tok) {
       memcpy(tok, a, n); tok[n] = 0;
-      if (strncmp(tok, "Programa", 8) && strncmp(tok, "Film", 4) && strncmp(tok, "Série", 6) &&
+      // Casa (2026-12-27): the type also in the language of the app, or every series would look like every other one.
+      if (strcmp(tok, i18n("Programa de TV")) && strcmp(tok, i18n("Filme")) && strcmp(tok, i18n("Série")) &&
+          strncmp(tok, "Programa", 8) && strncmp(tok, "Film", 4) && strncmp(tok, "Série", 6) &&
           strstr(b, tok)) return 1;
     }
     if (!fim) break;
@@ -871,6 +920,7 @@ static void spTrAbrir(const MapaObra *o, Uint32 agora) {
 #ifdef __ANDROID__
   { char k[16];
     int tmdbOk = desc_chave_tmdb()[0] && ajustes_tmdb_trailers();
+    int tmdbDisse = extras_hero_trailer_respondeu(id);   // read before the list, as in home.c
     int pref = tmdbOk ? extras_hero_trailer_idioma_preferido(id) : 0, i = 0;
     while (tmdbOk && i < 3 && extras_hero_trailer_obter_i(id, i, k, sizeof k) && trailerytb_removido(k) &&
            extras_hero_trailer_obter_i(id, i + 1, k, sizeof k)) i++;
@@ -880,7 +930,8 @@ static void spTrAbrir(const MapaObra *o, Uint32 agora) {
       c.youtube = trailerytb_url(k);
       c.youtubeRespondeu = trailerytb_respondeu(k) || venceu;
       if (pref > 0 && !c.youtube) pref = c.youtubeRespondeu ? 0 : -1;
-    } else c.youtubeRespondeu = !tmdbOk || pref >= 0 || venceu;
+    // Casa (2026-12-26): B58, as in home.c: in English TMDB may still be answering.
+    } else c.youtubeRespondeu = !tmdbOk || (pref >= 0 && tmdbDisse) || venceu;
     c.youtubeIdiomaPreferido = pref < 0 && venceu ? 0 : pref; }
 #else
   c.youtubeRespondeu = 1;
@@ -1004,9 +1055,11 @@ static void spSimilares(void) {
     snprintf(spSim[0].de, sizeof spSim[0].de, "%s", de);
     spSimN++;
     spSimSessao = nv_perfil_sessao_ler();
-    if (spChipSel > 0 || !spTipoOk(&o)) continue;   // a mood list keeps only its own titles
-    { int p = spN > 0 ? 1 : 0;
-      if (spN == SP_MAX) spN--;
+    if (spChipSel > 0 || !spTipoOk(&o) || exOculta(&o)) continue;   // a mood list keeps only its own titles
+    // Casa (2026-12-27): behind the titles already on screen. Put right after the current one it changed the card and the strip.
+    { int p = spCol + 1 + SP_FILA_N;
+      if (p > spN) p = spN;
+      if (spN == SP_MAX) { spN--; if (p > spN) p = spN; }
       memmove(&spItens[p + 1], &spItens[p], (size_t)(spN - p) * sizeof spItens[0]);
       spItens[p] = o;
       spN++; }
@@ -1015,7 +1068,21 @@ static void spSimilares(void) {
 
 // --- life cycle --------------------------------------------------------------------------
 
+// Casa (2026-12-27): nothing to show YET: the list is still being worked out. "That's all for now" was said here for a second at
+// every first opening.
+static int spVaiChegar(void) {
+  if (spN > 0) return 0;
+  if (spChipSel > 0 && spChipSel <= climas.n) return climas.c[spChipSel - 1].carregando;
+  // Casa (2026-12-28): and in a kids profile the ages of what the lists brought.
+  static IdadeAttesa eta;
+  return nv_idade_attesa(&eta, desc_montando() || desc_scout_ocupado(), SDL_GetTicks());
+}
+static int    spEsperou;    // the skeleton was on screen: what comes fades in over it
+static Uint32 spChegouEm;
+static int    spHeroOk;     // the art of spHeroUrl is in memory
+
 static void scoutpag_iniciar(void) {
+  spEsperou = 0; spChegouEm = 0; spHeroOk = 0; spPorqueDe[0] = 0;
   spLinha = SP_L_BOTOES; spAba = 0; spCol = 0; spN = 0; spBotao = SP_B_TRAILER;
   spChipFoco = spChipSel = 0; spPediuTrailer = 0; spUltTem = 0;
   spChipRolar = 0.0f; spTrocaT = 1.0f; spPerg = 0; spVoo.vivo = 0;
@@ -1063,15 +1130,19 @@ static void scoutpag_atualizar(float dt, int climasMudou) {
   int reduzida = ajustes_animacoes_reduzidas();
   spSimilares();
   spLerTemporadas();
-  if (climasMudou || (spChipSel == 0 && ((unsigned)cat_n() != spCatN || desc_scout_versao() != spGostoV))) spMontar();
+  if (climasMudou || nv_idade_revisao() != spIdadeRev || (spChipSel == 0 && ((unsigned)cat_n() != spCatN || desc_scout_versao() != spGostoV))) spMontar();
   // Casa (2026-12-12): the list learns from the answers while she plays, and before it runs out.
   if (spNovas && (spNovas >= SP_NOVAS_MAX || (spChipSel == 0 && spN < 8)) && desc_scout_refazer()) spNovas = 0;
   if (spN > 0 && spCol < spN && strcmp(spHeroUrl, spItens[spCol].fundo)) {
-    snprintf(spHeroAnt, sizeof spHeroAnt, "%s", spHeroUrl);
+    // Casa (2026-12-27): the old art stays until the new one is in memory. The fade used to run on the clock: the old one left,
+    // the page stayed dark and the new one appeared all at once. An art that never arrived is never the one to fade from.
+    if (spHeroOk || !spHeroAnt[0]) snprintf(spHeroAnt, sizeof spHeroAnt, "%s", spHeroOk ? spHeroUrl : "");
     snprintf(spHeroUrl, sizeof spHeroUrl, "%s", spItens[spCol].fundo);
-    spHeroA = spHeroAnt[0] && !reduzida ? 0.0f : 1.0f;
+    spHeroA = 0.0f; spHeroOk = 0;
   }
-  spHeroA = reduzida ? 1.0f : anim_mola(spHeroA, 1.0f, dt, 6.0f);
+  if (spHeroOk || !sagoma_vem(spHeroUrl)) spHeroA = reduzida ? 1.0f : anim_mola(spHeroA, 1.0f, dt, 6.0f);
+  if (spVaiChegar()) spEsperou = 1;
+  else if (spEsperou) { spEsperou = 0; spChegouEm = SDL_GetTicks(); if (!spChegouEm) spChegouEm = 1u; }
   spTrocaT = reduzida ? 1.0f : anim_mola(spTrocaT, 1.0f, dt, 7.0f);
   for (int i = 0; i < SP_BOTOES; i++) {
     float alvo = spLinha == SP_L_BOTOES && i == spBotao ? 1.0f : 0.0f;
@@ -1098,8 +1169,10 @@ static void scoutpag_atualizar(float dt, int climasMudou) {
 
 // --- drawing ----------------------------------------------------------------------------
 
+static GfxRect spCarta(float esc, float dx, float dy);
 static void spArte(const char *url, float a) {
   GLuint t = url && url[0] ? tex_obter_hero(url) : 0;
+  if (t && url == spHeroUrl) spHeroOk = 1;
   if (!t || a <= 0.004f) return;
   gfx_tex_aspect_atual = tex_aspecto(url);
   gfx_rect((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, t, GFX_HERO_CHEIO,
@@ -1107,10 +1180,28 @@ static void spArte(const char *url, float a) {
   gfx_tex_aspect_atual = 0.0f;
 }
 
+// Casa (2026-12-27): the page while its list is being worked out, at the places of the real one.
+static void spDesenharSagoma(float a) {
+  float x = SP_X, y = SP_KICK_Y;
+  if (a <= 0.005f) return;
+  sagoma_linha(x, y, 180.0f, 28.0f, a);
+  sagoma_linha(x, y + 40.0f, 620.0f, 72.0f, a);
+  sagoma_linha(x, y + 124.0f, 340.0f, 36.0f, a);
+  sagoma_caixa((GfxRect){ x, y + 184.0f, 520.0f, 96.0f }, 14.0f / 96.0f, a);
+  sagoma_linha(x, y + 302.0f, SP_TEXTO_W - 60.0f, 31.0f, a);
+  sagoma_linha(x, y + 333.0f, (SP_TEXTO_W - 60.0f) * 0.7f, 31.0f, a);
+  sagoma_caixa(spCarta(1.0f, 0.0f, 0.0f), 22.0f / SP_CARD_W, a);
+  sagoma_linha(x, SP_FILA_Y, 220.0f, 28.0f, a);
+  for (int i = 0; i < SP_FILA_N; i++)
+    sagoma_caixa((GfxRect){ x + (SP_POST_W + SP_POST_GAP) * i, SP_FILA_Y + 36.0f, SP_POST_W, SP_POST_H },
+                 fminf(ajustes_raio_poster_px() / SP_POST_W, 0.5f), a * (0.85f - 0.09f * i));
+}
+
 // Casa (2026-12-11): plrui_kicker uses TXT_MINI, too small from the sofa; same look in 22 px.
 static void spKicker(const char *s, float x, float y, int c, float a) {
   char up[200];
-  idioma_maiusc(up, sizeof up, s);
+  // Casa (2026-12-26): G605, translated before the uppercase (an uppercase Portuguese caption no longer matches the table).
+  idioma_maiusc(up, sizeof up, i18n(s));
   txt_tracking(TXT_CAPTION, up, c, c, c + 4, x, y, a, 1.8f);
 }
 
@@ -1161,9 +1252,9 @@ static void spDesenharHero(float a) {
   ajustes_acento(&ar, &ag, &ab);
   metaObra(o, meta, sizeof meta);
   // Casa (2026-12-12): a long title gets a smaller size before it is cut.
-  TxtEstilo et = txt_linha(TXT_TITULO1, o->titulo, 255, 255, 255, 255).w <= SP_TEXTO_W ? TXT_TITULO1
-               : txt_linha(TXT_TITULO2, o->titulo, 255, 255, 255, 255).w <= SP_TEXTO_W ? TXT_TITULO2 : TXT_TITULO3;
-  TxtLinha t = txt_linha_corta(et, o->titulo, 255, 255, 255, 255, SP_TEXTO_W);
+  TxtEstilo et = txt_linha_crua(TXT_TITULO1, o->titulo, 255, 255, 255, 255).w <= SP_TEXTO_W ? TXT_TITULO1
+               : txt_linha_crua(TXT_TITULO2, o->titulo, 255, 255, 255, 255).w <= SP_TEXTO_W ? TXT_TITULO2 : TXT_TITULO3;
+  TxtLinha t = txt_linha_corta_crua(et, o->titulo, 255, 255, 255, 255, SP_TEXTO_W);
   TxtLinha m = txt_linha_corta(TXT_HERO_META, meta, 214, 216, 224, 255, SP_TEXTO_W);
   TxtLinha p = txt_linha_corta(TXT_CALLOUT, spPorque(o), 244, 244, 246, 255, SP_TEXTO_W - 60.0f);
   TxtLinha q = txt_linha(TXT_CAPTION, i18n("Por que te sugiro"), 196, 198, 206, 255);
@@ -1198,17 +1289,22 @@ static void spDesenharHero(float a) {
 // Casa (2026-12-12): a pill with a number that Up and Down change. Its width is the one of the widest
 // number it can hold, so nothing beside it moves while she scrolls.
 static float spPassador(float x, const char *fmt, int v, int teto, int foco, float f, float a) {
-  char s[64], maior[64];
+  char s[64] = "", maior[64];
   int c = foco ? 20 : 240;
   float w;
-  snprintf(maior, sizeof maior, i18n(fmt), teto > 999 ? 8888 : teto > 99 ? 888 : 88);
+  // Casa (2026-12-28): 24 px, the smallest allowed (regras_ui.h); it was 21. The pill is measured with the same style.
+  snprintf(maior, sizeof maior, i18n(fmt), teto > 999 ? 8888 : 888);   // Casa (2026-12-27): room for three figures from the start: how many episodes there are is known later
   if (v > 0) snprintf(s, sizeof s, i18n(fmt), v);
-  else snprintf(s, sizeof s, "…");
-  w = (float)txt_linha(TXT_G21B, maior, 255, 255, 255, 255).w + 56.0f;
+  w = (float)txt_linha(TXT_R_APOIO_B, maior, 255, 255, 255, 255).w + 56.0f;
   if (foco) gfx_cor((GfxRect){ x, SP_BOT_Y, w, 60.0f }, 0.5f, 0.97f, 0.97f, 0.98f, a);
   else plrui_botao_repouso((GfxRect){ x, SP_BOT_Y, w, 60.0f }, a);
-  { TxtLinha l = txt_linha(TXT_G21B, s, c, c, c, 255);
-    txt_desenhar_alpha(l, x + (w - l.w) * 0.5f, SP_BOT_Y + (60.0f - l.h) * 0.5f, a); }
+  if (!s[0]) {   // on the way
+    if (foco) gfx_cor((GfxRect){ x + 28.0f, SP_BOT_Y + 23.0f, w - 56.0f, 14.0f }, 0.5f, 0, 0, 0, 0.14f * a);
+    else sagoma_linha(x + 28.0f, SP_BOT_Y + 17.0f, w - 56.0f, 26.0f, a);
+  } else {
+    TxtLinha l = txt_linha(TXT_R_APOIO_B, s, c, c, c, 255);
+    txt_desenhar_alpha(l, x + (w - l.w) * 0.5f, SP_BOT_Y + (60.0f - l.h) * 0.5f, a);
+  }
   if (f > 0.01f) {
     gfx_icone((GfxRect){ x + w * 0.5f - 11.0f, SP_BOT_Y - 28.0f, 22.0f, 22.0f }, "aj_arrow-up", 1, 1, 1, a * f);
     gfx_icone((GfxRect){ x + w * 0.5f - 11.0f, SP_BOT_Y + 66.0f, 22.0f, 22.0f }, "aj_arrow-down", 1, 1, 1, a * f);
@@ -1280,7 +1376,10 @@ static void spPoster(const MapaObra *o, GfxRect r, float a) {
     if (strcmp(url, peq)) { t = tex_obter_larg(peq, EX_TEX_LARG); snprintf(url, sizeof url, "%s", peq); }
     else t = tex_obter_larg_qualquer(peq, SP_CARD_W);
   }
-  if (!t) { gfx_cor(r, 22.0f / r.w, 0.11f, 0.11f, 0.13f, a); return; }
+  { float rev = sagoma_revela(peq, t != 0, SDL_GetTicks());   // Casa (2026-12-27): the card is born as a moving skeleton
+    if (!t) { sagoma_arte(peq, r, 22.0f / r.w, a); return; }
+    if (rev < 1.0f) sagoma_caixa(r, 22.0f / r.w, a * (1.0f - rev));
+    a *= rev; }
   gfx_card_forcar_cover_atual = 1.0f;
   gfx_tex_aspect_atual = tex_aspecto(url);
   gfx_rect(r, t, GFX_CARD, 0.0f, 0, 0, 22.0f / r.w, 1, 1, 1, a);
@@ -1370,11 +1469,9 @@ static void spDesenharFila(float a) {
 }
 
 static void spDesenharVazio(float a) {
-  int carregando = spChipSel > 0 && climas.c[spChipSel - 1].carregando;
-  TxtLinha l = txt_linha(TXT_TITULO3, i18n(carregando ? "Carregando…" : "Por agora é tudo"), 240, 240, 244, 255);
+  TxtLinha l = txt_linha(TXT_TITULO3, i18n("Por agora é tudo"), 240, 240, 244, 255);
   txt_desenhar_alpha(l, SP_X, SP_KICK_Y + 60.0f, a);
-  if (!carregando) {
-    TxtLinha s = txt_linha(TXT_BODY, i18n("Escolha outro clima lá em cima para ver mais."), 180, 184, 198, 255);
+  { TxtLinha s = txt_linha(TXT_BODY, i18n("Escolha outro clima lá em cima para ver mais."), 180, 184, 198, 255);
     txt_desenhar_alpha(s, SP_X, SP_KICK_Y + 60.0f + l.h + 14.0f, a);
   }
 }
@@ -1393,9 +1490,14 @@ static void scoutpag_desenhar(void) {
   if (f > 0.005f) gfx_rect(spTrTela(), 0, GFX_HERO_CHEIO, 0, 1.0f, 0, 0.0f, 0, 0, 0, f);
   spDesenharAbas(a);
   spDesenharChips(a);
+  // Casa (2026-12-27): the buttons are always the same six, so they are there from the first frame; the rest is a skeleton until
+  // the list is known.
+  if (spVaiChegar()) { spDesenharSagoma(a); spDesenharBotoes(a); spDesenharVoo(); return; }
   if (spN == 0) { spDesenharVazio(a); spDesenharVoo(); return; }
+  { float rev = revela_saida(chegada_t(spChegouEm, SDL_GetTicks(), NV_REVELA_MS, ajustes_animacoes_reduzidas()));
+    spDesenharBotoes(a);
+    if (rev < 1.0f) { spDesenharSagoma(a * (1.0f - rev)); a *= rev; c *= rev; } }
   spDesenharHero(a);
-  spDesenharBotoes(a);
   if (c > 0.004f) {
     spDesenharFila(c);
     spDesenharCartas(c);

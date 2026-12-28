@@ -57,7 +57,7 @@ static void conta(void) {
   conferir(!strcmp(s, "https://cdn.x.com:8443") && !strstr(s, "CHAVE"),
            "host = esquema + host + porta; a chave do caminho nao sai");
   conferir(!vazao_host("sem-esquema", s, sizeof s) && !s[0], "sem :// nao ha host");
-  conferir(strstr(vazao_dica(90000), "Remux 4K") && strstr(vazao_dica(35000), "remux 1080p") &&
+  conferir(strstr(vazao_dica(90000), "4K mais pesado") && strstr(vazao_dica(35000), "4K normal") &&
            strstr(vazao_dica(5000), "720p"), "dica por degrau de bitrate");
 }
 

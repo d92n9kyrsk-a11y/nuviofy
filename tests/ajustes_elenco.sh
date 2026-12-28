@@ -25,7 +25,7 @@ ls src/*.c src/dts/*.c | grep -v '^src/main.c$\|^src/ajustes.c$' | xargs -P "${J
 LIB="$(pkg-config --libs sdl2 SDL2_image SDL2_ttf glesv2 egl zlib) -ldl -pthread -lm"
 cc $FL -I"$OBJ/finti" -DELENCO_ANDROID -c tests/ajustes_elenco.c -o "$OBJ/elenco.o"
 # What only exists on Android becomes a function that answers 0: nothing printed here calls it.
-cc "$OBJ/elenco.o" "$OBJ"/src_*.o -o "$OBJ/elenco" $LIB 2>&1 | grep -o 'undefined reference to `[A-Za-z0-9_]*' | sort -u |
+cc "$OBJ/elenco.o" "$OBJ"/src_*.o -o "$OBJ/elenco" $LIB 2>&1 | grep -o 'undefined reference to `[A-Za-z0-9_]*' | sort -u | grep -v '`main$' |
   sed 's/.*`\(.*\)/long \1() { return 0; }/' > "$OBJ/vazio.c"
 echo "finti: $(wc -l < "$OBJ/vazio.c")" >&2
 cc -w "$OBJ/elenco.o" "$OBJ/vazio.c" "$OBJ"/src_*.o -o "$OBJ/elenco" $LIB

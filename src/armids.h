@@ -37,6 +37,7 @@ typedef struct {
   char imdb[32];
   unsigned long id[ARM_COLS];   // colunas de arm_coluna()
   int temporada;                // 0 = ARM does not say, or says different seasons
+  char midia[16];               // Casa (2026-12-28): "TV", "ONA", "SPECIAL"...; empty when ARM does not say
 } ArmIds;
 
 // Column -> id prefix ("kitsu:") and response field ("kitsu").
@@ -182,6 +183,7 @@ static inline void armLerEntrada(const char *p, const char *f, ArmIds *fora) {
     if (v >= 1.0 && v < 4e9) fora->id[i] = (unsigned long)v;
   }
   fora->temporada = armTemporada(p, f);
+  js_texto_raiz_em(p, f, "media", fora->midia, sizeof fora->midia);
 }
 
 // Entries of a list ([{...},{...}]) that pass the filter: `filme` 1 = MOVIE, 0 = the rest, -1 = all;

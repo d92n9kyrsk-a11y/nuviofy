@@ -34,7 +34,8 @@ while depth:
     end += 1
 keyboard = source[page:end]
 # Exercise the callback actually registered for the desktop Order target.
-registration = source[source.index('static void desenhaEstilos(float a)'):]
+# Casa (2026-12-26): the panel reads its own alpha now, the function lost its parameter.
+registration = source[source.index('static void desenhaEstilos(void)'):]
 registration = registration[registration.index('snprintf(rot'):]
 registration = registration[:registration.index('linhaEstilo(r, rot,')]
 callback = registration.split('ponteiroEstFoco, ')[1].split(',')[0]

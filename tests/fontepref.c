@@ -144,6 +144,23 @@ int main(void) {
   }
   printf("fontepref: escrevendo em %s\n", dados_dir());
 
+  // Casa (2026-12-27): the cases below take the 4K Dolby Vision as what the automatic wants, so they say it: Balanced, HDR
+  // "Prefer", Dolby Vision on. Since 13/12 the factory value of the HDR row is "Avoid", which puts the plain 1080p first,
+  // and five checks failed for that reason alone.
+  { char c[700];
+    FILE *f;
+    snprintf(c, sizeof c, "%s/ajustes.txt", dir);
+    f = fopen(c, "w");
+    if (!f) { printf("fontepref: nao gravou %s\n", c); return 2; }
+    fprintf(f, "fontePrioridadeLocal 0\nfonteHdrLocal 0\ndolbyVision 0\n");
+    fclose(f);
+    ajustes_dir(dir);
+    if (ajustes_fonte_prioridade() != 0 || ajustes_fonte_hdr() != 0 || !ajustes_dolby_vision()) {
+      printf("fontepref: ajustes.txt nao foi lido; recusando rodar\n");
+      return 2;
+    }
+  }
+
   // ------------------------------------------ 0. the field the addon declares
   // THE READER, before anything: without it there is no layer 1 at all. See the note in JSON_BINGE about where the format came from.
   { Stream *w = NULL;

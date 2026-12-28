@@ -51,6 +51,7 @@ void video_janela_fonte(int sx,int sy,int sw,int sh,int x,int y,int w,int h){
  * trailer implementation below selects its native TPK path in this fixture. */
 #undef __APPLE__
 #include "../src/trailer.c"
+float gfx_escala_tela_txt(void) { return 1.0f; }   // Casa (2026-12-27)
 int main(void) {
   GfxRect r={0,0,1920,1080};
   trailer_abrir("https://fixture.invalid/a.mp4",r,0,0);assert(trailer_aberto());
@@ -127,6 +128,16 @@ int main(void) {
   ticks+=301;assert(trailer_mostra_video());
   trailer_no_cartao(0);cover=0;
   puts("ok P3 card reveal: letterbox at once, cover waits for the crop");
+  /* Casa (2026-12-27): R82, OK on the poster: the same source goes full screen, Back closes it, and there is nothing to enlarge after. */
+  { SDL_Event e; GfxRect t;
+    int asked = fonteN;
+    memset(&e, 0, sizeof e);
+    assert(trailer_ampliar(1) && trailer_cheia() && trailer_tocando() && trailer_com_som() && fonteN == asked);
+    t = trailer_retangulo(); assert(t.x == 0 && t.y == 0 && t.w == NV_TELA_W && t.h == NV_TELA_H);
+    assert(!trailer_ampliar(1));   /* already full screen */
+    e.type = SDL_KEYDOWN; e.key.keysym.sym = SDLK_AC_BACK;
+    assert(trailer_evento(&e) && !trailer_aberto() && !trailer_ampliar(1)); }
+  puts("ok R82 the poster's trailer goes full screen on the same source");
   trailer_fechar();
   return 0;
 }

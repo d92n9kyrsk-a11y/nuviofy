@@ -154,6 +154,7 @@ void  player_limpar_legenda_nativa(char *s);
 int   player_texto_legenda_nativa(char *dst, int tam);
 float player_posicao_seg(void);
 int   player_pausado(void);
+void  player_tecla_play(void);   // Casa (2026-12-28): the remote's Play/Pause key, without waking the controls
 int   player_pausa_pessoa(void);   // only the pause requested by the person (#302)
 // Colour factor of the player's OSD (Settings > Interface brightness on the player, plus automatic step
 // with the bar still). 1 = no effect. See esmaecer.h.
@@ -172,6 +173,8 @@ void player_definir_fonte(const char *url);
 // when the session was started with "Watch from the start". Call before stopping.
 // Zero is a valid point (the person went back to the beginning), not a missing resume.
 void player_definir_retomada_fonte(double segundos);
+double player_ponto_troca(void);     // Casa (2026-12-28): where another source picked by hand starts, -1 = the saved progress
+void player_ponto_de_parte(void);    // Casa (2026-12-28): the point just set is inside one file of a film in parts
 // Undoes the source in progress WITHOUT closing the screen: the video stops and the session goes back to
 // "opening source", as right after player_abrir. It is the fallback from the saved source
 // (fontevolta.h) to the normal search, without the person seeing the player

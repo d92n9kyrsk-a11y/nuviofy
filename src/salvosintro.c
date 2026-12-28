@@ -20,6 +20,7 @@
 #include "teclach.h"
 #include "salvosintro.h"
 #include "salvos.h"
+#include "idadefiltro.h"   // Casa (2026-12-28): R81
 #include "sessao.h"
 #include "catalogo.h"
 #include "dados.h"
@@ -27,6 +28,7 @@
 #include "gfx.h"
 #include "text.h"
 #include "tex_cache.h"
+#include "sagoma.h"
 #include "anim.h"
 #include "layout.h"
 #include "idioma.h"
@@ -87,6 +89,7 @@ static void juntarMinis(void) {
     const SalvoItem *s = u[i].local >= 0 ? salvos_item(u[i].local) : NULL;
     const CatItem *c = u[i].local < 0 ? cat_item(u[i].cat) : NULL;
     const char *p = s ? s->poster : (c ? c->poster : "");
+    if (s ? nv_idade_oculta_tipo(s->id, s->tipo) : c && nv_idade_oculta(c)) continue;   // Casa (2026-12-28): R81
     if (p[0]) snprintf(minis[nMinis++], sizeof minis[0], "%s", p);
   }
 }
@@ -300,13 +303,13 @@ void sintro_desenhar(Uint32 agora) {
       // Mini requested by the width it is drawn at (SI_MINI_W=84, cap 128 by the floor): the single 640 decoded a whole poster per badge. See
       // tests/artemenor.c.
       GLuint tex = tex_obter_larg(minis[i], SI_MINI_W);
+      // Casa (2026-12-27): the moving skeleton while it comes, and the poster fades in over it.
+      float rv = sagoma_revela(minis[i], tex != 0, SDL_GetTicks());
+      if (!tex || rv < 0.995f) sagoma_arte(minis[i], r, 0.08f, a);
       if (tex) {
         gfx_tex_aspect_atual = tex_aspecto(minis[i]);
-        gfx_rect(r, tex, GFX_CARD, 0.0f, 0.0f, 0.0f, 0.08f, 0, 0, 0, a);
+        gfx_rect(r, tex, GFX_CARD, 0.0f, 0.0f, 0.0f, 0.08f, 0, 0, 0, a * rv);
         gfx_tex_aspect_atual = 0.0f;
-      } else {
-        gfx_cor(r, 0.08f, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G,
-                NV_COR_ESQUELETO_B, a);
       }
       px += passo;
     }

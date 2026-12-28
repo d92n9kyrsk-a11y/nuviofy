@@ -10,6 +10,12 @@ static float formatoTeste(FormatoMarca f, float x, float y, float h,
   return marca_formato_largura(f, h);
 }
 #include "video.h"
+#include "ajustes.h"
+// Casa (2026-12-27): the format marks are off by default since 13/12: here they are on, in the row.
+static int posTeste(void) { return PLR_POS_ABAIXO; }
+static int estiloTeste(void) { return PLR_FMT_MARCAS; }
+#define ajustes_plr_formato_pos posTeste
+#define ajustes_plr_formato estiloTeste
 static int larguraTeste(void) { return 1920; }
 #define video_largura larguraTeste
 #define marca_formato formatoTeste

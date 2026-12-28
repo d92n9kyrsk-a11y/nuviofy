@@ -38,6 +38,7 @@ void imgsub_vivo_area(int planoW, int planoH, float telaW, float telaH,
 // Draws the frame for `t` in the video rectangle (x,y,w,h); 1 if it drew. Only shows
 // while the subtitle still belongs to the imgsub's owner. Outside imgsub.c: needs GL.
 int imgsub_desenhar(double t, float x, float y, float w, float h, float alpha);
+void imgsub_largura_maxima(float w);   // Casa (2026-12-28): 0 = as authored
 // Releases the texture cache on the drawing thread, with the current GL context.
 void imgsub_gl_limpar(void);
 #endif

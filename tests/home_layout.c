@@ -8,6 +8,7 @@ static int testeDeitados;
 static int teste_posteres_deitados(void) { return testeDeitados; }
 #define ajustes_home_layout teste_home_layout
 #define ajustes_hero_ligado teste_hero_ligado
+#define ajustes_hero_coerente teste_hero_coerente   // Casa (2026-12-27): same two values as the pair above, not the factory's
 #define ajustes_espaco_titulos teste_espaco_titulos
 #define ajustes_hero_genero teste_hero_genero
 #define txt_desenhar teste_txt_desenhar
@@ -79,6 +80,7 @@ void    addons_destravar_lista(void) {}
 static int testeLayout = HOME_LAYOUT_MODERNA, testeHero = 1;
 int teste_home_layout(void) { return testeLayout; }
 int teste_hero_ligado(void) { return testeHero; }
+int teste_hero_coerente(void) { return testeHero && testeLayout == HOME_LAYOUT_DINAMICA; }
 void teste_txt_desenhar(TxtLinha l, float x, float y) { (void)l; (void)x; (void)y; nTxtDesenhado++; }
 // Text scale and components (gfx.c): the same calculation, without GL. testeTxt is the
 // layer factor; the default 1 leaves everything as it was.
@@ -112,6 +114,8 @@ const char *logotitulo_url(const CatItem *ci, float w) { (void)ci; (void)w; retu
 int  tex_marca_escura(const char *c) { (void)c; return 0; }
 TxtLinha txt_linha_corta(TxtEstilo e, const char *s, int r, int g, int b, int a, float w) {
   (void)e; (void)s; (void)r; (void)g; (void)b; (void)a; (void)w; return (TxtLinha){ 1, 10, 10, 0, 0 }; }
+// Casa (2026-12-28): titles and names are drawn by the _crua twins (text.h).
+TxtLinha txt_linha_corta_crua(TxtEstilo e, const char *s, int r, int g, int b, int a, float w) { return txt_linha_corta(e, s, r, g, b, a, w); }
 float badge_desenhar(float x, float y, const char *t, BadgeEstilo e, float a) { nBadge++; (void)x; (void)y; (void)t; (void)e; (void)a; return 0; }
 // Exercise the real IMDb measurement/drawing code in this scene.
 #define badge_desenhar stage_real_badge_desenhar
@@ -126,6 +130,7 @@ TxtLinha txt_linha(TxtEstilo e, const char *s, int r, int g, int b, int a) {
   (void)e; (void)r; (void)g; (void)b; (void)a;
   return (TxtLinha){1, (int)strlen(s) * 16, 24, 0, 0};
 }
+TxtLinha txt_linha_crua(TxtEstilo e, const char *s, int r, int g, int b, int a) { return txt_linha(e, s, r, g, b, a); }
 float txt_bloco_corta(TxtEstilo e, const char *s, int r, int g, int b,
                        float x, float y, float w, float leading, float a, int max) {
   (void)s; (void)r; (void)g; (void)b;
@@ -136,6 +141,7 @@ float txt_bloco_corta(TxtEstilo e, const char *s, int r, int g, int b,
   }
   return leading * max;
 }
+float txt_bloco_corta_crua(TxtEstilo e, const char *s, int r, int g, int b, float x, float y, float w, float leading, float a, int max) { return txt_bloco_corta(e, s, r, g, b, x, y, w, leading, a, max); }
 float sinopse_bloco_corta(TxtEstilo e, const char *s, int r, int g, int b,
                           float x, float y, float w, float leading, float a, int max) {
   assert(max <= 3);
@@ -555,24 +561,34 @@ int main(void) {
   }
   // #201 (mackojanko): WITH the highlight at the top, the first catalogue row comes out in
   // Automatic like the others: the highlight is already the showcase and runs through the
-  // same titles. On Dinamica the showcase still stays (it is that layout's rule).
-  { int lay, r, destaques;
+  // same titles.
+  // Casa (2026-12-27): on Dinamica the showcase stays only without the highlight (below): with it on that Home has the
+  // rows of the other ones.
+  // The row is looked up by its key: its place depends on whether the friends row is there.
+  { int lay, r, c1, destaques;
+#define LINHA_C1() for (c1 = 0; c1 < nFileiras - 1 && strcmp(fileiras[c1].chave, "catalogo_1"); c1++)
     for (lay = 0; lay < HOME_LAYOUT_N; lay++) {
       homeCom(lay, 1);
       sincronizarFileiras();
-      assert(!strcmp(fileiras[2].chave, "catalogo_1"));
+      LINHA_C1();
+      assert(!strcmp(fileiras[c1].chave, "catalogo_1"));
       for (r = 0, destaques = 0; r < nFileiras; r++)
         destaques += fileiras[r].tipo == FILEIRA_DESTAQUE;
-      if (lay == HOME_LAYOUT_DINAMICA) {
-        assert(fileiras[2].tipo == FILEIRA_DESTAQUE && destaques == 1);
-      } else {
-        assert(fileiras[2].tipo == FILEIRA_NORMAL && destaques == 0);
-        assert(fileiras[2].tipo == fileiras[3].tipo);   // igual a seguinte
-      }
+      assert(fileiras[c1].tipo == FILEIRA_NORMAL && destaques == 0);
+      assert(fileiras[c1].tipo == fileiras[c1 + 1].tipo);   // igual a seguinte
     }
+    homeCom(HOME_LAYOUT_DINAMICA, 0);
+    sincronizarFileiras();
+    LINHA_C1();
+    assert(fileiras[c1].tipo == FILEIRA_DESTAQUE);
+    for (r = 0, destaques = 0; r < nFileiras; r++)
+      destaques += fileiras[r].tipo == FILEIRA_DESTAQUE;
+    assert(destaques == 1);   // only that one
     homeCom(HOME_LAYOUT_MODERNA, 0);
     sincronizarFileiras();
-    assert(fileiras[2].tipo == FILEIRA_DESTAQUE);
+    LINHA_C1();
+    assert(fileiras[c1].tipo == FILEIRA_DESTAQUE);
+#undef LINHA_C1
   }
   foco.fileira = 0; foco.coluna = 0;
   for (int i = 0; i < 16; i++) assert(focus_mover(&foco, 0, 1));

@@ -70,3 +70,7 @@ FRACA float detmais_gatilho(void) { return 1.0f; }   // the "..." button is ther
 // The notice that takes the clock's place (R62) asks these two: the option is off and there is no bar.
 FRACA int ajustes_avisos_relogio(void) { return 0; }
 FRACA int menu_topo_direita(float *xd) { (void)xd; return 0; }
+FRACA int menu_topo_perfil(float *x) { (void)x; return 0; }   // Casa (2026-12-27): R85
+FRACA float menu_topo_altura(void) { return 60.0f; }
+FRACA int ajustes_relogio_data(void) { return 0; }
+FRACA float ilha_altura(void) { return 60.0f; }

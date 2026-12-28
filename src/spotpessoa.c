@@ -12,10 +12,12 @@
 
 #define SPP_CACHE 8
 #define SPP_TERMO 96
+#define SPP_RITENTA_MS 15000u   // Casa (2026-12-27): a failed search was asked again at every frame while offline
 
 typedef struct {
   char termo[SPP_TERMO];   // normalizado
-  int  n;                  // -1 = failed (it is not kept in the cache as an answer)
+  int  n;                  // -1 = failed: kept so that nobody waits for it, asked again after SPP_RITENTA_MS
+  unsigned em;             // when it failed
   SpotPessoa p[SPP_MAX];
   unsigned uso;
 } Resp;
@@ -23,6 +25,7 @@ typedef struct {
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 static Resp cache[SPP_CACHE];
 static unsigned relogioUso, geracao;
+static unsigned relogioTela;        // Casa (2026-12-27): the clock of spotpessoa_atualizar, for the thread
 static char querido[SPP_TERMO];     // what the field holds now (normalized)
 static unsigned queridoDesde;
 static char emVoo[SPP_TERMO];
@@ -120,12 +123,12 @@ static void *fio(void *arg) {
     if (corpo) { n = spotpessoa_extrair(corpo, p, SPP_MAX); free(corpo); }
   }
   pthread_mutex_lock(&trava);
-  if (n >= 0) {
+  {
     Resp *r = achar(termo);
     if (!r) r = vaga();
     snprintf(r->termo, sizeof r->termo, "%s", termo);
-    r->n = n;
-    memcpy(r->p, p, sizeof(SpotPessoa) * (size_t)n);
+    r->n = n; r->em = relogioTela;
+    if (n > 0) memcpy(r->p, p, sizeof(SpotPessoa) * (size_t)n);
     r->uso = ++relogioUso;
     geracao++;
   }
@@ -147,9 +150,12 @@ void spotpessoa_pedir(const char *termo, unsigned agora) {
 
 void spotpessoa_atualizar(unsigned agora) {
   pthread_t t;
+  Resp *ja;
   pthread_mutex_lock(&trava);
+  relogioTela = agora;
+  ja = achar(querido);
   if (fioVivo || busca_codepoints(querido) < SPP_MIN_CP || agora - queridoDesde < SPP_ESPERA_MS ||
-      achar(querido) || (!desc_chave_tmdb()[0] && !baixarTeste)) {
+      (ja && (ja->n >= 0 || agora - ja->em < SPP_RITENTA_MS)) || (!desc_chave_tmdb()[0] && !baixarTeste)) {
     pthread_mutex_unlock(&trava);
     return;
   }
@@ -177,6 +183,18 @@ int spotpessoa_n(const char *termo) {
   if (r) r->uso = ++relogioUso;
   pthread_mutex_unlock(&trava);
   return n;
+}
+
+int spotpessoa_pendente(const char *termo) {
+  char t[SPP_TERMO];
+  int v;
+  busca_normalizar(termo ? termo : "", t, sizeof t);
+  if (busca_codepoints(t) < SPP_MIN_CP) return 0;
+  pthread_mutex_lock(&trava);
+  // Only what has been asked for (spotpessoa_pedir) can be on its way.
+  v = !strcmp(t, querido) && !achar(t) && (baixarTeste || desc_chave_tmdb()[0]);
+  pthread_mutex_unlock(&trava);
+  return v;
 }
 
 int spotpessoa_item(const char *termo, int i, SpotPessoa *out) {

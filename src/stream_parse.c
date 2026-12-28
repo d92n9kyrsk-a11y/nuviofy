@@ -598,7 +598,8 @@ static size_t faixasSeparadorTexto(const char *p, const char *fim) {
 }
 static size_t faixasMarcadorTexto(const char *p, const char *fim, int *tipo) {
   static const struct { const char *emoji; int tipo; } marcadores[] = {
-    {"🌎", 3}, {"🌐", 1}, {"🗣", 1}, {"⚑", 1}, {"📝", 2}
+    {"🌎", 3}, {"🌐", 1}, {"🗣", 1}, {"⚑", 1}, {"📝", 2},
+    {"💬", 2}   // Casa (2026-12-27): EasyStreams writes "🗣️ 🇮🇹 / 🇬🇧 💬 🇮🇹 / 🇬🇧", audio and subtitles
   };
   for (unsigned k = 0; k < sizeof marcadores / sizeof *marcadores; k++) {
     size_t n = strlen(marcadores[k].emoji);
@@ -980,6 +981,27 @@ static int marcaEmCache(const char *p, const char *fim) {
   return 0;
 }
 
+// Casa (2026-12-27): "READY" SAID IN ANOTHER WAY, for the sources screen only (Stream.prontaDita): the automatic choice
+// keeps the marks above. "IlCorsaroViola ✅" and "Torrent ✅" (Flusso) close the line of a file that is already on the
+// debrid; a tick after a label answers something else ("Offset cache: ✅" of ToastFlix). IlCorsaroViola also says it in
+// _meta.cached.
+static int textoPronto(const char *t) {
+  while (t && *t) {
+    size_t n = strcspn(t, "\n"), k = n;
+    while (k && isspace((unsigned char)t[k - 1])) k--;
+    if (k >= 3 && !memcmp(t + k - 3, "\xef\xb8\x8f", 3)) k -= 3;
+    if (k > 4 && k < 64 && !memcmp(t + k - 3, "\xe2\x9c\x85", 3) && isspace((unsigned char)t[k - 4]) &&
+        isalpha((unsigned char)t[0]) && !memchr(t, ':', k)) return 1;
+    t += n; if (*t) t++;
+  }
+  return 0;
+}
+static int metaPronto(const char *p, const char *fim) {
+  const char *m = objetoRaiz(p, fim, "_meta"), *f = m ? js_fim(m) : NULL;
+  const char *v = m ? valorRaiz(m, f, "cached") : NULL;
+  return v && f - v > 4 && !memcmp(v, "true", 4) && (v[4] == ',' || v[4] == '}' || isspace((unsigned char)v[4]));
+}
+
 // Boolean of the source ITSELF, not of headers nor of the next source.
 // 0 = absent/invalid; -1 = false; 1 = true. Strings and numbers do not count.
 static int cacheDeclarado(const char *p, const char *fim) {
@@ -1185,6 +1207,7 @@ int stream_extrair(const char *json, const char *provedor, Stream **saida) {
       // AIOStreams: clientResolve.isCached e explicito; ausente nao e false.
       if (s.infoHash[0] && !s.url[0] && cache < 0) s.foraCache = 1;
       if (s.foraCache) s.emCache = 0;
+      s.prontaDita = !s.foraCache && !s.cacheNegado && (textoPronto(s.descricao) || metaPronto(p, fim));
       if (s.infoHash[0]) s.temSemeadores = lerSemeadores(texto, &s.semeadores);
       s.tamanhoBytes = bytesExatos(p, fim);
       double bytes = js_num(p, fim, "videoSize", 0);

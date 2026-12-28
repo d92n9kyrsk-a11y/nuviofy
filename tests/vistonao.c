@@ -398,6 +398,18 @@ int main(int argc, char **argv) {
     confere("e o arquivo relido tambem respeita o teto", vistonao_n() <= VISTONAO_MAX, 1);
     confere("com o conteudo de antes", vistonao_n() > VISTONAO_MAX - 100, 1);
   }
+
+  // ------------------------------------------------------------ anime (2026-12-28)
+  printf("\neach anime has its own unmarks, and the ones kept with the old short key still count:\n");
+  { VistoPar um = { 1, 3 }, dois = { 1, 4 };
+    vistonao_gesto("kitsu:50021", &dois, 1, 0);
+    confere("unmarked in this one", vistonao_barra("kitsu:50021", 1, 4, 0), 1);
+    confere("not in another one", vistonao_barra("kitsu:47083", 1, 4, 0), 0);
+    vistonao_gesto("kitsu", &um, 1, 0);   // the entry an older version left behind
+    reabrir();
+    confere("the old short key still blocks", vistonao_barra("kitsu:50021", 1, 3, 0), 1);
+    vistonao_gesto("kitsu:50021", &um, 1, 1);
+    confere("marking again releases it", vistonao_barra("kitsu:50021", 1, 3, 0), 0); }
 #endif
 
   if (falhas) { printf("\n%d FALHA(S)\n", falhas); return 1; }

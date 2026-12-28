@@ -80,7 +80,8 @@ int main(int argc, char **argv) {
       deb(&m[0], "Torrentio 4k WEB-DL DDP5.1", 2160, 0, 0);
       deb(&m[1], "Torrentio 4k WEBRip", 2160, 0, 0);
       deb(&m[2], "Torrentio 1080p REMUX TrueHD 7.1", 1080, 0, 0);
-      deb(&m[3], "Torrentio 4k REMUX TrueHD 7.1", 2160, 0, 0);
+      // Casa (2026-12-27): in Balanced a 2160p remux goes to the bottom of its step (pesadaEquilibrio), so here an encode.
+      deb(&m[3], prio ? "Torrentio 4k REMUX TrueHD 7.1" : "Torrentio 4k BluRay TrueHD 7.1", 2160, 0, 0);
       m[0].filtro.valores[FONTEFILTRO_CANAIS] = fontefiltro_valores(FONTEFILTRO_CANAIS, "5.1");
       m[3].filtro.valores[FONTEFILTRO_CANAIS] = fontefiltro_valores(FONTEFILTRO_CANAIS, "7.1");
       fontecanais_conferir(&m[0], 6); fontecanais_conferir(&m[3], 6);
@@ -127,11 +128,13 @@ int main(int argc, char **argv) {
     plugin(&m[1], "MegaEmbed - 1080", 1080);
     assert(!strcmp(vence(m, 2), "Torrentio 1080p")); }
 
-  // 2) ORCAMENTO DO STREAMFIT. 4K de 60 GB e 1080p de 1,5 GB, filme de 2 h.
+  // 2) ORCAMENTO DO STREAMFIT. 4K de 30 GB e 1080p de 1,5 GB, filme de 2 h.
+  // Casa (2026-12-27): 30 GB (33 Mbps), was 60: above 40 Mbps Balanced drops the 4K whatever the network says
+  // (pesadaEquilibrio), and these cases are about the measurement. Same reason for the sizes further down.
   n = 0;
   plugin(&l[n++], "MegaEmbed - 1080", 1080);
   fonte(&l[n++], "Torrentio", "Torrentio 1080p", 1080, 0, 0, GB(1.5), "td.invalid");
-  fonte(&l[n++], "Torrentio", "Torrentio 4k", 2160, 0, 0, GB(60), "td.invalid");
+  fonte(&l[n++], "Torrentio", "Torrentio 4k", 2160, 0, 0, GB(30), "td.invalid");
   stream_fit_duracao("tt6933238", 7200, SF_DUR_METADATA);
   streamfit_rede(7);
   // 2a) no measurement: does NOT demote, the 4K wins.
@@ -139,7 +142,7 @@ int main(int argc, char **argv) {
   // 2b) pouca confianca (4 intervalos < 5): continua sem medida, a 4K vence.
   assert(streamfit_diagnostico(7, "https://td.invalid/x", kb, 4, streamfit_agora_ms()) == 0);
   assert(!strcmp(vence(l, n), "Torrentio 4k"));
-  // 2c) medida confiavel de ~5 Mbps: a 4K (66 Mbps) e pesada e desce; o 1080p de 1,5 GB cabe.
+  // 2c) medida confiavel de ~5 Mbps: a 4K (33 Mbps) e pesada e desce; o 1080p de 1,5 GB cabe.
   assert(streamfit_diagnostico(7, "https://td.invalid/x", kb, 8, streamfit_agora_ms()) == 8);
   assert(!strcmp(vence(l, n), "Torrentio 1080p"));
   // 2d) a measurement from another host does not apply to this one: goes back to not demoting.
@@ -155,7 +158,7 @@ int main(int argc, char **argv) {
   streamfit_limpar(); streamfit_rede(7);
   assert(streamfit_diagnostico(7, "https://td.invalid/x", kb, 8, streamfit_agora_ms()) == 8);
   { Stream m[2]; plugin(&m[0], "MegaEmbed - 1080", 1080);
-    fonte(&m[1], "Torrentio", "Torrentio 4k", 2160, 0, 0, GB(60), "td.invalid");
+    fonte(&m[1], "Torrentio", "Torrentio 4k", 2160, 0, 0, GB(30), "td.invalid");
     assert(!strcmp(vence(m, 2), "Torrentio 4k")); }
 
   // 3) R9b: THE OWNER'S LIST WITH HDR/DV. "Pegando sem HDR, sem Dolby Vision." (Picking without HDR, without Dolby Vision.)
@@ -206,20 +209,30 @@ int main(int argc, char **argv) {
     cfg(2, 0, 0); assert(!strcmp(vence(m, 2), "Torrentio 4k SDR"));
     deb(&m[1], "Torrentio 720p HDR10", 720, 0, 0);
     cfg(0, 0, 0); assert(!strcmp(vence(m, 2), "Torrentio 4k SDR"));
-    // TV with no known HDR: HDR is worth nothing
+    // Casa (2026-12-27): "Prefer" on a TV without HDR (a certain "no", or Android's empty list): the plain version first,
+    // whatever the order; a tie before. A TV that says nothing on other platforms keeps the points.
     deb(&m[1], "Torrentio 4k HDR10", 2160, 0, 0);
-    stream_definir_tela(0, 0); cfg(0, 0, 0);
-    { Stream e[2] = { m[1], m[0] }; assert(!strcmp(vence(e, 2), "Torrentio 4k HDR10")); }  // empate: ordem da lista
+    { Stream e[2] = { m[1], m[0] }, b[2];
+      deb(&b[0], "Torrentio 1080p HDR10", 1080, 0, 0); deb(&b[1], "Torrentio 4k SDR", 2160, 0, 0);
+      for (int k = 0; k < 2; k++) {
+        if (k) { stream_definir_tela(-1, -1); stream_tela_muda(1); } else stream_definir_tela(0, 0);
+        for (int modo = 0; modo < 3; modo++) {
+          cfg(modo, 0, 0);
+          assert(stream_pref_hdr() == 2 && !strcmp(vence(e, 2), "Torrentio 4k SDR") && !strcmp(vence(b, 2), "Torrentio 4k SDR"));
+        }
+        cfg(0, 1, 0); assert(stream_pref_hdr() == 1 && !strcmp(vence(e, 2), "Torrentio 4k HDR10"));   // Indifferent: the order of the list
+      }
+      stream_tela_muda(0); cfg(0, 0, 0);
+      assert(stream_pref_hdr() == 0 && !strcmp(vence(b, 2), "Torrentio 1080p HDR10")); }
     stream_definir_tela(-1, -1);
   }
-  // Profile 5 (no HDR10 base) in MP4 ON THE LG plays as real DV (the TV triggers the native DV in the MP4), so it is no longer demoted below HDR10; in MKV, with
-  // DV off in Ajustes or outside the LG, it stays behind HDR10 (washed-out color).
-  // This file compiles streams.c as the host (LG). See tests/fonte_lg_mp4.c.
+  // Profile 5 (no HDR10 base) stays behind HDR10 of the same resolution, in MP4 too and with DV on or off (washed-out color).
+  // Casa (2026-12-27): the MP4 case expected the opposite until d4f1dca81 changed the rule.
   { Stream m[2];
     deb(&m[0], "Torrentio 4k DV Profile 5", 2160, 1, 1);
     deb(&m[1], "Torrentio 4k HDR10", 2160, 0, 0);
-    cfg(0, 0, 0); assert(!strcmp(vence(m, 2), "Torrentio 4k DV Profile 5"));
-    cfg(1, 0, 0); assert(!strcmp(vence(m, 2), "Torrentio 4k DV Profile 5"));
+    cfg(0, 0, 0); assert(!strcmp(vence(m, 2), "Torrentio 4k HDR10"));
+    cfg(1, 0, 0); assert(!strcmp(vence(m, 2), "Torrentio 4k HDR10"));
     cfg(0, 0, 1); assert(!strcmp(vence(m, 2), "Torrentio 4k HDR10"));
     deb(&m[0], "Torrentio 4k DV Profile 5", 2160, 0, 1);   // MKV
     cfg(0, 0, 0); assert(!strcmp(vence(m, 2), "Torrentio 4k HDR10"));
@@ -234,7 +247,7 @@ int main(int argc, char **argv) {
   }
   // StreamFit: Maxima never demotes for speed; Equilibrio and Fluidez demote with a reliable measurement.
   { Stream m[2];
-    deb(&m[0], "Torrentio 4k DV HDR", 2160, 1, 1); m[0].tamanhoBytes = GB(60);
+    deb(&m[0], "Torrentio 4k DV HDR", 2160, 1, 1); m[0].tamanhoBytes = GB(30);
     deb(&m[1], "Torrentio 1080p", 1080, 0, 0); m[1].tamanhoBytes = GB(1.5);
     streamfit_limpar(); streamfit_rede(9);
     stream_fit_duracao("tt6933238", 7200, SF_DUR_METADATA);
@@ -244,9 +257,24 @@ int main(int argc, char **argv) {
     cfg(2, 0, 0); assert(!strcmp(vence(m, 2), "Torrentio 1080p"));
   }
 
+  // Casa (2026-12-27): the Balanced ceiling (pesadaEquilibrio) had no check of its own. A 2160p remux, even with no size, and any
+  // source above 40 Mbps go below a plain 1080p and stay above a plain 720p; Max quality keeps them first.
+  { Stream m[2];
+    streamfit_limpar(); streamfit_rede(9);   // no measurement: only the ceiling can demote
+    for (int caso = 0; caso < 2; caso++) {
+      const char *pesada = caso ? "Torrentio 4k BluRay" : "Torrentio 4k REMUX";
+      deb(&m[0], pesada, 2160, 0, 0); if (caso) m[0].tamanhoBytes = GB(60);
+      deb(&m[1], "Torrentio 1080p", 1080, 0, 0);
+      cfg(0, 0, 0); assert(stream_pesada_equilibrio(&m[0]) && !strcmp(vence(m, 2), "Torrentio 1080p"));
+      cfg(1, 0, 0); assert(!stream_pesada_equilibrio(&m[0]) && !strcmp(vence(m, 2), pesada));
+      deb(&m[1], "Torrentio 720p", 720, 0, 0);
+      cfg(0, 0, 0); assert(!strcmp(vence(m, 2), pesada));
+    }
+  }
+
   // Start fast: the light cached 1080p goes in front of the heavy 4K; Maxima/Equilibrio keep the 4K. A source not in cache never beats a cached one, not even here.
   { Stream m[3];
-    deb(&m[0], "Torrentio 4k DV HDR", 2160, 1, 1); m[0].tamanhoBytes = GB(60);
+    deb(&m[0], "Torrentio 4k DV HDR", 2160, 1, 1); m[0].tamanhoBytes = GB(30);
     deb(&m[1], "Torrentio 1080p HDR10", 1080, 0, 0); m[1].tamanhoBytes = GB(4);
     deb(&m[2], "Debridio 1080p uncached", 1080, 0, 0); m[2].foraCache = 1; m[2].tamanhoBytes = GB(1);
     streamfit_limpar();
@@ -260,13 +288,13 @@ int main(int argc, char **argv) {
   // SIZE RANGE (1 GB = 1024^3 bytes). Outside it goes to the end of the queue, never removed.
   { const unsigned long long G = 1ULL << 30;
     Stream m[3];
-    deb(&m[0], "Torrentio 4k", 2160, 0, 0); m[0].tamanhoBytes = 40 * G;   // melhor por qualidade
+    deb(&m[0], "Torrentio 4k", 2160, 0, 0); m[0].tamanhoBytes = 32 * G;   // melhor por qualidade
     deb(&m[1], "Torrentio 1080p", 1080, 0, 0); m[1].tamanhoBytes = 6 * G;
     deb(&m[2], "Torrentio 720p", 720, 0, 0); m[2].tamanhoBytes = G / 2;
     streamfit_limpar();
     // no limits: the usual order
     cfgTam(0, 0); assert(!strcmp(vence(m, 3), "Torrentio 4k"));
-    // maximo 8 GB: o 4K de 40 GB sai da frente, ganha o 1080p de 6 GB
+    // maximo 8 GB: o 4K de 32 GB sai da frente, ganha o 1080p de 6 GB
     cfgTam(4, 0); assert(!strcmp(vence(m, 3), "Torrentio 1080p"));
     assert(stream_pontos(&m[0]) < stream_pontos(&m[2]) && !stream_cabe_no_teto(&m[0]) && stream_cabe_no_teto(&m[1]));
     // maximo 4 GB: sobra so o 720p de 512 MB
@@ -289,7 +317,7 @@ int main(int argc, char **argv) {
     m[0].tamanhoMB = 40 * 1024; cfgTam(4, 0); assert(!stream_cabe_no_teto(&m[0]));
     m[0].tamanhoMB = 0;
     // EVERYTHING outside the range: the best one still plays (the ceiling is a preference, not a filter)
-    m[0].tamanhoBytes = 40 * G;
+    m[0].tamanhoBytes = 32 * G;
     cfgTam(1, 0);   // maximo 1 GB: so o 720p (512 MB) cabe
     assert(!strcmp(vence(m, 3), "Torrentio 720p"));
     m[2].tamanhoBytes = 3 * G;   // agora nenhuma cabe em 1 GB

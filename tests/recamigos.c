@@ -97,11 +97,14 @@ static char *lerArq(const char *nome) {
 }
 #endif
 
+#define assert_social(c) do { if (!(c)) { printf("social features not on: %s\n", #c); return 2; } } while (0)
 int main(void) {
   const char *dir = getenv("NUVIO_DADOS");
   if (!dir || !dir[0]) { printf("recamigos: NUVIO_DADOS ausente; recusando rodar\n"); return 2; }
   dados_iniciar(dir);
   if (strcmp(dados_dir(), dir)) { printf("recamigos: dados_dir errado; recusando rodar\n"); return 2; }
+  // Casa (2026-12-28): the social features are off by default in Nuviofy (AJ_SOCIAL): with them off nothing here would run.
+  assert_social(dados_gravar("ajustes.txt", "socialLocal 0\n")); ajustes_dir(dados_dir()); assert_social(ajustes_social());
 
 #ifdef REC_TESTE_SEM_URL
   (void)rota; (void)saiu; (void)corpoDe; (void)zerarSaida;

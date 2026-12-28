@@ -20,9 +20,11 @@ code = r'''
 #include <string.h>
 #define VT_MAX 32
 #define VT_LAY_FLUXO 2
+#define VT_LAY_FILEIRAS 9
 typedef struct { char imdb[64], tipo[8]; long tmdb; int year; } CatItem;
 typedef struct { char id[64], tipo[8]; long tmdb; } VtChave;
 static CatItem items[VT_MAX];
+static int tabFocus;
 static int n, done, lay=VT_LAY_FLUXO, foco, focoLembrado=-1;
 static int order[VT_MAX], orderN=-1, celLay=-1, celN, hold;
 static unsigned revision, gradeRevisao;
@@ -36,6 +38,7 @@ static int desc_vertudo_erro(void) { return 0; }
 static int itemDaLista(int i, CatItem *out) { if(i<0 || i>=n) return 0; *out=items[i]; return 1; }
 static int viewItem(int i, CatItem *out) { return itemDaLista(i<orderN?order[i]:i,out); }
 static int yearOf(const CatItem *it) { return it->year; }
+static void agrupar(int count) { (void)count; }
 static void ctxhold_cancelar(int *p) { (void)p; }
 static int precisaMontar(int count) { return celLay!=lay || celN!=count; }
 '''
@@ -83,6 +86,6 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([str(binary)],check=True)
 # The final sort must not transfer a waiting slot's reveal state to cached art.
 card = function('cartaoArte')
-assert 'lay == VT_LAY_FLUXO && i < orderN ? order[i] : i' in card
+assert '(lay == VT_LAY_FLUXO || lay == VT_LAY_FILEIRAS) && i < orderN ? order[i] : i' in card
 assert 'revela_arte(&revArte[arteIdx]' in card
 PY

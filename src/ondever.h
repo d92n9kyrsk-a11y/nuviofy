@@ -6,9 +6,9 @@
 // THREE PARTS:
 //   - the COUNTRY: from the network (Cloudflare returns the country from the IP),
 //     kept in pais.txt for one week. Without network, the region of the TMDB
-//     language ("pt-BR" -> BR); with nothing, US. It is not a setting: the
-//     Netflix catalogue is the one of the place where the TV is, not the one of
-//     the language the person chose.
+//     language ("pt-BR" -> BR); with nothing, US. Casa (2026-12-27): R84, the
+//     country chosen in Settings (AJ_ONDE_PAIS, automatic by default) wins over
+//     both: behind a VPN the network tells the wrong one.
 //   - the LIST: /movie|tv/<id>/watch/providers from TMDB, only the country's
 //     region. What enters is what can be watched without paying extra:
 //     subscription (flatrate), free and with ads. Rent and buy are left out:

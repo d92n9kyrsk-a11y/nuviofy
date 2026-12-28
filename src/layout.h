@@ -291,11 +291,6 @@ int layout_modo_mobile(void);
 #define NV_NUV2_CARD_H_ALTA  810.0f
 #define NV_NUV2_CARD_H_BAIXA 300.0f
 #define NV_NUV2_CARD_FIL_GAP  48.0f
-// Casa (2026-12-22): R5 and R32, "Destaque em quadro fixo": one height for the card whatever has the focus. 410 holds the
-// logo, the meta line, the plot and the buttons, and leaves the focused row whole below it: with the top bar the cards start
-// at 112 + 410 + 48 + 64 = 634, and the tallest row (Spotlight 419, 4:3 405 growing 24 px with the focus) ends before 1066.
-#define NV_NUV2_QUADRO_H     410.0f
-#define NV_NUV2_QUADRO_LOGO_MIN 56.0f  // below this the friends line and the second synopsis line give way to the logo
 #define NV_NUV2_ALTA_MS      150.0f
 #define NV_NUV2_CARD_RAIO     28.0f
 #define NV_NUV2_CARD_GAP      28.0f
@@ -371,18 +366,19 @@ int layout_modo_mobile(void);
 // and 9 px up, with the row title 15 px above. 13 rad/s settles in about a third of a second.
 #define NV_NUV_CW_ZOOM       0.08f
 #define NV_NUV_CW_ZOOM_W     16.0f   // Casa (2026-12-14): the opening of the new shapes, ~250 ms
-#define NV_NUV_CW_W          400.0f
-// Casa (2026-12-15): the "Zoom" shape of Continue watching (owner's items 22-23): closed 320x180, the focused
-// card grows to 544x306 (1.7x, both 16:9 so the picture is never cropped again while it grows). The cards
-// after it make room on the same spring, so nothing overlaps and nothing jumps.
-#define NV_NUV_CWZ_W         320.0f
-#define NV_NUV_CWZ_H         180.0f
-#define NV_NUV_CWZ_AW        544.0f
-#define NV_NUV_CWZ_AH        306.0f
-#define NV_NUV_CWZ_GAP        24.0f
-#define NV_NUV_CWZ_RAIO       14.0f
-#define NV_NUV_CWZ_ARAIO      20.0f
-#define NV_NUV_CW_H          225.0f
+// Casa (2026-12-27): the owner wants the chosen card ON the row, not hanging below it: every card of "Continue watching" has one
+// height, open or closed, and the focused one opens sideways only; the ones after it make room on the same spring. The same day,
+// once seen: smaller, "it covers a bit too much". 180 (16:9 of 320) holds the logo over the capsule, or two lines and the bar; the
+// texts keep their size (29 and 24 real px), what went is the empty room and the line that repeated the highlight.
+#define NV_NUV_CWR_W         320.0f
+#define NV_NUV_CWR_H         180.0f
+#define NV_NUV_CWR_AW        480.0f
+#define NV_NUV_CWR_LADO_AW   760.0f
+#define NV_NUV_CWG_W         368.0f   // Large: the biggest closed card
+#define NV_NUV_CWG_H         207.0f
+#define NV_NUV_CWG_AW        496.0f
+#define NV_NUV_CWR_GAP        24.0f
+#define NV_NUV_CWR_RAIO       24.0f   // the common card corner, NV_R_RAIO_CARD
 #define NV_NUV_POSTER_W      200.0f
 #define NV_NUV_POSTER_H      300.0f
 #define NV_NUV_FILEIRA_GAP    32.0f
@@ -393,6 +389,22 @@ int layout_modo_mobile(void);
 // Casa (2026-12-22): the sources guide (guiafontes.c)
 #define NV_FT_GF_TIT          60
 #define NV_FT_GF_36           36
+// Casa (2026-12-27): the list of versions (fontesnova.inc), in real px at 1920x1080
+#define NV_FT_FN_FILTRO       28
+#define NV_FT_FN_VALOR        35
+#define NV_FT_FN_LINHA        37
+#define NV_FT_FN_VOZ          38
+#define NV_FT_FN_NOME         40
+#define NV_FT_FN_TIT          42
+// and its second shape, "in boxes"
+#define NV_FT_FN_32           32
+#define NV_FT_FN_33           33
+#define NV_FT_FN_39           39
+#define NV_FT_FN_44           44
+#define NV_FT_FN_46           46
+#define NV_FT_FN_50           50
+#define NV_FT_FN_52           52
+#define NV_FT_FN_62           62
 // Height and breathing room of the hero button (the "Ver titulo"), the same measure as
 // NV_HERO_BOTAO_H that the hero layout already used for the action line.
 #define NV_HOME_HERO_BOTAO_GAP 26.0f
@@ -604,11 +616,6 @@ int layout_modo_mobile(void);
 #define NV_POSTER_COPY_SUB_H   24.0f   // genre line (TXT_G18M) under the name
 #define NV_POSTER_COPY_H   (NV_POSTER_COPY_PADT + 2.0f * NV_POSTER_COPY_LEAD + 2.0f + NV_POSTER_COPY_SUB_H)    // 84, was 74
 #define NV_POSTER_COPY_H_G (NV_POSTER_COPY_PADT + 2.0f * NV_POSTER_COPY_LEAD_G + 2.0f + NV_POSTER_COPY_SUB_H)  // 94
-// Casa (2026-12-15): the "episode" shape of Continue watching writes the title UNDER the closed card
-// (home_continua.inc): 12 px gap + two lines of 24 Bold (lead 28) + 10 px margin. Was 48 (one line of 21).
-#define NV_CW_EP_NOME_GAP  12.0f
-#define NV_CW_EP_NOME_LEAD 28.0f   // TXT_W20_24B (24/600), was 21 px in 25
-#define NV_CW_EP_NOME_H    (NV_CW_EP_NOME_GAP + 2.0f * NV_CW_EP_NOME_LEAD + 10.0f)
 #define NV_POSTER_COPY_PADT 8.0f
 #define NV_POSTER_COPY_PADX 2.0f
 

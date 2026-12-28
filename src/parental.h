@@ -25,6 +25,8 @@ int  parental_n(void);
 // Casa (2026-12-15): 1 when the rows held are those of `imdb` (an episode id "tt..:S:E" counts as its series).
 // The Details page shows the guide too (issue #4) and must not show another title's rows.
 int  parental_e_de(const char *imdb);
+// Casa (2026-12-27): 1 once the search of `imdb` has answered or failed (also when nothing was ever asked for it).
+int  parental_pronto(const char *imdb);
 const char *parental_rotulo(int i);
 const char *parental_gravidade(int i);
 #ifdef NV_SHOT_HOOKS

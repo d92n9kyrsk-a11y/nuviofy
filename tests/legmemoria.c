@@ -73,6 +73,12 @@ int ajustes_legenda_forcada_auto(void) { return forcadaAuto; }
 static Legenda adds[2];
 static int nAdds;
 int addons_n_legendas(void) { return nAdds; }
+// Casa (2026-12-27): what faixas.c asks for by now; there is an add-on, so the wait for its list stays under test.
+int addons_n(void) { return 1; }
+int xtream_url_limitada(const char *u) { (void)u; return 0; }
+#ifndef LEG_PRE_REAL
+const char *legenda_idioma(const char *idioma, const char *arquivo) { (void)arquivo; return idioma; }
+#endif
 const Legenda *addons_legenda(int i) { return i >= 0 && i < nAdds ? &adds[i] : NULL; }
 int addons_legendas_prontas(void) { return 1; }
 int addons_legendas_copiar(Legenda *v, int max, unsigned *a, int *b) {

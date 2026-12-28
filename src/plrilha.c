@@ -14,6 +14,7 @@
 #include "layout.h"
 #include "text.h"
 #include "relogiofim.h"
+#include "regras_ui.h"
 #include "desempenho.h"
 #include "velocidade.h"
 #include "ponteiro.h"
@@ -32,6 +33,10 @@
 #define CAB_H   64.0f      // cabecalho do corpo = a pilula aberta
 #define PIL_H   56.0f
 #define RAIO_CORPO 36.0f
+// Casa (2026-12-27): the hour, "ends at" and the speed at the panel body (29 real px at least, regras_ui.h). "Ends at" was
+// 19, 18 real px with the default interface size, at .6 of the white: nobody could read it from the sofa.
+#define EST_HORA TXT_R_PAINEL_B
+#define EST_FIM  TXT_R_PAINEL
 // A frase do aviso no player: mais larga que a da ilha de fora (760), porque
 // os avisos de fonte do player sao frases inteiras e nao ha nada ao lado.
 #define PLR_TEXTO_MAX 1300.0f
@@ -183,6 +188,7 @@ static void horaAgora(char *h, size_t n, char *fim, size_t nf) {
   if (falta >= 0.0) relogio_fim_ilha(fim, nf, t, falta);
 }
 
+static int fimCabe(const PlrIlhaPedido *p);
 static float montar(const PlrIlhaPedido *p, Linha *L, float fimK) {
   char h[16], fim[RELOGIO_FIM_MAX];
   float w = 0.0f;
@@ -190,10 +196,10 @@ static float montar(const PlrIlhaPedido *p, Linha *L, float fimK) {
   horaAgora(h, sizeof h, fim, sizeof fim);
   L->temIcone = p && p->icone;
   L->temTxt = p && p->texto;
-  if (fimK < 0.0f) fimK = !p || !p->semFim ? 1.0f : 0.0f;   // the row at rest
+  if (fimK < 0.0f) fimK = fimCabe(p) ? 1.0f : 0.0f;   // the row at rest
   L->fimK = fimK;
   L->temFim = fimK > 0.01f && fim[0];
-  L->hora = txt_linha(TXT_ILHA_NOME, h, 243, 242, 239, 255);
+  L->hora = txt_linha(EST_HORA, h, 243, 242, 239, 255);
   if (L->temIcone) w += 24.0f + 12.0f;
   if (p && p->respira) w += 10.0f + 14.0f;
   if (L->temTxt) {
@@ -203,11 +209,11 @@ static float montar(const PlrIlhaPedido *p, Linha *L, float fimK) {
   }
   if (p && p->pontos > 0) w += 4.0f + p->pontos * 8.0f + (p->pontos - 1) * 7.0f + 12.0f;
   if (L->temTxt || (p && p->pontos > 0)) w += 1.0f + 12.0f;   // separador
-  L->horaW = txt_largura_fixa(TXT_ILHA_NOME, h);
+  L->horaW = txt_largura_fixa(EST_HORA, h);
   w += L->horaW;
   if (L->temFim) {
-    L->fim = txt_linha(TXT_G19M, fim, 243, 242, 239, 153);
-    L->fimW = txt_largura_fixa(TXT_G19M, fim);
+    L->fim = txt_linha(EST_FIM, fim, 243, 242, 239, (int)(255.0f * NV_R_TXT_A2));
+    L->fimW = txt_largura_fixa(EST_FIM, fim);
     w += (12.0f + 1.0f + 12.0f + L->fimW) * fimK;
   }
   if (velCent != VEL_NORMAL) {
@@ -216,15 +222,42 @@ static float montar(const PlrIlhaPedido *p, Linha *L, float fimK) {
     vel_rotulo(v, sizeof v, velCent);
     plrui_decimal(v);
     ajustes_acento(&ar, &ag, &ab);
-    L->vel = txt_linha(TXT_G19M, v, (int)(ar * 255.0f), (int)(ag * 255.0f), (int)(ab * 255.0f), 255);
+    L->vel = txt_linha(EST_FIM, v, (int)(ar * 255.0f), (int)(ag * 255.0f), (int)(ab * 255.0f), 255);
     L->temVel = 1;
     w += 12.0f + 1.0f + 12.0f + (float)L->vel.w;
   }
   if (p && p->direita) L->dir = txt_linha(TXT_G19M, p->direita, 243, 242, 239, 140);
   L->ds = dsP ? desempenho_linha_w(dsP) : 0.0f;
   w += L->ds;
+  // Casa (2026-12-27): a header too long even without "ends at" (Japanese, 12 h clock, 1.5x: 18 px over the hour) shortens
+  // its own title, whether the phrase is on its way in, out or gone: the title never changes under the eyes.
+  if (L->temTxt && p->tituloLeve && p->w > 0.0f) {
+    const float cabe = p->w - (p->insetEsq > 0.0f ? p->insetEsq : 28.0f) - 28.0f;
+    const float sobra = w - (L->temFim ? (12.0f + 1.0f + 12.0f + L->fimW) * fimK : 0.0f) - cabe, tw = (float)L->txt.w;
+    if (sobra > 0.0f && tw > sobra + 40.0f) {
+      L->txt = txt_linha_corta(PLR_TIT_ESTILO, p->texto, PLR_TIT_R, PLR_TIT_G, PLR_TIT_B, 255, tw - sobra);
+      w += (float)L->txt.w - tw;
+    }
+  }
   L->w = w;
   return w;
+}
+
+// Casa (2026-12-27): "ends at" is in the row at rest. A panel's header has the width of the panel: where the row, its own
+// title or 200 px of the film's do not fit (long languages, the 12 h clock, the Control Centre) the hour stays and the
+// phrase leaves. A text still waiting for the frame's budget measures 0: the last answer stands until it is there.
+#define TIT_MIN 200.0f
+static int fimCabe(const PlrIlhaPedido *p) {
+  static int cabia = 1;
+  const int antes = txt_pendentes;
+  Linha L;
+  float w;
+  if (!p) return 1;
+  if (p->semFim) return 0;
+  if (p->w <= 0.0f) return cabia = 1;
+  w = montar(p, &L, 1.0f) + (titulo[0] && !p->texto && !p->cartao ? 24.0f + TIT_MIN : 0.0f);
+  if (txt_pendentes == antes) cabia = w <= p->w - 2.0f * 28.0f;
+  return cabia;
 }
 
 // tOff/tK: o texto sai da linha (#205, `insetEsq`): ele desenha em x+tOff e
@@ -271,14 +304,14 @@ static void desenharLinha(const PlrIlhaPedido *p, const Linha *L, float x, float
   if (L->temFim) {
     float af = a * anim_clamp(L->fimK * 2.0f - 1.0f, 0.0f, 1.0f);
     plrui_sep(x + 12.0f, yc, af);
-    txt_desenhar_alpha(L->fim, x + 12.0f + 1.0f + 12.0f, yc - (float)L->fim.h * 0.5f + 1.0f, af);
+    txt_desenhar_alpha(L->fim, x + 12.0f + 1.0f + 12.0f, yc - (float)L->fim.h * 0.5f, af);
     x += (12.0f + 1.0f + 12.0f + L->fimW) * L->fimK;
   }
   if (L->temVel) {
     x += 12.0f;
     plrui_sep(x, yc, a);
     x += 1.0f + 12.0f;
-    txt_desenhar_alpha(L->vel, x, yc - (float)L->vel.h * 0.5f + 1.0f, a);
+    txt_desenhar_alpha(L->vel, x, yc - (float)L->vel.h * 0.5f, a);
     x += (float)L->vel.w;
   }
   if (L->ds > 0.0f) desempenho_linha(dsP, x, yc, a);
@@ -441,7 +474,8 @@ static void plrilha_desenharCorpo_(Uint32 agora) {
     // Encolhendo depois de um corpo, a linha dele ate o corpo apagar: a hora fica.
     p = temUlt ? &ult : &lin;
     aE = temUlt ? corpoA : linA;
-    fimA = nasce || seco ? (p->semFim ? 0.0f : 1.0f) : anim_mola(fimA, p->semFim ? 0.0f : 1.0f, dt, 14.0f);
+    { const float alvoFim = fimCabe(corpo ? p : &lin) ? 1.0f : 0.0f;   // going back into the pill, the row is the pill's already
+      fimA = nasce || seco ? alvoFim : anim_mola(fimA, alvoFim, dt, 14.0f); }
     if (fimA > 0.995f) fimA = 1.0f;
     montar(p, &L, fimA);
 

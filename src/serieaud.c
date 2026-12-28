@@ -1045,6 +1045,21 @@ static void cardDigital(GfxRect c, const SaBloco *b, int usar, float a) {
   }
 }
 
+// Casa (2026-12-27): same rects as serieaud_bloco below.
+void serieaud_bloco_sagoma(float x, float y, float a) {
+  const int emp = blocoEmpilhado();
+  const float y0 = y + BL_CAB;
+  const GfxRect c[4] = {
+    { x, y + 6.0f, 380.0f, 30.0f },
+    { x, y0, BL_ESQ_W, BL_RET_H },
+    { x, y0 + BL_RET_H + BL_GAP, BL_ESQ_W, BL_DIG_H },
+    { emp ? x : x + BL_ESQ_W + BL_GAP, y0 + (emp ? BL_RET_H + BL_GAP + BL_DIG_H + BL_GAP : 0),
+      emp ? BL_ESQ_W : NV_TELA_W - 2.0f * x - BL_ESQ_W - BL_GAP, emp ? 480 : BL_RET_H + BL_GAP + BL_DIG_H } };
+  for (int i = 0; i < 4; i++)
+    if (c[i].y < NV_TELA_H && c[i].y + c[i].h > 0.0f)
+      gfx_esqueleto(c[i], i ? BL_RAIO / c[i].h : 0.5f, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
+}
+
 float serieaud_bloco(float x, float y, const SaBloco *b, float a) {
   float alt = serieaud_bloco_altura(), aa, y0 = y + BL_CAB;
   int pend0 = txt_pendentes, aberto, usar;

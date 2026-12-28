@@ -30,6 +30,7 @@
 #include "badges.h"
 #include "botoes.h"
 #include "guia.h"
+#include "sagoma.h"
 #include "pausao.h"
 #include "gfx.h"
 #include "text.h"
@@ -352,7 +353,7 @@ static void aovivo_osd_desenharCorpo_(const AoVivoOsd *o, float a) {
   gfx_veu_css((GfxRect){ 0, NV_TELA_H - avM(500.0f, 520.0f), NV_TELA_W, avM(500.0f, 520.0f) }, 0, 1.25f, 1.0f, 0.80f * a);
 
   // --- THE CHANNEL ISLAND ------------------------------------------------------
-  { TxtLinha nome = txt_linha_corta(avE(TXT_R_PAINEL_B, TXT_G26B), o->nome && o->nome[0] ? o->nome : "Canal", 243, 242, 239, 255, 700.0f);
+  { TxtLinha nome = txt_linha_corta_crua(avE(TXT_R_PAINEL_B, TXT_G26B), o->nome && o->nome[0] ? o->nome : i18n("Canal"), 243, 242, 239, 255, 700.0f);
     char nb[16] = "";
     // Casa (2026-12-12): the mark already says which channel it is; the name is written only without one.
     int soMarca = ajustes_home_nuviofy() && o->logo && o->logo[0];
@@ -432,6 +433,17 @@ static void aovivo_osd_desenharCorpo_(const AoVivoOsd *o, float a) {
         }
         plrui_barra(AV_X, yBar, NV_TELA_W - 2.0f * AV_X, f - fa, ate, o->barra, NULL, 0, a); }
     }
+    // Casa (2026-12-27): the schedule on its way: bar, "next" and title keep the places of the real ones, so the LIVE line above
+    // them is born where it stays. It said "no schedule" and climbed when the program landed.
+    if (e->carregando) {
+      float hp = avM(30.0f, 24.0f), ht = (float)txt_linha(TXT_G52B, "0", 243, 242, 239, 255).h;
+      sagoma_texto(AV_X, yBar, NV_TELA_W - 2.0f * AV_X, 6.0f, a);
+      yb -= hp;
+      sagoma_linha(AV_X, yb, 520.0f, hp, a);
+      yb -= 16.0f + ht;
+      sagoma_linha(AV_X, yb, 700.0f, ht, a);
+      yb -= 16.0f;
+    }
     if (e->temProx) {
       char hp[12];
       float lx = AV_X;
@@ -440,7 +452,7 @@ static void aovivo_osd_desenharCorpo_(const AoVivoOsd *o, float a) {
       lx += avASeguir(lx, yb, 3.0f, a, 0.45f) + 14.0f;
       { TxtLinha hr = txt_linha(avE(TXT_R_APOIO, TXT_ILHA_SUB), hp, 243, 242, 239, 153);
         txt_desenhar_alpha(hr, lx, yb, a); lx += (float)hr.w + 14.0f; }
-      { TxtLinha tt = txt_linha_corta(avE(TXT_R_APOIO_B, TXT_ILHA_SEG), e->proxTit, 243, 242, 239, 255, AV_X + 1300.0f - lx);
+      { TxtLinha tt = txt_linha_corta_crua(avE(TXT_R_APOIO_B, TXT_ILHA_SEG), e->proxTit, 243, 242, 239, 255, AV_X + 1300.0f - lx);
         txt_desenhar_alpha(tt, lx, yb, a); }
       yb -= 16.0f;
     }
@@ -456,7 +468,7 @@ static void aovivo_osd_desenharCorpo_(const AoVivoOsd *o, float a) {
         yb -= 10.0f;
       } }
     if (e->temAgora) {
-      TxtLinha lt = txt_linha_corta(TXT_G52B, e->agoraTit, 243, 242, 239, 255, 1300.0f);
+      TxtLinha lt = txt_linha_corta_crua(TXT_G52B, e->agoraTit, 243, 242, 239, 255, 1300.0f);
       yb -= (float)lt.h;
       txt_desenhar_alpha(lt, AV_X, yb, a);
       yb -= 16.0f;
@@ -495,7 +507,8 @@ static void aovivo_osd_desenharCorpo_(const AoVivoOsd *o, float a) {
         snprintf(resto, sizeof resto, i18n("%d min restantes"), falta);
         snprintf(meta, sizeof meta, "%s \xe2\x80\x93 %s \xc2\xb7 %s", h1, h2, resto);
       } else snprintf(meta, sizeof meta, "%s", i18n("Sem grade de programação"));
-      { TxtLinha t = txt_linha_corta(avE(TXT_R_APOIO, TXT_G20M), meta, 243, 242, 239, 168, AV_X + 1300.0f - mx);
+      if (e->carregando) sagoma_linha(mx, yb, 320.0f, mh, a);
+      else { TxtLinha t = txt_linha_corta(avE(TXT_R_APOIO, TXT_G20M), meta, 243, 242, 239, 168, AV_X + 1300.0f - mx);
         txt_desenhar_alpha(t, mx, yb + (mh - (float)t.h) * 0.5f, a); } } }
 
   fileiraBotoes(o, AV_BTN_Y, a);
@@ -583,12 +596,12 @@ static void aovivo_banner_desenharCorpo_(const AoVivoBanner *b, float a) {
       tn = txt_linha(avE(TXT_R_APOIO, TXT_G20M), nb, 243, 242, 239, 128);
       nx += (float)tn.w + 12.0f;
     }
-    nome = txt_linha_corta(avE(TXT_R_PAINEL_B, TXT_G30B), b->nome && b->nome[0] ? b->nome : "Canal", 243, 242, 239, 255, sx - 40.0f - nx);
+    nome = txt_linha_corta_crua(avE(TXT_R_PAINEL_B, TXT_G30B), b->nome && b->nome[0] ? b->nome : i18n("Canal"), 243, 242, 239, 255, sx - 40.0f - nx);
     { float yl = y + (telefoneui_ativo() ? 30.0f : 25.0f);
       if (tn.w) txt_desenhar_alpha(tn, tx, yl + (float)nome.h - (float)tn.h - 3.0f, a);
       txt_desenhar_alpha(nome, nx, yl, a);
       if (b->agoraTit && b->agoraTit[0]) {
-        TxtLinha ag = txt_linha_corta(avE(TXT_R_APOIO, TXT_G20M), b->agoraTit, 243, 242, 239, 166, sx - 40.0f - tx);
+        TxtLinha ag = txt_linha_corta_crua(avE(TXT_R_APOIO, TXT_G20M), b->agoraTit, 243, 242, 239, 166, sx - 40.0f - tx);
         txt_desenhar_alpha(ag, tx, yl + (float)nome.h + 6.0f, a);
       } } }
 }
@@ -598,7 +611,7 @@ static void aovivo_banner_desenharCorpo_(const AoVivoBanner *b, float a) {
 static void limpoCorpo(const AoVivoLimpo *b, float a) {
   const AoVivoEpg *e = &b->epg;
   // Casa (2026-12-22): 980 -> 1120 on the TV, for the times at 24 px beside the state.
-  float w = telefoneui_ativo() ? 980.0f : 1120.0f, h = e->temProx ? 208.0f : 160.0f, rp = avM(NV_R_RAIO_PAINEL, 32.0f), x = AV_X, y = NV_TELA_H - 64.0f - h, ix = x + 32.0f, iy = y + 24.0f;
+  float w = telefoneui_ativo() ? 980.0f : 1120.0f, h = e->temProx || e->carregando ? 208.0f : 160.0f, rp = avM(NV_R_RAIO_PAINEL, 32.0f), x = AV_X, y = NV_TELA_H - 64.0f - h, ix = x + 32.0f, iy = y + 24.0f;
   float iw = w - 64.0f, ar, ag, ab;
   int temLogo = b->logo && b->logo[0];
   TxtEstilo ea = avE(TXT_R_APOIO, TXT_DET_META2), en = avE(TXT_R_PAINEL_B, TXT_G30B);
@@ -610,7 +623,7 @@ static void limpoCorpo(const AoVivoLimpo *b, float a) {
     if (lw > 240.0f) lw = 240.0f;
     guia_logo_desenhar(b->logo, b->nome, (GfxRect){ AV_X, 48.0f, lw, 104.0f }, lw, 104.0f, AV_LOGO_TOM, a);
   } else {
-    TxtLinha n = txt_linha_corta(en, b->nome && b->nome[0] ? b->nome : "Canal", 243, 242, 239, 255, 900.0f);
+    TxtLinha n = txt_linha_corta_crua(en, b->nome && b->nome[0] ? b->nome : i18n("Canal"), 243, 242, 239, 255, 900.0f);
     txt_desenhar_alpha(n, AV_X, 56.0f, a);
   }
   // Casa (2026-12-12): over a live picture the glass let the channel's own captions read through the
@@ -640,9 +653,19 @@ static void limpoCorpo(const AoVivoLimpo *b, float a) {
       snprintf(m, sizeof m, "%s \xe2\x80\x93 %s \xc2\xb7 %s", h1, h2, r);
     } else snprintf(m, sizeof m, "%s", i18n("Sem grade de programação"));
     { TxtLinha t = txt_linha(ea, m, 243, 242, 239, 180);
-      txt_desenhar_alpha(t, mx, iy, a);
+      // Casa (2026-12-27): on its way: the panel is born with its full height and skeletons at the places of the lines.
+      if (e->carregando) sagoma_linha(mx, iy, 300.0f, (float)t.h, a);
+      else txt_desenhar_alpha(t, mx, iy, a);
       iy += (float)t.h + 8.0f; } }
-  { TxtLinha t = txt_linha_corta(en, e->temAgora ? e->agoraTit : b->nome && b->nome[0] ? b->nome : "Canal", 243, 242, 239, 255, iw);
+  if (e->carregando) {
+    float ht = (float)txt_linha(en, "0", 243, 242, 239, 255).h;
+    sagoma_linha(ix, iy, iw * 0.55f, ht, a);
+    iy += ht + 14.0f;
+    sagoma_texto(ix, iy, iw, 6.0f, a);
+    sagoma_linha(ix, iy + 24.0f, 480.0f, 30.0f, a);
+    return;
+  }
+  { TxtLinha t = txt_linha_corta_crua(en, e->temAgora ? e->agoraTit : b->nome && b->nome[0] ? b->nome : i18n("Canal"), 243, 242, 239, 255, iw);
     txt_desenhar_alpha(t, ix, iy, a);
     iy += (float)t.h + 14.0f; }
   if (e->temAgora) {
@@ -660,7 +683,7 @@ static void limpoCorpo(const AoVivoLimpo *b, float a) {
     lx += avASeguir(lx, iy, 7.0f, a, 0.50f) + 14.0f;
     hr = txt_linha(ea, hp, 243, 242, 239, 160);
     txt_desenhar_alpha(hr, lx, iy, a); lx += (float)hr.w + 14.0f;
-    tt = txt_linha_corta(ea, e->proxTit, 243, 242, 239, 255, ix + iw - lx);
+    tt = txt_linha_corta_crua(ea, e->proxTit, 243, 242, 239, 255, ix + iw - lx);
     txt_desenhar_alpha(tt, lx, iy, a * 0.90f);
   }
 }
@@ -689,7 +712,7 @@ static void aovivo_numero_corpo_(const char *dig, const char *nome, const char *
   if (nome) {
     if (fonte && fonte[0]) snprintf(sub, sizeof sub, "%s" NV_R_SEP "%s", nome, fonte);
     else snprintf(sub, sizeof sub, "%s", nome);
-    tn = txt_linha_corta(avE(TXT_R_APOIO, TXT_G20M), sub, 243, 242, 239, 200, avM(560.0f, 520.0f));
+    tn = txt_linha_corta_crua(avE(TXT_R_APOIO, TXT_G20M), sub, 243, 242, 239, 200, avM(560.0f, 520.0f));
   } else {
     tn = txt_linha_corta(avE(TXT_R_APOIO, TXT_G20M), i18n("Nenhum canal com esse número"), 243, 160, 150, 230, avM(560.0f, 520.0f));
   }

@@ -1,5 +1,6 @@
 #include "pausao.h"
 #include "catalogo.h"
+#include "logotitulo.h"
 #include "ajustes.h"
 #include "gfx.h"
 #include "text.h"
@@ -78,6 +79,15 @@ static int    silencio;        // Casa (2026-12-14): dismissed with Back, waits 
 static Uint32 desdeQuando;     // when the condition started to hold; 0 = does not hold
 static Uint32 comT0;           // when the panel rose: clock of the comment rotation
 static int    comProntos;      // there were comments when the panel rose (it does not jump later)
+// Casa (2026-12-27): THE SHEET IS COMPOSED ONCE, when it rises. It hangs from its bottom line, so a row that landed later
+// (cast, synopsis, ratings, meta) pushed everything above it up in the middle of reading; the owner's rule is that a page
+// is born with all its pieces in place. What was not there yet comes in the next pause; what was there keeps its room.
+static unsigned subida;        // +1 each time the sheet rises
+static struct {
+  unsigned subida;
+  int ep, meta, notas, polegar, elenco, cruOk, cru[EX_NFONTES];
+  char sin[900];
+} folha;
 static int    idxItem = -1;
 static char   idItem[64];      // o titulo de idxItem (#190; ver pausao.h)
 static char   epLinha[220];
@@ -99,8 +109,11 @@ void pausao_dispensar(void) {
 
 float pausao_anim(void) { return anim; }
 
+// Casa (2026-12-27): G609, 1 = this sheet opened without its logo: the full box stays until it closes.
+static int caixaCheia;
 void pausao_fechar(void) {
   visivel = 0;
+  caixaCheia = 0;
   silencio = 0;
   anim = 0.0f;
   desdeQuando = 0;
@@ -148,7 +161,7 @@ void pausao_atualizar(float dt, Uint32 agora, int podeSubir, int idx,
   } else if (!silencio) {
     if (!desdeQuando) desdeQuando = agora;
     if (!visivel && agora - desdeQuando >= ajustes_pausa_espera_ms()) {
-      visivel = 1; comT0 = agora;
+      visivel = 1; comT0 = agora; subida++;
       // Only what has already arrived enters the panel: a late comment would make the whole sheet rise 140 px in the middle of
       // reading.
       comProntos = pausacom_n() > 0;
@@ -252,11 +265,11 @@ static float nomeMetade(const char *s, size_t n) {
   while (n && s[n - 1] == ' ') n--;
   if (n >= sizeof b) n = sizeof b - 1;
   memcpy(b, s, n); b[n] = 0;
-  return (float)txt_largura(TXT_G19M, b);
+  return (float)txt_largura_crua(TXT_G19M, b);
 }
 // Width the name needs in at most two lines; `corte` receives the split.
 static float nomeDividir(const char *s, float w, int *corte) {
-  float melhor = (float)txt_largura(TXT_G19M, s);
+  float melhor = (float)txt_largura_crua(TXT_G19M, s);
   *corte = 0;
   if (melhor <= w) return melhor;
   for (int hifen = 0; hifen < 2 && melhor > w; hifen++) {
@@ -306,11 +319,11 @@ static void elencoNome(const ElencoNome *e, float x, float y, float w, float a) 
     memcpy(b, s, n);
     while (n && b[n - 1] == ' ') n--;
     b[n] = 0;
-    l = txt_linha_corta(TXT_G19M, b, 240, 240, 240, 255, w);
+    l = txt_linha_corta_crua(TXT_G19M, b, 240, 240, 240, 255, w);
     txt_desenhar_alpha(l, x + (w - (float)l.w) * 0.5f, y, a);
     y += PAUSAO_NOME_LD; s += e->corte;
   }
-  l = txt_linha_corta(TXT_G19M, s, 240, 240, 240, 255, w);
+  l = txt_linha_corta_crua(TXT_G19M, s, 240, 240, 240, 255, w);
   txt_desenhar_alpha(l, x + (w - (float)l.w) * 0.5f, y, a);
 }
 
@@ -344,6 +357,8 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   float a = anim, y, sobe, alt = 0.0f, hSin = 0.0f, hMeta = 0.0f, lw = 0.0f, lh = 0.0f;
   const char *marca, *sin;
   GLuint logo = 0;
+  float aNome, aLogo, caixa;
+  TxtLinha lNome = { 0 };
   TxtLinha lEp = { 0 };
   int temEp = 0, temCast, nCom, i, papeis = 2;
   NotasPlano notas;
@@ -367,7 +382,7 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
 
   comBase = baseY;
 
-  if (a <= 0.004f) return;
+  if (a <= 0.004f) { caixaCheia = 0; return; }
   if (visivel && !comControles) ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, ponteiroFicha, NULL, 0, 0);
   // BY TITLE, and not only by index (#190): a block swap between pausao_atualizar and this drawing puts another title in the
   // same position.
@@ -389,20 +404,34 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
     plrilha_pedir(&p); }
 
   // --- SHEET: measured first, anchored to the base -----------------------------------
+  const int nova = folha.subida != subida;
+  if (nova) {
+    memset(&folha, 0, sizeof folha);
+    folha.subida = subida;
+    folha.ep = epLinha[0] != 0; folha.meta = c->meta[0] != 0;
+    folha.elenco = c->nElenco > 0;
+    snprintf(folha.sin, sizeof folha.sin, "%s", epSinopse[0] ? epSinopse : c->sinopse);
+  }
   marca = artehero_logo_sessao(c);
   logo = marca ? tex_obter_larg_qualquer(marca, 420) : 0;
   if (logo) {
     float ar = tex_aspecto(marca);
     lw = 420.0f; lh = ar > 0.0f ? lw / ar : 120.0f;
     if (lh > 120.0f) { lh = 120.0f; lw = lh * ar; }
-  } else lh = (float)txt_linha_corta(TXT_TITULO2, c->titulo, 255, 255, 255, 255, larg).h;
-  alt = 18.0f + 18.0f + lh;                         // kicker + vao + logo
-  if (epLinha[0]) {
+  } else lh = 120.0f;
+  // Casa (2026-12-27): G609, a logo on its way keeps its box empty, no name first (logoattesa.h).
+  logotitulo_passo(c, marca, 420.0f, logo != 0, &aNome, &aLogo);
+  if (aNome > 0.0f) lNome = txt_linha_corta_crua(TXT_TITULO2, c->titulo, 255, 255, 255, 255, larg);
+  if (!logo && aNome > 0.0f) lh = (float)lNome.h;
+  if (!logo && aNome <= 0.0f) caixaCheia = 1;
+  caixa = caixaCheia ? 120.0f : lh;                 // the late logo or name sits at the bottom of it, nothing above moves
+  alt = 18.0f + 18.0f + caixa;                      // kicker + vao + logo
+  if (folha.ep) {
     lEp = txt_linha_corta(TXT_G30B, epLinha, 243, 242, 239, 255, larg);
     temEp = 1;
     alt += 20.0f + (float)lEp.h;
   }
-  if (c->meta[0]) { hMeta = 25.0f; alt += 12.0f + hMeta; }
+  if (folha.meta) { hMeta = 25.0f; alt += 12.0f + hMeta; }
   { int f, cru[EX_NFONTES];
     unsigned char querer[EX_NFONTES];
     float disp = larg;
@@ -412,13 +441,12 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
     if (!ajustes_pausa_notas()) {
       /* off in the Options: no row, no request */
     } else if (epEp > 0) {
-      // EPISODE: only what EXISTS PER EPISODE (IMDb and TMDB, in the catalog). The series rating is not the episode's, and a
+      // EPISODE: only what EXISTS PER EPISODE (TMDB, in the catalog; not IMDb, see ajustes_nota_episodio). The series rating is not the episode's, and a
       // source with no rating does not appear.
       int k;
       for (k = 0; k < cat_n_episodios(idxItem); k++) {
         const CatEp *ep = cat_episodio(idxItem, k);
         if (ep && ep->temporada == epTemp && ep->episodio == epEp) {
-          cru[EX_IMDB] = ep->notaImdb;      // x10, like the title's IMDb
           cru[EX_TMDB] = ep->nota * 10;     // a escala do site (79 = 7,9 -> 790)
           // Casa (2026-12-18): the episode's thumb, under the same key as its card on the title page (detail.c epPol).
           { char kp[40]; const int dp[2] = { ep->notaImdb, ep->nota };
@@ -440,11 +468,17 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
         if (!polegar) polegar = polegar_valor(c->imdb, polegar_media(cru), pronto, SDL_GetTicks());
         polEspera = !polegar && polegar_espera(c->imdb, pronto, SDL_GetTicks()); }
     }
+    // Casa (2026-12-27): the sources keep the values the sheet rose with, or the first ones to land in a row already there.
+    if (folha.cruOk) memcpy(cru, folha.cru, sizeof cru);
+    else for (f = 0; f < EX_NFONTES; f++) if (querer[f] && cru[f] > 0) { folha.cruOk = 1; memcpy(folha.cru, cru, sizeof cru); break; }
     // Casa (2026-12-18): the green thumb opens the row (owner: only the thumb by default, everywhere); the sources
     // turned on in Settings share what is left of the width.
     // A fixed slot (the width of "100%") whenever the row may have a thumb, so neither the row nor the sheet above it
     // moves when the average lands (owner's rule: nothing jumps).
     wPol = ajustes_pausa_notas() && (polegar > 0 || polEspera) ? notasui_polegar(0.0f, 0.0f, 100, 0.0f) : 0.0f;
+    if (nova) folha.polegar = wPol > 0.0f;
+    else if (folha.polegar && ajustes_pausa_notas()) wPol = notasui_polegar(0.0f, 0.0f, 100, 0.0f);   // its slot stays
+    else wPol = 0.0f;
     if (wPol > 0.0f) disp -= wPol + PAUSAO_NOTAS_VAO;
     notasui_modo_icone(1);
     // The layout fits with a 24 gap; with 40 it may not: it squeezes the space until it fits (one rating drops), instead of
@@ -454,14 +488,16 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
       disp -= 16.0f;
     } while (notas.n > 0 && notasui_plano_largura(&notas, PAUSAO_NOTAS_VAO) > larg - (wPol > 0.0f ? wPol + PAUSAO_NOTAS_VAO : 0.0f));
     notasui_modo_icone(0);
-    if (notas.n > 0 || wPol > 0.0f) alt += 14.0f + PAUSAO_NOTAS_H; }
-  sin = epSinopse[0] ? epSinopse : c->sinopse;
+    if (nova) folha.notas = notas.n > 0 || wPol > 0.0f;
+    if (!ajustes_pausa_notas()) folha.notas = 0;
+    if (folha.notas) alt += 14.0f + PAUSAO_NOTAS_H; }
+  sin = folha.sin;
   if (sin[0]) {
     hSin = sinopse_bloco_corta(TXT_DET_META2, sin, 0, 0, 0, -1.0f, 0.0f,
                            larg, PAUSAO_LD_SIN, 0.0f, PAUSAO_SIN_LINHAS);
     alt += 16.0f + hSin;
   }
-  temCast = c->nElenco > 0 && ajustes_pausa_elenco();
+  temCast = folha.elenco && c->nElenco > 0 && ajustes_pausa_elenco();
   nCom = comProntos && ajustes_social() ? pausacom_n() : 0;
   if (comLado && comW < 500.0f) nCom = 0;   // too narrow for the card
   if (cena && cena->semComentario) nCom = 0;   // Casa (2026-12-16): the cast panel covers that corner
@@ -493,15 +529,15 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   y = baseY - alt + sobe;
 
   plrui_kicker("Você está assistindo", PAUSAO_X, y, 243, 242, 239, a * 0.62f);
-  y += 18.0f + 18.0f;
-  if (logo) {
+  y += 18.0f + 18.0f + caixa - lh;
+  if (logo)
     gfx_rect((GfxRect){ PAUSAO_X, y, lw, lh }, logo,
-             tex_marca_escura(marca) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, .95f, .95f, .97f, a);
-  } else txt_desenhar_alpha(txt_linha_corta(TXT_TITULO2, c->titulo, 255, 255, 255, 255, larg), PAUSAO_X, y, a);
+             tex_marca_escura(marca) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, .95f, .95f, .97f, a * aLogo);
+  if (aNome > 0.0f) txt_desenhar_alpha(lNome, PAUSAO_X, y, a * aNome);
   y += lh;
   if (temEp) { y += 20.0f; txt_desenhar_alpha(lEp, PAUSAO_X, y, a); y += lEp.h; }
   if (hMeta > 0.0f) { y += 12.0f; metaPontos(c->meta, PAUSAO_X, y, larg, a); y += hMeta; }
-  if (notas.n > 0 || wPol > 0.0f) {
+  if (folha.notas) {
     float xn = PAUSAO_X;
     y += 14.0f;
     if (wPol > 0.0f) { notasui_polegar(xn, y + PAUSAO_NOTAS_H * 0.5f, polegar, a);   // Casa (2026-12-18), 0 draws nothing
@@ -632,17 +668,15 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
 
   // --- BAR: the SAME as the OSD, with the time above it on the right -----------------
   if (cena && !comControles && cena->dur > 0.0f) {
-    char t1[24], t2[32], d[24];
+    char t1[24], d[24];
     plrui_tempo(t1, sizeof t1, cena->pos);
     plrui_tempo(d, sizeof d, cena->dur);
-    snprintf(t2, sizeof t2, "/ %s", d);
     plrui_barra(PAUSAO_X, PAUSAO_BARRA_Y, NV_TELA_W - 2.0f * PAUSAO_X, cena->pos / cena->dur, 0.0f, 0, NULL, 0, a);
-    { TxtLinha l2 = txt_linha(TXT_ILHA_NOME, t2, 243, 242, 239, 128);
-      // Casa (2026-12-14): drawn like the OSD, or the time would step aside on pause.
+    { // Casa (2026-12-14): drawn like the OSD, or the time would step aside on pause.
       float w1 = plrui_tempo_fixo(TXT_ILHA_NOME, t1, 0, 0, 243, 242, 239, 0.0f);
-      float xr = NV_TELA_W - PAUSAO_X - l2.w;
+      float xr = NV_TELA_W - PAUSAO_X - plrui_total_fixo(TXT_ILHA_NOME, d, 0, 0, 0.0f);
       float timeY = telefoneui_ativo() ? PAUSAO_BARRA_Y - 52.0f : 938.0f;
-      txt_desenhar_alpha(l2, xr, timeY, a);
+      plrui_total_fixo(TXT_ILHA_NOME, d, xr, timeY, a);
       plrui_tempo_fixo(TXT_ILHA_NOME, t1, xr - 8.0f - w1, timeY, 243, 242, 239, a * 0.92f); }
   }
 }

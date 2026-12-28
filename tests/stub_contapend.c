@@ -67,6 +67,16 @@ WEAK void debrid_conta_iniciar(DebridConta *c) { (void)c; }
 WEAK void debrid_conta_definir(DebridConta *c, const char *s, const char *k) { (void)c; (void)s; (void)k; }
 WEAK int debrid_aplicar_chaves_conta(const DebridConta *c, uint64_t s) { (void)c; (void)s; return 0; }
 WEAK void ajustes_perfil_padrao(void) {}
+// Casa (2026-12-26): what sync.c asks of the settings and of the kids profile since then; the fixtures did not link.
+WEAK int  ajustes_edicao_perfil(void) { return 0; }
+WEAK void ajustes_edicao_encerrar(void) {}
+WEAK int  ajustes_migrar_escopo(void) { return 0; }
+WEAK int  ajustes_mescla_igual(void) { return 0; }
+WEAK int  ajustes_tocados_fim(void) { return 0; }
+WEAK void perfil_infantil_esquecer(void) {}
+WEAK void addons_catalogo_chave(const char *id, const char *base, const char *tipo, const char *cat, char *d, unsigned n) {
+  (void)base; snprintf(d, n, "%s_%s_%s", id, tipo, cat);
+}
 WEAK unsigned long long ajustes_sync_hash(void) { return 0; }
 int syncprog_puxar(void);
 int syncprog_empurrar(void);

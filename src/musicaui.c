@@ -168,6 +168,10 @@ static void texto(TxtEstilo estilo, const char *s, float x, float y, float w, fl
   TxtLinha l = txt_linha_corta(estilo, s, 243, 242, 239, 255, w);
   txt_desenhar_alpha(l, x, y, alpha);
 }
+// The same with the text as it is: titles and artists are never looked up in the translations (see txt_linha_crua).
+static void nome(TxtEstilo estilo, const char *s, float x, float y, float w, float alpha) {
+  txt_desenhar_alpha(txt_linha_corta_crua(estilo, s, 243, 242, 239, 255, w), x, y, alpha);
+}
 static void icone(const char *nome, float x, float y, float size, float tinta) {
   gfx_icone((GfxRect){x,y,size,size}, nome, tinta, tinta, tinta, 1);
 }
@@ -198,7 +202,7 @@ void musicaui_desenhar(Uint32 agora) {
   float bx = 152;
   for (int i = 0; i < 3; i++) {
     if (i) { texto(TXT_G22M,"/",bx,64,20,.3f); bx += 34; }
-    TxtLinha l = txt_linha(TXT_G22M,crumbs[i],243,242,239,255);
+    TxtLinha l = txt_linha_crua(TXT_G22M,crumbs[i],243,242,239,255);
     txt_desenhar_alpha(l,bx,64,i==2?1:.66f); bx+=l.w+22;
   }
   time_t now = time(NULL); struct tm tm; localtime_r(&now,&tm); hora_tela(buf,sizeof buf,&tm);
@@ -228,8 +232,8 @@ void musicaui_desenhar(Uint32 agora) {
   snprintf(kicker,sizeof kicker,"%s%s%s",ui.temp ? season : "",ui.temp ? " · " : "",i18n("Trilha sonora original"));
   for (char *p=kicker; *p; p++) if (*p>='a' && *p<='z') *p-=32;
   txt_tracking(TXT_MUS_KICK,kicker,243,242,239,x,165+hy,.66f*header,2.4f);
-  texto(TXT_MUS_TIT,ui.titulo,x,197+hy,w,header);
-  texto(TXT_MUS_ART,ui.a.artista,x,272+hy,w,.9f*header);
+  nome(TXT_MUS_TIT,ui.titulo,x,197+hy,w,header);
+  nome(TXT_MUS_ART,ui.a.artista,x,272+hy,w,.9f*header);
   int dur = 0; for (int i = 0; i < ui.a.n; i++) dur += ui.a.faixa[i].dur;
   char tracks[64], minutes[64];
   snprintf(tracks,sizeof tracks,i18n("%d faixas"),ui.a.n);
@@ -263,9 +267,9 @@ void musicaui_desenhar(Uint32 agora) {
         gfx_cor((GfxRect){681+bar*8,y+28-h*.5f,4,h},.5f,ar,ag,ab,1);
       }
     } else { snprintf(buf,sizeof buf,"%d",ui.a.faixa[k].n ? ui.a.faixa[k].n : k+1); texto(TXT_G20M,buf,686,y+17,45,.66f); }
-    TxtLinha title = txt_linha_corta(TXT_MUS_TRACK,ui.a.faixa[k].titulo,243,242,239,255,830);
+    TxtLinha title = txt_linha_corta_crua(TXT_MUS_TRACK,ui.a.faixa[k].titulo,243,242,239,255,830);
     txt_desenhar_tom(title,732,y+1,playing?ar:1,playing?ag:1,playing?ab:1,header);
-    texto(TXT_MUS_17,ui.a.faixa[k].artista,732,y+31,830,.66f*header);
+    nome(TXT_MUS_17,ui.a.faixa[k].artista,732,y+31,830,.66f*header);
     const char *tag = ui.suporta && ui.a.faixa[k].previa[0] ? "30 s" : i18n("Indisponível");
     TxtLinha lt = txt_linha(TXT_MUS_16,tag,243,242,239,255);
     txt_desenhar_alpha(lt,1718-lt.w,y+20,.66f);
@@ -282,7 +286,7 @@ void musicaui_desenhar(Uint32 agora) {
     float y = 914+12*(1-anim);
     ilha((GfxRect){650,y,1162,88});
     if(capa) gfx_rect((GfxRect){672,y+16,56,56},capa,GFX_ARTE,0,0,0,8.0f/56,0,0,0,1);
-    texto(TXT_G20M,ui.a.faixa[ui.p.faixa].titulo,746,y+18,460,1);
+    nome(TXT_G20M,ui.a.faixa[ui.p.faixa].titulo,746,y+18,460,1);
     texto(TXT_MUS_16,i18n("Tocando prévia de 30 segundos"),746,y+49,460,.66f);
     double sec = ui.pendente ? 0 : video_pos(); if(sec<0)sec=0;if(sec>30)sec=30;
     gfx_cor((GfxRect){1220,y+42,320,4},.5f,1,1,1,.16f);

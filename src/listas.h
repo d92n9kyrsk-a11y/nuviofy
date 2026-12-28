@@ -27,6 +27,8 @@
 #define NV_LISTAS_H
 #include "catalogo.h"
 #include "colecoes.h"
+#include "idioma.h"
+#include <string.h>
 
 // How many lists the screen shows from a source (or from a search). Trakt returns up to 30
 // per page and there is no paging on screen: scrolling through 60 list cards with a D-pad
@@ -52,6 +54,11 @@ typedef struct {
   int  itens;             // -1 when the source does not say
   int  curtidas;          // so o Trakt informa; -1 caso contrario
 } LstLista;
+// Casa (2026-12-28): the name to DRAW. The app names the five Simkl states and "Músicas" itself, so those are translated;
+// every other name was written by someone and stays as it is, also when it is equal to a text of the app.
+static inline const char *lst_nome(const LstLista *l) {
+  return l->fonte == LST_SIMKL || (l->fonte == LST_NUVIO && !strcmp(l->colId, "musicas")) ? i18n(l->titulo) : l->titulo;
+}
 
 // --- lifecycle -----------------------------------------------------------------------
 // Reads the pinned ones of the ACTIVE profile (perfis_ativo()) and reapplies those that go

@@ -3,7 +3,7 @@
 // out, RIGHT on a group opens rename and delete. See guia_meus.inc for the data.
 #include "sistexto.h"
 #define GM_TECLAS "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -+&!."
-static int gmGrupo, gmCerteza, gmCheio, gmTecla;   // group being edited; delete armed; group full; keyboard: 1 new, 2 rename
+static int gmGrupo, gmCheio, gmTecla;   // group being edited; group full; keyboard: 1 new, 2 rename
 static Uint32 gmOkEm;                              // held OK repeats: the press that opened the card must not act on it
 static GFav gmAlvo;                                // the channel, by key: the list may be published again under the keyboard
 
@@ -26,7 +26,7 @@ static int gmModo(void) { return fopAberto && (fopModo == FOP_MEUS || fopModo ==
 static int gmLinhas(void) { return fopModo == FOP_MEU ? 2 : gmQ + (gmQ < GM_MAX); }
 static void gmListaAbrir(int foco) {
   fopAberto = 1; fopModo = FOP_MEUS; fopFoco = foco;
-  gmCerteza = gmCheio = 0; gmOkEm = SDL_GetTicks();
+  gmCheio = 0; gmOkEm = SDL_GetTicks();
 }
 
 // Applies a change keeping the focus on the row it was on: a group that appears or goes away shifts the rows below it.
@@ -66,6 +66,11 @@ static void gmExcluir(int g) {
   gmRefazer(g);
 }
 
+static void gmExcluirSim(int g) {
+  if (g < 0 || g >= gmQ || !fopAberto || fopModo != FOP_MEU) return;
+  gmExcluir(g);
+  gmListaAbrir(g < gmQ ? g : gmQ ? gmQ - 1 : 0);
+}
 static void gmTeclado(int qual) {
   gmTecla = qual;
   snprintf(gmAlvo.chave, sizeof gmAlvo.chave, "%s", chaveDo(fopCanal));
@@ -134,11 +139,11 @@ static int gmEvento(const SDL_Event *e) {
   }
   if (k == SDLK_UP || k == SDLK_DOWN) {
     int f = fopFoco + (k == SDLK_DOWN ? 1 : -1);
-    if (f >= 0 && f < gmLinhas()) { fopFoco = f; gmCerteza = gmCheio = 0; }
+    if (f >= 0 && f < gmLinhas()) { fopFoco = f; gmCheio = 0; }
     return 1;
   }
   if (k == SDLK_RIGHT && fopModo == FOP_MEUS && fopFoco < gmQ && !e->key.repeat) {
-    gmGrupo = fopFoco; fopModo = FOP_MEU; fopFoco = 0; gmCerteza = gmCheio = 0; gmOkEm = agora;
+    gmGrupo = fopFoco; fopModo = FOP_MEU; fopFoco = 0; gmCheio = 0; gmOkEm = agora;
     return 1;
   }
   if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
@@ -149,8 +154,11 @@ static int gmEvento(const SDL_Event *e) {
       if (fopFoco < gmQ) gmAlternar(fopFoco, fopCanal);
       else { gmGrupo = gmQ; gmTeclado(1); }
     } else if (fopFoco == 0) gmTeclado(2);
-    else if (!gmCerteza) gmCerteza = 1;   // the second OK deletes
-    else { gmExcluir(gmGrupo); gmListaAbrir(gmGrupo < gmQ ? gmGrupo : gmQ ? gmQ - 1 : 0); }
+    else {   // Casa (2026-12-27): the one confirmation window instead of a second OK
+      char p[200];
+      snprintf(p, sizeof p, i18n("Remover %s?"), gmNome[gmGrupo]);
+      confirma_abrir("Guia", p, "O grupo sai da lista. Os canais continuam no Guia.", "Remover", gmExcluirSim, gmGrupo);
+    }
   }
   return 1;
 }
@@ -190,7 +198,7 @@ static void gmDesenhar(float a, float x, float y) {
         dir -= 14.0f;
       }
       txt = k < gmQ ? gmNome[k] : i18n("Novo grupo");
-    } else txt = i18n(k == 0 ? "Renomear" : gmCerteza ? "OK de novo para excluir" : "Excluir");
+    } else txt = i18n(k == 0 ? "Renomear" : "Excluir");
     t = txt_linha_corta(TXT_BODY, txt, cc, cc, cc, 255, dir - tx);
     txt_desenhar_alpha(t, tx, r.y + (r.h - (float)t.h) * 0.5f, a);
   }

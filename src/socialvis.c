@@ -8,6 +8,7 @@
 #include "perfis.h"
 #include "dados.h"
 #include "idioma.h"
+#include "idadefiltro.h"   // Casa (2026-12-28): R81
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +33,7 @@ static unsigned rev, hashUlt;
 static Uint32 refeitoEm;
 static unsigned catRevUlt = ~0u;
 static int recNUlt = -1;
+static unsigned idadeRevUlt;   // Casa (2026-12-28): R81
 
 // THE socialsrv PATH (socialvis_definir_feed): with it on, the model stops reading what
 // exists today.
@@ -188,8 +190,9 @@ static void doCatalogo(void) {
       if (jaTemEvento(pid, it->imdb, it->tipo, acaoDoTexto(it->socialAcao), it->temporada, it->episodio) ||
           !(e = novoBruto())) continue;
       snprintf(e->pessoaId, sizeof e->pessoaId, "%s", pid);
-      snprintf(e->pessoaNome, sizeof e->pessoaNome, "%s",
-               it->socialNome[0] ? it->socialNome : it->pais);
+      // Casa (2026-12-28): the name is drawn as it is; only "Amigo", a friend without a name (trakt.c), is a text of the app.
+      { const char *nome = it->socialNome[0] ? it->socialNome : it->pais;
+        snprintf(e->pessoaNome, sizeof e->pessoaNome, "%s", !strcmp(nome, "Amigo") ? i18n(nome) : nome); }
       snprintf(e->pessoaAvatar, sizeof e->pessoaAvatar, "%s", it->socialAvatar);
       e->fonte = !strncmp(pid, "nuvio:", 6) ? SV_FONTE_NUVIO : SV_FONTE_TRAKT;
       e->acao = acaoDoTexto(it->socialAcao);
@@ -406,6 +409,7 @@ static int svPerfilDoServidor(const char *id, SvPerfil *p) {
         SvEnviada *m = &p->mandou[p->nMandou++];
         memset(m, 0, sizeof *m);
         snprintf(m->imdb, sizeof m->imdb, "%s", ra.recs[i].imdb);
+        snprintf(m->tipo, sizeof m->tipo, "%s", ra.recs[i].tipo);
         snprintf(m->titulo, sizeof m->titulo, "%s", ra.recs[i].titulo);
         snprintf(m->poster, sizeof m->poster, "%s", ra.recs[i].poster);
         m->estado = ra.recs[i].terminou || est == REC_REC_TERMINOU ? SV_REC_VIU
@@ -653,6 +657,14 @@ static void refazer(void) {
     if (n >= 0) { nBrutos = n; nCtts = recomenda_contatos(ctts, REC_CONTATOS_MAX); dasRecomendacoes(); }
     else svDoQueExiste();
   }
+  // Casa (2026-12-28): R81: what a kids profile does not see leaves here, before anything is counted or grouped: the friends row, the
+  // friend's page, Activity, the comparison and the map all read from this list.
+  if (nv_idade_ativa()) {
+    int n = 0;
+    for (int i = 0; i < nBrutos; i++)
+      if (!nv_idade_oculta_tipo(brutos[i].imdb, brutos[i].tipo)) { if (n != i) brutos[n] = brutos[i]; n++; }
+    nBrutos = n;
+  }
   completarArteFeed();
   agrupar();
   h = fnv(2166136261u, amigos, sizeof *amigos * (size_t)nAmigos);
@@ -690,9 +702,11 @@ void socialvis_atualizar(void) {
   conferirIdentidade();
   unsigned cr = cat_revisao();
   int rn = recomenda_n();
-  if (rev && cr == catRevUlt && rn == recNUlt && agora - refeitoEm < SV_REFAZ_MS) return;
-  if (rev && temExterno && cr == catRevUlt && rn == recNUlt) return;
-  catRevUlt = cr; recNUlt = rn; refeitoEm = agora;
+  const unsigned ir = nv_idade_revisao();   // Casa (2026-12-28): R81: an age came in, or the profile is another one
+  if (rev && ir == idadeRevUlt && cr == catRevUlt && rn == recNUlt && agora - refeitoEm < SV_REFAZ_MS) return;
+  if (rev && ir == idadeRevUlt && temExterno && cr == catRevUlt && rn == recNUlt) return;
+  if (ir != idadeRevUlt) rev++;   // what was sent to a friend and the raw events are not in the hash
+  catRevUlt = cr; recNUlt = rn; refeitoEm = agora; idadeRevUlt = ir;
   refazer();
 }
 
@@ -785,6 +799,16 @@ int socialvis_perfil(const char *id, SvPerfil *p) {
         p->a = base;
         break;
       }
+  // Casa (2026-12-28): R81: the rows the server sends for this person; the copy kept in extras stays whole.
+  if (nv_idade_ativa()) {
+    int n;
+    for (n = i = 0; i < p->nAssistindo; i++) if (!nv_idade_oculta_tipo(p->assistindo[i].imdb, p->assistindo[i].tipo)) { if (n != i) p->assistindo[n] = p->assistindo[i]; n++; }
+    p->nAssistindo = n;
+    for (n = i = 0; i < p->nGostou; i++) if (!nv_idade_oculta_tipo(p->gostou[i].imdb, p->gostou[i].tipo)) { if (n != i) p->gostou[n] = p->gostou[i]; n++; }
+    p->nGostou = n;
+    for (n = i = 0; i < p->nMandou; i++) if (!nv_idade_oculta_tipo(p->mandou[i].imdb, p->mandou[i].tipo)) { if (n != i) p->mandou[n] = p->mandou[i]; n++; }
+    p->nMandou = n;
+  }
   if (p->estado == SV_PERFIL_NEGADO || p->compartilha == 0) {
     p->a.agora = p->a.nTit = 0;
     p->nAssistindo = p->nGostou = 0;
@@ -855,10 +879,13 @@ int socialvis_ultima_enviada(const char *id, SvEnviada *saida) {
   if (!id) return 0;
   conferirIdentidade();
   for (i = 0; i < nExtras; i++)
-    if (!strcmp(extras[i].id, id) && extras[i].p.nMandou > 0) {
-      if (saida) *saida = extras[i].p.mandou[0];
-      return 1;
-    }
+    if (!strcmp(extras[i].id, id))
+      for (int j = 0; j < extras[i].p.nMandou && j < SV_FILA_MAX; j++) {
+        const SvEnviada *m = &extras[i].p.mandou[j];
+        if (nv_idade_oculta_tipo(m->imdb, m->tipo)) continue;   // Casa (2026-12-28): R81
+        if (saida) *saida = *m;
+        return 1;
+      }
   return 0;
 }
 

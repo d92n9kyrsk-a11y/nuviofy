@@ -370,6 +370,12 @@ static int segEd;           // escolhendo a area (o segmentado no acento)
 static int pausado;         // ↑ pausou: a lista nao anda
 static int foco = -1;       // linha em foco (indice em vis), pausado
 static int detalhe;         // a linha em foco aberta por inteiro
+// Casa (2026-12-27): the "send now" command only exists where there is a log server. In Nuviofy the arrows never reach it.
+#ifdef NV_NUVIOFY
+#define REG_TEM_ENVIO 0
+#else
+#define REG_TEM_ENVIO 1
+#endif
 static int focoEnviar;      // focus on "Enviar agora" in the inspector
 static int novas;           // linhas que chegaram desde a pausa
 static long marcaPausa;
@@ -498,6 +504,8 @@ static void abrir(void) {
   novas = 0; focoEtapa = 0;
   fflush(stdout);   // what this thread has already printed goes into the file before the read
   recarregar();
+  // Casa (2026-12-27): the row says "See what went wrong", so it opens on the problems when there are any.
+  if (nErros + nAvisos) { area = RG_PROB; recarregar(); }
 }
 // "NOVO" on the Ajustes line until the first opening (the mark is a file).
 static int jaAberto = -1;
@@ -628,7 +636,7 @@ int registro_evento(const SDL_Event *e) {
     if (segEd) {
       if (k == SDLK_LEFT) trocarArea(-1);
       else if (k == SDLK_RIGHT) {
-        if (area == RG_N - 1) { segEd = 0; focoEnviar = 1; }
+        if (area == RG_N - 1) { if (REG_TEM_ENVIO) { segEd = 0; focoEnviar = 1; } }
         else trocarArea(1);
       }
       else if (ehOk(k) || k == SDLK_DOWN) { segEd = 0; engolirSoltura(e); }
@@ -639,14 +647,14 @@ int registro_evento(const SDL_Event *e) {
       if (k == SDLK_UP) { if (focoEtapa > 0) focoEtapa--; else segEd = 1; }
       else if (k == SDLK_DOWN) { if (focoEtapa < n - 1) focoEtapa++; }
       else if (k == SDLK_LEFT) { segEd = 1; trocarArea(-1); }
-      else if (k == SDLK_RIGHT) focoEnviar = 1;
+      else if (k == SDLK_RIGHT) { if (REG_TEM_ENVIO) focoEnviar = 1; else { segEd = 1; if (area < RG_N - 1) trocarArea(1); } }
       return 1;
     }
     if (!pausado) {
       if (k == SDLK_UP || ehOk(k)) { if (nVis) pausar(nVis - 1); if (ehOk(k)) engolirSoltura(e); }
       else if (k == SDLK_LEFT) { segEd = 1; trocarArea(-1); }
       else if (k == SDLK_RIGHT) {
-        if (area == RG_N - 1) focoEnviar = 1;
+        if (area == RG_N - 1) { if (REG_TEM_ENVIO) focoEnviar = 1; else segEd = 1; }
         else { segEd = 1; trocarArea(1); }
       }
       return 1;
@@ -670,18 +678,33 @@ int registro_evento(const SDL_Event *e) {
 static void legalPonteiro(int a, int b) { (void)a; (void)b; }
 static void desenhaLegal(void) {
   const char *texto = legal == 1
-    ? "Nuviofy é um player: addons e listas são de terceiros e você é responsável pelo que adiciona.\nAjustes › Sobre e ajuda › Aviso legal."
+    ? "Nuviofy é um player: addons e listas são de terceiros e você é responsável pelo que adiciona.\nAjustes › Sistema › Sobre e ajuda › Aviso legal."
     : "Nuviofy é apenas um player. Não hospeda, armazena, indexa, envia nem distribui conteúdo.\nNão vem com fontes: tudo que toca vem de addons, listas, servidores e contas de terceiros que você escolhe.\nVocê é responsável pelo que adiciona e assiste e por ter direito de acesso onde mora.\nO projeto não controla, recomenda nem verifica addons, listas ou serviços e não fornece links para conteúdo sem licença.\nAvisos de direitos autorais devem ir a quem hospeda o conteúdo.\nNão é afiliado ao Stremio, ao Nuvio oficial, a serviços de streaming ou debrid, nem a fabricantes de TV.";
-  float w = fminf(1500, NV_VTELA_W - 96), x = (NV_VTELA_W - w) * 0.5f;
-  float h = rgBlocoAltura(TXT_AJ_TEXTO, texto, w - 88, 30, 24) + 200;
-  float y = (NV_VTELA_H - h) * 0.5f, by, bw;
-  TxtLinha titulo = rgT(TXT_LOG_T34, "Aviso legal");
-  rgIlha((GfxRect){ x, y, w, h }, 36, 1, 0.055f, 0.059f, 0.071f);
-  txt_desenhar(titulo, x + 44, y + 36);
-  rgBloco(TXT_AJ_TEXTO, texto, x + 44, y + 96, w - 88, 30, 0.85f, 24);
-  by = y + h - 84;
-  bw = rgBotao("OK", NULL, x + 44, by, 1, 1);
-  ponteiro_alvo(x + 44, by, bw, 56, legalPonteiro, NULL, 0, 0);
+  // Casa (2026-12-27): the size and the shape of the other windows of the settings (support, report): 36 title, 29 text,
+  // one paragraph per line, over a veil. It was 22 px on a panel with the settings showing around it.
+  float w = fminf(1500, NV_VTELA_W - 192), x = (NV_VTELA_W - w) * 0.5f, pad = 56, tw = w - 2 * pad, h, y, hp[8];
+  char par[8][400];
+  const char *p = i18n(texto);
+  int n = 0, i;
+  while (*p && n < 8) {
+    size_t k = strcspn(p, "\n");
+    snprintf(par[n++], sizeof par[0], "%.*s", (int)k, p);
+    p += k;
+    if (*p) p++;
+  }
+  h = pad + 64;
+  for (i = 0; i < n; i++) h += (hp[i] = txt_bloco_corta(TXT_R_CORPO, par[i], RG_TX, 0, -4000, tw, 40, 0, 4)) + 16;
+  h += 24 + NV_R_ALT_COMANDO + pad;
+  y = (NV_VTELA_H - h) * 0.5f;
+  gfx_cor((GfxRect){ 0, 0, NV_VTELA_W, NV_VTELA_H }, 0, NV_R_FUNDO, 0.62f);
+  rgIlha((GfxRect){ x, y, w, h }, NV_R_RAIO_PAINEL, 1, 0.055f, 0.059f, 0.071f);
+  y += pad;
+  as_secao("Aviso legal", x + pad, y, tw);
+  y += 64;
+  for (i = 0; i < n; i++) { txt_bloco_corta(TXT_R_CORPO, par[i], RG_TX, x + pad, y, tw, 40, 0.86f, 4); y += hp[i] + 16; }
+  y += 24;
+  { float bw = as_botao("OK", x + pad, y, 1);
+    ponteiro_alvo(x + pad, y, bw, NV_R_ALT_COMANDO, legalPonteiro, NULL, 0, 0); }
 }
 
 static void registro_desenharCorpo_(void);

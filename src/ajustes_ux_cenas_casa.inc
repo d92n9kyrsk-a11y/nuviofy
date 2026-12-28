@@ -184,15 +184,19 @@ static void cnFalha(int op) {   // one that does not answer: the next one is ask
   ajcChaveCanto(k);
 }
 static void cnMural(int op) {   // mosaic tiles, with or without their names
-  static const float R[7][4] = { { 24, 24, 240, 150 }, { 276, 24, 160, 150 }, { 448, 24, 168, 150 }, { 24, 186, 150, 150 }, { 186, 186, 180, 150 }, { 378, 186, 112, 150 }, { 502, 186, 114, 150 } };
+  // Casa (2026-12-27): off = no name on any tile, only in the panel on the right, as in the real screen.
+  static const float R[5][4] = { { 24, 24, 230, 150 }, { 266, 24, 150, 150 }, { 24, 186, 124, 150 }, { 160, 186, 124, 150 }, { 296, 186, 120, 150 } };
   float k = ajcLig(op);
   int i, f = ajc_passo(1.6f, 5);
-  for (i = 0; i < 7; i++) {
-    ajc_cartaz(R[i][0], R[i][1], R[i][2], R[i][3], i, 1);
+  for (i = 0; i < 5; i++) {
+    ajc_cartaz_mudo(R[i][0], R[i][1], R[i][2], R[i][3], i, 1);
     ajc_veu(R[i][0], R[i][1] + 70, R[i][2], R[i][3] - 70, 0, 0.8f * k);
     ajc_ret(R[i][0] + 12, R[i][1] + 122, R[i][2] * 0.6f, 12, 4, 1, 1, 1, 0.9f * k);
     if (i == f) ajc_foco(R[i][0], R[i][1], R[i][2], R[i][3], 10, ajc_passo_t(1.6f));
   }
+  ajc_cartaz_mudo(440, 24, 176, 110, f, 1);
+  ajc_ret(440, 150, 120, 16, 4, 1, 1, 1, 0.9f);
+  ajc_barras(440, 182, 160, 4, 1);
   ajcChaveCanto(k);
 }
 static void cnMenuCartaz(int op) {   // hold OK: the menu with the rich card, or the list alone

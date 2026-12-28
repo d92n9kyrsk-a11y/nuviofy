@@ -428,6 +428,20 @@ int main(int argc, char **argv) {
   assert(contapend_lista_oculta("tt5555555", agora + 1) == 0);
   OK("confirmed library tombstone survives stale sync and reload; newer save wins");
 
+  // Casa (2026-12-28): B71. An anime keeps its own id in the journal, on the disk and in the account ("kitsu" is no title), and the
+  // mark finds its anime again after a restart, only that one.
+  zerar();
+  vistoep_esquecer();
+  { VistoPar x = { 1, 5 };
+    assert(contapend_episodios("kitsu:50021:5", "series", &x, 1, 1) == 1);
+    assert(disco && strstr(disco, "\tkitsu:50021\t"));
+    reabrir(); vistoep_esquecer();
+    contapend_aplicar_local();
+    assert(vistoep_estado("kitsu:50021", 1, 5) == 1);
+    assert(vistoep_estado("kitsu:41370", 1, 5) != 1); }
+  vistoep_esquecer();
+  OK("anime: the mark keeps its own id across a restart");
+
   // 9. With no account, nothing comes in.
   zerar();
   logada = 0;

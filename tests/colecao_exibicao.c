@@ -48,6 +48,7 @@ static void fluxo_anel(GfxRect r, float raio, float esp, float cr, float cg, flo
 #define desc_vertudo_filtro_desde shot_filter_from
 #define desc_vertudo_fonte_desde shot_provider_from
 #define desc_chave_tmdb shot_tmdb_key
+#define desc_chave_tmdb_reserva shot_tmdb_key
 #define nuvem_trakt_cliente shot_trakt_client
 #define desc_vertudo_pagina shot_page
 #define desc_colecao_inicial shot_collection
@@ -57,12 +58,18 @@ static void fluxo_anel(GfxRect r, float raio, float esp, float cr, float cg, flo
 #define desc_vertudo_item shot_vt_item
 #define desc_vertudo_n_bruto shot_vt_n
 #define desc_vertudo_item_bruto shot_vt_item
+#define desc_vertudo_revisao shot_revision
+#define desc_vertudo_geracao shot_generation
+unsigned shot_revision(void);
+unsigned shot_generation(void);
 #include "../src/vertudo.c"
 #undef desc_colecao_inicial
 #undef desc_vertudo_n
 #undef desc_vertudo_item
 #undef desc_vertudo_n_bruto
 #undef desc_vertudo_item_bruto
+#undef desc_vertudo_revisao
+#undef desc_vertudo_geracao
 #include <assert.h>
 #include "ponteiro.h"
 #include "perfis.h"
@@ -77,7 +84,8 @@ int shot_watched(const CatItem *it) {
 }
 int shot_loading(void) { return loading; }
 int shot_end(void) { return exhausted; }
-int shot_error(void) { return 0; }
+static int failed;
+int shot_error(void) { return failed; }
 void shot_more(void) { moreCalls++; pedidosPagina++; loading = 1; }
 static int openedSources, resumedPage, openedProviderSources;
 static char openedBase[NV_ADDON_URL_MAX], openedType[8], openedId[96], openedGenre[96];
@@ -106,6 +114,9 @@ TxtLinha shot_text(TxtEstilo style, const char *s, int r, int g, int b, int a, f
 static CatItem semente[301];
 static int nSemente;
 int shot_vt_n(void) { return nSemente; }
+static unsigned geracaoTeste, revisaoTeste;
+unsigned shot_revision(void) { return revisaoTeste * 1000u + (unsigned)nSemente; }
+unsigned shot_generation(void) { return geracaoTeste; }
 int shot_vt_item(int i, CatItem *dst) {
   if (i < 0 || i >= nSemente) return 0;
   if (dst) *dst = semente[i];
@@ -267,7 +278,8 @@ static void vitrineVerTudo(void) {
     tecla(SDLK_RIGHT); assert(vitFC == limite);
     tecla(SDLK_RIGHT); assert(vitFC == limite);   // sem atravessar a borda
     int pedidos = openedSources;
-    tecla(SDLK_RETURN);
+    // On the TV the row grows in place (vitrineLonga); the grid is the phone's way.
+    if (vitAbrirTudo(vitFR)) vitTudoTecla = SDLK_RETURN;
     assert(lay == VT_LAY_GRADE && source == 0 && pedAbrir == -1);
     assert(collection->nSources == 1 && !memcmp(collection->sources, &fontes[1], sizeof fontes[1]));
     SDL_Event repetiu = {0}; repetiu.type = SDL_KEYDOWN; repetiu.key.keysym.sym = SDLK_RETURN;
@@ -358,6 +370,113 @@ static void vitrineVerTudo(void) {
   puts("See all: Back, collection replacement/removal and profile switch pass");
 }
 
+// Casa (2026-12-26): Reddit R26. On the TV "See all" stays in the Showcase: the row grows with the whole catalog, and
+// Back goes to its beginning before it leaves the folder.
+static void longaSemear(int de, int ate, int linha) {
+  for (int i = de; i < ate; i++) {
+    CatItem *it = &semente[i];
+    memset(it, 0, sizeof *it);
+    if (i < vitCap) snprintf(it->imdb, sizeof it->imdb, "tt549%d%02d", linha, i);
+    else snprintf(it->imdb, sizeof it->imdb, "tt26%04d", i);
+    snprintf(it->tipo, sizeof it->tipo, "movie");
+    snprintf(it->titulo, sizeof it->titulo, "Title %d", i);
+  }
+  nSemente = ate;
+}
+static void quadro(void) { vertudo_atualizar(1.0f / 60.0f, shotNow += 16); }
+static void vitrineLonga(void) {
+  verTudoPreparar(VIT_ITENS, 0);
+  nSemente = 0; exhausted = 0; failed = 0; geracaoTeste++;
+  vitFR = 1; vitFC = VIT_ITENS - 1; tabFocus = 0;
+  tecla(SDLK_RIGHT);
+  int pedidos = openedSources, mais = moreCalls;
+  tecla(SDLK_RETURN);
+  assert(lay == VT_LAY_VITRINE && !vitTudo && vitLonga == 1 && !vitLongaViva);
+  assert(openedSources == pedidos + 1 && !strcmp(openedId, "source1") && resumedPage == 0);
+  assert(!strcmp(openedGenre, fontes[1].genre));
+  assert(vitFR == 1 && vitFC == VIT_ITENS && vitColunas(1) == VIT_ITENS + 1);   // preview + "Loading…"
+  quadro();
+  // First page: the focus is on the first title that the preview did not have, and holding OK does not open it.
+  longaSemear(0, 100, 1); loading = 0; quadro();
+  assert(vitLongaViva && vitLin[1].n == 100 && vitFC == VIT_ITENS && pedAbrir == -1);
+  assert(!strcmp(vitItem(1, vitFC)->imdb, "tt260020") && !strcmp(vitItem(1, 3)->imdb, "tt549103"));
+  tecla(SDLK_RETURN); assert(pedAbrir == -1);
+  SDL_Event solta = {0}; solta.type = SDL_KEYUP; solta.key.keysym.sym = SDLK_RETURN; vertudo_evento(&solta);
+  assert(moreCalls == mais);   // far from the end: no page
+  assert(vitLin[0].n == VIT_ITENS && !strcmp(vitItem(0, 0)->imdb, "tt549000"));
+  while (vitFC < 90) tecla(SDLK_RIGHT);
+  quadro(); assert(moreCalls == mais + 1 && loading);
+  quadro(); assert(moreCalls == mais + 1);
+  while (vitFC < 100) tecla(SDLK_RIGHT);
+  tecla(SDLK_RIGHT); assert(vitFC == 100 && !vitItem(1, vitFC));   // the last card
+  // Another row arriving must not move this one.
+  vitProjetoSujo = 1; vitSx[1] = 777.0f; vitProjetar();
+  assert(vitSx[1] == 777.0f && vitFR == 1 && vitFC == 100 && vitLin[1].n == 100);
+  longaSemear(100, 200, 1); loading = 0; quadro();
+  assert(vitLin[1].n == 200 && vitFC == 100 && !strcmp(vitItem(1, 100)->imdb, "tt260100"));
+  // Down and up again: the column is kept.
+  tecla(SDLK_UP); assert(vitFR == 0); tecla(SDLK_DOWN); assert(vitFR == 1 && vitFC == 100);
+  // A failure keeps what is there; OK on the last card tries again.
+  while (vitFC < 200) tecla(SDLK_RIGHT);
+  failed = 1; quadro();
+  mais = moreCalls; assert(vitLin[1].n == 200 && vitFC == 200);
+  assert(!strcmp(vitRotuloFim(1), i18n("Tentar de novo")) && !strcmp(vitRotuloFim(0), i18n("Ver tudo")));
+  tecla(SDLK_RETURN); assert(moreCalls == mais + 1);
+  // The end of the catalog removes the last card and the focus steps back to a title.
+  failed = 0; loading = 0; exhausted = 1; quadro();
+  assert(vitColunas(1) == 200 && vitFC == 199 && vitItem(1, 199));
+  // Back: first the beginning of the row, then out.
+  tecla(SDLK_ESCAPE); assert(aberta && vitFR == 1 && vitFC == 0 && vitLonga == 1 && vitLin[1].n == 200);
+  quadro(); assert(vitSx[1] <= 11.0f * 400.0f);
+  tecla(SDLK_ESCAPE); assert(!aberta && vitLonga == -1);
+
+  // Somebody else takes the reader: the row goes back to its preview, with the focus inside it.
+  verTudoPreparar(VIT_ITENS, 0);
+  nSemente = 0; exhausted = 0; vitFR = 1; vitFC = VIT_ITENS; tecla(SDLK_RETURN); vitTudoTecla = 0;
+  longaSemear(0, 150, 1); loading = 0; quadro(); vitFC = 120; vitLembrarFoco();
+  geracaoTeste++; quadro();
+  assert(vitLonga == -1 && vitLin[1].n == VIT_ITENS && vitFR == 1 && vitFC == VIT_ITENS - 1 && vitItem(1, vitFC));
+  // The other row: one grown row at a time.
+  vitFC = VIT_ITENS; nSemente = 0; tecla(SDLK_RETURN); vitTudoTecla = 0;
+  longaSemear(0, 60, 1); loading = 0; quadro(); assert(vitLin[1].n == 60);
+  vitFR = 0; vitFC = VIT_ITENS; nSemente = 0; geracaoTeste++; quadro();
+  assert(vitLonga == -1);
+  tecla(SDLK_RETURN); vitTudoTecla = 0;
+  assert(vitLonga == 0 && vitLin[1].n == VIT_ITENS && vitFR == 0 && vitFC == VIT_ITENS);
+  // The source of the row changes under it: closed, nothing read from the old one.
+  snprintf(fontes[0].catId, sizeof fontes[0].catId, "other");
+  longaSemear(0, 60, 0); loading = 0; quadro(); assert(vitLonga == -1);
+
+  // One source: the row is one group of what the reader has, and it keeps growing with the pages.
+  for (int tipos = 0; tipos < 2; tipos++) {
+    verTudoPreparar(VIT_ITENS, 0);
+    pasta.nSources = 1; vitIniciar(); loading = 0; exhausted = 0; nSemente = 120;
+    for (int i = 0; i < 301; i++) {
+      memset(&semente[i], 0, sizeof semente[i]);
+      snprintf(semente[i].imdb, sizeof semente[i].imdb, "tt549-group-%d", i);
+      snprintf(semente[i].tipo, sizeof semente[i].tipo, "%s", tipos && (i & 1) ? "series" : "movie");
+      // From 200 on a newer decade shows up: it becomes the first row and moves the others down.
+      snprintf(semente[i].meta, sizeof semente[i].meta, "%d", i >= 200 && !(i % 5) ? 2031 : i & 1 ? 2024 : 2015);
+    }
+    quadro(); assert(vitN == 2 && vitLonga == -1);
+    vitFR = 1; vitFC = vitLin[1].n; vitMexeu = 1;
+    tecla(SDLK_RETURN); vitTudoTecla = 0;
+    assert(lay == VT_LAY_VITRINE && vitLongaViva && vitLin[1].n == 60 && vitFC == VIT_ITENS);
+    for (int c = 0; c < 60; c++) assert(!strcmp(vitItem(1, c)->imdb, semente[c * 2 + tipos].imdb));
+    vitFC = 60; quadro();
+    loading = 0; nSemente = 240; vitSx[1] = 500.0f; quadro();
+    int r = tipos ? 1 : 2;
+    assert(vitN == r + 1 && vitLonga == r && vitFR == r && vitFC == 60);
+    assert(vitItem(r, 60) && !strcmp(vitItem(r, 60)->imdb, semente[120 + tipos].imdb));
+    assert(vitSx[r] > 400.0f && vitLin[r].n == (tipos ? 120 : 116));
+    assert(vitLin[0].n == (tipos ? VIT_ITENS : 8));
+    tecla(SDLK_ESCAPE); assert(aberta && vitFC == 0);
+    tecla(SDLK_ESCAPE); assert(!aberta);
+  }
+  vitCancelar();
+  puts("Showcase: See all grows the row, pages follow the focus, Back in two steps");
+}
+
 static void vitrineTvPonteiro(void) {
   const PonteiroAlvo *alvos = NULL;
   int nAlvos, k, ok = 0;
@@ -410,6 +529,8 @@ int main(int argc, char **argv) {
 
   if (argc > 1 && !strcmp(argv[1], "catalogs")) { vitrineAllCatalogs(); return 0; }
   if (argc > 1 && !strcmp(argv[1], "tvptr")) { vitrineTvPonteiro(); return 0; }
+  if (argc > 1 && !strcmp(argv[1], "vertudo")) { vitrineVerTudo(); return 0; }
+  if (argc > 1 && !strcmp(argv[1], "longa")) { vitrineLonga(); return 0; }
 
   // 1. AUTOMATIC = exactly what 2.0.3 shows: Grid for everything, only the Director on the Timeline (2.0.3 already did this). Ranking,
   // Saga, Decades, Wall and Showcase exist, but ONLY through the "Exibição" (Display) button (opt-in).
@@ -498,17 +619,18 @@ int main(int argc, char **argv) {
   assert(escolhaGravada(&pasta) == VT_LAY_MURAL);
   salvos_perfil(1);
   assert(escolhaGravada(&pasta) == VT_LAY_SAGA);
-  // After the Wall comes the Showcase, and after it the cycle returns to the start (Grid).
+  // After the Wall come the Rows (since 18/12) and the Showcase, and after it the cycle returns to the start (Grid).
   lay = VT_LAY_MURAL; layEscolha = VT_LAY_MURAL; tabFocus = 1; tabCursor = nAbas();
+  trocar(); assert(lay == VT_LAY_FILEIRAS && tabFocus == 1);
   trocar(); assert(lay == VT_LAY_VITRINE && tabFocus == 1);
   assert(nAbas() == 0 && tabCursor == 0);
-  tecla(SDLK_RETURN); for (int i = 0; i < 7; i++) tecla(SDLK_LEFT);   // a Grade e a primeira do trilho
+  tecla(SDLK_RETURN); for (int i = 0; i < 8; i++) tecla(SDLK_LEFT);   // a Grade e a primeira do trilho
   tecla(SDLK_RETURN); assert(lay == VT_LAY_GRADE);
 
   // Default is a distinct selector step, regardless of the inherited layout.
   { static const int ciclo[] = {
       VT_LAY_GRADE, VT_LAY_LINHA, VT_LAY_FLUXO, VT_LAY_RANKING, VT_LAY_SAGA,
-      VT_LAY_DECADAS, VT_LAY_MURAL, VT_LAY_VITRINE, VT_LAY_AUTO
+      VT_LAY_DECADAS, VT_LAY_MURAL, VT_LAY_FILEIRAS, VT_LAY_VITRINE, VT_LAY_AUTO
     };
     for (int padrao = VT_LAY_N - 1; padrao >= VT_LAY_AUTO; padrao--) {
       char ajuste[64];
@@ -577,8 +699,8 @@ int main(int argc, char **argv) {
   vitDesenhar(1.0f, 100.0f);
   assert(emptyTexts == 1);
 
-  // Start both sources while the first is blocked: watched row zero cannot
-  // starve a ready second row, and the canonical order remains unchanged.
+  // Casa (2026-12-26): since 2026-12-15 the row in focus loads first and the others wait for it (the highlight comes
+  // from it), so the second source must not start before the first one arrives. An all-watched first row does not starve it.
   snprintf(fontes[0].base, sizeof fontes[0].base, "https://unused.invalid/first");
   snprintf(fontes[1].base, sizeof fontes[1].base, "https://unused.invalid/second");
   for (i = 0; i < 2; i++) {
@@ -589,11 +711,13 @@ int main(int argc, char **argv) {
   shot_prepare(0);
   snprintf(semente[0].tipo, sizeof semente[0].tipo, "series"); shot_prepare(1);
   snprintf(semente[0].tipo, sizeof semente[0].tipo, "movie");
-  vitIniciar(); shot_pump(3, 1);
-  assert(initialSources == 2 && openedSources == 0);
-  shot_release(1); shot_pump(2, 0);
-  assert(vitLin[0].estado == VIT_CARREGANDO && !vitLin[0].n && vitLin[1].n == 1);
-  shot_release(0); shot_pump(3, 0);
+  vitIniciar(); shot_pump(1, 1);
+  for (i = 0; i < 20; i++) { vitCarregar(shotNow += 16); usleep(1000); }
+  assert(initialSources == 1 && openedSources == 0 && vitLin[1].estado == VIT_PEND);
+  shot_release(0); shot_pump(1, 0);
+  assert(!vitLin[0].n);
+  shot_pump(2, 1); assert(initialSources == 2 && openedSources == 0);
+  shot_release(1); shot_pump(3, 0);
   assert(vitLin[1].n == 1 && vitCarga == vitN);
   vitFR = 0; vitFC = 0; tabFocus = 0;
   tecla(SDLK_DOWN); assert(vitFR == 1);
@@ -613,7 +737,7 @@ int main(int argc, char **argv) {
   // A bounded all-watched page stays available for explicit pagination.
   semear(); allWatched = 1; openedSources = 0;
   shot_prepare(0); shot_prepare(1); vitIniciar();
-  shot_pump(3, 1); shot_release(0); shot_pump(1, 0);
+  shot_pump(1, 1); shot_release(0); shot_pump(1, 0); shot_pump(2, 1);
   assert(vitCarga == 1 && temMaisVistos() && moreCalls == 0);
   tabFocus = 1;
   tecla(SDLK_DOWN); assert(!tabFocus && vitFR == 0);
@@ -730,16 +854,20 @@ int main(int argc, char **argv) {
 
   // 10. SHOWCASE IN THE HOME LAYOUT (13/10): the highlight and the rows follow the Modern, the Standard (rows flush with the banner) and
   // the Dynamic (full art, the focused row at the foot of the screen).
-  for (L = HOME_LAYOUT_MODERNA; L < HOME_LAYOUT_N; L++) {
+  // Casa (2026-12-26): the Modern and the Standard are no longer offered (ORDEM_HOME_LAYOUT): a file with them opens
+  // as Nuviofy, which the Showcase measures as the Modern. The Dynamic stays ("Essencial").
+  // Casa (2026-12-27): only with the highlight off: with it on, Essential's rows are the ones of the other Homes.
+  for (L = HOME_LAYOUT_MODERNA; L <= HOME_LAYOUT_DINAMICA; L++) for (int semHero = 0; semHero < 2; semHero++) {
     char cam[700]; FILE *f;
     snprintf(cam, sizeof cam, "%s/ajustes.txt", dados_dir());
     f = fopen(cam, "w"); assert(f);
-    fprintf(f, "homeLayoutLocal %d\n", L); fclose(f);
+    fprintf(f, "homeLayoutLocal %d\nheroSectionEnabled %d\n", L, semHero); fclose(f);
     ajustes_dir(dados_dir());
-    assert(ajustes_home_layout() == L && home_vitrine_layout() == L);
-    if (L == HOME_LAYOUT_MODERNA) assert(vitTopo() == NV_SHELF_TOP);
-    if (L == HOME_LAYOUT_PADRAO) assert(vitTopo() == NV_PAD_TOPO_FIL);
-    if (L == HOME_LAYOUT_DINAMICA) assert(vitTopo() > NV_SHELF_TOP && vitTopo() + vitPasso() == NV_TELA_H);
+    int essencial = L == HOME_LAYOUT_DINAMICA, din = essencial && semHero;
+    assert(ajustes_hero_ligado() == !semHero && ajustes_home_nuviofy() == !essencial);
+    assert(home_vitrine_layout() == (din ? L : HOME_LAYOUT_MODERNA));
+    if (din) assert(vitTopo() > 0.0f && fabsf(vitTopo() + vitPasso() - NV_TELA_H) < 0.01f);
+    else assert(vitTopo() == NV_SHELF_TOP);
   }
 
   // 11. ANIMATED TIMELINE (13/10): the focused year grows by the spring and the line fills up to it; with reduced animation everything
@@ -797,7 +925,8 @@ int main(int argc, char **argv) {
     { char cam[700]; FILE *f;
       snprintf(cam, sizeof cam, "%s/ajustes.txt", dados_dir());
       f = fopen(cam, "w"); assert(f);
-      fprintf(f, "bordaFocoCartaz 0\n"); fclose(f);   // V_LIGA: 0 = Ligado
+      // Casa (2026-12-26): glass off, on it the focus is the glass card (focoprof.h) and not the ring.
+      fprintf(f, "bordaFocoCartaz 0\nvidroLocal 1\nperformanceAutoVersaoLocal 9\n"); fclose(f);   // V_LIGA: 0 = Ligado
       ajustes_dir(dados_dir()); }
     assert(ajustes_borda_foco());
     ajustes_acento(&anelC[0], &anelC[1], &anelC[2]);
@@ -954,6 +1083,7 @@ int main(int argc, char **argv) {
   }
 
   vitrineVerTudo();
+  vitrineLonga();
   printf("colecao_exibicao: ok\n");
   return 0;
 }

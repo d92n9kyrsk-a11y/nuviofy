@@ -195,12 +195,15 @@ TxtLinha txt_linha(TxtEstilo e, const char *s, int r, int g, int b, int a) {
   if (!strcmp(s, "Cancelar")) cancelInk = r < g ? r : g < b ? g : b;
   (void)e; (void)a; return (TxtLinha){0};
 }
+// Casa (2026-12-28): titles and names are drawn by the _crua twins (text.h).
+TxtLinha txt_linha_crua(TxtEstilo e, const char *s, int r, int g, int b, int a) { return txt_linha(e, s, r, g, b, a); }
 void txt_desenhar_alpha(TxtLinha t, float x, float y, float a) { (void)t; (void)x; (void)y; (void)a; }
 float txt_bloco(TxtEstilo e, const char *s, int r, int g, int b, float x, float y,
                 float w, float leading, float a, int max) {
   (void)e; (void)s; (void)r; (void)g; (void)b; (void)x; (void)y;
   (void)w; (void)leading; (void)a; (void)max; return 0;
 }
+float txt_bloco_crua(TxtEstilo e, const char *s, int r, int g, int b, float x, float y, float w, float leading, float a, int max) { return txt_bloco(e, s, r, g, b, x, y, w, leading, a, max); }
 
 // --- seeds the cache on disk through the real path -------------------------
 static void semearFonteCacheTipo(int tipo, const char *base, const char *grupo, const char **nomes, int n) {

@@ -49,84 +49,59 @@ static int naFila(const char *trecho) {
 }
 
 static void regra(void) {
-  // FILM of 100 min, no marker: fixed 3 min (2.0.3; it was 4.5%), never before halfway.
-  CHECA(!reacao_regra_perguntar(0, 0, 0, 1000, 6000, 0), "filme no comeco nao pergunta");
-  CHECA(!reacao_regra_perguntar(0, 0, 0, 5600, 6000, 0), "filme a 400 s do fim nao pergunta");
-  CHECA(reacao_regra_perguntar(0, 0, 0, 5850, 6000, 0), "filme nos 180 s finais pergunta");
-  CHECA(!reacao_regra_perguntar(0, 0, 0, 5800, 6000, 0), "filme a 200 s do fim nao pergunta");
-  // An accepted marker (final part of the film: 12%, 5-15 min) wins, and only it.
-  CHECA(!reacao_regra_perguntar(0, 0, 0, 5400, 6000, 5500), "filme antes do marcador nao pergunta");
-  CHECA(reacao_regra_perguntar(0, 0, 0, 5500, 6000, 5500), "filme no marcador pergunta");
-  // A marker at the start of the film (#115) is refused: does not ask at 90 s.
-  CHECA(!reacao_regra_perguntar(0, 0, 0, 95, 6000, 90), "marcador de abertura recusado");
-  // SERIES: an episode in the middle of the season NEVER asks.
-  CHECA(!reacao_regra_perguntar(1, 1, 0, 2390, 2400, 0), "meio da temporada nao pergunta");
-  // Fim de temporada (proximo e de outra) e ultimo disponivel: nos 40 s finais (2.0.3).
-  CHECA(reacao_regra_perguntar(1, 1, 1, 2370, 2400, 0), "fim de temporada pergunta");
-  CHECA(reacao_regra_perguntar(1, 0, 0, 2370, 2400, 0), "ultimo episodio pergunta");
-  CHECA(!reacao_regra_perguntar(1, 0, 0, 1000, 2400, 0), "ultimo episodio no meio nao pergunta");
-  CHECA(reacao_regra_perguntar(1, 0, 0, 2200, 2400, 2200), "ultimo episodio nos creditos pergunta");
-  CHECA(!reacao_regra_perguntar(1, 0, 0, 2190, 2400, 2200), "antes do marcador aceito nao pergunta");
-  CHECA(!reacao_regra_perguntar(0, 0, 0, 10, 0, 0), "sem duracao nao pergunta");
   CHECA(reacao_nota_trakt(REACAO_GOSTEI) == 8 && reacao_nota_trakt(REACAO_MAIS_MENOS) == 5 &&
         reacao_nota_trakt(REACAO_NAO) == 2 && reacao_nota_trakt(7) == 0, "notas do Trakt 8/5/2");
 }
 
-// Runs `quadros` frames of the player at the same position.
-static void quadros(const CatItem *ci, int serie, double pos, double dur, int temProx,
-                    int outraTemp, int n, Uint32 *agora) {
+static void quadros(int n, Uint32 *agora) {
   int i;
-  for (i = 0; i < n; i++) {
-    *agora += 100;
-    reacao_player_atualizar(0.1f, *agora, ci, serie, pos, dur, 0, temProx, outraTemp);
-  }
+  for (i = 0; i < n; i++) { *agora += 100; reacao_player_atualizar(0.1f, *agora); }
+}
+
+// Casa (2026-12-27): the setting is read from ajustes.txt, as on the TV. 1 was "off" with the four old values and still is.
+static int pergunta(int v, int serie) {
+  char t[40];
+  snprintf(t, sizeof t, "reacaoCreditosLocal %d\n", v);
+  dados_gravar("ajustes.txt", t);
+  ajustes_dir(dados_dir());
+  return ajustes_reacao_creditos(serie);
 }
 
 static void cartao(void) {
   CatItem f = item("tt0111161", "movie", "Um Sonho de Liberdade");
   CatItem s = item("tt0903747", "series", "Breaking Bad");
   Uint32 agora = 1000;
+  char alvo[40];
   SDL_Event e;
 
-  // Duration still unstable (first 8 s): does not open, not even at the end.
+  // Casa (2026-12-27): THE THUMBS OF THE END PANEL (posplay.c). No card rises by itself in the player any more.
+  CHECA(pergunta(0, 0) && pergunta(0, 1) && pergunta(2, 1) && pergunta(3, 0), "asks by default, films and series");
+  CHECA(!pergunta(1, 0) && !pergunta(1, 1), "off stays off");
+  pergunta(0, 0);
   reacao_fechar();
-  quadros(&f, 0, 5900, 6000, 0, 0, 20, &agora);
-  CHECA(!reacao_aberta(), "duracao instavel nao abre");
-  quadros(&f, 0, 5900, 6000, 0, 0, 70, &agora);
-  CHECA(reacao_aberta(), "filme nos creditos abre o cartao");
-  CHECA(reacao_estado("tt0111161") == REACAO_PENDENTE, "ao abrir ja fica pendente");
-  // With the player bar up the card does not take the key (LEFT = forward).
-  e = tecla(SDLK_RIGHT);
-  CHECA(!reacao_evento(&e, 1), "controles visiveis: tecla passa");
-  // DOWN never belongs to it (the posplay returns the bar with it).
-  e = tecla(SDLK_DOWN);
-  CHECA(!reacao_evento(&e, 0), "BAIXO passa");
-  e = tecla(SDLK_RIGHT); CHECA(reacao_evento(&e, 0), "DIREITA anda");
-  e = tecla(SDLK_RETURN); CHECA(reacao_evento(&e, 0), "OK escolhe");
-  CHECA(reacao_aberta() && reacao_passo() == 2, "rating opens optional quick tags");
-  e = tecla(SDLK_ESCAPE); reacao_evento(&e, 0);
-  CHECA(!reacao_aberta(), "Back dismisses tags without losing rating");
-  CHECA(reacao_estado("tt0111161") == REACAO_MAIS_MENOS, "OK na segunda opcao = Mais ou menos");
-  // Answered: another player session does not ask again.
-  reacao_fechar();
-  quadros(&f, 0, 5900, 6000, 0, 0, 100, &agora);
-  CHECA(!reacao_aberta(), "respondida nao pergunta de novo");
-
-  // SERIES in the middle of the season: never.
-  reacao_fechar();
-  quadros(&s, 1, 2390, 2400, 1, 0, 100, &agora);
-  CHECA(!reacao_aberta(), "serie no meio da temporada nao abre");
-  // End of season: opens (last 40 s, 2.0.3). And it disappears on its own in 8 s, leaving it pending.
-  quadros(&s, 1, 2370, 2400, 1, 1, 1, &agora);
-  CHECA(reacao_aberta(), "serie no fim da temporada abre");
-  quadros(&s, 1, 2370, 2400, 1, 1, 78, &agora);
-  CHECA(reacao_aberta(), "ainda no ar antes dos 8 s");
-  quadros(&s, 1, 2370, 2400, 1, 1, 3, &agora);
-  CHECA(!reacao_aberta(), "some sozinho em 8 s");
-  CHECA(reacao_estado("tt0903747") == REACAO_PENDENTE, "sem resposta fica pendente");
-  // The same session does not reopen (once per player session).
-  quadros(&s, 1, 2300, 2400, 1, 1, 100, &agora);
-  CHECA(!reacao_aberta(), "uma vez por sessao");
+  quadros(100, &agora);
+  CHECA(!reacao_aberta(), "nothing opens by itself in the player");
+  CHECA(reacao_fila_alvo(&f, 0, 0, 0, alvo, sizeof alvo) && !strcmp(alvo, "tt0111161"), "a film rates the title");
+  CHECA(reacao_fila_nota(alvo) == -1, "no thumb chosen yet");
+  reacao_fila_pendente(&f);
+  CHECA(reacao_estado("tt0111161") == REACAO_PENDENTE && reacao_detalhe_pendente(&f), "unanswered film waits on its page");
+  CHECA(!reacao_fila_votar(&f, alvo, 0) && !reacao_aberta() && reacao_fila_nota(alvo) == 0, "thumb down saved, no card");
+  CHECA(reacao_estado("tt0111161") == REACAO_NAO && !reacao_detalhe_pendente(&f), "answered: nothing pending");
+  reacao_fila_votar(&f, alvo, 2);
+  CHECA(reacao_fila_nota(alvo) == 2 && reacao_estado("tt0111161") == REACAO_GOSTEI, "another thumb replaces it");
+  reacao_fila_pendente(&f);
+  CHECA(reacao_estado("tt0111161") == REACAO_GOSTEI, "a rated film does not go back to pending");
+  reacao_fila_votar(&f, alvo, 2);
+  CHECA(reacao_fila_nota(alvo) == -1 && reacao_nota("tt0111161") == 0, "the chosen thumb again takes the rating back");
+  // An episode: its own rating, the series is not touched.
+  CHECA(reacao_fila_alvo(&s, 1, 2, 5, alvo, sizeof alvo) && !strcmp(alvo, "tt0903747:2:5"), "a series rates the episode");
+  CHECA(!reacao_fila_votar(&s, alvo, 1) && reacao_fila_nota(alvo) == 1, "episode thumb saved");
+  CHECA(reacao_nota("tt0903747") == 0 && reacao_estado("tt0903747") == REACAO_NENHUMA, "the series keeps no rating of its own");
+  { CatItem k = item("kitsu:1", "series", "Anime");
+    CHECA(!reacao_fila_alvo(&k, 1, 1, 1, alvo, sizeof alvo), "no IMDb id: nothing to rate");
+    CHECA(!reacao_fila_alvo(&s, 1, 1, 0, alvo, sizeof alvo), "unknown episode: nothing to rate"); }
+  reacao_nota_definir("tt0111161", 5);   // what the blocks below start from
+  reacao_fila_pendente(&s);
 
   // TITLE PAGE: pending appears; UP opens; BACK skips and stays pending.
   CHECA(reacao_detalhe_pendente(&s), "detalhe ve a pendencia");
@@ -147,9 +122,19 @@ static void cartao(void) {
     free(b); }
 }
 
+// Casa (2026-12-27): an undoable action done BEFORE the rating (list, watched): the card's "Undo" must not reach it.
+static int outraDesfeita;
+static void desfazerOutra(const void *ctx) { (void)ctx; outraDesfeita++; }
+static void outraAcao(void) {
+  IlhaAcao a = {0};
+  a.frase = "Added to list"; a.titulo = "Another title"; a.desfazer = desfazerOutra;
+  outraDesfeita = 0;
+  ilhaacao_feita(&a);
+}
+
 static void nota(void) {
   CHECA(reacao_nota("tt0111161") == 5, "atalho Mais ou menos grava nota 5");
-  CHECA(reacao_nota("tt0903747") == 8, "atalho Gostei grava nota 8");
+  CHECA(reacao_nota("tt0903747") == 7, "atalho Gostei grava nota 7");   // Casa (2026-12-27): the middle thumb is 7 now
   CHECA(reacao_nota("tt9999999") == 0, "sem nota = 0");
   reacao_nota_definir("tt0111161", 9);
   CHECA(reacao_nota("tt0111161") == 9 && reacao_estado("tt0111161") == REACAO_GOSTEI,
@@ -162,15 +147,18 @@ static void nota(void) {
     e = tecla(SDLK_RIGHT); reacao_evento(&e, 1);
     e = tecla(SDLK_RETURN); reacao_evento(&e, 1);
     CHECA(reacao_nota("tt0111161") == 2, "title editor starts on stars and moves half a star");
+    // Casa (2026-12-27): the pill, and its undo, come once the card is closed.
+    e = tecla(SDLK_ESCAPE); reacao_evento(&e, 1);
+    reacao_simkl_passo(0);
     CHECA(ilhaacao_tem_desfazer(), "rating confirms through island with undo");
     ilhaacao_botao(1);
     CHECA(reacao_nota("tt0111161") == 1, "undo restores previous rating");
-    e = tecla(SDLK_ESCAPE); reacao_evento(&e, 1);
   }
   // Casa (2026-12-18): the owner's case: a thumb at the end of the film, then the saved card's stars must move.
+  // Casa (2026-12-26): films lost the stars in the player; the saved card with stars is now the friends' tab one (reacao_rec_abrir).
   { CatItem f = item("tt0666666", "movie", "Thumb then stars");
     SDL_Event e;
-    reacao_teste_abrir(f.imdb, f.titulo, f.tipo, 0, "", 0);
+    CHECA(reacao_rec_abrir(7, f.imdb, f.titulo, f.tipo, "", "", 960), "friends tab opens the card");
     e = tecla(SDLK_RETURN); reacao_evento(&e, 0);   // "I liked it" (the middle pill): 7
     CHECA(reacao_nota(f.imdb) == 7, "thumb saves 7");
     e = tecla(SDLK_RIGHT); reacao_evento(&e, 0);
@@ -185,16 +173,25 @@ static void nota(void) {
   }
   { CatItem f = item("tt0777777", "movie", "Island rating");
     SDL_Event e;
-    reacao_teste_abrir(f.imdb, f.titulo, f.tipo, 0, "", 0);
+    outraAcao();
+    CHECA(reacao_rec_abrir(8, f.imdb, f.titulo, f.tipo, "", "", 960), "friends tab opens the card");
     // Up reaches the star row; one Right is exactly half a star.
     e = tecla(SDLK_UP); reacao_evento(&e, 0);
     e = tecla(SDLK_RIGHT); reacao_evento(&e, 0);
     e = tecla(SDLK_RETURN); reacao_evento(&e, 0);
-    CHECA(reacao_nota(f.imdb) == 9, "island Up/Right saves 4.5 stars");
+    CHECA(reacao_nota(f.imdb) == 8, "island Up/Right saves 4 stars");
+    // Casa (2026-12-27): the same OK still held (repeats with repeat = 0) does not undo what it has just saved.
+    e = tecla(SDLK_RETURN); reacao_evento(&e, 0);
+    CHECA(reacao_nota(f.imdb) == 8 && reacao_aberta(), "a held OK does not undo the rating");
+    SDL_Delay(450);
     // Casa (2026-12-18): on the saved card OK is "Undo" (LEFT/RIGHT now move the stars, see the next block).
     e = tecla(SDLK_RETURN); reacao_evento(&e, 0);
     CHECA(reacao_nota(f.imdb) == 0 && reacao_estado(f.imdb) == REACAO_NENHUMA,
           "saved island undo restores unrated title");
+    CHECA(!reacao_aberta() && !outraDesfeita, "the card's undo leaves the previous action alone");
+    CHECA(!ilhaacao_tem_desfazer(), "undone once: nothing left to undo");
+    reacao_simkl_passo(0);
+    CHECA(!ilhaacao_tem_desfazer(), "the saved pill does not come back after the undo");
     reacao_fechar();
     perfis_definir_ativo(2); perfis_definir_ativo(1);
     CHECA(reacao_nota(f.imdb) == 0, "undo removal survives profile reload");
@@ -202,7 +199,7 @@ static void nota(void) {
   reacao_nota_definir("tt0111161", 11);
   CHECA(reacao_nota("tt0111161") == 1, "nota fora de 1 a 10 ignorada");
   reacao_nota_definir("tt0903747:1:2", 7);
-  CHECA(reacao_nota("tt0903747:1:2") == 7 && reacao_nota("tt0903747") == 8, "episodio guarda so a propria nota");
+  CHECA(reacao_nota("tt0903747:1:2") == 7 && reacao_nota("tt0903747") == 7, "episodio guarda so a propria nota");
   { char corpo[300];
     CHECA(trakt_nota_corpo(corpo, sizeof corpo, "tt0903747:1:2", "series", 7) &&
           strstr(corpo, "\"number\":1,\"episodes\":[{\"number\":2,\"rating\":7}"), "Trakt payload targets episode");
@@ -212,7 +209,7 @@ static void nota(void) {
     CHECA(reacao_episodio_abrir(&s, 1, 2), "episode opens star editor");
     e = tecla(SDLK_RIGHT); reacao_evento(&e, 1);
     e = tecla(SDLK_RETURN); reacao_evento(&e, 1);
-    CHECA(reacao_nota("tt0903747:1:2") == 8 && reacao_nota("tt0903747") == 8, "episode UI preserves series score");
+    CHECA(reacao_nota("tt0903747:1:2") == 8 && reacao_nota("tt0903747") == 7, "episode UI preserves series score");
     for (int i = 0; i < 15; i++) { e = tecla(SDLK_LEFT); reacao_evento(&e, 1); }
     for (int i = 0; i < 4; i++) {
       e = tecla(SDLK_RETURN); reacao_evento(&e, 1);
@@ -252,15 +249,6 @@ static void nota(void) {
     e = tecla(SDLK_RETURN); reacao_evento(&e, 1);
     CHECA(!reacao_aberta() && reacao_nota("tt0903747:1:2") == 0, "profile change invalidates open card");
     perfis_definir_ativo(1);
-    reacao_fechar(); reacao_player_episodio(1, 3);
-    Uint32 agora = 20000;
-    quadros(&s, 1, 1000, 2400, 1, 0, 100, &agora);
-    CHECA(!reacao_aberta(), "episode rating never opens during story");
-    quadros(&s, 1, 2370, 2400, 1, 0, 1, &agora);
-    CHECA(reacao_aberta(), "ordinary episode credits offer rating");
-    e = tecla(SDLK_ESCAPE); reacao_evento(&e, 0);
-    quadros(&s, 1, 2370, 2400, 1, 0, 100, &agora);
-    CHECA(!reacao_aberta(), "dismissed popup stays closed in session");
   }
   { char *b = dados_ler("notas-p1.txt");
     if (!b) b = dados_ler("notas.txt");

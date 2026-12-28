@@ -7,7 +7,7 @@
 // Qualquer perfil nao infantil pode pedir uma acao de admin, mas ela so roda
 // depois do PIN de administrador: o PIN do perfil principal na conta quando ele
 // tem um; senao o PIN LOCAL desta TV (admin.c), que so o proprio principal pode
-// criar. Perfil infantil nunca abre a folha de admin. O PIN vale ate sair dos
+// criar. Perfil infantil nunca abre a folha de admin (so se desliga, com o PIN). O PIN vale ate sair dos
 // Ajustes ou trocar de perfil (pfAdminOk guarda para QUAL perfil foi dado).
 //
 // BLOQUEIO. Perfil infantil com "travar ajustes" nao abre o menu: a tela inteira
@@ -17,7 +17,7 @@
 #include "admin.h"
 
 enum { PF_FECHADA = 0, PF_MENU, PF_EDITAR, PF_COPIAR, PF_INFANTIL, PF_CONFIRMA, PF_BLOQUEIO };
-enum { PA_NADA = 0, PA_EDITAR, PA_COPIAR, PA_INFANTIL, PA_DESBLOQ };
+enum { PA_NADA = 0, PA_EDITAR, PA_COPIAR, PA_INFANTIL, PA_DESBLOQ, PA_COMUM };
 enum { PL_FECHAR = 1, PL_EDITAR_OUTRO, PL_COPIAR, PL_RESTAURAR, PL_INFANTIL, PL_TERMINAR, PL_RESTAURAR_ED,
        PL_PERFIL, PL_COPIAR_AGORA, PL_SIM, PL_NAO, PL_DESBLOQ };
 #define PF_CAMPO (AJ_N + 7)     // stCampo da modal de PIN de administrador
@@ -37,6 +37,9 @@ static char pfPinNovo[ADMIN_PIN_MAX + 2];
 static pthread_t admFio;
 static atomic_int admEstado;                // 0 livre, 1 verificando, 2 aceito, 3 recusado, 4 sem rede
 static int admFioVivo, admIdx, admPerfil;
+// Casa (2026-12-27): B63. The account answers the PIN from a thread, and by then the screen may be asking for something
+// else, on behalf of somebody else: every request has a number, and an answer counts only for the one it was typed for.
+static unsigned pfPedido, admPedido;
 static char admPin[24];
 
 static const char *pfNome(int idx) {
@@ -91,6 +94,9 @@ static void pfExecutar(void) {
       if (s == 0) ajustes_padroes_infantis(alvo);   // padroes seguros so ao MARCAR como infantil
     }
     // Se mexeu no proprio perfil e travou, o bloqueio entra na hora (ate o PIN).
+  } else if (acao == PA_COMUM) {   // Casa (2026-12-27): B63, only ever off (PA_INFANTIL goes round three states)
+    perfil_ajustes_travar(alvo, 0);
+    perfil_infantil_definir(alvo, 0);
   } else if (acao == PA_DESBLOQ) {
     pfDesbloq = perfis_ativo();
     pfFechar();
@@ -98,16 +104,23 @@ static void pfExecutar(void) {
 }
 
 // Pede a acao de admin: roda ja se o PIN desta visita vale, senao abre o PIN.
+//
+// Casa (2026-12-27): B63. "Kids profile" could be switched on from the main profile and never off: here a kids
+// profile was refused everything, and going through another profile is no way out for who has only one. A kids
+// profile may now switch itself off, against the same PIN another profile is asked for. That PIN is asked every
+// time: one given earlier in the visit (to open locked Settings for a child) does not count for this.
 static void pfExigirAdmin(int acao, int alvo) {
   const ContaPerfil *pp = NULL;
   int i;
-  if (perfil_infantil_ativo() && acao != PA_DESBLOQ) { uxNotificar("Indisponível em perfil infantil."); return; }
-  pfPend = acao; pfPendAlvo = alvo;
-  if (pfAdminOk == perfis_ativo() && acao != PA_DESBLOQ) { pfExecutar(); return; }
+  if (perfil_infantil_ativo() && acao != PA_DESBLOQ && acao != PA_COMUM) { uxNotificar("Indisponível em perfil infantil."); return; }
+  pfPend = acao; pfPendAlvo = alvo; pfPedido++;
+  if (pfAdminOk == perfis_ativo() && acao != PA_DESBLOQ && acao != PA_COMUM) { pfExecutar(); return; }
   for (i = 0; i < perfis_n(); i++) { const ContaPerfil *p = perfis_item(i); if (p && p->indice == perfis_principal()) pp = p; }
   if (pp && pp->temPin) { pfFase = 1; admIdx = pp->indice; pfAbrirPin("PIN de administrador", "O PIN do perfil principal da conta."); return; }
   if (admin_pin_definido()) { pfFase = 2; pfAbrirPin("PIN de administrador", "O PIN de administrador desta TV."); return; }
-  if (pfEhAdmin() && !perfil_infantil_ativo()) {
+  // Casa (2026-12-27): B63, the main profile creates the PIN even while marked as kids: with none left anywhere (the
+  // account's was removed) nothing is being protected, and nobody else is allowed to create it.
+  if (pfEhAdmin()) {
     pfFase = 3;
     pfAbrirPin("Crie o PIN de administrador", "De 4 a 8 números. Vale só nesta TV e protege os ajustes dos outros perfis.");
     return;
@@ -118,7 +131,7 @@ static void pfExigirAdmin(int acao, int alvo) {
 
 static int pfMudarInfantil(int ligado) {
   if (ligado == perfil_infantil_ativo()) return 1;
-  pfExigirAdmin(PA_INFANTIL, perfis_ativo());
+  pfExigirAdmin(ligado ? PA_INFANTIL : PA_COMUM, perfis_ativo());
   return 1;
 }
 
@@ -162,7 +175,7 @@ static int pfDigitado(const char *pin) {
     return 0;
   }
   if (pfFase == 1) {
-    admPerfil = perfis_ativo();
+    admPerfil = perfis_ativo(); admPedido = pfPedido;
     if (!digitos || atomic_load(&admEstado) == 1) { pfWipePin(); pfPend = PA_NADA; return 0; }
     snprintf(admPin, sizeof admPin, "%s", pin);
     teclado_esquecer();
@@ -176,13 +189,14 @@ static int pfDigitado(const char *pin) {
   return 0;
 }
 
-static void pfPinCancelado(void) { pfWipePin(); pfPend = PA_NADA; }
+static void pfPinCancelado(void) { pfWipePin(); pfPend = PA_NADA; pfPedido++; }
 
 static void pfRecolher(void) {
   int e = atomic_load(&admEstado);
   if (e < 2) return;
   if (admFioVivo) { pthread_join(admFio, NULL); admFioVivo = 0; }
   atomic_store(&admEstado, 0);
+  if (admPedido != pfPedido) return;   // whatever is being asked now waits for its own PIN
   if (!pfPend || admPerfil != perfis_ativo()) { pfPend = PA_NADA; return; }
   if (e == 2) { pfAdminOk = perfis_ativo(); pfExecutar(); }
   else { pfPend = PA_NADA; uxNotificar(e == 3 ? "PIN incorreto" : "Sem conexão para conferir o PIN."); }
@@ -202,7 +216,7 @@ static void pfVigiar(void) {
 
 // A entrada nos Ajustes: o PIN e o desbloqueio valem por uma visita.
 static void pfEntrada(void) {
-  pfAdminOk = 0; pfDesbloq = 0; pfPend = PA_NADA; pfTela = PF_FECHADA; pfFoco = 0;
+  pfAdminOk = 0; pfDesbloq = 0; pfPend = PA_NADA; pfPedido++; pfTela = PF_FECHADA; pfFoco = 0;
   memset(pfMarca, 0, sizeof pfMarca);
   if (pfTravado()) { pfTela = PF_BLOQUEIO; }
 }
@@ -210,7 +224,7 @@ static void pfEntrada(void) {
 static void pfSaida(void) {
   ajustes_edicao_encerrar();
   pfWipePin();
-  pfAdminOk = 0; pfDesbloq = 0; pfPend = PA_NADA; pfTela = PF_FECHADA;
+  pfAdminOk = 0; pfDesbloq = 0; pfPend = PA_NADA; pfPedido++; pfTela = PF_FECHADA;
 }
 
 static void pfRotulo(PfLinha *l, int id, const char *rot, const char *apoio) {

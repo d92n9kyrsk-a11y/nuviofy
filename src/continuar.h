@@ -12,6 +12,9 @@ void continuar_desenhar_opera(const CatItem *item, GfxRect card);
 // item's own is over. And whether that episode is a novelty: 1 = new episode, 2 = new season.
 const CatItem *continuar_efetivo(const CatItem *item, CatItem *copia);
 int continuar_novidade(const CatItem *item);
+// Casa (2026-12-28): 0 = continuar_efetivo only reads, it asks for no episode list. A new request drops the one in flight
+// (desc_episodios), so whoever reads the row from another screen must not take the list away from the open title.
+void continuar_pedir_listas(int liga);
 // Casa (2026-12-18): 1 while the next episode of a finished card is still unknown (episode list loading): keep the
 // label empty instead of announcing the finished one and then swapping it.
 int continuar_pendente(const CatItem *item);

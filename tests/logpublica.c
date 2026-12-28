@@ -39,6 +39,11 @@ int main(void) {
   free(s);
   confere("[tex] cover.png nuvio.log v2.1.7 api.trakt.tv ok", "[tex] cover.png nuvio.log v2.1.7 api.trakt.tv ok");
   confere("http://[fe80::1]:8080/x and [::1] and [a]", "http://<ip>:8080/x and <ip> and [a]");
+  // Casa (2026-12-26): the watchdog's "where" lines (ondeparado.c, NuvioActivity.pilhaJavaSdl) come through whole
+  confere("[vigia] onde state=S wchan=futex_wait_queue syscall=ioctl(fd 37) fd=/dev/mali0 stack: libc.so+0x4f2a8 libmain.so+0x1a2b3c android_hardware_graphics_mapper_4_0-impl.so+0x8c10 t=5386513",
+          "[vigia] onde state=S wchan=futex_wait_queue syscall=ioctl(fd 37) fd=/dev/mali0 stack: libc.so+0x4f2a8 libmain.so+0x1a2b3c android_hardware_graphics_mapper_4_0-impl.so+0x8c10 t=5386513");
+  confere("[vigia] java sdl state=RUNNABLE stack=SDLActivity#nativeRunMain#-2 < SDLMain#run#1000",
+          "[vigia] java sdl state=RUNNABLE stack=SDLActivity#nativeRunMain#-2 < SDLMain#run#1000");
   // e-mail addresses
   confere("[login] user mario.rossi+tv@gmail.com signed in", "[login] user <e-mail> signed in");
   confere("@home and a@b", "@home and a@b");

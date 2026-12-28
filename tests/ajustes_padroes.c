@@ -338,11 +338,47 @@ int main(void) {
   assert(valor[AJ_VIDRO_ESTILO] == 0 && ajustes_vidro_estilo() == 1 && OPCOES[AJ_VIDRO_ESTILO].n == 3);
   assert(!strcmp(CHAVE[AJ_VIDRO_ESTILO], "vidroEstiloLocal") && somenteDesteAparelho(AJ_VIDRO_ESTILO));
   valor[AJ_VIDRO_ESTILO] = 1; assert(ajustes_vidro_estilo() == 2);
-  // Casa (2026-12-26): the Bubble never blurs: the two rows about the blur are greyed and say why, the opacity is not.
+  // Casa (2026-12-27): G631, the glass of the Bubble: Crystal by default (a stored 0), only with the Bubble, handed to gfx in
+  // its own numbering (0 the first Bubble, 1 Crystal, 2 Smoke, 3 Opal). Crystal and Opal blur, so the rows about the blur live.
+  assert(valor[AJ_VIDRO_BOLHA] == 0 && ajustes_vidro_bolha() == 1 && OPCOES[AJ_VIDRO_BOLHA].n == 4);
+  assert(!strcmp(CHAVE[AJ_VIDRO_BOLHA], "vidroBolhaLocal") && somenteDesteAparelho(AJ_VIDRO_BOLHA));
+  assert(ajOpcaoDisponivel(AJ_VIDRO_BOLHA) && !inativa(AJ_VIDRO_BOLHA) && !inativa(AJ_VIDRO_FOSCO));
+  valor[AJ_VIDRO_BOLHA] = 1; assert(ajustes_vidro_bolha() == 3 && !inativa(AJ_VIDRO_FOSCO));
+  valor[AJ_VIDRO_BOLHA] = 3; assert(ajustes_vidro_bolha() == 0 && inativa(AJ_VIDRO_FOSCO));
+  valor[AJ_VIDRO_BOLHA] = 2; assert(ajustes_vidro_bolha() == 2);
+  // Casa (2026-12-27): R84, the country of "Where to watch": automatic by default, this TV's, every row starts with an ISO code of its own.
+  assert(valor[AJ_ONDE_PAIS] == 0 && !ajustes_onde_pais()[0] && somenteDesteAparelho(AJ_ONDE_PAIS) && !strcmp(CHAVE[AJ_ONDE_PAIS], "ondePaisLocal"));
+  { int p, q;
+    for (p = 1; p < AJ_N_ONDE_PAIS; p++) {
+      const char *s = V_ONDE_PAIS[p];
+      assert(s[0] >= 'A' && s[0] <= 'Z' && s[1] >= 'A' && s[1] <= 'Z' && !strncmp(s + 2, " \xC2\xB7 ", 4) && strncmp(s, "UK", 2));
+      for (q = 1; q < p; q++) assert(strncmp(s, V_ONDE_PAIS[q], 2));
+      valor[AJ_ONDE_PAIS] = p; assert(!strncmp(ajustes_onde_pais(), s, 2));
+    } }
+  valor[AJ_ONDE_PAIS] = 0;
+  // Casa (2026-12-27): R82, OK on the poster opens the trailer: off by default, this TV's, only where the poster's trailer plays.
+  assert(!ajustes_ok_trailer() && somenteDesteAparelho(AJ_OK_TRAILER) && !strcmp(CHAVE[AJ_OK_TRAILER], "okTrailerLocal"));
+  { const int era = valor[AJ_FOCO_TRAILER];
+    valor[AJ_FOCO_TRAILER] = AJ_TRAILER_CARTAZ_DESLIGADO; assert(inativa(AJ_OK_TRAILER) && uxRequisito(AJ_OK_TRAILER) == AJ_FOCO_TRAILER);
+    valor[AJ_FOCO_TRAILER] = AJ_TRAILER_CARTAZ_CARD; assert(!inativa(AJ_OK_TRAILER));
+    valor[AJ_OK_TRAILER] = 0; assert(ajustes_ok_trailer());
+    valor[AJ_OK_TRAILER] = 1; valor[AJ_FOCO_TRAILER] = era; }
+  // Casa (2026-12-27): R85, the date in the clock pill: off by default, of this TV, and nothing without the clock.
+  assert(!ajustes_relogio_data() && somenteDesteAparelho(AJ_RELOGIO_DATA) && !strcmp(CHAVE[AJ_RELOGIO_DATA], "relogioDataLocal"));
+  { int era = valor[AJ_RELOGIO];
+    valor[AJ_RELOGIO] = 1; assert(inativa(AJ_RELOGIO_DATA) && uxRequisito(AJ_RELOGIO_DATA) == AJ_RELOGIO);
+    valor[AJ_RELOGIO] = 0; assert(!inativa(AJ_RELOGIO_DATA));
+    valor[AJ_RELOGIO_DATA] = 0; assert(ajustes_relogio_data());
+    valor[AJ_RELOGIO_DATA] = 1; valor[AJ_RELOGIO] = era; }
+  // Casa (2026-12-26): a Bubble that never blurs: the two rows about the blur are greyed and say why, the opacity is not.
   assert(inativa(AJ_VIDRO_FOSCO) && inativa(AJ_VIDRO_QUALIDADE) && !inativa(AJ_VIDRO_OPAC) && !inativa(AJ_VIDRO_CONTORNO));
-  assert(uxRequisito(AJ_VIDRO_FOSCO) == AJ_VIDRO_ESTILO && uxRequisito(AJ_VIDRO_QUALIDADE) == AJ_VIDRO_ESTILO);
+  assert(uxRequisito(AJ_VIDRO_FOSCO) == AJ_VIDRO_BOLHA && uxRequisito(AJ_VIDRO_QUALIDADE) == AJ_VIDRO_BOLHA);
+  // Casa (2026-12-26): recording on MDBList needs its key, and the row leads there.
+  assert(!extras_mdblist_tem_chave() && inativa(AJ_MDB_VISTO) && uxRequisito(AJ_MDB_VISTO) == AJ_MDB_CHAVE);
+  assert(strstr(ajudaOpcaoBase(AJ_MDB_VISTO), "MDBList"));
   assert(strstr(ajudaOpcaoBase(AJ_VIDRO_FOSCO), "Bolha") && strstr(ajudaOpcaoBase(AJ_VIDRO_QUALIDADE), "Bolha"));
-  valor[AJ_VIDRO_ESTILO] = 2; assert(ajustes_vidro_estilo() == 0);
+  valor[AJ_VIDRO_BOLHA] = 0;
+  valor[AJ_VIDRO_ESTILO] = 2; assert(ajustes_vidro_estilo() == 0 && !ajOpcaoDisponivel(AJ_VIDRO_BOLHA));
   valor[AJ_VIDRO_ESTILO] = 0;
   assert(OPCOES[AJ_ABERTURA_ESTILO].n == 2 && !strcmp(OPCOES[AJ_ABERTURA_ESTILO].valores[0], "Centro") &&
          !strcmp(OPCOES[AJ_ABERTURA_ESTILO].valores[1], "Canto"));
@@ -408,6 +444,25 @@ int main(void) {
   snprintf(dir, sizeof dir, "%s/nuvio-perfauto-XXXXXX", nvt_dir());
   assert(mkdtemp(dir));
   setenv("NUVIO_DADOS", dir, 1); dados_iniciar(dir);
+  // Casa (2026-12-27): "Stage background" and "Titles in the Mosaic" exist only while something uses that style; the saved
+  // value is kept, and the search does not lead there either.
+  { static AjusteBuscaResultado achados[AJ_N]; int casa = valor[AJ_HOME_LAYOUT], n, i, vis; char cam[600]; FILE *f;
+#define ACHA(qual) (n = ajustes_buscar(rotuloOpcao(qual), achados, AJ_N), vis = 0, i = 0, ({ for (; i < n; i++) vis |= achados[i].op == qual; vis; }))
+    valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_DINAMICA; valor[AJ_PALCO_FUNDO] = PALCO_MONUMENTO;
+    assert(!ajOpcaoDisponivel(AJ_PALCO_FUNDO) && !ajOpcaoDisponivel(AJ_MURAL_TITULOS) && !ACHA(AJ_PALCO_FUNDO) && !ACHA(AJ_MURAL_TITULOS));
+    { int ed = edPerfil; edPerfil = 2; assert(ajOpcaoDisponivel(AJ_PALCO_FUNDO) && ajOpcaoDisponivel(AJ_MURAL_TITULOS)); edPerfil = ed; }   // another profile: its rows are not loaded
+    fil_registrar("org.test_movie_palco", "Row", "Test", "movie", 10);
+    assert(fil_definir_tipo("org.test_movie_palco", FIL_TIPO_PALCO) && ajOpcaoDisponivel(AJ_PALCO_FUNDO) && ACHA(AJ_PALCO_FUNDO));
+    valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_PADRAO; assert(!ajOpcaoDisponivel(AJ_PALCO_FUNDO));   // a Home that does not draw it
+    valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_DINAMICA; fil_definir_tipo("org.test_movie_palco", FIL_TIPO_CARTAZ);
+    assert(!ajOpcaoDisponivel(AJ_PALCO_FUNDO) && valor[AJ_PALCO_FUNDO] == PALCO_MONUMENTO);
+    valor[AJ_COLECAO_EXIBICAO] = VT_LAY_MURAL; assert(ajOpcaoDisponivel(AJ_MURAL_TITULOS) && ACHA(AJ_MURAL_TITULOS));
+    valor[AJ_COLECAO_EXIBICAO] = 0; assert(!ajOpcaoDisponivel(AJ_MURAL_TITULOS));
+    { char nome[48]; snprintf(nome, sizeof nome, VT_ARQUIVO_ESCOLHA, perfis_ativo()); assert(dados_caminho(cam, sizeof cam, nome)); }
+    f = fopen(cam, "w"); assert(f); fprintf(f, "# x\ngroup/folder\t%d\n", VT_LAY_MURAL); fclose(f);
+    SDL_Delay(1100); assert(ajOpcaoDisponivel(AJ_MURAL_TITULOS)); unlink(cam);
+#undef ACHA
+    valor[AJ_HOME_LAYOUT] = casa; valor[AJ_PALCO_FUNDO] = PALCO_CORTINA; }
   snprintf(path, sizeof path, "%s/ajustes.txt", dir);
   FILE *f = fopen(path, "w"); assert(f);
   for (unsigned i = 0; i < sizeof automatic / sizeof *automatic; i++) {
@@ -439,6 +494,19 @@ int main(void) {
     fclose(f); ajustes_dir(dir);
     assert(valor[AJ_VIDRO_CONTORNO] == (outline == 2 ? 0 : outline));
     assert(OPCOES[AJ_VIDRO_CONTORNO].n == 2);
+  }
+  // Casa (2026-12-26): R78, the old episode choices with IMDb migrate and no choice ever turns the IMDb mark on.
+  for (int old = 0; old < 5; old++) {
+    static const int want[] = { 0, 2, 1, 1, 2 };
+    f = fopen(path, "w"); assert(f);
+    fprintf(f, "performanceAutoVersaoLocal 1\nnotaEpisodio %d\n", old);
+    fclose(f); ajustes_dir(dir);
+    assert(valor[AJ_NT_EP] == want[old] && OPCOES[AJ_NT_EP].n == 3);
+    assert(gravar()); ajustes_dir(dir);
+    assert(valor[AJ_NT_EP] == want[old]);
+    valor[AJ_NT_IMDB] = 0;   // on for the title line
+    assert(ajustes_nota_titulo(EX_IMDB) && !ajustes_nota_episodio(EX_IMDB));
+    assert(ajustes_nota_episodio(EX_TMDB) == (want[old] == 1 ? 1 : want[old] == 2 ? 0 : ajustes_nota_titulo(EX_TMDB)));
   }
   // Fresh load records the migration too, before any user edit.
   unlink(path); ajustes_dir(dir);
@@ -496,6 +564,17 @@ int main(void) {
   assert(!strcmp(CHAVE[AJ_PLR_CODEC], "plrCodecLocal") && somenteDesteAparelho(AJ_PLR_CODEC));
   valor[AJ_PLR_FORMATO] = PLR_FMT_OFF; assert(inativa(AJ_PLR_CODEC));
   valor[AJ_PLR_FORMATO] = PLR_FMT_MARCAS; assert(!inativa(AJ_PLR_CODEC));
+  // Casa (2026-12-26): two choices of the same row never read the same. The trailer language had every language after the
+  // second one written "Automático": the list is built at run time and the text was taken from the table.
+  rotulosDeIdioma();
+  for (int i = 0; i < AJ_N; i++) {
+    char um[200], dois[200];
+    if (OPCOES[i].tipo != OP_ESCOLHA) continue;
+    for (int a = 0; a < nValores(i); a++) for (int b = a + 1; b < nValores(i); b++) {
+      uxValorTexto(i, ajOrdemValor(i, a), um, sizeof um); uxValorTexto(i, ajOrdemValor(i, b), dois, sizeof dois);
+      if (!strcmp(um, dois)) { falhas++; printf("FALHOU %s: values %d and %d both read \"%s\"\n", CHAVE[i], a, b, um); }
+    }
+  }
   unlink(path);
   if (falhas) { printf("ajustes_padroes: %d\n", falhas); return 1; }
   puts("ajustes_padroes: ok");

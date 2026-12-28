@@ -108,7 +108,7 @@ void amtui_desenhar(Uint32 agora) {
   y0 = AMTUI_MARGEM;
   plrui_material((GfxRect){ x, y0, AMTUI_W, h }, 36.0f, 1, a);
 
-  { TxtLinha k = txt_linha_corta(TXT_ILHA_SEG, titulo, 243, 242, 239, 255, AMTUI_W - 2 * AMTUI_PAD);
+  { TxtLinha k = txt_linha_corta_crua(TXT_ILHA_SEG, titulo, 243, 242, 239, 255, AMTUI_W - 2 * AMTUI_PAD);
     TxtLinha t = txt_linha(TXT_ILHA_TITULO, i18n("O que os amigos acharam"), 243, 242, 239, 255);
     txt_desenhar_alpha(k, x + AMTUI_PAD, y0 + 34.0f, a * 0.5f);
     txt_desenhar_alpha(t, x + AMTUI_PAD, y0 + 34.0f + k.h + 6.0f, a); }
@@ -152,7 +152,7 @@ void amtui_desenhar(Uint32 agora) {
     // Only recommended (did not comment or watch, as far as is known): the recommendation
     // rises to the main line instead of sitting alone in the small print.
     if (!st[0] && extra[0]) { snprintf(st, sizeof st, "%s", extra); extra[0] = 0; }
-    ln = txt_linha_corta(TXT_ILHA_NOME, am->nome, 243, 242, 239, 255, tw);
+    ln = txt_linha_corta_crua(TXT_ILHA_NOME, am->nome, 243, 242, 239, 255, tw);
     ls = txt_linha_corta(TXT_ILHA_SUB, st, 243, 242, 239, 255, tw);
     le = txt_linha_corta(TXT_ILHA_HORA, extra, 243, 242, 239, 255, tw);
     bloco = ln.h + (st[0] ? 6.0f + ls.h : 0.0f) + (extra[0] ? 6.0f + le.h : 0.0f);

@@ -13,6 +13,7 @@ static const struct { const char *cod, *nome; } NOMES[] = {
   { "pt-br", "Português (BR)" }, { "ptb", "Português (BR)" }, { "br", "Português (BR)" },
   { "en", "Inglês" },     { "eng", "Inglês" },
   { "es", "Espanhol" },   { "spa", "Espanhol" }, { "esp", "Espanhol" },
+  { "es-419", "Espanhol (América Latina)" }, { "es-es", "Espanhol (Espanha)" },   // Casa (2026-12-27): see ling_variante
   { "fr", "Francês" },    { "fre", "Francês" },  { "fra", "Francês" },
   { "de", "Alemão" },     { "ger", "Alemão" },   { "deu", "Alemão" },
   { "it", "Italiano" },   { "ita", "Italiano" },
@@ -51,6 +52,30 @@ static const struct { const char *cod, *nome; } NOMES[] = {
 
 static const char *familia(const char *c, char *buf);
 
+// Casa (2026-12-27): THE TWO SPANISH. A reader from Latin America got the dub from Spain (and the other way round), because
+// every "es" was one language. The variant decides which one is BETTER, never which one is accepted: a preference for one of
+// the two still takes a plain "Spanish", and the other variant when there is nothing else.
+// 'L' = Latin America, 'E' = Spain, 0 = the tag does not say (or it is not Spanish).
+int ling_variante(const char *cod) {
+  static const char *const LAT[] = { "spl", "ea", "es-la", "es-419", "es-mx", "es-ar", "es-co", "es-cl", "es-pe", "es-ve",
+    "es-uy", "es-ec", "es-gt", "es-cr", "es-pa", "es-do", "es-pr", "es-bo", "es-py", "es-hn", "es-sv", "es-ni", "es-cu", "es-us" };
+  static const char *const ESP[] = { "es-es", "spn", "sp" };   // "spn"/"sp" and "spl"/"ea" are the codes of OpenSubtitles
+  char t[8];
+  size_t i;
+  if (!cod || !*cod || strlen(cod) >= sizeof t) return 0;
+  for (i = 0; cod[i]; i++) t[i] = cod[i] == '_' ? '-' : cod[i];
+  t[i] = 0;
+  for (i = 0; i < sizeof LAT / sizeof *LAT; i++) if (!strcasecmp(t, LAT[i])) return 'L';
+  for (i = 0; i < sizeof ESP / sizeof *ESP; i++) if (!strcasecmp(t, ESP[i])) return 'E';
+  return 0;
+}
+// 0 = `pref` names no variant (nothing to compare), 1 = `cod` is the OTHER one, 2 = `cod` does not say, 3 = the one asked for.
+// Only for a `cod` that ling_casa already accepted.
+int ling_variante_nota(const char *cod, const char *pref) {
+  int p = ling_variante(pref), c = p ? ling_variante(cod) : 0;
+  return !p ? 0 : !c ? 2 : c == p ? 3 : 1;
+}
+
 const char *ling_nome(const char *c) {
   int i;
   if (!c || !*c) return "";
@@ -70,7 +95,7 @@ const char *ling_nome(const char *c) {
   // the "jp"/"cz"/"du" of the Samsung player): the name of the FAMILY. Before, the
   // uppercase code ("JP", "CZ") came out on the track sheet of the .tpk (#269).
   { char fb[8];
-    const char *f = familia(c, fb);
+    const char *f = ling_variante(c) == 'L' ? "es-419" : ling_variante(c) == 'E' ? "es-es" : familia(c, fb);
     for (i = 0; i < NOMES_N; i++)
       if (!strcasecmp(f, NOMES[i].cod)) return NOMES[i].nome; }
   { static char cx[4][16]; static int giro;
@@ -110,7 +135,7 @@ static const char *familia(const char *c, char *buf) {
     // OpenSubtitles codes ("pb" Brazilian Portuguese, "ea" Latin American Spanish,
     // "ze" bilingual Chinese).
     { "chs","zh" },{ "cht","zh" },{ "zht","zh" },{ "zhe","zh" },{ "ze","zh" },
-    { "pb","pt" },{ "ptbr","pt" },{ "spn","es" },{ "ea","es" },
+    { "pb","pt" },{ "ptbr","pt" },{ "spn","es" },{ "ea","es" },{ "spl","es" },{ "sp","es" },
     // The Samsung .tpk player (Tizen.Multimedia GetLanguageCode) returns these in place of ISO 639-1. MEASURED in the log (p2p-20, MKV with 41
     // subtitles): ja->"jp", cs->"cz", nl->"du", el->"gr", id->"in", ms->"ma".
     // None of them is an ISO code of another language.
@@ -141,13 +166,15 @@ static const char *familia(const char *c, char *buf) {
 // STRENGTH of the match (#429 + review #205): 1 = same family (or identical tag), 0 = matches only through the "hbs"/"sh" group rule, -1 = no match.
 // Whoever chooses a track ranks it: an EXACT family match (hr/sr/bs requested and
 // offered) wins over a track tagged with the joint code.
+// Casa (2026-12-27): with a preference for one of the two Spanish: 2 = that one, 1 = plain Spanish, 0 = the other one.
+#define LING_FORCA_MAX 2
 static int ling_casa_forca(const char *codigo, const char *pref) {
   if (!pref || !*pref) return 1;
   if (!codigo || !*codigo) return -1;
-  if (!strcasecmp(codigo, pref)) return 1;
   { char a[8], b[8];
     const char *fa = familia(codigo, a), *fb = familia(pref, b);
-    if (!strcasecmp(fa, fb)) return 1;
+    if (!strcasecmp(fa, fb)) { int v = ling_variante_nota(codigo, pref); return v ? v - 1 : 1; }
+    if (!strcasecmp(codigo, pref)) return 1;
     if (!strcmp(fa, "sh") || !strcmp(fb, "sh")) {
       const char *o = !strcmp(fa, "sh") ? fb : fa;
       return !strcmp(o, "hr") || !strcmp(o, "sr") || !strcmp(o, "bs") ? 0 : -1;
@@ -201,6 +228,7 @@ const char *ling_selo(const char *cod) {
   if (!strcasecmp(cod, "pob") || !strcasecmp(cod, "pt-br") || !strcasecmp(cod, "pt_br") ||
       !strcasecmp(cod, "ptb") || !strcasecmp(cod, "br") || !strcasecmp(cod, "pb") ||
       !strcasecmp(cod, "ptbr")) return "PT-BR";
+  if (ling_variante(cod) == 'L') return "ES-LA";   // Casa (2026-12-27)
   f = familia(cod, fam);
   for (k = 0; f[k] && k < 2; k++) d[k] = (char)(f[k] >= 'a' && f[k] <= 'z' ? f[k] - 32 : f[k]);
   d[k] = 0;
@@ -209,10 +237,13 @@ const char *ling_selo(const char *cod) {
 
 // How well `cod` serves the preference `pref`: 0 does not match, 2 same family, 3 the best
 // (Portuguese: Brazilian beats European; the rest: same code).
+// Casa (2026-12-27): with a preference for one of the two Spanish: 3 that one, 2 plain Spanish, 1 the other one.
 int ling_afinidade(const char *cod, const char *pref) {
   if (!pref || !*pref) return 1;
   if (!cod || !*cod || !ling_casa(cod, pref)) return 0;
   { char fam[8];
+    int v = ling_variante_nota(cod, pref);
+    if (v) return v;
     if (!strcmp(familia(pref, fam), "pt")) return !strcmp(ling_selo(cod), "PT-BR") ? 3 : 2; }
   return !strcasecmp(cod, pref) ? 3 : 2;
 }
@@ -350,7 +381,9 @@ static const char *OPCOES_COD[] = {
   // #429 (2.0.6): Croatian, Serbian and Bosnian, added AT THE END by the rule
   // above. They sit outside the alphabetical order on purpose: the order is
   // compatibility, not aesthetics.
-  "hr", "sr", "bs"
+  "hr", "sr", "bs",
+  // Casa (2026-12-27): the two Spanish (ling_variante). "es" above stays "any Spanish".
+  "es-419", "es-ES"
 };
 // LING_OPC_ORIGINAL is the index of the "~": fixed for compatibility with every
 // ajustes.txt already saved (see the comment above). The new languages go
@@ -461,7 +494,10 @@ static const struct { const char *radical, *cod; } NOME_IDIOMA[] = {
   { "brazil", "pob" }, { "brasil", "pob" }, { "portugu", "por" },
   { "english", "eng" }, { "ingl", "eng" },
   { "spanish", "spa" }, { "espa\xc3\xb1ol", "spa" }, { "espanol", "spa" }, { "espanhol", "spa" },
-  { "castellano", "spa" }, { "castilian", "spa" },
+  // Casa (2026-12-27): the variant, when the name says it (ling_variante). "Spanish (Latin)" and "Spanish (European)" are
+  // in ling_do_nome: alone, those words belong to other languages too.
+  { "castellano", "es-es" }, { "castilian", "es-es" }, { "spain", "es-es" }, { "espa\xc3\xb1" "a", "es-es" },
+  { "latino", "es-419" }, { "latin americ", "es-419" }, { "latam", "es-419" }, { "hispanoam", "es-419" }, { "mexic", "es-419" },
   { "french", "fre" }, { "fran", "fre" },      // Français, Francês
   { "german", "ger" }, { "deutsch", "ger" }, { "alem", "ger" },   // Alemão, German
   { "italian", "ita" }, { "japanese", "jpn" }, { "japon", "jpn" },
@@ -484,13 +520,21 @@ static const struct { const char *radical, *cod; } NOME_IDIOMA[] = {
   { "estonian", "est" }, { "latvian", "lav" }, { "lithuanian", "lit" }, { "icelandic", "isl" },
 };
 
+// Casa (2026-12-27): these say where, not which language: "Portuguese (Latin America)" is Portuguese.
+static int soLugar(const char *radical) {
+  return !strcmp(radical, "latin americ") || !strcmp(radical, "latam") || !strcmp(radical, "mexic") || !strcmp(radical, "spain");
+}
+
 const char *ling_do_nome(const char *nome) {
-  const char *achado = NULL;
+  const char *achado = NULL, *lugar = NULL;
   size_t i;
+  int lat = 0, esp = 0;
   if (!nome || !*nome) return NULL;
   for (i = 0; i < sizeof NOME_IDIOMA / sizeof *NOME_IDIOMA; i++) {
     const char *c = NOME_IDIOMA[i].cod;
     if (!temRadical(nome, NOME_IDIOMA[i].radical)) continue;
+    if (ling_variante(c) == 'L') lat = 1; else if (ling_variante(c) == 'E') esp = 1;
+    if (soLugar(NOME_IDIOMA[i].radical)) { lugar = c; continue; }
     if (!achado) { achado = c; continue; }
     // "Brazilian Portuguese": same family, the more specific one stays (pob).
     char fa[8], fc[8];
@@ -500,10 +544,30 @@ const char *ling_do_nome(const char *nome) {
     }
     return NULL;    // two different languages in the name: it cannot be told which
   }
+  if (!achado) achado = lugar;
+  { char fa[8];
+    if (achado && !strcmp(familia(achado, fa), "es")) {
+      if (temRadical(nome, "latin") || strstr(nome, "(LA)")) lat = 1;
+      if (temRadical(nome, "europe")) esp = 1;
+      return lat == esp ? "spa" : lat ? "es-419" : "es-es";
+    } }
   return achado;
 }
 
+// Casa (2026-12-27): "Latino" tagged "spa" is the same language, but only the name says which of the two it is.
+int ling_nome_vence(const char *peloNome, const char *etiqueta) {
+  if (!peloNome) return 0;
+  if (!etiqueta || !etiqueta[0] || !ling_casa(peloNome, etiqueta)) return 1;
+  return ling_variante(peloNome) && ling_variante(peloNome) != ling_variante(etiqueta);
+}
+
 // ------------------------------------------------------------ legenda automatica
+
+// Casa (2026-12-27): the file's own subtitle comes before the addons' one, but not when it is the OTHER Spanish: whoever
+// asked for the Latin one gets it from an addon first, and the one from Spain only if nobody has it.
+static int outraVariante(const char *cod, const char *pref) {
+  return ling_casa(cod, pref) && ling_variante_nota(cod, pref) == 1;
+}
 
 int ling_legenda_auto(const char *pref,
                       const char *const *emb, int nEmb, int embFechado,
@@ -519,17 +583,20 @@ int ling_legenda_auto(const char *pref,
   // Two passes (#205): whoever asked for "hr" prefers the "hr" track over an "hbs" that
   // merely serves: the EXACT family match comes before the group.
   { int forca;
-    for (forca = 1; forca >= 0; forca--)
+    for (forca = LING_FORCA_MAX; forca >= 0; forca--)
       for (i = 0; i < nEmb; i++)
-        if (emb[i] && emb[i][0] && ling_casa_forca(emb[i], pref) == forca) return i; }
+        if (emb[i] && emb[i][0] && ling_casa_forca(emb[i], pref) == forca && !outraVariante(emb[i], pref)) return i; }
   // Embedded languages may still arrive (the MKV probe has not returned): skipping
   // to the addon now would swap the file's right subtitle for an outside one.
   if (!embFechado) return LING_AUTO_ESPERA;
   { int forca;
-    for (forca = 1; forca >= 0; forca--)
+    for (forca = LING_FORCA_MAX; forca >= 0; forca--)
       for (i = 0; i < nAdd; i++)
-        if (add[i] && add[i][0] && ling_casa_forca(add[i], pref) == forca) return nEmb + i; }
-  return addFechado ? LING_AUTO_NADA : LING_AUTO_ESPERA;
+        if (add[i] && add[i][0] && ling_casa_forca(add[i], pref) == forca && !outraVariante(add[i], pref)) return nEmb + i; }
+  if (!addFechado) return LING_AUTO_ESPERA;
+  for (i = 0; i < nEmb; i++) if (emb[i] && emb[i][0] && outraVariante(emb[i], pref)) return i;
+  for (i = 0; i < nAdd; i++) if (add[i] && add[i][0] && outraVariante(add[i], pref)) return nEmb + i;
+  return LING_AUTO_NADA;
 }
 
 int ling_legenda_auto_tipo(const char *pref, const char *audio, int forcadaAuto,
@@ -542,7 +609,7 @@ int ling_legenda_auto_tipo(const char *pref, const char *audio, int forcadaAuto,
   // type the exact family match comes before the group (#205).
   if (forcadaAuto && audio && *audio && ling_casa(audio, pref)) {
     for (passo = 0; passo < 2; passo++)
-      for (forca = 1; forca >= 0; forca--)
+      for (forca = LING_FORCA_MAX; forca >= 0; forca--)
         for (i = 0; i < nEmb; i++) {
           int t = tipoEmb ? tipoEmb[i] : LING_LEG_COMUM;
           if (t != (passo ? LING_LEG_LETREIROS : LING_LEG_FORCADA)) continue;
@@ -554,16 +621,24 @@ int ling_legenda_auto_tipo(const char *pref, const char *audio, int forcadaAuto,
   // The full one: common/complete first, SDH only if there is no other, and, within
   // each type, the exact family before the "hbs" group.
   for (passo = 0; passo < 2; passo++)
-    for (forca = 1; forca >= 0; forca--)
+    for (forca = LING_FORCA_MAX; forca >= 0; forca--)
       for (i = 0; i < nEmb; i++) {
         int t = tipoEmb ? tipoEmb[i] : LING_LEG_COMUM;
         if (t == LING_LEG_FORCADA || t == LING_LEG_LETREIROS) continue;
         if ((t == LING_LEG_SDH) != passo) continue;
-        if (emb[i] && emb[i][0] && ling_casa_forca(emb[i], pref) == forca) return i;
+        if (emb[i] && emb[i][0] && ling_casa_forca(emb[i], pref) == forca && !outraVariante(emb[i], pref)) return i;
       }
   if (!embFechado) return LING_AUTO_ESPERA;
-  for (forca = 1; forca >= 0; forca--)
+  for (forca = LING_FORCA_MAX; forca >= 0; forca--)
     for (i = 0; i < nAdd; i++)
-      if (add[i] && add[i][0] && ling_casa_forca(add[i], pref) == forca) return nEmb + i;
-  return addFechado ? LING_AUTO_NADA : LING_AUTO_ESPERA;
+      if (add[i] && add[i][0] && ling_casa_forca(add[i], pref) == forca && !outraVariante(add[i], pref)) return nEmb + i;
+  if (!addFechado) return LING_AUTO_ESPERA;
+  for (passo = 0; passo < 2; passo++)
+    for (i = 0; i < nEmb; i++) {
+      int t = tipoEmb ? tipoEmb[i] : LING_LEG_COMUM;
+      if (t == LING_LEG_FORCADA || t == LING_LEG_LETREIROS || (t == LING_LEG_SDH) != passo) continue;
+      if (emb[i] && emb[i][0] && outraVariante(emb[i], pref)) return i;
+    }
+  for (i = 0; i < nAdd; i++) if (add[i] && add[i][0] && outraVariante(add[i], pref)) return nEmb + i;
+  return LING_AUTO_NADA;
 }

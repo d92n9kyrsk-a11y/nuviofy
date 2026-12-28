@@ -479,26 +479,27 @@ int main(int argc, char **argv) {
   CONFERE(alvosDoMenu(&caixa, lin) == 5 && epcoment_quantidade() == 0, "empty episode omits Comments row");
   CONFERE(epRequests == 2 && epRatings == 2, "one comments/ratings fetch per opened episode");
   voltar(); quadros(60);
-  CONFERE(ajustes_nota_episodio(EX_IMDB) && !ajustes_nota_episodio(EX_TRAKT) &&
-          !ajustes_nota_episodio(EX_TMDB), "notaEpisodio=1 selects only IMDb badges");
+  // Casa (2026-12-26): episodes never carry the IMDb mark (R78); an old "IMDb only" choice reads as off.
+  CONFERE(!ajustes_nota_episodio(EX_IMDB) && !ajustes_nota_episodio(EX_TRAKT) &&
+          !ajustes_nota_episodio(EX_TMDB), "old notaEpisodio=1 (IMDb) becomes off");
   CatEp scored = *cat_episodio(0, 5);
   scored.notaImdb = 87; scored.nota=76;
   cat_definir_episodios(0, &scored, 1);
   espImdb = 0; espNota = "8,7"; espNotaEstilo = -1;
   desenhaEpisodio((GfxRect){96, 350, 560, 580}, 0, 1, 1, SDL_GetTicks());
-  CONFERE(espImdb && espNotaEstilo >= 0, "selected IMDb episode badge appears on card");
+  CONFERE(!espImdb && espNotaEstilo < 0, "the add-on's rating never shows under the IMDb mark on the card");
   espNota = NULL;
   epcoment_abrir(IMDB_SERIE, scored.temporada, scored.episodio);
   epImdbLabels = epImdbScores = 0;
   epcoment_desenhar((GfxRect){1000, 350, 676, 624}, 1);
-  CONFERE(epImdbScores, /* the IMDb logo replaced the text label */ "selected IMDb episode score appears in review panel");
+  CONFERE(!epImdbScores, "the add-on's rating never shows under the IMDb mark in the review panel");
   char settingsPath[700]; snprintf(settingsPath,sizeof settingsPath,"%s/ajustes.txt",dados_dir());
   FILE *settings=fopen(settingsPath,"w"); assert(settings);
   fputs("notaEpisodio 3\n",settings); fclose(settings); ajustes_dir(dados_dir());
-  CONFERE(ajustes_nota_episodio(EX_IMDB) && ajustes_nota_episodio(EX_TMDB),"both episode sources selected");
+  CONFERE(!ajustes_nota_episodio(EX_IMDB) && ajustes_nota_episodio(EX_TMDB),"old IMDb + TMDB keeps TMDB");
   espNota="7,6"; espNotaEstilo=-1;
   desenhaEpisodio((GfxRect){96,350,560,580},0,1,1,SDL_GetTicks());
-  CONFERE(espNotaEstilo>=0,"selected TMDB episode rating appears alongside IMDb");
+  CONFERE(espNotaEstilo>=0,"selected TMDB episode rating appears");
   epcoment_abrir(IMDB_SERIE, scored.temporada, scored.episodio);
   glBindFramebuffer(GL_FRAMEBUFFER, fbo); glClearColor(.04f,.04f,.05f,1); glClear(GL_COLOR_BUFFER_BIT);
   epcoment_desenhar((GfxRect){1000, 350, 676, 624}, 1);

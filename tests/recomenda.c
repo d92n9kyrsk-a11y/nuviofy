@@ -120,6 +120,7 @@ static void simularArranque(void) {
 }
 #endif
 
+#define assert_social(c) do { if (!(c)) { printf("social features not on: %s\n", #c); return 2; } } while (0)
 int main(void) {
   const char *dir = getenv("NUVIO_DADOS");
 #ifndef REC_TESTE_SEM_URL
@@ -139,6 +140,8 @@ int main(void) {
            dados_dir(), dir);
     return 2;
   }
+  // Casa (2026-12-28): the social features are off by default in Nuviofy (AJ_SOCIAL): with them off nothing here would run.
+  assert_social(dados_gravar("ajustes.txt", "socialLocal 0\n")); ajustes_dir(dados_dir()); assert_social(ajustes_social());
 
 #ifdef REC_TESTE_SEM_URL
   // PACKAGE WITHOUT NUVIO_REC_URL: the whole function has to be invisible, and "invisible" here means that

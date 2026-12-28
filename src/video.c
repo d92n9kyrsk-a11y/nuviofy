@@ -2047,7 +2047,7 @@ static void *lerMkv(void *arg) {
                  : (m->idioma[0] && strcmp(m->idioma, "und")) ? m->idioma : "");
         // THE NAME SAYS ANOTHER LANGUAGE: "Português" tagged eng is common in a re-mastered release, and whoever chooses from the list reads the name. Only when the name states
         // ONE language in full (ling_do_nome); otherwise the file's tag stays.
-        if (peloNome && (!id[0] || !ling_casa(peloNome, id))) {
+        if (ling_nome_vence(peloNome, id)) {
           printf("[mkv]   tv[%d]: nome \"%s\" diz %s, etiqueta diz %s: vale o nome\n", i,
                  m->nome, peloNome, id[0] ? id : "-");
           snprintf(id, sizeof id, "%s", peloNome);

@@ -104,19 +104,19 @@ static void misura(const char *dir) {
         k = NOMES[op] + 3; rot = i18n(rotuloOpcao(op)); tipo = ajTipo(op); n = tipo == AJL_ACAO ? 0 : nValores(op);
         misAjuda(k, i18n(ajudaOpcao(op)));
         if (NUV_PRV_TEM && misLinhas(TXT_LOG_T34, rot, NUV_PRV_W, 44.0f) > nuvNomeLinhas(NUV_PRV_W)) misDiz(3, "name", k, misLinhas(TXT_V2_26, rot, NUV_PRV_W, 31.0f), 3, rot);
+        if (tipo != AJL_TOG && tipo != AJL_ACAO) larg = nuvValorLargura(op, NULL);   // Casa (2026-12-27): the screen's own measure and rule
         for (v = 0; v < n; v++) {
           char b[200]; float w;
-          if (n > 12 && v > 2 && v < n - 1) continue;
-          uxValorTexto(op, ajOrdemValor(op, v), b, sizeof b); w = txt_largura(TXT_V3_VAL, b); if (w > larg) larg = w;
+          uxValorTexto(op, ajOrdemValor(op, v), b, sizeof b);
           if (tipo != AJL_TOG) {
-            if (!NUV_GRANDE) misDiz(4, "value-row", k, txt_largura(TXT_V3_SUB, b), r - 52.0f - 64.0f - 16.0f, b);
+            if (!NUV_GRANDE && nuvValorSotto(op, NULL, &w)) misDiz(4, "value-row", k, txt_largura(TXT_V3_SUB, b), r - 52.0f - 64.0f - 16.0f, b);
             if (nuvVidroServe(op)) misDiz(5, "value-window", k, txt_largura(TXT_V2_28, b), NUV_VD_W - 48.0f - 104.0f, b);
           }
           if (NUV_PRV_TEM && nuvCenaLarg(NUV_PRV_W) > 0 && n > 1) { q = n > DM_MAX ? DM_MAX : n; w = NUV_PRV_W - 18.0f * q - 24.0f - 120.0f; if (txt_largura(TXT_V2_28, b) > w) { if (misLinhas(TXT_V2_24, b, w, 28.0f) > 2) w += 120.0f; misDiz(6, "value-scene", k, misLinhas(TXT_V2_24, b, w, 28.0f), 2, b); misPalavra(6, "value-scene-word", k, TXT_V2_24, b, w); } }
         }
         { float cauda = tipo == AJL_TOG ? nuvInterruptor(op, 1000, 500, 1, 0.0f) : 30.0f; int duas = 0;
           if (tipo != AJL_TOG && larg > 0) {
-            duas = larg > 240.0f || txt_largura(TXT_V3_LN, rot) > r - 52.0f - 30.0f - larg - 46.0f - 16.0f;
+            duas = nuvValorSotto(op, NULL, &larg);
             cauda += duas ? 34.0f : larg + 46.0f;
           } else if (tipo == AJL_ACAO) duas = 1;   // the state can always be there
           max = r - 52.0f - cauda - 16.0f;

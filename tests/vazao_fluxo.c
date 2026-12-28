@@ -35,12 +35,9 @@ int main(int argc, char **argv) {
   diagnostico_iniciar();
   d.intro = 0;
 
-  // 1. From the goal screen's button: down + OK.
-  { SDL_Event e;
-    memset(&e, 0, sizeof e);
-    e.type = SDL_KEYDOWN;
-    e.key.keysym.sym = SDLK_DOWN; diagnostico_evento(&e);
-    e.key.keysym.sym = SDLK_RETURN; diagnostico_evento(&e); }
+  // 1. Straight from the function: on the TV the goal screen has no "speed test" button any more (2026-12-27), the test is
+  // its own row in the settings (step 4 opens it from there).
+  iniciarVazao();
   assert(vz.aberto && atomic_load(&vz.estado) == 1);
   esperar(40000);
   assert(atomic_load(&vz.estado) == 2);

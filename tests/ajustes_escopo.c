@@ -468,19 +468,33 @@ static void gate(void) {
   assert(pfFase == 1 && !edPerfil);
   pfPinCancelado(); assert(!pfPend && !edPerfil);
   // A late verification result cannot authorize a new visit.
-  admPerfil = 1; atomic_store(&admEstado, 2); pfSaida(); pfRecolher();
+  pfExigirAdmin(PA_EDITAR, 2);
+  admPerfil = 1; admPedido = pfPedido; atomic_store(&admEstado, 2); pfSaida(); pfRecolher();
   assert(!pfAdminOk && !edPerfil);
+  // B63: nor another request, asked in the new visit while the old answer was on its way.
+  pfEntrada(); pfExigirAdmin(PA_EDITAR, 2);
+  admPerfil = 1; admPedido = pfPedido; atomic_store(&admEstado, 1);
+  pfSaida(); pfEntrada(); pfExigirAdmin(PA_INFANTIL, 3);
+  atomic_store(&admEstado, 2); pfRecolher();
+  assert(!pfAdminOk && !edPerfil && !perfil_infantil(3) && pfPend == PA_INFANTIL);
+  pfPinCancelado();
   perfis_teste_definir(nomes, NULL, 3, 3);
   assert(perfil_infantil_definir(3, 1) && perfil_ajustes_travar(3, 1));
   pfEntrada(); pfVigiar();
   assert(pfTela == PF_BLOQUEIO);
   pfExigirAdmin(PA_EDITAR, 2); assert(!pfPend && !edPerfil);
-  pfMudarInfantil(0); assert(perfil_infantil_ativo() && !pfPend);
+  pfExigirAdmin(PA_INFANTIL, 3); assert(!pfPend);   // still nothing but switching itself off
+  // B63 (2026-12-27): a kids profile switches itself off, but only against the PIN.
+  pfMudarInfantil(0); assert(perfil_infantil_ativo() && pfPend == PA_COMUM && pfFase == 2);
+  pfDigitado("0000"); assert(perfil_infantil_ativo() && !pfPend);
+  pfMudarInfantil(0); pfPinCancelado(); assert(perfil_infantil_ativo() && !pfPend);
   pfEvento(SDLK_ESCAPE); assert(sair); sair = 0;
   pfExigirAdmin(PA_DESBLOQ, 0); pfDigitado("0000");
   assert(pfTravado());
   pfExigirAdmin(PA_DESBLOQ, 0); pfDigitado("4821");
   assert(!pfTravado());
+  // The PIN given to open the Settings for the child does not switch the kids profile off by itself.
+  pfMudarInfantil(0); assert(perfil_infantil_ativo() && pfPend == PA_COMUM); pfPinCancelado();
   pfSaida(); pfEntrada(); assert(pfTravado());
   pfAbrir();
   int n = pfLinhas(linhas);
@@ -488,6 +502,48 @@ static void gate(void) {
     assert(linhas[i].id != PL_EDITAR_OUTRO && linhas[i].id != PL_COPIAR && linhas[i].id != PL_INFANTIL);
   pfSaida(); perfil_infantil_esquecer();
   perfis_teste_definir(nomes, NULL, 3, 1);
+}
+
+// B63: one profile only, the main one. "Kids profile" went on and had no way back.
+static void umSoPerfil(void) {
+  static const char *const nomes[] = { "Admin" };
+  static const int comPin[] = { 1 };
+  perfis_teste_definir(nomes, NULL, 1, 1);
+  perfil_infantil_esquecer();
+  admin_pin_esquecer();
+  pfEntrada();
+  pfMudarInfantil(1);
+  assert(pfFase == 3 && pfDigitado("4821") == 1);
+  pfDigitado("4821");
+  assert(perfil_infantil_ativo() && !perfil_ajustes_travados(1));
+  pfMudarInfantil(0);                                    // same visit: the PIN is asked again
+  assert(perfil_infantil_ativo() && pfFase == 2);
+  pfDigitado("4821");
+  assert(!perfil_infantil_ativo() && !perfil_ajustes_travados(1));
+  // Already stuck before this version, with the Settings locked too.
+  assert(perfil_infantil_definir(1, 1) && perfil_ajustes_travar(1, 1));
+  pfSaida(); pfEntrada(); assert(pfTravado());
+  pfExigirAdmin(PA_DESBLOQ, 0); pfDigitado("4821"); assert(!pfTravado());
+  pfMudarInfantil(0); pfDigitado("4821");
+  assert(!perfil_infantil_ativo() && !perfil_ajustes_travados(1));
+  // The PIN was the account's and it was removed there: the main profile creates one.
+  assert(perfil_infantil_definir(1, 1));
+  admin_pin_esquecer();
+  pfSaida(); pfEntrada();
+  pfMudarInfantil(0); assert(pfFase == 3 && pfDigitado("9021") == 1);
+  pfDigitado("9021"); assert(!perfil_infantil_ativo());
+  // The PIN of the main profile on the account comes first, as for every other action.
+  perfis_teste_definir(nomes, comPin, 1, 1);
+  assert(perfil_infantil_definir(1, 1));
+  pfSaida(); pfEntrada();
+  pfMudarInfantil(0); assert(pfFase == 1 && pfPend == PA_COMUM);
+  admPerfil = 1; admPedido = pfPedido; atomic_store(&admEstado, 3); pfRecolher(); assert(perfil_infantil_ativo() && !pfPend);
+  pfMudarInfantil(0);
+  admPerfil = 1; admPedido = pfPedido; atomic_store(&admEstado, 1);
+  pfSaida(); pfEntrada(); pfMudarInfantil(0);            // out and back in: the answer is for the visit before
+  atomic_store(&admEstado, 2); pfRecolher(); assert(perfil_infantil_ativo() && pfPend == PA_COMUM);
+  admPerfil = 1; admPedido = pfPedido; atomic_store(&admEstado, 2); pfRecolher(); assert(!perfil_infantil_ativo());
+  pfSaida(); perfil_infantil_esquecer(); admin_pin_esquecer();
 }
 
 static void infantil(void) {
@@ -527,6 +583,7 @@ int main(void) {
   admin();
   infantil();
   gate();
+  umSoPerfil();
   puts("ajustes_escopo: tudo ok");
   return 0;
 }

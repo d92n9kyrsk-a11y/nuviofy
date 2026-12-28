@@ -20,6 +20,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef GL_UNPACK_ROW_LENGTH
+#define GL_UNPACK_ROW_LENGTH 0x0CF2   // GLES 3 and desktop GL: the GLES 2 headers do not name it
+#endif
 static GLuint shotArteTex;
 static int    shotArteFeito;
 

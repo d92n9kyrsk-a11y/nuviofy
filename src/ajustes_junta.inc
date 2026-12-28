@@ -51,6 +51,7 @@ static int ajLinhaDe(int op) {
     case AJ_DEBRID_TB_TESTAR: return AJ_DEBRID_TB;
     case AJ_DEBRID_PM_TESTAR: return AJ_DEBRID_PM;
     case AJ_DEBRID_AD_TESTAR: return AJ_DEBRID_AD;
+    case AJ_OPERA_FAIXA: case AJ_HERO_RIQUADRO: return AJ_HERO_SCORRI;   // Casa (2026-12-27)
     default: return op;
   }
 }

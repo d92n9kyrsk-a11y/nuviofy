@@ -105,6 +105,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_POSTER_TESTAR: return "aj_image";
     case AJ_HERO_TRAILER: return "aj_clapperboard";
     case AJ_FOCO_TRAILER: return "aj_clapperboard";
+    case AJ_OK_TRAILER: return "aj_clapperboard";   // Casa (2026-12-27)
     case AJ_DET_TRAILER_AUTO: return "aj_clapperboard";
     case AJ_TRAILER_ZOOM_TPK: return "aj_clapperboard";
     case AJ_DET_TRAILER: return "aj_clapperboard";
@@ -271,10 +272,12 @@ static const char *ajVisualIcone(int op) {
     case AJ_AUDIO_NOITE: return "aj_volume-2";   // Casa (2026-12-21)
     case AJ_BRILHO_PLAYER: case AJ_HDR_UI: return "aj_sun-dim";
     case AJ_MANTER_VIDEO: return "aj_memory-stick";
-    case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_RELOGIO_PLAYER: return "aj_clock";   // Casa (2026-12-21): + clock during playback
+    case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_RELOGIO_PLAYER: return "aj_clock";
+    case AJ_RELOGIO_DATA: return "aj_calendar";   // Casa (2026-12-27): R85
+      // Casa (2026-12-21): + clock during playback
     case AJ_VIDRO_CONTORNO: case AJ_FOCO_ACENTO: return "aj_layers";
     case AJ_VIDRO_OPAC: return "aj_layers";
-    case AJ_SUAVIZAR_DEGRADES: case AJ_VIDRO_FOSCO: case AJ_VIDRO_QUALIDADE: case AJ_VIDRO_ESTILO: return "aj_layers";   // Casa (2026-12-24): + style
+    case AJ_SUAVIZAR_DEGRADES: case AJ_VIDRO_FOSCO: case AJ_VIDRO_QUALIDADE: case AJ_VIDRO_ESTILO: case AJ_VIDRO_BOLHA: return "aj_layers";   // Casa (2026-12-24): + style
     case AJ_XTREAM_SERVIDOR: return "aj_server";
     case AJ_XTREAM_USUARIO: return "aj_server";
     case AJ_XTREAM_SENHA: return "aj_server";
@@ -306,11 +309,12 @@ static const char *ajVisualIcone(int op) {
     case AJ_SYNC: return "aj_cloud";
     case AJ_GUIA_FONTES: return "aj_link";   // Casa (2026-12-22)
     case AJ_CW_FORMA_OPERA: return "aj_rotate-ccw-clock";   // Casa (2026-12-22)
-    case AJ_OPERA_FAIXA: return "aj_layout-dashboard";   // Casa (2026-12-22)
     case AJ_CANAIS_HOME: return "aj_tv-minimal-play";   // Casa (2026-12-22)
-    case AJ_HERO_RIQUADRO: return "aj_layout-dashboard";   // Casa (2026-12-22)
+    case AJ_HERO_SCORRI: return "aj_panel-top";   // Casa (2026-12-27)
+    case AJ_CARTAZ_FOCO: return "aj_maximize-2";   // Casa (2026-12-27)
     case AJ_AVISOS_RELOGIO: return "aj_bell";   // Casa (2026-12-22)
     case AJ_CANAL_TV: return "aj_tv-minimal-play";   // Casa (2026-12-22)
+    case AJ_ONDE_PAIS: return "aj_globe";   // Casa (2026-12-27)
     case AJ_POPULARES: return "aj_layout-list";   // Casa (2026-12-22)
     case AJ_COPIAR_TV: return "aj_download";   // Casa (2026-12-21): R44
     case AJ_ADDONS: return "aj_user-round";
@@ -366,7 +370,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_APOIAR: return "aj_heart";
     case AJ_VERSAO_I: return "aj_info";
     case AJ_ATUALIZAR: return "aj_download";
-    case AJ_CANAL_ATUAL: return "aj_sparkles";   // Casa (2026-12-14)
+    case AJ_CANAL_ATUAL: case AJ_NOVIDADES_MARCAR: return "aj_sparkles";   // Casa (2026-12-14)
     case AJ_AVISO_LEGAL: return "aj_file-text";
     case AJ_VER_REGISTRO: return "aj_scroll-text";
     case AJ_ENVIAR_LOG: return "aj_send";
@@ -693,7 +697,7 @@ static float ajVisualCena(int sec, int op, float x, float y, float w) {
         float by = 150 + i * 50;
         char logo[1200];
         const CatItem *canal = cat_n() > 0 ? cat_item((i * 3) % cat_n()) : NULL;
-        int temLogoCanal = canal && !strcmp(canal->tipo, "channel") && canal->logo[0];
+        int temLogoCanal = canal && !strcmp(canal->tipo, "channel") && canal->logo[0] && !nv_idade_canal(canal->titulo, canal->genero);   // Casa (2026-12-28): R81
         VID(28, by, 74, 42, 12);
         if (temLogoCanal) ajLogo(canal->logo, PX(40), PY(by + 7), 50 * s, 28 * s, 0.95f);
         else { snprintf(logo, sizeof logo, "%s/logo/%02d.png", uxDirArte, (i * 3) % 8); ajLogo(logo, PX(40), PY(by + 9), 50 * s, 24 * s, 0.95f); }
@@ -724,7 +728,7 @@ static float ajVisualCena(int sec, int op, float x, float y, float w) {
         gfx_cor(RR(bx, by, d, d), 0.5f, 0.24f, 0.25f, 0.29f, 1);
         if (p && p->avatarUrl[0]) ajImg(p->avatarUrl, RR(bx, by, d, d), 0.5f * d * s, f ? 1.0f : 0.6f);
         else ajLogo(avatar, PX(bx + d * 0.22f), PY(by + d * 0.22f), d * 0.56f * s, d * 0.56f * s, f ? 0.95f : 0.6f);
-        { TxtLinha nm = ajTxtC(ajEstiloPxS(14 * s, f), p && p->nome[0] ? p->nome : "Perfil", 130 * s);
+        { TxtLinha nm = txt_linha_corta_crua(ajEstiloPxS(14 * s, f), p && p->nome[0] ? p->nome : i18n("Perfil"), AJ_TX, 130 * s);
           txt_desenhar_alpha(nm, PX(cx) - nm.w * 0.5f, PY(142), f ? 1.0f : 0.6f); }
       }
       for (i = 0; i < 3; i++) {

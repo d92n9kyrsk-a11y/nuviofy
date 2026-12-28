@@ -143,6 +143,10 @@ void recomenda_verificar(void);
 // block; it only wakes the thread, which responds within 200 ms.
 void recomenda_pedir_agora(void);
 
+// Casa (2026-12-27): 1 while this session's first round with the service is still running. An empty list means "nothing" only
+// after it: before, the screens show skeletons.
+int  recomenda_primeira_volta(void);
+
 // How many recommendations not yet seen; the badge number.
 int  recomenda_n_novas(void);
 

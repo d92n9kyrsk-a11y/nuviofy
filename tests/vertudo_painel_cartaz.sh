@@ -23,6 +23,7 @@ end = s.index('\nstatic void fundoColecao', start)
 defs = '\n'.join(re.findall(r'^#define (?:VT_TOPO|VT_PAN_W|VT_PAN_X|VT_PAN_Y|VT_PAN_ART_H|VT_PAN_ART_W)\b.*$', s, re.M))
 code = r'''
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 typedef unsigned int GLuint;
@@ -73,12 +74,20 @@ float sinopse_entrelinha(TxtEstilo f, float lh) { (void)f; return lh; }
 float badge_imdb(float x, float y, int n, int k, float a) { (void)x;(void)y;(void)n;(void)k;(void)a; return 0; }
 void badge_desenhar(float x, float y, const char *t, int c, float a) { (void)x;(void)y;(void)t;(void)c;(void)a; }
 const char *i18n(const char *s) { return s; }
+// Casa (2026-12-27): the skeletons (sagoma.h) and the clock of their fade; a picture is "coming" when it is not here yet.
+static int skeletons;
+unsigned SDL_GetTicks(void) { return 1000; }
+static int sagoma_vem(const char *u) { return u && u[0] != 0; }
+static float sagoma_revela(const char *u, int has, unsigned now) { (void)u; (void)has; (void)now; return 1.0f; }
+static void sagoma_caixa(GfxRect r, float rd, float a) { (void)r; (void)rd; (void)a; skeletons++; }
+static void sagoma_linha(float x, float y, float w, float h, float a) { (void)x; (void)y; (void)w; (void)h; (void)a; skeletons++; }
+static void sagoma_arte(const char *u, GfxRect r, float rd, float a) { (void)u; sagoma_caixa(r, rd, a); }
 '''+s[start:end]+r'''
 static void run(int logo, int poster) {
   memset(&item, 0, sizeof item);
   strcpy(item.titulo, "Deadpool"); strcpy(item.poster, "p.jpg");
   if (logo) strcpy(item.logo, "l.png");
-  hasLogo = logo; hasPoster = poster; posterDraws = logoDraws = 0;
+  hasLogo = logo; hasPoster = poster; posterDraws = logoDraws = skeletons = 0;
   painel(1.0f);
 }
 int main(void) {
@@ -89,6 +98,9 @@ int main(void) {
       // e colecoes, a mesma tela).
       run(1, 1); assert(posterDraws == 0 && logoDraws == 1);
       run(0, 1); assert(posterDraws == 0 && logoDraws == 0);
+      // Casa (2026-12-27): the logo on its way is a skeleton, not the name in letters replaced a moment later.
+      memset(&item, 0, sizeof item); strcpy(item.titulo, "Deadpool"); strcpy(item.logo, "l.png");
+      hasLogo = 0; skeletons = 0; painel(1.0f); assert(skeletons == 1);
       continue;
     }
     // Com o cartaz na ficha NAO ha logo: so o nome escrito (dono, 14/10).

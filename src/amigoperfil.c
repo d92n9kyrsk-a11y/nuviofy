@@ -7,12 +7,14 @@
 #include "gfx.h"
 #include "text.h"
 #include "tex_cache.h"
+#include "sagoma.h"
 #include "layout.h"
 #include "idioma.h"
 #include "recomenda.h"
 #include "badges.h"
 #include "ponteiro.h"
 #include "rolagemtoque.h"
+#include "ctxlista.h"
 #include "telefoneui.h"
 #include <stdio.h>
 #include <string.h>
@@ -117,11 +119,30 @@ static void ponteiroCartaz(int f, int c) {
   if (f == fila && c == col) return;
   fila = f; col = c;
 }
+// Casa (2026-12-27): holding OK on a poster opens the title's menu, as everywhere else (ctxlista.h).
+static CtxHold apHold;
+static GfxRect apFocoRect;   // where the focused poster was drawn, and its art
+static char apFocoArte[NV_ARTE_URL_MAX];
+static int tituloFocado(void) { return temPerfil && fila >= 0 && imdbDe(fila, col)[0] != 0; }
+static void okNoTitulo(void) { snprintf(pedido, sizeof pedido, "%s", imdbDe(fila, col)); temPedido = 1; }
+static int menuNoTitulo(void) {
+  const SvEvento *ev = fila == AP_ASSISTINDO ? &perf.assistindo[col] : fila == AP_GOSTOU ? &perf.gostou[col] : NULL;
+  const SvEnviada *en = fila == AP_MANDOU ? &perf.mandou[col] : NULL;
+  return ctxlista_menu(imdbDe(fila, col), 0, ev ? ev->tipo : NULL, ev ? ev->titulo : en ? en->titulo : NULL, NULL,
+                       ev ? ev->poster : en ? en->poster : NULL, apFocoRect, apFocoArte);
+}
 int amigoperfil_teste_foco(int *coluna) { if (coluna) *coluna = col; return fila; }
 
 void amigoperfil_evento(const SDL_Event *e) {
   SDL_Keycode k;
-  if (!e || e->type != SDL_KEYDOWN) return;
+  if (!e) return;
+  switch (ctxhold_evento(&apHold, e, tituloFocado())) {
+    case CTXH_LONGO: if (!menuNoTitulo()) okNoTitulo(); return;
+    case CTXH_TOQUE: okNoTitulo(); return;
+    case CTXH_CONSUMIDO: return;
+    default: break;
+  }
+  if (e->type != SDL_KEYDOWN) return;
 #ifdef NV_TOUCH_UI
   if (toquerol_navegacao(e)) toqueRetomar();
 #endif
@@ -137,14 +158,13 @@ void amigoperfil_evento(const SDL_Event *e) {
     for (f = fila + d; f >= 0 && f < AP_NFILAS; f += d)
       if (nFila(f) > 0) { fila = f; if (col >= nFila(f)) col = nFila(f) - 1; break; }
     if (k == SDLK_UP && f < 0) { /* Up at the top: the clock is not focusable */ }
-  } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
-    const char *id = imdbDe(fila, col);
-    if (id[0]) { snprintf(pedido, sizeof pedido, "%s", id); temPedido = 1; }
   }
 }
 
 void amigoperfil_atualizar(float dt, Uint32 agora) {
   int f, c, red = ajustes_animacoes_reduzidas();
+  if (!tituloFocado()) ctxhold_cancelar(&apHold);
+  else if (ctxhold_passo(&apHold, agora, 1) && menuNoTitulo()) ctxhold_cancelar(&apHold);
   socialvis_atualizar();
   // THE MODEL CHANGED, or a second went by: the server profile arrives on the thread
   // (recomenda_amigo) without touching the model revision.
@@ -180,17 +200,19 @@ static void cartaz(GfxRect r, const char *url, float f, float a) {
 static int rotuloLinhas(TxtEstilo estilo, const char *rotulo, float larg) {
   return (float)txt_largura(estilo, rotulo) > larg ? 2 : 1;
 }
+// Casa (2026-12-27): `valor` NULL = the number is on its way: a moving bar at its place, where a dash said "there is none".
 static void numero(GfxRect r, const char *valor, const char *rotulo, TxtEstilo estilo, int compacto, float a) {
   // Compact card (label on two lines, or a profile with "watching now" that
   // pushes the grid down): a smaller body on the number, so the label does not touch.
-  TxtLinha v = txt_linha(compacto ? TXT_HEADLINE : TXT_TITULO3, valor, 246, 246, 250, 255);
+  TxtLinha v = txt_linha(compacto ? TXT_HEADLINE : TXT_TITULO3, valor ? valor : "0", 246, 246, 250, 255);
   float lw = r.w - 36.0f;
   TxtLinha um = txt_linha(estilo, "Hg", 167, 164, 178, 255);
   float lead = (float)um.h + 2.0f;
   int n = rotuloLinhas(estilo, rotulo, lw);
   if (ajustes_vidro()) gfx_vidro_painel(r, 18.0f / r.h, 0.72f, a);
   else gfx_cor(r, 18.0f / r.h, 0.118f, 0.114f, 0.141f, 0.94f * a);
-  txt_desenhar_alpha(v, r.x + 20.0f, r.y + (compacto ? 8.0f : 10.0f), a);
+  if (valor) txt_desenhar_alpha(v, r.x + 20.0f, r.y + (compacto ? 8.0f : 10.0f), a);
+  else sagoma_linha(r.x + 20.0f, r.y + (compacto ? 8.0f : 10.0f), 84.0f, (float)v.h, a);
   txt_bloco_corta(estilo, rotulo, 167, 164, 178,
                   r.x + 20.0f, r.y + r.h - (compacto ? 10.0f : 12.0f) - lead * (float)n + 2.0f,
                   lw, lead, a * 0.95f, 2);
@@ -199,6 +221,14 @@ static void numero(GfxRect r, const char *valor, const char *rotulo, TxtEstilo e
 static void tituloFila(float x, float y, const char *t, float a) {
   TxtLinha l = txt_linha(TXT_CALLOUT, t, 207, 205, 216, 255);
   txt_desenhar_alpha(l, x, y, a);
+}
+
+// Casa (2026-12-27): the posters of a row that has not answered yet, at the place and size of the real ones.
+static void sagomasFila(float x, float y, float a) {
+  for (; x + AP_PW <= NV_TELA_W - 40.0f; x += AP_PW + AP_PGAP) {
+    sagoma_caixa((GfxRect){ x, y, AP_PW, AP_PH }, NV_RAIO_CARD * AP_PW / AP_PH, a);
+    sagoma_linha(x, y + AP_PH + 10.0f, AP_PW * 0.7f, 26.0f, a);
+  }
 }
 
 static void vazioFila(float x, float y, const char *t, float a) {
@@ -246,6 +276,18 @@ void amigoperfil_desenhar(Uint32 agora) {
   float yBase = 920.0f;   // where the status/focus lines start, below the grid
   gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0, NV_COR_FUNDO_R, NV_COR_FUNDO_G,
           NV_COR_FUNDO_B, 1.0f);
+  // Casa (2026-12-27): "unavailable" only once the friends' service has answered; before that, the page with its skeletons.
+  if (!temPerfil && recomenda_primeira_volta()) {
+    sagoma_caixa((GfxRect){ lx + 6.0f, 96.0f, 200.0f, 200.0f }, 0.5f, a);
+    sagoma_linha(lx, 336.0f, 300.0f, 60.0f, a);
+    sagoma_linha(lx, 402.0f, 380.0f, 34.0f, a);
+    for (f = 0; f < AP_NFILAS; f++) {
+      float y = AP_FILA_TOPO + (float)f * AP_FILA_PASSO;
+      sagoma_linha(rx, y, 220.0f, 34.0f, a);
+      sagomasFila(rx, y + 46.0f, a);
+    }
+    return;
+  }
   if (!temPerfil) {
     TxtLinha t = txt_linha(TXT_TITULO3, i18n("Perfil indisponível"), 240, 240, 245, 255);
     txt_desenhar_alpha(t, lx, 200.0f, a);
@@ -256,10 +298,11 @@ void amigoperfil_desenhar(Uint32 agora) {
   { const SvEvento *e = perf.a.nTit > 0 ? &perf.a.tit[0] : NULL;
     const char *arte = e ? (e->arte[0] ? e->arte : e->poster) : NULL;
     GLuint t = arte ? tex_obter_larg(arte, 960.0f) : 0;
+    float rv = sagoma_revela(arte, t != 0, agora);
     if (t) {
       gfx_tex_aspect_atual = tex_aspecto(arte);
       gfx_rect((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H * 0.62f }, t, GFX_HERO, 0, 0, 0, 0,
-               0, 0, 0, 0.22f * a);
+               0, 0, 0, 0.22f * a * rv);
       gfx_tex_aspect_atual = 0.0f;
     } }
 
@@ -271,7 +314,7 @@ void amigoperfil_desenhar(Uint32 agora) {
     // THE NAME AND THE CREATOR BADGE (the server decides; see rec_selo_pessoa): the
     // name is cut so the badge fits beside it.
     { float sw = rec_selo_pessoa_largura(perf.a.selo);
-      TxtLinha t = txt_linha_corta(TXT_TITULO2, perf.a.nome, 246, 246, 250, 255, sw > 0.0f ? lw - sw - 12.0f : lw);
+      TxtLinha t = txt_linha_corta_crua(TXT_TITULO2, perf.a.nome, 246, 246, 250, 255, sw > 0.0f ? lw - sw - 12.0f : lw);
       txt_desenhar_alpha(t, lx, y, a);
       if (sw > 0.0f) rec_selo_pessoa(lx + (float)t.w + 12.0f, y + ((float)t.h - BADGE_H) * 0.5f, perf.a.selo, a);
       y += (float)t.h + 6.0f; }
@@ -381,7 +424,9 @@ void amigoperfil_desenhar(Uint32 agora) {
       }
       for (i = 0; i < 4; i++) {
         GfxRect r = { lx + (float)(i % 2) * (bw + 16.0f), y + (float)(i / 2) * (bh + 12.0f), bw, bh };
-        numero(r, v[i], i18n(rot[i]), est, compacto, a);
+        int falta = i == 0 ? perf.minutosMes < 0 : i == 1 ? perf.filmesMes < 0 : i == 2 ? perf.seriesCurso < 0
+                  : !(perf.recsVistas >= 0 && perf.recsTotal > 0);
+        numero(r, falta && perf.estado == SV_PERFIL_INDO ? NULL : v[i], i18n(rot[i]), est, compacto, a);
       }
       yBase = y + 2.0f * bh + 12.0f + 18.0f; } }
   if (yBase < 920.0f) yBase = 920.0f;
@@ -457,9 +502,9 @@ void amigoperfil_desenhar(Uint32 agora) {
 #endif
     tituloFila(rx, y, i18n(tit), a);
     y += 46.0f;
+    if (n == 0 && f != AP_MANDOU && perf.estado == SV_PERFIL_INDO) { sagomasFila(rx, y, a); continue; }
     if (n == 0) {
       const char *st = f == AP_MANDOU ? "Você ainda não mandou nada para essa pessoa."
-                    : perf.estado == SV_PERFIL_INDO ? "Carregando atividade…"
                     : soFonte() ? "Nada compartilhado por aqui ainda"
                     : (perf.estado == SV_PERFIL_NAO_ACHOU || perf.estado == SV_PERFIL_NEGADO) ? "Perfil indisponível"
                     : perf.estado == SV_PERFIL_FALHA ? (perf.compartilha >= 0 ? "Não foi possível atualizar. Mostrando os dados salvos."
@@ -495,6 +540,7 @@ void amigoperfil_desenhar(Uint32 agora) {
       if (f == AP_MANDOU) {
         const SvEnviada *m = &perf.mandou[c];
         cartaz(r, m->poster, fc, a);
+        if (f == fila && c == col) { apFocoRect = r; snprintf(apFocoArte, sizeof apFocoArte, "%s", m->poster); }
         // THE STATE, which is the reason this row exists.
         { int ok = 0;
           const char *st = socialvis_enviada_rotulo(m, &ok);
@@ -504,6 +550,7 @@ void amigoperfil_desenhar(Uint32 agora) {
         const SvEvento *e = f == AP_ASSISTINDO ? &perf.assistindo[c] : &perf.gostou[c];
         char ep[24];
         cartaz(r, e->poster[0] ? e->poster : e->arte, fc, a);
+        if (f == fila && c == col) { apFocoRect = r; snprintf(apFocoArte, sizeof apFocoArte, "%s", e->poster[0] ? e->poster : e->arte); }
         if (e->pct >= 0 && f == AP_ASSISTINDO)
           svd_barra((GfxRect){ x + 10.0f, y + AP_PH - 14.0f, AP_PW - 20.0f, 5.0f }, e->pct, a);
         socialvis_ep(e, ep, sizeof ep);
