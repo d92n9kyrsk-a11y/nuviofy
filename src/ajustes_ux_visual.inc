@@ -3,7 +3,8 @@ static const char *ajVisualIcone(int op) {
   if (ajLegendaPrincipal(op) || op == AJ_LEG1_RESTAURAR || ajLegendaSecundaria(op)) return "aj_captions";
   switch (op) {
     case AJ_COLECAO_EXIBICAO: return "aj_layout-dashboard";
-    case AJ_GRADE_DENSA: return "aj_layout-dashboard";   // Casa (2026-12-21)
+    case AJ_DET_NUMEROS: return "aj_chart-column";   // Casa (2026-12-29)
+    case AJ_CATALOGO_TAM: return "aj_layout-dashboard";   // Casa (2026-12-21)
     case AJ_NOTAS_SECAO: return "aj_star";   // Casa (2026-12-22): R27
     case AJ_HOME_LAYOUT: return "aj_layout-dashboard";
     case AJ_HERO_ESTILO: case AJ_HERO_CW: case AJ_FUNDO_NUV: return "aj_layout-dashboard";   // Casa (2026-12-14)
@@ -50,6 +51,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_TMDB_ITENS: case AJ_DET_ORIGEM: return "aj_database";
     case AJ_FONTE_ANTECIPAR: return "aj_download";
     case AJ_BARRA_TOPO: return "aj_panel-top";   // Casa (2026-12-20)
+    case AJ_BARRA_ESSENCIAL: return "aj_panel-top";   // Casa (2026-12-29)
     case AJ_ABAS_ESTILO: return "aj_panel-top";
     case AJ_TECLADO_ANDROID: return "aj_keyboard";
     case AJ_FALHA_PROVEDORES: case AJ_FALHA_PROVEDOR_ORDEM: case AJ_FALHA_RD_LIMITE:
@@ -64,6 +66,7 @@ static const char *ajVisualIcone(int op) {
     // Casa (2026-12-22): R38, goal alerts
     case AJ_GOL_AVISOS: return "aj_bell";
     case AJ_GOL_FILME: return "aj_film";
+    case AJ_XTREAM_VOD: return "aj_film";   // Casa (2026-12-28)
     case AJ_GOL_ATRASO: return "aj_clock";
     case AJ_GOL_SILENCIO: return "aj_eye-off";
     case AJ_GOL_FIM: return "aj_trophy";
@@ -185,6 +188,10 @@ static const char *ajVisualIcone(int op) {
     case AJ_FONTE_PRAZO: return "aj_list-video";
     case AJ_FONTE_PRIORIDADE: case AJ_FONTE_HDR: return "aj_list-video";
     case AJ_FONTE_TEXTO: case AJ_FONTE_ORDEM_ADDON: return "aj_list-video";
+    case AJ_FONTE_ELENCO: return "aj_list-video";   // Casa (2026-12-29)
+    case AJ_CANAIS_FORMA: return "aj_tv-minimal-play";   // Casa (2026-12-29)
+    case AJ_FONTE_ARQUIVO: return "aj_list-video";   // Casa (2026-12-29)
+    case AJ_FONTE_DENSO: return "aj_list-video";   // Casa (2026-12-29)
     case AJ_FONTE_GRUPO_IDIOMA: return "aj_list-video";   // Casa (2026-12-18)
     case AJ_FONTE_ESCOPO: case AJ_FONTE_OUTROS: return "aj_list-video";
     case AJ_FONTE_ADDONS_PERM: return "aj_puzzle";
@@ -236,6 +243,8 @@ static const char *ajVisualIcone(int op) {
     case AJ_LEG_MOSTRAR: case AJ_LEG_LINGUA: case AJ_LEG_LINGUA2: case AJ_LEG_FORCADA: return "aj_captions";
     case AJ_CACHE_SEEK: return "aj_database";
     case AJ_TAM_MAX: case AJ_TAM_MIN: return "aj_database";
+    case AJ_PAGINA_DIRETA: return "aj_maximize-2";   // Casa (2026-12-29)
+    case AJ_TITULO_ORIGINAL: return "aj_languages";   // Casa (2026-12-29)
     case AJ_TMDB_IDIOMA: return "aj_file-text";
     case AJ_TEMA: return "aj_palette";
     case AJ_FUNDO: return "aj_images";
@@ -260,7 +269,9 @@ static const char *ajVisualIcone(int op) {
     case AJ_BUSCA_CINEMETA: return "aj_list-x";
     case AJ_BUSCA_NUVIO: return "aj_arrow-down";
     case AJ_BUSCA_ORIGEM: return "aj_tag";
-    case AJ_BUSCA_ESTILO: return "aj_search";
+    case AJ_BUSCA_ESTILO: case AJ_BUSCA_ESTILO_NFX: return "aj_search";
+    case AJ_EP_LISTA: case AJ_EP_LISTA_NFX: return "aj_layers";   // Casa (2026-12-29)
+    case AJ_DET_FORMA: case AJ_DET_FORMA_NFX: return "aj_layout-dashboard";
     case AJ_ESMAECER: return "aj_moon";
     case AJ_DESCANSO_ESTILO: return "aj_image";
     case AJ_DESCANSO_FONTE: return "aj_film";
@@ -272,7 +283,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_AUDIO_NOITE: return "aj_volume-2";   // Casa (2026-12-21)
     case AJ_BRILHO_PLAYER: case AJ_HDR_UI: return "aj_sun-dim";
     case AJ_MANTER_VIDEO: return "aj_memory-stick";
-    case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_RELOGIO_PLAYER: return "aj_clock";
+    case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_RELOGIO_PLAYER: case AJ_RELOGIO_TAM: case AJ_RELOGIO_OPAC: return "aj_clock";
     case AJ_RELOGIO_DATA: return "aj_calendar";   // Casa (2026-12-27): R85
       // Casa (2026-12-21): + clock during playback
     case AJ_VIDRO_CONTORNO: case AJ_FOCO_ACENTO: return "aj_layers";

@@ -157,6 +157,28 @@ static float vtCardLargura(void) {
   if (!vtTelefone() || timeline) return VT_CARD_BASE_W;
   return fmaxf(1.0f, (vtFim() - vtInicio() - (VT_COLS - 1) * VT_GAP_X) / VT_COLS);
 }
+// Casa (2026-12-29): THE SIZE OF THE POSTERS IN THE GRID AND IN THE ROWS (AJ_CATALOGO_TAM, Reddit Sapir28). The posters share the width
+// the five usual ones take (never under the detail panel): 4 of 317 or 3 of 432 on the whole screen. Where the fixed rail or
+// the text size leave less room, as many as come nearest to that width. A poster always fits whole under the header.
+// Small is the old "more titles per row" (R26): two columns more. The phone has its own columns.
+static float vtCartazGrade(int *cols) {
+  static const float LARGA[2] = { 317.0f, 432.0f };
+  int tam = ajustes_catalogo_tamanho(), c = VT_COLS;
+  float w = VT_CARD_W, vao = VT_GAP_X;
+  if (!vtTelefone() && !timeline) {
+    float livre = vtFim() - vtInicio(), larg = fminf(livre, c * w + (c - 1) * vao);
+    if (tam >= 2) {
+      float alto = NV_TELA_H - VT_TOPO - 24.0f;
+      larg = fminf(livre, VT_COLS_MAX * w + (VT_COLS_MAX - 1) * vao);
+      c = (int)((larg + vao) / (LARGA[tam - 2] / gfx_escala_txt() + vao) + 0.5f);
+      if (c < 1) c = 1;
+      while ((larg - (c - 1) * vao) / c * 1.5f > alto) c++;
+    } else if (tam == 0) c += 2;
+    w = (larg - (c - 1) * vao) / c;   // Medium too: with text at 120 % its fifth column ran under the panel
+  }
+  if (cols) *cols = c;
+  return w;
+}
 static float vtCardAltura(void) { return timeline ? VT_LINHA_H : VT_CARD_W * 1.5f; }
 static float tabAnim[COL_SOURCE_MAX];
 static int order[VT_MAX], orderN=-1;
@@ -214,7 +236,7 @@ static float celX[VT_MAX], celY[VT_MAX], celW[VT_MAX], celH[VT_MAX];
 static short celLin[VT_MAX], celCol[VT_MAX];
 static int   celN = -1, celLay = -1;
 static int celTelefone = -1;
-static int celDensa = -1;   // Casa (2026-12-21): R26, rebuild the table when the dense grid option changes
+static int celTam = -1;   // rebuild the table when the poster size option changes
 static float celAreaW, celTelaH;
 static float celFim;              // altura do conteudo inteiro
 // ROWS (Fileiras, Casa 2026-12-18): the catalog split into Home-like horizontal rows, one per group (genre, decade or block of titles). celLin is the row; each row keeps its own horizontal scroll (filOff follows filAlvo on a spring) so the poster cells stay in the same table as every other display.
@@ -775,6 +797,26 @@ static void abrirFocado(void) {
 }
 
 // Rectangle and art of the focused card, on the virtual screen: the menu is born beside it and the poster comes back over the veil, as on the home. It reads the cell table, the same one used for drawing, so it works for every display.
+// Casa (2026-12-29): THE LARGE POSTERS ASK FOR A FILE THAT COVERS THEM. A catalogue may bring the small one (TMDB w185 or w342,
+// metahub small), good for the usual 248 px and soft at 432. TMDB: the first step of its ladder that covers the poster, never
+// more than w500; metahub: medium, the one the rest of the app asks for. Any other address stays as it is.
+static const char *posterNitido(const char *url, float w) {
+  static char nova[NV_TEX_URL_MAX];
+  static const char T[] = "https://image.tmdb.org/t/p/w", M[] = "https://images.metahub.space/poster/small/";
+  float px = w * vtEscala();
+  if (px < 300.0f || !url) return url;
+  if (!strncmp(url, T, sizeof T - 1)) {
+    char *resto;
+    long tem = strtol(url + sizeof T - 1, &resto, 10);
+    if (*resto != '/' || tem <= 0 || tem >= 0.9f * px) return url;
+    int serve = 342 >= 0.9f * px ? 342 : 500;
+    if (tem >= serve || snprintf(nova, sizeof nova, "%s%d%s", T, serve, resto) >= (int)sizeof nova) return url;
+    return nova;
+  }
+  if (!strncmp(url, M, sizeof M - 1) &&
+      snprintf(nova, sizeof nova, "https://images.metahub.space/poster/medium/%s", url + sizeof M - 1) < (int)sizeof nova) return nova;
+  return url;
+}
 static GfxRect celulaRect(int i, const CatItem *it, const char **arte) {
   float x0 = vtInicio();
   float cx = x0 + celX[i], cy = VT_TOPO + celY[i] - scrollY;
@@ -786,6 +828,7 @@ static GfxRect celulaRect(int i, const CatItem *it, const char **arte) {
   }
   { const char *pp = posterprov_card_addon(it->origem, it->imdb, it->tmdb, it->tipo, it->poster);
     *arte = pp[0] ? pp : it->backdrop; }
+  if (lay == VT_LAY_GRADE || lay == VT_LAY_FILEIRAS) *arte = posterNitido(*arte, celW[i]);   // the file cartazGrade drew
   if (lay == VT_LAY_FLUXO) return fluxoRect(i, x0, NULL);
   return (GfxRect){ cx, cy, celW[i], celH[i] };
 }
@@ -1012,7 +1055,10 @@ static void montarCelulas(int n) {
       break; }
     case VT_LAY_FILEIRAS: {
       // Casa (2026-12-18): one row per group, whole 2:3 posters at the Grid size. x is relative to the row start (filOff scrolls it), y stacks header + posters + title line.
-      float w = VT_CARD_W, h = vtCardAltura(), passo = VT_FIL_CAB + h + VT_FIL_RODAPE;
+      // Casa (2026-12-29): not taller than what fits between the row's header and its title line.
+      float w = vtCartazGrade(NULL), h, passo;
+      if (!vtTelefone()) w = fminf(w, (NV_TELA_H - VT_TOPO - VT_FIL_CAB - VT_FIL_RODAPE) / 1.5f);
+      h = w * 1.5f; passo = VT_FIL_CAB + h + VT_FIL_RODAPE;
       int lin = 0, col = 0;
       for (i = 0; i < filN && i < VT_FIL_MAX; i++) { filY[i] = i * passo; filLarg[i] = filQtd[i] * (w + VT_GAP_X) - VT_GAP_X; }
       // Casa (2026-12-18): regrouping (catalog growing by pages) can shorten a row; keep every row's scroll inside its new width.
@@ -1109,13 +1155,7 @@ static void montarCelulas(int n) {
       int channel = celFinta ? tipoDeCanal(collection && source < collection->nSources ? collection->sources[source].type : tipoPedido)
                              : n > 0 && viewItem(0, &first) && tipoDeCanal(first.tipo);
       float w = VT_CARD_W;
-      // Casa (2026-12-21): Reddit R26, "more titles per row": two more columns in the SAME width the usual ones take
-      // (never under the detail panel), so the posters shrink. Off by default; posters only, not channel cards or phones.
-      if (ajustes_grade_densa() && !channel && !vtTelefone() && !timeline) {
-        float larg = cols * w + (cols - 1) * VT_GAP_X;
-        cols += 2;
-        w = (larg - (cols - 1) * VT_GAP_X) / cols;
-      }
+      if (!channel) w = vtCartazGrade(&cols);   // the channel cards keep their own size
       float h = channel ? w * 9.0f / 16.0f : (timeline ? VT_CARD_H : w * 1.5f);
       for (i = 0; i < n; i++)
         cel(i, (i % cols) * (w + VT_GAP_X), (i / cols) * (h + VT_GRADE_GAP_Y),
@@ -1123,7 +1163,7 @@ static void montarCelulas(int n) {
       break; }
   }
   celN = n; celLay = lay;
-  celDensa = ajustes_grade_densa();
+  celTam = ajustes_catalogo_tamanho();
   celTelefone = vtTelefone(); celAreaW = vtFim() - vtInicio(); celTelaH = NV_TELA_H;
   if (foco >= n) foco = n ? n - 1 : 0;
 }
@@ -1187,8 +1227,8 @@ static void anoLibera(void) {
 }
 // The neighbour in row `lin` (above or below) with the centre nearest the centre of the focused item. The rows are contiguous in index in every display.
 static int precisaMontar(int n) {
-  return celLay != lay || celN != n || celTelefone != vtTelefone() || celDensa != ajustes_grade_densa() ||
-    ((vtTelefone() || lay == VT_LAY_MURAL || lay == VT_LAY_FLUXO || lay == VT_LAY_LINHA || lay == VT_LAY_FILEIRAS) &&
+  return celLay != lay || celN != n || celTelefone != vtTelefone() || celTam != ajustes_catalogo_tamanho() ||
+    ((vtTelefone() || lay == VT_LAY_GRADE || lay == VT_LAY_MURAL || lay == VT_LAY_FLUXO || lay == VT_LAY_LINHA || lay == VT_LAY_FILEIRAS) &&
      (celAreaW != vtFim() - vtInicio() || celTelaH != NV_TELA_H));
 }
 static int vizinhoNaLinha(int n, int lin) {
@@ -2689,8 +2729,21 @@ void vertudo_evento(const SDL_Event *e) {
 }
 
 // SCROLL CEILING FOR THE FOCUSED ROW (vertudo_atualizar): the largest scroll that keeps the TOP of the focused poster entirely below the header's clip (VT_TOPO - 12), with slack for everything the focus pulls out of the box (focoprof.h). Row 0 returns a negative value: zero scroll, poster stuck at VT_TOPO.
+// Casa (2026-12-29): the Grid on the TV keeps the focused row always at the same height, the one of the first row (it stopped a few
+// pixels lower from the second on, more with larger posters), and gives the growth its room above the clip instead.
+static int gradeFixa(void) { return lay == VT_LAY_GRADE && !vtTelefone(); }
+static float folgaCorte(float celH) { return gradeFixa() ? fmaxf(12.0f, celH * FOCO_ZOOM * 0.5f + NV_ANEL_FOCO) : 12.0f; }
 static float tetoScrollFoco(float celY, float celH) {
+  if (gradeFixa()) return celY;
   return celY + 12.0f - (celH * FOCO_ZOOM * 0.5f + NV_ANEL_FOCO);
+}
+
+// Casa (2026-12-29): in the Grid and the Rows of the TV the end of the list also stops with a whole row under the header. The usual end
+// (120 px under the last row) left the row above cut in half. A page that fits on the screen does not scroll, as before.
+static float fimEmFila(float fim) {
+  if (fim <= 0.0f || celN <= 0 || vtTelefone() || (lay != VT_LAY_GRADE && lay != VT_LAY_FILEIRAS)) return fim;
+  float antes = lay == VT_LAY_FILEIRAS ? VT_FIL_CAB : 0.0f, passo = antes + celH[0] + (antes > 0.0f ? VT_FIL_RODAPE : VT_GRADE_GAP_Y);
+  return fmaxf(fim, fminf(ceilf(fim / passo - 0.001f) * passo, celY[celN - 1] - antes));
 }
 
 void vertudo_atualizar(float dt, Uint32 agora) {
@@ -2757,7 +2810,7 @@ void vertudo_atualizar(float dt, Uint32 agora) {
     int l = celLin[foco < celN ? foco : celN - 1];
     float x0v = vtInicio(), larg = vtFim() - x0v, x = celX[foco], w = celW[foco], peek = w * 0.35f + VT_GAP_X;
     if (l >= 0 && l < VT_FIL_MAX && !tabFocus) {
-      float a = filAlvo[l], maxOff = fmaxf(0.0f, filLarg[l] - larg);
+      float a = filAlvo[l], maxOff = fmaxf(0.0f, filLarg[l] + w * FOCO_ZOOM * 0.5f + NV_ANEL_FOCO - larg);   // Casa (2026-12-29): room for the ring of the last one, the clip cut it
       if (x < a) a = x - (x > 0.0f ? peek : 0.0f);
       else if (x + w > a + larg) a = x + w + peek - larg;
       filAlvo[l] = a < 0.0f ? 0.0f : a > maxOff ? maxOff : a;
@@ -2772,12 +2825,14 @@ void vertudo_atualizar(float dt, Uint32 agora) {
   if (lay == VT_LAY_SAGA) alvo -= VT_SAGA_TRILHA;
   if (lay == VT_LAY_DECADAS && n)
     for (int k = 0; k < decN; k++) if (decY[k] + VT_DEC_H == celY[foco]) { alvo -= VT_DEC_H; break; }
+  if (gradeFixa() && n) alvo = celY[foco];
   if(tabFocus)alvo=0;
   // THE FOCUSED POSTER DOES NOT GO UNDER THE HEADER'S CLIP. Aiming at 30% leaves the top of the focused row 4 px from the cut (VT_TOPO - 12), and what the focus has outside its box (the growth of FOCO_ZOOM or the NV_ANEL_FOCO ring, focoprof.h) was cut at the top (owner, 14/10: "when it is focused it gets cut at the top"). The ceiling guarantees the slack; the Home solves the same problem by keeping the focused row always at the same Y, below its own clip.
   if (n && celN > 0 && foco >= 0 && foco < celN) { float teto = tetoScrollFoco(celY[foco], celH[foco]);
     if (alvo > teto) alvo = teto; }
   maxY = VT_TOPO + celFim + VT_GAP_Y - NV_TELA_H + 120.0f;
   if (maxY < 0.0f) maxY = 0.0f;
+  maxY = fimEmFila(maxY);
   if (alvo < 0.0f) alvo = 0.0f;
   if (alvo > maxY) alvo = maxY;
 #ifdef NV_TOUCH_UI
@@ -3688,8 +3743,8 @@ static void cartazGrade(int i, const CatItem *it, float cx, float cy, float w, f
   if (lay == VT_LAY_GRADE) {
     // THE USUAL GRID, pixel by pixel: the same radius and the same focus as before.
     GfxRect r0 = { cx, cy, w, h }, r = r0;
-    float raio = ajustes_raio_poster_px() / VT_CARD_W, aArte;
-    const char *arteCard = artePoster(it);
+    float raio = ajustes_raio_poster_px() / w, aArte;
+    const char *arteCard = posterNitido(artePoster(it), w);
     GLuint t;
     if (sel && !ajustes_borda_foco()) r = foco_zoom(r0, 1.0f);
     if (sel && ajustes_borda_foco()) {
@@ -3707,7 +3762,7 @@ static void cartazGrade(int i, const CatItem *it, float cx, float cy, float w, f
       gfx_rect(r, t, GFX_CARD, sel ? 1.0f : 0.0f, 0, 0, raio, 0, 0, 0, ac * aArte);
       gfx_tex_aspect_atual = 0.0f;
     }
-  } else cartaoArte(i, (GfxRect){ cx, cy, w, h }, artePoster(it), ac, agora, sel);
+  } else cartaoArte(i, (GfxRect){ cx, cy, w, h }, lay == VT_LAY_FILEIRAS ? posterNitido(artePoster(it), w) : artePoster(it), ac, agora, sel);
   marcaEstado((GfxRect){ cx, cy, w, h }, it, ac);
   if (lay != VT_LAY_GRADE || vtTelefone()) { TxtLinha l = txt_linha_corta_crua(TXT_DET_META2, it->titulo, c, c, c, 255, w);
     txt_desenhar_alpha(l, cx, cy + h + 10.0f, ac * (sel ? 1.0f : 0.86f)); }
@@ -3983,7 +4038,7 @@ static void sagomaPagina(float a, float x0) {
           rankingNumero(i + 1, cx, cy, w, h, a);
           // fall through
         default:
-          if (lay == VT_LAY_GRADE) raio = ajustes_raio_poster_px() / VT_CARD_W;
+          if (lay == VT_LAY_GRADE) raio = ajustes_raio_poster_px() / w;
           sagoma_caixa((GfxRect){ cx, cy, w, h }, raio, a);
           if (lay != VT_LAY_MURAL && (lay != VT_LAY_GRADE || vtTelefone())) sagoma_linha(cx, cy + h + 10.0f, w * 0.72f, 28.0f, a);
       }
@@ -4225,7 +4280,7 @@ static void vitDesenhar(float a, float x0) {
 void vertudo_desenhar(Uint32 agora) {
   float a = anim, x0 = vtInicio();
   int n = nItens(), i, lin0 = -1;
-  float corteTopo = VT_TOPO - 12.0f;
+  float corteTopo;
   if (a < 0.01f) return;
   float escalaAnterior = gfx_escala();
   gfx_escala_sair(vtEscala());
@@ -4240,6 +4295,7 @@ void vertudo_desenhar(Uint32 agora) {
     return;
   }
   n = atualizarGrade();
+  corteTopo = VT_TOPO - folgaCorte(celN > 0 ? celH[0] : 0.0f);
   x0Atual = x0;
   // Casa (2026-12-27): behind skeletons there is no wave: each poster takes the place of its skeleton, still.
   const int aspetta = vtAspetta();

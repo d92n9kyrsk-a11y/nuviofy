@@ -113,6 +113,8 @@ static int prazoTeste = -1; static unsigned buscaMsTeste;
 int ajustes_fonte_prazo_ms(void) { return prazoTeste; }
 int ajustes_home_nuviofy(void) { return 0; }
 unsigned addons_busca_ms(void) { return buscaMsTeste; }
+static int soReservaTeste;
+int addons_so_falta_reserva(void) { return soReservaTeste; }
 // Casa (2026-12-23): streams.c now asks fontesmortas.c whether a channel source lies about its audio; this test does not link that file.
 int fontecanais_enganosa(const Stream *s) { (void)s; return 0; }
 int ajustes_fonte_manual(void) { return 0; }
@@ -432,6 +434,15 @@ static void buscaParcialPrazoPassou(void) {
   stream_definir_lista(l2, 2); ger = stream_lista_geracao(); estadoAddons = ADD_PRONTO;
   assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_PROXIMA && serv == 0 && idx == 1 && nPedidos == 3);
   prazoTeste = -1; buscaMsTeste = 0;
+  fontefalha_sessao_liberar(s);
+  // Casa (2026-12-28): only the spare origin (Xtream films) is still searching: the same, and at once.
+  resetar(); c = cfg(1, 0, 2); l = fonte(&c, 0, "hash-a", 0); stream_definir_lista(&l, 1); ger = stream_lista_geracao();
+  s = fontefalha_sessao_nova(&c, 3, -1); assert(s);
+  estadoAddons = ADD_BUSCANDO; errar = 1; prazoTeste = 5000; buscaMsTeste = 1000;
+  assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_ESPERAR && nPedidos == 1);
+  soReservaTeste = 1; errar = 0;
+  assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_PROXIMA && serv == 1 && nPedidos == 2);
+  soReservaTeste = 0; prazoTeste = -1; buscaMsTeste = 0;
   fontefalha_sessao_liberar(s);
   // Past the wait with nothing usable yet (only torrents TorBox does not have): keep waiting, never the end.
   resetar(); c = cfg(1, 1, 2);

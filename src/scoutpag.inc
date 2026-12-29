@@ -1141,11 +1141,13 @@ static void scoutpag_atualizar(float dt, int climasMudou) {
     spHeroA = 0.0f; spHeroOk = 0;
   }
   if (spHeroOk || !sagoma_vem(spHeroUrl)) spHeroA = reduzida ? 1.0f : anim_mola(spHeroA, 1.0f, dt, 6.0f);
+  if (spHeroA > 0.99f) spHeroA = 1.0f;   // Casa (2026-12-28): a spring never arrives: the last hundredth is not seen, and until then the art was mixed
   if (spVaiChegar()) spEsperou = 1;
   else if (spEsperou) { spEsperou = 0; spChegouEm = SDL_GetTicks(); if (!spChegouEm) spChegouEm = 1u; }
   spTrocaT = reduzida ? 1.0f : anim_mola(spTrocaT, 1.0f, dt, 7.0f);
   for (int i = 0; i < SP_BOTOES; i++) {
-    float alvo = spLinha == SP_L_BOTOES && i == spBotao ? 1.0f : 0.0f;
+    // Casa (2026-12-29): with OK the choice stays on the bar, so this page is often seen under it: nothing here is lit then.
+    float alvo = spLinha == SP_L_BOTOES && i == spBotao && !menu_aberto() ? 1.0f : 0.0f;
     spBotT[i] = reduzida ? alvo : anim_mola(spBotT[i], alvo, dt, 14.0f);
   }
   for (int i = 0; i < SP_PERG_N; i++) {
@@ -1180,6 +1182,13 @@ static void spArte(const char *url, float a) {
   gfx_tex_aspect_atual = 0.0f;
 }
 
+// Casa (2026-12-28): 1 = that art, drawn with this alpha, hides everything under it. The conditions are those of the opaque
+// pass of GFX_HERO_CHEIO (gfx.c): with the ambient light on its ramp lets the page show, so there it hides nothing.
+static int spArteTampa(const char *url, float a) {
+  return a >= 0.999f && nv_ambiente_forca <= 0.001f && gfx_opacidade_grupo >= 0.999f && gfx_desliza_atual == 0.0f &&
+         url && url[0] && tex_obter_hero(url);
+}
+
 // Casa (2026-12-27): the page while its list is being worked out, at the places of the real one.
 static void spDesenharSagoma(float a) {
   float x = SP_X, y = SP_KICK_Y;
@@ -1209,7 +1218,7 @@ static void spDesenharAbas(float a) {
   static const char *nomes[3] = { "Tudo", "Filmes", "Séries" };
   float x = SP_X;
   for (int i = 0; i < 3; i++) {
-    int sel = i == spAba, foco = sel && spLinha == SP_L_ABAS;
+    int sel = i == spAba, foco = sel && spLinha == SP_L_ABAS && !menu_aberto();
     TxtLinha l = txt_linha(TXT_HEADLINE, i18n(nomes[i]),
                            foco ? 20 : 255, foco ? 20 : 255, foco ? 24 : 255, 255);
     GfxRect p = { x - 22.0f, SP_ABAS_Y - 10.0f, l.w + 44.0f, l.h + 20.0f };
@@ -1225,7 +1234,7 @@ static void spDesenharChips(float a) {
   gfx_recorte(SP_X - 30.0f, SP_CHIP_Y - 10.0f, EX_DIR - SP_X + 60.0f, SP_CHIP_H + 20.0f);
   for (int i = 0; i < spChips(); i++) {
     float w = spChipLarg(i);
-    int foco = spLinha == SP_L_CHIPS && i == spChipFoco, sel = i == spChipSel;
+    int foco = spLinha == SP_L_CHIPS && i == spChipFoco && !menu_aberto(), sel = i == spChipSel;
     GfxRect r = { x, SP_CHIP_Y, w, SP_CHIP_H };
     if (x + w > SP_X - 40.0f && x < EX_DIR + 40.0f) {
       int c = foco ? 18 : 240;
@@ -1481,8 +1490,14 @@ static void scoutpag_desenhar(void) {
   float f = spTrFade, c = a * (1.0f - f);   // c: what makes room for the trailer
   if (f >= 0.995f) gfx_furo(spTrTela());
   else {
-    desenharFundo();
-    spArte(spHeroAnt, 1.0f - spHeroA);
+    // Casa (2026-12-28): the sky is one random number per pixel of the whole screen (about 20 ms on a Mali-G52) and it was
+    // painted on every frame, under an art that covers it all: on the Mi Box this page ran at 37 frames a second after
+    // each change. It is drawn only while it can be seen. And the old art stays whole under the new one that comes in,
+    // instead of leaving at the same time: half way through, a quarter of the picture was the stars behind both.
+    // Only under an art that is there to be drawn: towards a title with none the old one fades into the sky, as it did.
+    const float velha = spHeroA < 1.0f && spHeroUrl[0] && tex_obter_hero(spHeroUrl) ? 1.0f : 1.0f - spHeroA;
+    if (!spArteTampa(spHeroAnt, velha) && !spArteTampa(spHeroUrl, spHeroA)) desenharFundo();
+    spArte(spHeroAnt, velha);
     spArte(spHeroUrl, spHeroA);
     if (f > 0.005f) gfx_furo_alfa(spTrTela(), f);
   }

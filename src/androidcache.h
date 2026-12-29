@@ -6,6 +6,8 @@ const char *nv_android_cache_dir(void);
 int nv_android_cache_name(const char *name);
 uint64_t nv_android_cache_size(void);
 uint64_t nv_android_cache_size_all(void);
+uint64_t nv_android_cache_cap_for(uint64_t avail);   /* shared ceiling for this much free space */
+uint64_t nv_android_cache_cap(void);
 void nv_android_cache_trim(uint64_t cap);
 int nv_android_cache_clear(void);
 void nv_android_cache_touch(const char *path);

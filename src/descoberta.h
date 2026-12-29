@@ -80,6 +80,7 @@ int  desc_continuar_da_conta(void);   // Casa (2026-12-24): the last "next up" c
 // 1 while the home is still being built: a round of catalogs in the air (or one requested for its end) or
 // "Continuar assistindo" being redone. This is what the profile switch waits for before showing the home (app.c).
 int  desc_montando(void);
+int  desc_continuar_respondida(void);   // no round in the air, and the last one of this session heard every linked service
 // `ativo` here is only the VISIBLE round (startup or requested by the person): the one that lights up the island
 // alert. The redone Continuar and the silent rounds do not.
 typedef struct { int ativo, fase, fileiras, falhas, addonsProntos, addonsTotal; unsigned ms; } DescHomeCarga;

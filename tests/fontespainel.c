@@ -102,8 +102,8 @@ int main(int argc, char **argv) {
   teclas(SDLK_DOWN, 2); assert(nova.row == 3); quadros(40); salvar("p3-riga-3");
   teclas(SDLK_DOWN, 4); quadros(40); imprimir("p4-scorso"); salvar("p4-scorso"); FILME();
   teclas(SDLK_DOWN, 30); assert(nova.row == fnLin - 1); quadros(40); salvar("p5-fondo");
-  for (int r = fnFichas; r < fnLin; r++) assert(fnY[r] > (r > fnFichas ? fnY[r - 1] : 0.0f) + (r > fnFichas ? PN_LINHA_H : 0.0f));
-  assert(128.0f - nova.rol + fnY[nova.row] + PN_LINHA_H <= PN_FIM + 1.0f);              // the row one is on is whole
+  for (int r = fnFichas; r < fnLin; r++) assert(fnY[r] > (r > fnFichas ? fnY[r - 1] : 0.0f) + (r > fnFichas ? PN_L_H : 0.0f));
+  assert(128.0f - nova.rol + fnY[nova.row] + PN_L_H <= PN_FIM + 1.0f);              // the row one is on is whole
   // Wherever it stops, down and up, no row is cut under the header.
   for (int k = 0; k < 40; k++) {
     tecla(k < 20 ? SDLK_UP : SDLK_DOWN); quadros(60);
@@ -112,9 +112,9 @@ int main(int argc, char **argv) {
     for (int r = fnFichas; r < fnLin; r++) {
       const float y = 128.0f - nova.rol + fnY[r];
       tit |= fnTemTit(r);
-      if (y + PN_LINHA_H > (tit ? 173.0f : 113.0f) && y < (tit ? 179.0f : 119.0f)) { falhas++; printf("FAIL: riga %d tagliata a y %.1f, fuoco %d\n", r, y, nova.row); }
+      if (y + PN_L_H > (tit ? 173.0f : 113.0f) && y < (tit ? 179.0f : 119.0f)) { falhas++; printf("FAIL: riga %d tagliata a y %.1f, fuoco %d\n", r, y, nova.row); }
     }
-    assert(nova.row < fnFichas || 128.0f - nova.rol + fnY[nova.row] + PN_LINHA_H <= 689.0f);
+    assert(nova.row < fnFichas || 128.0f - nova.rol + fnY[nova.row] + PN_L_H <= 689.0f);
   }
   tecla(SDLK_RIGHT); assert(nova.zona == FN_Z_ORDEM); tecla(SDLK_ESCAPE); assert(aberta && nova.zona == FN_Z_LISTA);
 

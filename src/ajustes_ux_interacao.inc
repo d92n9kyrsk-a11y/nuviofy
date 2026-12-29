@@ -67,17 +67,18 @@ static int uxRequisito(int op) {
     case AJ_EXPANDIR: return ajustes_hero_coerente() ? AJ_CARTAZ_FOCO : AJ_HOME_LAYOUT;
     case AJ_MDB_VISTO: return AJ_MDB_CHAVE;   // Casa (2026-12-26)
     case AJ_CARTAZ_TAM: case AJ_FUNDO_NUV: return ajustes_home_layout() == HOME_LAYOUT_DINAMICA && !ajustes_hero_ligado() ? AJ_HERO : AJ_HOME_LAYOUT;   // Casa (2026-12-27): Essenziale has them with its highlight on
-    case AJ_EP_TAMANHO: case AJ_DET_IMERSIVA: return AJ_HOME_LAYOUT;
+    case AJ_EP_TAMANHO: case AJ_DET_IMERSIVA: case AJ_PAGINA_DIRETA /* Casa (2026-12-29) */: return AJ_HOME_LAYOUT;
     case AJ_COR_LOGO: return AJ_TEMA;
     case AJ_POPULARES: return AJ_TMDB_LIGADO;
     case AJ_JF_SERVIDOR: case AJ_JF_SAIR: case AJ_EM_SERVIDOR: case AJ_EM_SAIR: case AJ_PX_ENTRAR: case AJ_PX_SAIR: return AJ_JF_LIGADO;
     case AJ_PX_SERVIDOR: return !ajustes_jellyfin_ligado() ? AJ_JF_LIGADO : AJ_PX_ENTRAR;
     case AJ_JF_ENTRAR: return !ajustes_jellyfin_ligado() ? AJ_JF_LIGADO : AJ_JF_SERVIDOR;
     case AJ_EM_ENTRAR: return !ajustes_jellyfin_ligado() ? AJ_JF_LIGADO : AJ_EM_SERVIDOR;
-    case AJ_FONTE_GRUPO_IDIOMA: return ajustes_fonte_prioridade() == 3 ? AJ_FONTE_PRIORIDADE : AJ_FONTE_ORDEM_ADDON;
+    case AJ_FONTE_GRUPO_IDIOMA: return fonteElencoGuiado() ? AJ_FONTE_ELENCO : ajustes_fonte_prioridade() == 3 ? AJ_FONTE_PRIORIDADE : AJ_FONTE_ORDEM_ADDON;
     case AJ_FONTE_ORDEM_ADDON: return AJ_FONTE_PRIORIDADE;
+    case AJ_CANAIS_FORMA: return AJ_CANAIS_HOME;   // Casa (2026-12-29)
     case AJ_FONTE_CONFERIR_VARIAS: return ajustes_fonte_manual() ? AJ_FONTE_MANUAL : ajustes_fonte_prioridade() == 3 ? AJ_FONTE_PRIORIDADE : AJ_FONTE_AUTO;
-    case AJ_FONTE_TOCAR_CONFERINDO: case AJ_LINK_REUSAR: return AJ_FONTE_MANUAL;
+    case AJ_FONTE_TOCAR_CONFERINDO: case AJ_LINK_REUSAR: case AJ_FONTE_ARQUIVO: return AJ_FONTE_MANUAL;
     case AJ_FONTE_OUTROS: return AJ_FONTE_ADDONS_PERM;
     case AJ_FONTE_PRECARREGAR: return AJ_FONTE_MANUAL;
     case AJ_FONTE_REGEX_PADRAO: case AJ_FONTE_REGEX_MODELO: return AJ_FONTE_REGEX;
@@ -130,6 +131,7 @@ static int uxRequisito(int op) {
     case AJ_MEDIDOR: case AJ_RELOGIO_DATA: return AJ_RELOGIO;   // Casa (2026-12-27): + date
     case AJ_SAIDA_PLAYER: return !lig(AJ_RELOGIO) ? AJ_RELOGIO : AJ_RETOMAR_AGORA;
     case AJ_MANTER_VIDEO: return !ajustes_retomar_agora() ? AJ_RETOMAR_AGORA : !lig(AJ_RELOGIO) ? AJ_RELOGIO : AJ_SAIDA_PLAYER;
+    case AJ_TITULO_ORIGINAL: return ajustes_tmdb_ligado() ? AJ_TMDB_ITENS : AJ_TMDB_LIGADO;   // Casa (2026-12-29)
     case AJ_TMDB_ITENS:   // Casa (2026-12-26)
     case AJ_TMDB_IDIOMA: case AJ_TMDB_ARTE: case AJ_TMDB_BASICO: case AJ_TMDB_FICHA: case AJ_TMDB_DATAS:
     case AJ_TMDB_ELENCO: case AJ_TMDB_PROD: case AJ_TMDB_REDES: case AJ_TMDB_EPS:

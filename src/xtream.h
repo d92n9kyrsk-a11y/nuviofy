@@ -27,6 +27,7 @@
 
 #include <time.h>
 #include <stdint.h>
+#include <stddef.h>
 
 // ---------------------------------------------------------------- cadastro
 void xtream_carregar(void);
@@ -166,4 +167,19 @@ int xtream_url_arquivo(const char *id, time_t ini, int minutos, char *url, unsig
 int xtream_conta_canal(const char *id, XtreamConta *out);
 void xtream_formato_canal_funcionou(const char *id, const char *url);
 void xtream_fontes_invalidar(void);
+
+// ------------------------------------------------------- movies and series
+// Casa (2026-12-28): used by xtreamvod.c, which keeps the catalogue of films and series and turns a title into spare
+// sources. The per-account switch is on by default; `_conta` works on the account selected in Settings.
+int  xtream_vod_ligado_conta(void);
+void xtream_vod_definir(int ligado);
+int  xtream_vod_ligado(unsigned id);            // switch on and registration complete
+void xtream_vod_arquivo(unsigned id, char *nome, size_t n);   // index file of the active profile
+uint64_t xtream_vod_marca(unsigned id);         // changes with server or user
+int  xtream_vod_conta_ok(unsigned id, int prazoMs, uint64_t sessao);   // 1 yes, 0 no, -1 it could not be asked
+// These two carry the credential: never print, never store.
+int  xtream_vod_url_lista(unsigned id, int serie, uint64_t sessao, char *url, size_t n);
+int  xtream_vod_url(unsigned id, int serie, unsigned long long item, const char *ext, uint64_t sessao,
+                    char *url, size_t n);
+char *xtream_vod_info(unsigned id, int serie, unsigned long long item, int prazoMs, uint64_t sessao);
 #endif

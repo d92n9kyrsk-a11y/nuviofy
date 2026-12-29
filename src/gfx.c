@@ -88,6 +88,7 @@ void gfx_textura_uv(GfxRect r, float raio, GLuint tex, float u, float v, float d
   memcpy(txUv, ant, sizeof ant);
 }
 float gfx_card_forcar_cover_atual = 0.0f;
+static int cardPleno;   // Casa (2026-12-29): gfx_arte_plena
 float gfx_card_veu_tela_atual = 0.0f;
 float gfx_card_heroi_veu_atual[4];
 // The part of the rect that the next gfx_rect draws (uSub). Only gfx_sombra_vazada
@@ -3021,7 +3022,7 @@ void gfx_rect(GfxRect r, GLuint tex, GfxModo modo, float foco,
   // #410: the art's specular also obeys Reflexo/Profundidade.
   // uFoco stays whole: contrast and edge are not reflection intensity.
   if (P->reflexo >= 0)
-    glUniform1f(P->reflexo, ajustes_profundidade() ? ajustes_profundidade_brilho() : 0.0f);
+    glUniform1f(P->reflexo, cardPleno ? 0.0f : ajustes_profundidade() ? ajustes_profundidade_brilho() : 0.0f);
   if (P->par >= 0)    glUniform2f(P->par, parx, pary);
   if (P->raio >= 0)   glUniform1f(P->raio, raio);
   if (P->peso >= 0 && parx < 0) glUniform3f(P->peso, -parx, pary, raio);
@@ -4367,7 +4368,17 @@ static int vidroPronto(void) {
 // Casa (2026-12-23): 1.5. After the sixth build on the TV the owner asked for "le animazioni un po' piu veloci rispetto
 // ad adesso" (the library's own pace, 1, he had found too quick). One number for every glass animation: this, or the
 // file above on the TV; a screen that animates something of its own with the glass takes its time from gfx_lg_ms().
-#define VIDRO_RITMO 1.5f
+// Casa (2026-12-29): 1.2. "Perhaps you made some of them too slow, I feel this slowness too, at times". Between the 1 he
+// could not follow on 22/12 and the 1.5 of 23/12.
+#define VIDRO_RITMO 1.2f
+// Casa (2026-12-29): and the glass that moved in real time (the Pearl's springs, the drop going from one control to the
+// next) runs 1.3 times quicker, all of it by the same amount, so its shape on the way is the one he likes. The selection was
+// 0.4 s to be on the next button for good and 0.55 s for its trailing edge: 0.3 and 0.42 now, as long as the row under it.
+#define VIDRO_SVELTO_PCT 130u
+static Uint32 vidroVivoMs(void) { return (Uint32)((Uint64)SDL_GetTicks() * VIDRO_SVELTO_PCT / 100u); }
+// The longest step a frame may take on these clocks: 50 ms of real time, as anim_mola2. It was 1/30 of a second: a TV that
+// draws 20 frames a second saw every glass movement half as long again.
+#define VIDRO_PASSO_MAX 0.065f
 static float vidroR;   // Casa (2026-12-22): the pace as read (0 until the first vidroMs); gfx_lg.inc compares clocks with it
 static int lgPerla(void);   // Casa (2026-12-24): gfx_lg_perla.inc
 static Uint32 vidroMs(void) {
@@ -4389,8 +4400,11 @@ static Uint32 vidroMs(void) {
   // Casa (2026-12-24): the Pearl's springs are the reference board's as they are, in real time; the pace above slows
   // the glass of before and the Bubble only. (Changing style in the settings makes this clock jump once: every user
   // clamps its step, so an animation under way ends there.)
-  return r == 1.0f || lgPerla() ? SDL_GetTicks() : (Uint32)((double)SDL_GetTicks() / r);
+  if (lgPerla()) return vidroVivoMs();   // Casa (2026-12-29)
+  return r == 1.0f ? SDL_GetTicks() : (Uint32)((double)SDL_GetTicks() / r);
 }
+// Casa (2026-12-29): how many real ms one ms of the clock above is, now. (The Pearl was measured with the other glass's pace.)
+static float vidroRitmoOra(void) { return lgPerla() ? 100.0f / (float)VIDRO_SVELTO_PCT : vidroR > 0.0f ? vidroR : 1.0f; }
 unsigned int gfx_lg_ms(void) { return vidroMs(); }   // Casa (2026-12-22): the same clock for the screens (gfx.h)
 #include "gfx_lg.inc"
 static GLuint vidroFonteFixa;
@@ -4635,10 +4649,18 @@ achou:
   rgb[0] = px[0]; rgb[1] = px[1]; rgb[2] = px[2];
   return 1;
 }
+int gfx_tela_lisa(void) {
+  return !snapAtivo && !miniAtiva && !recorteAtivo && !giroOn && !gfxTr.on && gfxDeslX == 0.0f && gfxDeslY == 0.0f;
+}
 int gfx_tela_px(float u, float v, unsigned char rgb[3]) {
   unsigned char px[4];
   int x = (int)(u * (float)telaW), y = (int)((1.0f - v) * (float)telaH);
   if (snapAtivo || miniAtiva || telaW <= 0 || telaH <= 0) return 0;
+  // Casa (2026-12-29): nor while the page slides in. The first frame of a section chosen on the top bar is drawn a whole screen
+  // to the side: the pixel read here was the PREVIOUS page's, the one-time check of the background (fundo.c) said "wrong", and
+  // for the rest of the session every page with it (Search, Settings, Library...) painted its five layers on every frame instead
+  // of its small picture: 5.7 screens a frame in Search instead of 2.9.
+  if (gfxDeslX != 0.0f || gfxDeslY != 0.0f) return 0;
   if (x >= telaW) x = telaW - 1;
   if (y >= telaH) y = telaH - 1;
   glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
@@ -5095,7 +5117,7 @@ static int vidroHoverSo(GfxRect r) {
 static int vidroHover(GfxRect *r, float f) {
   int i = vidroHoverAchar(*r, f);
   Uint32 agora = vidroMs();
-  float dt = lgClamp((float)(Uint32)(agora - vidHover[i].t) / 1000.0f, 0.0f, 1.0f / 30.0f), g = r->h * 0.08f, alvo;
+  float dt = lgClamp((float)(Uint32)(agora - vidHover[i].t) / 1000.0f, 0.0f, VIDRO_PASSO_MAX), g = r->h * 0.08f, alvo;
   if (f > vidHover[i].f + 0.002f || f > 0.985f) vidHover[i].alvo = 1;
   else if (f < vidHover[i].f - 0.002f) vidHover[i].alvo = 0;
   vidHover[i].f = f; vidHover[i].r = *r; vidHover[i].quadro = gfx_quadro_n; vidHover[i].t = agora;
@@ -5153,7 +5175,7 @@ float gfx_lg_foco_sob_janela(int coberta) {
   static Uint32 ult;
   static unsigned quadro;
   const Uint32 agora = vidroMs();
-  const float alvo = coberta ? 0.0f : 1.0f, dt = lgClamp((float)(Uint32)(agora - ult) / 1000.0f, 0.0f, 1.0f / 30.0f);
+  const float alvo = coberta ? 0.0f : 1.0f, dt = lgClamp((float)(Uint32)(agora - ult) / 1000.0f, 0.0f, VIDRO_PASSO_MAX);
   // A page first seen, or seen again, is already where it should be.
   if (gfx_quadro_n - quadro > 2u || anim_politica_reduzida || !gfx_lg_glisse()) k = alvo;
   else if (k > alvo) k = fmaxf(alvo, k - dt / 0.12f);
@@ -5505,7 +5527,7 @@ static int vidroGrupoAchar(int id) {
 GfxRect gfx_lg_grupo_corpo(int id, GfxRect r, int foco) {
   int i = vidroGrupoAchar(id);
   Uint32 agora = vidroMs();
-  float alvo = foco ? 1.0f : 0.0f, dt = lgClamp((float)(Uint32)(agora - vidGrupo[i].t) / 1000.0f, 0.0f, 1.0f / 30.0f), k, dx, dy;
+  float alvo = foco ? 1.0f : 0.0f, dt = lgClamp((float)(Uint32)(agora - vidGrupo[i].t) / 1000.0f, 0.0f, VIDRO_PASSO_MAX), k, dx, dy;
   if (gfx_quadro_n - vidGrupo[i].quadro > 2u || anim_politica_reduzida) {
     vidGrupo[i].gx = vidGrupo[i].gy = anim_politica_reduzida ? 0.0f : alvo; vidGrupo[i].gxV = vidGrupo[i].gyV = 0.0f;
   } else {
@@ -6543,4 +6565,14 @@ void gfx_mini_liberar(GfxMini *m) {
   if (m->fbo) glDeleteFramebuffers(1, &m->fbo);
   if (m->tex) { glDeleteTextures(1, &m->tex); gfx_tex_esquecer(m->tex); }
   m->fbo = m->tex = 0; m->w = m->h = 0;
+}
+
+// Casa (2026-12-29): see gfx.h.
+void gfx_arte_plena(GfxRect r, GLuint tex, float aspecto, float raio, float alfa) {
+  const float bAnt = gfx_borda_foco_atual, cAnt = gfx_card_forcar_cover_atual, aAnt = gfx_tex_aspect_atual;
+  gfx_borda_foco_atual = 0.0f; gfx_card_forcar_cover_atual = 1.0f; gfx_tex_aspect_atual = aspecto;
+  cardPleno = 1;
+  gfx_rect(r, tex, GFX_CARD, 1.0f, 0.0f, 0.0f, raio, 0, 0, 0, alfa);
+  cardPleno = 0;
+  gfx_borda_foco_atual = bAnt; gfx_card_forcar_cover_atual = cAnt; gfx_tex_aspect_atual = aAnt;
 }

@@ -92,6 +92,7 @@
 #include "homeplano.h"
 #include "trailer.h"
 #include "detail.h"
+#include "passaggio.h"   // Casa (2026-12-28): one trace line per slide between pages
 #include "qdpasso.h"   // Casa (2026-12-23): steps inside one frame, for the frame trace
 #include "musicaui.h"
 #include "menu.h"
@@ -143,6 +144,7 @@
 #include "anim.h"
 #include "diagnostico.h"
 #include "debrid.h"
+#include "extplayer.h"   // Casa (2026-12-28): the question of the held OK
 #include "provalocal.h"
 #include "fontefalha.h"
 #include "p2p.h"
@@ -510,6 +512,7 @@ static Uint32 fonteManualDesde;   // OK na folha de Fontes: prazo ate o primeiro
 static FonteFalhaSessao *fonteFalha;
 static unsigned fonteFalhaLista;
 static int fonteFalhaEsperando, fonteFalhaN;
+static int fonteFalhaSoReserva;   // Casa (2026-12-28): already asked again once only the spare origin was missing
 static int fonteFalhaManual = -1;
 static double fonteFalhaPos = -1.0;
 static int vodRenovou;
@@ -760,7 +763,7 @@ static void limparFontePendente(void) {
 }
 static void limparFonteVOD(void) {
   fontefalha_sessao_liberar(fonteFalha); fonteFalha = NULL;
-  fonteFalhaEsperando = fonteFalhaN = 0;
+  fonteFalhaEsperando = fonteFalhaN = fonteFalhaSoReserva = 0;
   fonteFalhaManual = -1;
   fonteFalhaPos = -1.0; fonteFalhaLista = 0;
   vodRenovou = 0; vodRenovandoDesde = 0;
@@ -890,7 +893,7 @@ static int iniciarPoliticaFonte(int preferida, int manual) {
     if (debrid_servico_disponivel(servico)) disponiveis |= 1u << servico;
   fonteFalha = fontefalha_sessao_nova(&cfg, disponiveis, preferida);
   fonteFalhaLista = stream_lista_geracao(); fonteFalhaPos = -1.0;
-  fonteFalhaEsperando = 0; fonteFalhaManual = manual ? preferida : -1;
+  fonteFalhaEsperando = fonteFalhaSoReserva = 0; fonteFalhaManual = manual ? preferida : -1;
   return fonteFalha != NULL;
 }
 #include "catalogo.h"
@@ -1136,8 +1139,11 @@ static Uint32 trTelaEm;
 // already gone and the page appeared a quarter of the way in. Now that frame counts as one step, and so does
 // any isolated slow frame in the middle (a poster upload). trTelaEm stays as "a slide is running".
 #define TR_TELA_PASSO_MS 50u
+#define TR_TELA_PASSO_MEIO_MS 70u   // Casa (2026-12-28): after the first two steps, like anim_passo: the slow frame is the first
 static Uint32 trTelaAnt;   // clock of the previous drawn frame of the slide, 0 before the first
 static float trTelaT;      // milliseconds of the slide already played
+static int trTelaPassi;    // steps already made
+static Passaggio movPagina;   // Casa (2026-12-28): one trace line per slide
 static int trTelaDir;
 // Casa (2026-12-15): THE CARD SLIDE OF THE TOP BAR (owner, 15/12: "it must look like the card passing from right to
 // left"). A section chosen on the bar does not fade in: the outgoing page, kept as a photo (gfx_foto_*), leaves
@@ -1148,8 +1154,8 @@ static int trTelaDir;
 // incoming page while it moves, since the native video cannot follow.
 enum { TR_FOTO_NADA, TR_FOTO_PEDIDA, TR_FOTO_TIRADA };
 static int trFotoEstado, trFotoEspera, trTelaFoto;
-#define TR_TELA_MS 380.0f
-#define TR_TELA_CURTA_MS 300.0f
+#define TR_TELA_MS 260.0f         // Casa (2026-12-29): the two were 380 and 300, see NV_MOLA2_SCROLL
+#define TR_TELA_CURTA_MS 220.0f
 static int trTelaOrdem(Tela t) {
   switch (t) {
     case TELA_HOME: return 0; case TELA_GUIA: return 1; case TELA_EXPLORAR: return 2;
@@ -1162,7 +1168,7 @@ static int trTelaOrdem(Tela t) {
 static void trTelaArmar(Tela de, Tela para) {
   int a = trTelaOrdem(de), b = trTelaOrdem(para);
   trTelaEm = 0; trTelaAnt = 0; trTelaT = 0.0f;
-  if (a < 0 || b < 0 || para == TELA_HOME || para == TELA_GUIA || !ajustes_home_nuviofy() ||
+  if (a < 0 || b < 0 || para == TELA_HOME || para == TELA_GUIA || !ajustes_barra_casa() ||
       anim_politica_reduzida || ajustes_animacoes_reduzidas()) return;
   trTelaEm = SDL_GetTicks(); if (!trTelaEm) trTelaEm = 1;
   trTelaDir = b > a ? 1 : -1;
@@ -1172,7 +1178,7 @@ static void trTelaArmar(Tela de, Tela para) {
 // floating mini player (its window lives over every page).
 static int trBarraPode(void) {
   int a = menu_topo_posicao(menu_destino_anterior()), b = menu_topo_posicao(menu_destino());
-  return ajustes_home_nuviofy() && !anim_politica_reduzida && !ajustes_animacoes_reduzidas() &&
+  return ajustes_barra_casa() && !anim_politica_reduzida && !ajustes_animacoes_reduzidas() &&
          a >= 0 && b >= 0 && a != b && !player_mini_ativo() && !player_aberto() && !detail_aberto();
 }
 static void trBarraArmar(void) {
@@ -1262,23 +1268,41 @@ static double fitRuntimeItem(int indice, int t, int e) {
   }
   return !strcmp(c->tipo, "movie") ? streamfitdur_meta_filme(c->meta) : 0;
 }
-static double fitRuntimeMeta(const char *alvo) {
+// Casa (2026-12-29): an episode without a runtime of its own (many series have none): the middle one of its season, else the
+// one the series declares. Only for the sentence of the sheet, never for a measure (stream_fit_fonte_aproximada).
+static int fitCmpSeg(const void *a, const void *b) { const double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
+static double fitRuntimeAprox(int indice, int t, int e) {
+  double v[64];
+  int k = 0, n = cat_n_episodios(indice);
+  const CatItem *c = cat_item(indice);
+  if (!c || t < 0 || e < 1) return 0;
+  for (int i = 0; i < n && k < 64; i++) {
+    const CatEp *ep = cat_episodio(indice, i);
+    if (ep && ep->temporada == t && (v[k] = streamfitdur_texto(ep->duracao)) > 0) k++;
+  }
+  if (!k) return streamfitdur_meta_filme(c->meta);
+  qsort(v, (size_t)k, sizeof *v, fitCmpSeg);
+  return v[k / 2];
+}
+static double fitRuntimeDe(const char *alvo, double (*de)(int indice, int t, int e)) {
   char a[64];
   int t = 0, e = 0;
   if (!alvo || !*alvo) return 0;
   if (player_aberto() && !player_id_canal()[0]) {
     alvoPlayer(a, sizeof a);
-    if (!strcmp(a, alvo)) { player_episodio_atual(&t, &e); return fitRuntimeItem(player_indice(), t, e); }
+    if (!strcmp(a, alvo)) { player_episodio_atual(&t, &e); return de(player_indice(), t, e); }
   }
   { const CatItem *ci = cat_item(detail_indice());
     idDoAlvo(ci, a, sizeof a);
     if (ci && !strcmp(a, alvo)) {
       if (!strcmp(ci->tipo, "series") && !(detail_ep_foco(&t, &e) && t >= 0 && e > 0)) return 0;
-      return fitRuntimeItem(detail_indice(), t, e);
+      return de(detail_indice(), t, e);
     }
   }
   return 0;
 }
+static double fitRuntimeMeta(const char *alvo) { return fitRuntimeDe(alvo, fitRuntimeItem); }
+static double fitRuntimeQuase(const char *alvo) { return fitRuntimeDe(alvo, fitRuntimeAprox); }
 // REAL MEDIA DURATION of the player's own source (player_duracao_midia), for
 // the player's exact target. A new file or target clears the previous media
 // duration first; metadata of that target stays. Every frame, cheap.
@@ -1489,6 +1513,22 @@ static int retentarCanal(void) {
   return 0;
 }
 
+// Why the link saved from the last time does not play now, NULL when it does. One rule for Play and for the title page, which
+// writes the name of the file Play will open (fonteDoPlay). "" = nothing for the log.
+static const char *guardadaNao(const Stream *s, const char *alvo) {
+  // Casa (05/12/2026): HDR set to "Avoid" and the saved link is HDR: leave it,
+  // the normal search picks the plain version (the TV goes black on each switch).
+  if (stream_pref_hdr() == 2 && stream_e_hdr(s)) return "saved source is HDR and HDR is set to avoid";
+  // Casa (2026-12-23): the same for a saved link too heavy for Balanced (UHD remux or above 40 Mbps): Interstellar's
+  // 2160p remux reopened straight from here and stalled 15 s in; the search picks a lighter 2160p of the same film.
+  // Casa (2026-12-24): ...unless it is the person's hand pick: then it plays, with the preparation already running on the
+  // title page. Dropping it only paid a new debrid link and a cold player, and the search took the same file back.
+  if (stream_pesada_equilibrio(s) && !fontepref_e_escolha_manual(alvo, s)) return "saved source too heavy for balanced";
+  // Casa (2026-12-25): a hand pick too, when the measured speed cannot carry it (stream_medida_pesada): the search then
+  // ranks it below every source the connection can carry, the same rule the queue applies to a remembered source.
+  if (stream_medida_pesada(s, alvo)) return "saved source measured too heavy for this connection";
+  return stream_filtro_permite(s) ? NULL : "";
+}
 static int tocarFonteGuardada(void) {
   Stream s;
   char alvo[64];
@@ -1508,30 +1548,11 @@ static int tocarFonteGuardada(void) {
   alvoPlayer(alvo, sizeof alvo);
   if (!alvo[0] || !fontevolta_pegar(alvo, sessao_usuario(), perfis_ativo(), SDL_GetTicks(), &s))
     return 0;
-  // Casa (05/12/2026): HDR set to "Avoid" and the saved link is HDR: leave it,
-  // the normal search picks the plain version (the TV goes black on each switch).
-  if (stream_pref_hdr() == 2 && stream_e_hdr(&s)) {
-    printf("[voltafonte] saved source is HDR and HDR is set to avoid: searching again\n");
-    fflush(stdout);
-    return 0;
-  }
-  // Casa (2026-12-23): the same for a saved link too heavy for Balanced (UHD remux or above 40 Mbps): Interstellar's
-  // 2160p remux reopened straight from here and stalled 15 s in; the search picks a lighter 2160p of the same film.
-  // Casa (2026-12-24): ...unless it is the person's hand pick: then it plays, with the preparation already running on the
-  // title page. Dropping it only paid a new debrid link and a cold player, and the search took the same file back.
-  if (stream_pesada_equilibrio(&s) && !fontepref_e_escolha_manual(alvo, &s)) {
-    printf("[voltafonte] saved source too heavy for balanced: searching again\n");
-    fflush(stdout);
-    return 0;
-  }
-  // Casa (2026-12-25): a hand pick too, when the measured speed cannot carry it (stream_medida_pesada): the search then
-  // ranks it below every source the connection can carry, the same rule the queue applies to a remembered source.
-  if (stream_medida_pesada(&s, alvo)) {
-    printf("[voltafonte] saved source measured too heavy for this connection: searching again\n");
-    fflush(stdout);
-    return 0;
-  }
-  if (!stream_filtro_permite(&s)) return 0;
+  { const char *nao = guardadaNao(&s, alvo);
+    if (nao) {
+      if (nao[0]) { printf("[voltafonte] %s: searching again\n", nao); fflush(stdout); }
+      return 0;
+    } }
   if (fontesmortas_idade(&s) >= 0) {
     fontevolta_esquecer_alvo(alvo, sessao_usuario(), perfis_ativo(), "fonte falhou antes");
     return 0;
@@ -1554,6 +1575,8 @@ static int tocarFonteGuardada(void) {
 }
 // Test hook for tests/detail_ep_fonte.c. Same function the router calls.
 int app_teste_tocar_guardada(void) { return tocarFonteGuardada(); }
+static void fonteDoPlay(void);
+void app_teste_fonte_do_play(void) { fonteDoPlay(); }   // Casa (2026-12-29): tests/fonte_arquivo.c
 // Test hooks for tests/detail_ep_fonte_trava.c.
 void app_teste_cw_tocar(int t, int e) { cwTocarT = t; cwTocarE = e; }
 void app_teste_gravar_folha(int t, int e, int tem) { gravarFolhaTocar(t, e, tem); }
@@ -1567,6 +1590,9 @@ static void vigiarFonteGuardada(void) {
   if (!player_aberto() || player_quer_sair() || player_id_canal()[0] || aguardandoFonte) {
     voltaAtiva = 0; return;
   }
+#ifdef NV_ANDROID
+  if (extplayer_perguntando()) { voltaDesde = SDL_GetTicks(); return; }   // Casa (2026-12-28): see vigiarAberturaManual
+#endif
   { int d;
     g.falhou = video_falhou() || player_fonte_falhou();
     g.pronto = video_pronto();
@@ -2302,6 +2328,10 @@ static void processarTorrentJob(void) {
            stream_atual() == j->indice && stream_lista_geracao() == j->geracaoLista;
   if (valido) {
     if (j->resultado == 1 && j->url[0]) {
+#ifdef NV_ANDROID
+      // Casa (2026-12-28): the debrid did not have it and the app's own engine took over: that one stops with the player.
+      if (p2pmotor_e_url(j->url)) extplayer_uma_vez(0);
+#endif
       definirFonteVOD(j->url);
       // Torrent resolution retains the exact manual file, with no failover.
       if (!player_id_canal()[0]) fonteManualDesde = SDL_GetTicks();
@@ -2564,7 +2594,7 @@ static int preparoUsar(const char *alvoPlay, int lembrada, int *idx) {
     fontefalha_sessao_liberar(fonteFalha);
     fonteFalha = preparo.falha; preparo.falha = NULL;
     fonteFalhaLista = preparo.lista; fonteFalhaManual = -1;
-    fonteFalhaPos = -1.0; fonteFalhaEsperando = fonteFalhaN = 0;
+    fonteFalhaPos = -1.0; fonteFalhaEsperando = fonteFalhaN = fonteFalhaSoReserva = 0;
   }
 #ifdef NV_ANDROID
   if (preparo.token) {
@@ -2784,6 +2814,54 @@ static void prepararAoAbrir(void) {
   preparoRodando = 1;
   marco("fonte: preparando ao abrir o titulo");
 }
+// Casa (2026-12-29): Reddit JuniorEmergency7687, the title page says which file Play will open (AJ_FONTE_ARQUIVO). It asks in the
+// order Play asks: the source already prepared, the link saved from the last time, then the first of the queue. While the add-ons
+// are still answering, or the prepared source is being checked, there is no answer yet and none is made up. Twice a second.
+static void fonteDoPlay(void) {
+  static char visto[64];
+  static Uint32 em;
+  static unsigned ger;
+  char alvo[64], base[24], nome[400] = "";
+  const CatItem *ci;
+  int estado = DET_FONTE_BUSCA, idx = -1, lembrada = -1;
+  Stream s;
+  PartesPonto pp;
+  if (!ajustes_fonte_arquivo() || !detail_aberto() || player_aberto() || aguardandoFonte) return;
+  ci = cat_item(detail_indice());
+  if (!ci || !ci->imdb[0] || !nv_tipo_vod(ci->tipo)) return;
+  idDoAlvo(ci, alvo, sizeof alvo);
+  if (em && !strcmp(alvo, visto) && ger == stream_lista_geracao() && SDL_GetTicks() - em < 500) return;
+  snprintf(visto, sizeof visto, "%s", alvo); ger = stream_lista_geracao(); em = SDL_GetTicks();
+  idBaseDoTitulo(base, sizeof base);
+  // The file of a pack that was left half way plays from the pack: its name is not known here.
+  if (debrid_tb_disponivel() > 0 && partes_disponivel() && partes_ponto_pegar(alvo, sessao_usuario(), perfis_ativo(), &pp)) { detail_fonte_do_play(alvo, DET_FONTE_NADA, ""); return; }
+  if (stream_lista_do_alvo(alvo)) {
+    static char ultBase[24]; static unsigned ultG, ultRev; static int ultN = -1, ultL = -1;   // fontepref_escolher writes in the log
+    if (ultN != stream_n() || ultG != ger || ultRev != fontepref_revisao() || strcmp(ultBase, base)) {
+      ultL = base[0] ? fontepref_escolher(base) : -1;
+      ultN = stream_n(); ultG = ger; ultRev = fontepref_revisao(); snprintf(ultBase, sizeof ultBase, "%s", base);
+    }
+    lembrada = ultL;
+  }
+  if (preparo.tem && !strcmp(preparo.alvo, alvo) && preparoVale(alvo, lembrada)) {
+    if (preparo.idx < 0) { detail_fonte_do_play(alvo, DET_FONTE_NADA, ""); return; }   // every one was tried and none opened: Play says so
+    idx = preparo.idx;
+  } else if (ajustes_fonte_prioridade() != 3 && !prova_sem_debrid() &&
+           fontevolta_ver(alvo, sessao_usuario(), perfis_ativo(), SDL_GetTicks(), &s) && !guardadaNao(&s, alvo) && fontesmortas_idade(&s) < 0) {
+    stream_nome_arquivo(&s, nome, sizeof nome);
+    estado = DET_FONTE_NOME;
+  } else if (stream_lista_do_alvo(alvo) && !preparoRodando) {
+    const int buscando = addons_estado() == ADD_BUSCANDO;
+    if (stream_n() > 0 && (!buscando || ((!fontefalha_ativa() || falhaPrazoPassou()) && autoParcialPronto()))) {
+      if (!stream_folha_aberta()) stream_preferir_auto_de(lembrada, fonteDaPessoa(base, lembrada));
+      idx = stream_auto_prevista();
+    }
+    if (idx < 0 && !buscando) estado = DET_FONTE_SEM;
+  }
+  if (idx >= 0 && stream_item(idx)) { stream_nome_arquivo(stream_item(idx), nome, sizeof nome); estado = DET_FONTE_NOME; }
+  if (estado == DET_FONTE_NOME && !nome[0]) estado = DET_FONTE_NADA;
+  detail_fonte_do_play(alvo, estado, nome);
+}
 // Next e uma intencao explicita (botao ou contagem que ja disparou). Enquanto
 // o worker independente termina, o episodio atual continua sendo o dono do
 // video/progresso; nunca resolve a mesma escolha outra vez no caminho frio.
@@ -2897,7 +2975,7 @@ static void abrirProximoEpisodio(int t, int e, int apontar) {
     fonteFalha = preparada.politica; preparada.politica = NULL;
     fonteFalhaLista = stream_lista_geracao();
     fonteFalhaManual = -1; fonteFalhaPos = -1.0;
-    fonteFalhaEsperando = fonteFalhaN = 0;
+    fonteFalhaEsperando = fonteFalhaN = fonteFalhaSoReserva = 0;
     fontePedidoGeracao = novaGeracaoFonte(); limparFontePendente();
     fonteEscolhida = preparada.indiceFonte; aguardandoFonte = 2;
     if (fonteEscolhida == -2 && fonteFalha &&
@@ -3570,6 +3648,10 @@ static void vigiarAberturaManual(void) {
       fonteVODAutomatica || aguardandoFonte != 0) {
     fonteManualDesde = 0; return;
   }
+#ifdef NV_ANDROID
+  // Casa (2026-12-28): "Internal or External" is on screen and nothing is opening: thinking about it is not a dead source.
+  if (extplayer_perguntando()) { fonteManualDesde = SDL_GetTicks(); return; }
+#endif
   // Progresso encerra a abertura mesmo sem duracao.
   if (fonteProvouTocar() || (!video_falhou() && video_pronto() && video_pos() > 0.25)) {
     fonteManualDesde = 0; return;
@@ -3980,11 +4062,22 @@ static int trocarPorMaisLeve(Uint32 desde) {
   return 1;
 }
 #endif
+// Casa (2026-12-28): the first drawn frame is only known on Android; elsewhere "ready" is the closest answer.
+static int imagemJaVista(void) {
+#ifdef NV_ANDROID
+  return video_quadro_visto();
+#else
+  return video_pronto();
+#endif
+}
 static void tentarProximaFonteVOD(void) {
   Uint32 desde;
   int atual, motivo = 0;
   if (!fonteVODAutomatica || player_id_canal()[0] || !player_aberto() ||
       player_quer_sair() || aguardandoFonte != 0 || !fonteVODDesde) return;
+#ifdef NV_ANDROID
+  if (extplayer_perguntando()) { fonteVODDesde = SDL_GetTicks(); return; }   // Casa (2026-12-28): see vigiarAberturaManual
+#endif
   // Warning clips already stopped their pipeline: never reconnect or retry
   // that provider. Preserve the not-cached card when no alternative remains.
   if (player_fonte_fora_cache()) {
@@ -4024,8 +4117,10 @@ static void tentarProximaFonteVOD(void) {
   // film to another source and lost the position.
   else if (aberturaVencida(desde)) motivo = 2;
   // Casa (2026-12-26): B55, a jump in a film that the server is still writing makes it prepare again.
-  else if (!fonteFalha && video_bufferando_ms() > (inicio_url_prepara(video_url_atual()) ? INICIO_ABRE_PREPARA_MS
-                                                                                       : VOD_FONTE_BUFFER_MS)) {
+  // Casa (2026-12-28): before the first frame it is still the opening, which has its own longer limit.
+  else if (!fonteFalha && video_bufferando_ms() > (!inicio_url_prepara(video_url_atual()) ? VOD_FONTE_BUFFER_MS
+                                                   : imagemJaVista()      ? INICIO_ABRE_PREPARA_MS
+                                                                          : INICIO_ABRE_PREPARA_LONGO_MS)) {
 #ifdef NV_ANDROID
     // Segura a troca so enquanto o fim do buffer ANDA (bufavanco.h), por fonte.
     // Para VOD no Android, a borda vem de VideoStats.bufferSeg.
@@ -4567,6 +4662,7 @@ int app_iniciar(const char *dirArte) {
   diagnostico_recuperar_checkpoint();
   arranque_etapa("app_iniciar/stream_fit_fonte_metadados");
   stream_fit_fonte_metadados(fitRuntimeMeta);
+  stream_fit_fonte_aproximada(fitRuntimeQuase);
   redevel_iniciar();                          // Casa (2026-12-27): the speed remembered for this network
   stream_fit_fonte_linha(redevel_agora);
   arranque_etapa("app_iniciar/home_iniciar");
@@ -4619,7 +4715,7 @@ int app_iniciar(const char *dirArte) {
   arranque_etapa("app_iniciar/fontepref_iniciar");
   fontepref_iniciar();
   // "Reusar o ultimo link" ligado guarda os links no disco (fontevolta.h).
-  fontevolta_definir_arquivo(dados_ler, dados_gravar, dados_apagar);
+  fontevolta_definir_arquivo(dados_ler, dados_gravar_fundo, dados_apagar);
   fontesmortas_iniciar();
   arranque_etapa("app_iniciar/addonstats_ler");
   addonstats_ler();   // #202: latencia de cada add-on NESTA TV (addonstats.h)
@@ -4953,6 +5049,8 @@ static void abrirExplorarNoTitulo(void) {
 static int relogioCabe(void);
 static int relogioCamadaAberta(void);
 
+static SDL_Event saiOk[2];   // Casa (2026-12-29): an OK pressed while the title page folds up (app_evento), down and up
+static int saiOkN;
 void app_evento(const SDL_Event *e) {
   // Casa (2026-12-19): the Liquid Glass press swell follows OK down and up before anything consumes the key (the
   // music panel too, or its key up would be lost); outside glass it only moves a number nobody draws.
@@ -5287,7 +5385,19 @@ void app_evento(const SDL_Event *e) {
   // Recomendacoes, na filmografia ou na lista da saga): modal, por cima dela.
   if (detail_aberto() && ctx_aberto()) { ctx_evento(e); return; }
   if (detail_aberto() && menu_aberto()) { menu_evento(e); return; }
-  if (detail_aberto()) {
+  // Casa (2026-12-29): THE KEYS PRESSED WHILE THE PAGE FOLDS UP WERE LOST. After Back it is on the screen for some 300 ms more (434
+  // with the old spring) and threw away every key: Back, right, right left the Home on the same card. The arrows now go to
+  // the screen under it, which is already drawn and moving; OK waits for the page to be gone (saiOk), a second Back is still
+  // dropped, so that a double press does not leave the Home as well.
+  if (detail_saindo() && (e->type == SDL_KEYDOWN || e->type == SDL_KEYUP)) {
+    const SDL_Keycode k = e->key.keysym.sym;
+    const int seta = k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_UP || k == SDLK_DOWN;
+    if (!seta) {
+      if ((k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SELECT) && !e->key.repeat && saiOkN < 2 &&
+          (saiOkN == 1) == (e->type == SDL_KEYUP)) saiOk[saiOkN++] = *e;
+      return;
+    }
+  } else if (detail_aberto()) {
     detail_evento(e);
     // CIMA no alto da pagina (controle sem tecla colorida): o mesmo painel.
     if (detail_pediu_social() && detail_aberto() && azulPodeAbrirSalvos(e))
@@ -5456,6 +5566,7 @@ static void trocaDeTituloSeSolicitada(void) {
       }
       if (qual == 1) detail_pedir_trailer();
       if (qual == 2) detail_pedir_fontes(0, 0);
+      if (qual == 3) detail_pedir_tocar();   // Casa (2026-12-29)
       return;
     }
   }
@@ -5598,6 +5709,11 @@ void app_atualizar(float dt, Uint32 agora) {
   // Casa (2026-12-23): read on every frame, before any early return: a request left hanging would send the app to the
   // background by itself the next time the Home is on screen.
   int pediuSair = home_pediu_sair();
+  if (saiOkN && !detail_saindo()) {   // Casa (2026-12-29)
+    int i, n = saiOkN;
+    saiOkN = 0;
+    if (!detail_aberto()) for (i = 0; i < n; i++) app_evento(&saiOk[i]);
+  }
   ajustes_fontes_atualizar();
   { static int morno = -1; int ligado = ajustes_retomada_morna();
     if (morno != ligado) { morno = ligado; cacheboost_backend_morno(ligado); }
@@ -5977,10 +6093,14 @@ void app_atualizar(float dt, Uint32 agora) {
   if (!player_aberto()) sync_periodico((unsigned)agora);
 #endif
   // Casa (2026-12-27): the short speed probe (redevel.h) only with nothing else going on, and it leaves at once when
-  // something starts. Home only: the speed test and the other downloads have screens of their own.
-  redevel_passo((unsigned)agora, tela == TELA_HOME && homePronta && !detail_aberto() && !stream_folha_aberta() && !player_aberto() &&
-                !player_mini_ativo() && !video_ativo() && !trailer_aberto() && !atualizacao_aberta() && !addons_ocupado() &&
-                !desc_montando());
+  // something starts. The speed test and the other downloads have screens of their own.
+  // Casa (2026-12-29): also on the page of a title, and with the sources open when nothing is known yet: there one is
+  // reading, and Play makes it leave. Never while a source is being chosen, prepared or loaded.
+  { const int folha = stream_folha_aberta(), pagina = detail_aberto();
+    const int quieto = homePronta && !player_aberto() && !player_mini_ativo() && !player_retido() && !video_ativo() && !trailer_aberto() &&
+                       !atualizacao_aberta() && !desc_montando() && !aguardandoFonte && !preparoRodando && !preparo.token;
+    redevel_passo((unsigned)agora, !quieto || addons_ocupado() ? REDEVEL_OCUPADO : folha ? REDEVEL_FOLHA :
+                                   pagina || tela == TELA_HOME ? REDEVEL_LIVRE : REDEVEL_OCUPADO); }
   // "CONTINUAR ASSISTINDO" ENVELHECE (issue #66, "it's not updating"). A
   // fileira so era refeita no arranque, ao sair do player e na troca de
   // perfil; quem assiste no celular via a TV parada no que tinha de manha. A
@@ -6433,6 +6553,9 @@ void app_atualizar(float dt, Uint32 agora) {
     }
     if (slideBarra) trBarraArmar();
   }
+  // Casa (2026-12-29): the top bar keeps the focus after a choice (menu.c, escolher). Where the bar is not allowed (a channel
+  // left playing in the corner) it is not drawn either: it must not go on taking the keys unseen.
+  if (menu_aberto() && !sidebar_permitida()) menu_fechar();
   // Pedidos de abrir um titulo, vindos de qualquer tela.
   if (!detail_aberto() && !player_aberto()) {
     int idx = -1;
@@ -6443,13 +6566,17 @@ void app_atualizar(float dt, Uint32 agora) {
     // Casa (2026-12-22): R50, "Escolher fonte" of a Continue watching card takes the card's own path (which episode it
     // announces, waiting for the list when it must) and asks for the sheet where OK would play.
     const int ctxFontes = ctxTit >= 0 && ctxTrailer == 2 && tela == TELA_HOME && home_item_focado(&it) && it.indice == ctxTit;
-    if (ctxTit >= 0 && !ctxFontes) {
+    // Casa (2026-12-29): "Play" on a Continue watching card is OK with "OK resumes": the episode the card announces.
+    const int ctxTocar = ctxTit >= 0 && ctxTrailer == 3 && tela == TELA_HOME && home_foco_retomada() && home_item_focado(&it) &&
+                         it.indice == ctxTit;
+    if (ctxTit >= 0 && !ctxFontes && !ctxTocar) {
       // Casa (2026-12-15): from the held-OK menu. On the home the page still grows out of the card.
       if (tela == TELA_HOME && home_item_focado(&it) && it.indice == ctxTit && it.arte) abrirTitulo(&it, 1, 1);
       else abrirPorIndice(ctxTit);
       if (ctxTrailer == 1 && detail_aberto()) detail_pedir_trailer();
       if (ctxTrailer == 2 && detail_aberto()) detail_pedir_fontes(0, 0);
-    } else if (tela == TELA_HOME && !ctxFontes && home_pediu_abrir()) {
+      if (ctxTrailer == 3 && detail_aberto()) detail_pedir_tocar();   // Casa (2026-12-29)
+    } else if (tela == TELA_HOME && !ctxFontes && !ctxTocar && home_pediu_abrir()) {
       const int doCartaz = home_abriu_do_cartaz();
       if (home_item_focado(&it)) {
         if (doCartaz && ajustes_ok_trailer()) detail_ampliar_trailer_ao_abrir();   // Casa (2026-12-27): R82
@@ -6460,7 +6587,7 @@ void app_atualizar(float dt, Uint32 agora) {
       abrirPorIndice(idx);
       // Casa (2026-12-11): "Trailer" on the Discover page plays it as soon as the page has one.
       if (explorar_pediu_trailer() && detail_aberto()) detail_pedir_trailer();
-    } else if (tela == TELA_HOME && (ctxFontes || home_pediu_tocar())) {
+    } else if (tela == TELA_HOME && (ctxFontes || ctxTocar || home_pediu_tocar())) {
       // OK no card da retomada com "OK no card" = Retomar (issue #93): abre a
       // pagina do titulo E pede reproducao no mesmo passe. A pagina fica
       // aberta por baixo — Voltar do player cai nela, como o dono espera.
@@ -6644,6 +6771,7 @@ void app_atualizar(float dt, Uint32 agora) {
       } }
     aquecerQuandoChegarem();
     prepararAoAbrir();
+    fonteDoPlay();   // Casa (2026-12-29)
     // "Assistir do comeco" (issue #46) segue o MESMO caminho do primario; a
     // unica diferenca e a trava de retomada, armada depois de o episodio ficar
     // definitivo — player_do_inicio sobrevive as re-chamadas tardias de
@@ -6912,7 +7040,9 @@ void app_atualizar(float dt, Uint32 agora) {
     }
   }
   if (fonteFalha && fonteFalhaEsperando && aguardandoFonte == 2 &&
-      (stream_n() != fonteFalhaN || addons_estado() != ADD_BUSCANDO)) {
+      (stream_n() != fonteFalhaN || addons_estado() != ADD_BUSCANDO ||
+       (!fonteFalhaSoReserva && addons_so_falta_reserva()))) {   // Casa (2026-12-28): the last add-on brought nothing
+    if (addons_so_falta_reserva()) fonteFalhaSoReserva = 1;
     fonteFalhaEsperando = 0;
     if (pedirFonteJob(FJOB_FALHA, fontePedidoGeracao, NULL, 0) < 0) fonteEscolhida = -1;
   }
@@ -7446,6 +7576,9 @@ void app_atualizar(float dt, Uint32 agora) {
       consumirFolhaTocar(&t, &e);
       diagnostico_cancelar_vazao();
       player_abrir(cat_indice_vivo(titulo, imdb),NULL);
+#ifdef NV_ANDROID
+      extplayer_uma_vez(stream_folha_escolha_externa());   // Casa (2026-12-28): held OK, after player_abrir that clears it
+#endif
       player_definir_episodio(t,e);
       // Casa (2026-12-28): the same episode goes on from the same second (player_ponto_troca).
       if (pontoTroca >= 0.0 && t == tocT && e == tocE) player_definir_retomada_fonte(pontoTroca);
@@ -8012,10 +8145,15 @@ static void desenharAtrasDoPainel(void *ctx) {
           // Not drawn for over a second (a title was opened on top in the middle of it): it ends here
           // instead of resuming halfway when the page shows again.
           if (passo > 1000u) trTelaT = dur;
-          else trTelaT += (float)(passo > TR_TELA_PASSO_MS ? TR_TELA_PASSO_MS : passo);
+          else {
+            const Uint32 teto = trTelaPassi++ < 2 || anim_passo_antigo ? TR_TELA_PASSO_MS : TR_TELA_PASSO_MEIO_MS;
+            trTelaT += (float)(passo > teto ? teto : passo);
+          }
         }
+        else { trTelaPassi = 0; passaggio_comeca(&movPagina, "pagina", dur, agora); }   // Casa (2026-12-28)
         trTelaAnt = agora ? agora : 1;
         k = trTelaT / dur;
+        passaggio_quadro(&movPagina, agora, k >= 1.0f);
         if (k >= 1.0f) { trTelaEm = 0; if (trTelaFoto) { gfx_foto_liberar(); trTelaFoto = 0; } }
         else if (trTelaFoto) {
           // Smootherstep: the two pages move as one card, no fade.
@@ -8098,7 +8236,7 @@ static void desenharAtrasDoPainel(void *ctx) {
                            tela == TELA_BIBLIOTECA || tela == TELA_AGENDA ||
                            tela == TELA_SPORT ||   // Casa (2026-12-22): R38
                            tela == TELA_PERFIL ||
-                           (tela == TELA_AJUSTES && (!ajustes_menu_topo() || ajustes_home_nuviofy()))) ? 1.0f : -1.0f);
+                           (tela == TELA_AJUSTES && (!ajustes_menu_topo() || ajustes_barra_casa()))) ? 1.0f : -1.0f);
 #ifdef NV_TOUCH_UI
     menu_telefone_home(tela == TELA_HOME && !vertudo_aberta() && !detail_aberto());   // Casa (2026-12-26): B56
 #endif

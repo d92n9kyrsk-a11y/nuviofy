@@ -35,6 +35,7 @@ import io.github.peerless2012.ass.AssRender
 import io.github.peerless2012.ass.AssTex
 import io.github.peerless2012.ass.AssTexType
 import io.github.peerless2012.ass.AssTrack
+import java.io.File
 import java.lang.reflect.Field
 import java.util.TreeSet
 import kotlin.math.min
@@ -82,6 +83,8 @@ internal class AssLegenda {
         @Volatile private var videoW = 0
         @Volatile private var videoH = 0
         @Volatile private var desligada = false
+        // Casa (2026-12-29): names of the fonts this file brings along (FonteAss). Under TRAVA.
+        private val doArquivo = HashSet<String>()
 
         override fun getElementType(id: Int): Int = when (id) {
             ID_ATTACHMENTS, ID_ATTACHED_FILE -> EbmlProcessor.ELEMENT_TYPE_MASTER
@@ -130,11 +133,13 @@ internal class AssLegenda {
         override fun binaryElement(id: Int, contentSize: Int, input: ExtractorInput) {
             if (id != ID_FILE_DATA) { super.binaryElement(id, contentSize, input); return }
             val nome = anexoNome ?: ""
-            if (!desligada && ehFonte(anexoMime, nome) && precisaFonte(nome, contentSize)) {
+            val fonte = !desligada && ehFonte(anexoMime, nome)
+            if (fonte && precisaFonte(nome, contentSize)) {
                 val dados = ByteArray(contentSize)
                 input.readFully(dados, 0, contentSize)
                 try { adicionarFonte(nome, dados) } catch (e: Throwable) { desligar(e) }
             } else input.skipFully(contentSize)
+            if (fonte) synchronized(TRAVA) { fontes["$nome:$contentSize"]?.let { doArquivo.addAll(it) } }
         }
 
         private fun desligar(e: Throwable) {
@@ -160,7 +165,10 @@ internal class AssLegenda {
             override fun format(format: Format) {
                 if (!desligada && format.sampleMimeType == MimeTypes.TEXT_SSA && format.initializationData.size >= 2) {
                     try {
-                        synchronized(TRAVA) { ass }
+                        synchronized(TRAVA) {
+                            ass
+                            arquivos[chaveArquivo(format.initializationData[1])] = doArquivo
+                        }
                         base.format(format.buildUpon()
                             .setSampleMimeType(CODEC)
                             .setCodecs(CODEC)   // LegendaImagem.codec turns it into the "ASS" label
@@ -188,7 +196,8 @@ internal class AssLegenda {
     // of the track it knows (overlapping lines keep libass's own collision layout).
     // The libass track is made before the decoder (whose constructor starts its thread), so a header libass
     // rejects leaves no thread behind.
-    private class Decodificador(formato: Format, private val trilha: AssTrack) :
+    private class Decodificador(formato: Format, private var trilha: AssTrack, private val cab: ByteArray,
+                                private val doArquivo: Set<String>, private var trilhaFonte: String) :
         SimpleDecoder<SubtitleInputBuffer, SubtitleOutputBuffer, SubtitleDecoderException>(
             @Suppress("UNCHECKED_CAST") (arrayOfNulls<SubtitleInputBuffer>(2) as Array<SubtitleInputBuffer>),
             @Suppress("UNCHECKED_CAST") (arrayOfNulls<SubtitleOutputBuffer>(2) as Array<SubtitleOutputBuffer>)),
@@ -196,7 +205,7 @@ internal class AssLegenda {
 
         private val videoW = if (formato.width > 0) formato.width else 1920
         private val videoH = if (formato.height > 0) formato.height else 1080
-        private val vistos = HashSet<String>()       // a seek feeds the same blocks again
+        private val vistos = LinkedHashSet<String>() // a seek feeds the same blocks again; same order as `eventos`
         private val eventos = ArrayList<LongArray>() // [start, end] in ms of every event of the track
         // Under TRAVA. Made again when fonts arrive after it (libass reads them only when a renderer is made) or
         // after running out of memory. libass answers "nothing changed" (no images) when a frame equals the
@@ -239,9 +248,12 @@ internal class AssLegenda {
             if (dur > 0) {
                 fim = ini + dur
                 val bloco = b.copyOfRange(PREFIXO, n)
-                if (vistos.add("$ini," + String(bloco, Charsets.UTF_8))) {
-                    synchronized(TRAVA) { trilha.readChunk(ini, dur, bloco) }
-                    eventos.add(longArrayOf(ini, fim))
+                val texto = "$ini," + String(bloco, Charsets.UTF_8)
+                synchronized(TRAVA) {   // refazerSeMudou reads both lists from the renderer's thread
+                    if (vistos.add(texto)) {
+                        eventos.add(longArrayOf(ini, fim))
+                        trilha.readChunk(ini, dur, comFonte(bloco))
+                    }
                 }
             }
             // The picture must hold until every event already on screen at `ini` has ended.
@@ -284,9 +296,35 @@ internal class AssLegenda {
             }
         }
 
+        private fun comFonte(bloco: ByteArray): ByteArray =
+            if (trilhaFonte.isEmpty()) bloco else FonteAss.evento(bloco, trilhaFonte, doArquivo)
+
+        private var trilhaNomes = doArquivo.size     // names of attached fonts known when the track was made
+
+        // Casa (2026-12-29): the font was changed while watching, or the file's own fonts were read after the header
+        // had been rewritten (it would then have replaced fonts the file does bring along). libass keeps the
+        // names it read, so the track is made again with every event known so far (`vistos` has their text); the
+        // renderer goes with it. Under TRAVA.
+        private fun refazerSeMudou() {
+            val f = fontePronta()
+            val nomes = doArquivo.size
+            if (f == trilhaFonte && (f.isEmpty() || nomes == trilhaNomes)) return
+            trilhaFonte = f
+            trilhaNomes = nomes
+            val t = novaTrilha(cab, f, doArquivo)
+            var i = 0
+            for (v in vistos) {
+                val e = eventos.getOrNull(i++) ?: break
+                t.readChunk(e[0], e[1] - e[0], comFonte(v.substring(v.indexOf(',') + 1).toByteArray()))
+            }
+            trilha = t
+            render = null
+        }
+
         // null only when memory ran out: the renderer and its "previous frame" are dropped with it.
         private fun desenhar(ms: Long): List<Cue>? = synchronized(TRAVA) {
             try {
+                refazerSeMudou()
                 var r = render
                 if (r == null || renderFontes != fontesVersao) {
                     r = ass.createRender().also { it.setCacheLimit(GLIFOS, CACHE_MB) }
@@ -328,10 +366,12 @@ internal class AssLegenda {
             override fun createDecoder(format: Format): SubtitleDecoder {
                 if (format.sampleMimeType != CODEC) return base.createDecoder(format)
                 return try {
-                    val t = synchronized(TRAVA) {
-                        ass.createTrack().also { it.readBuffer(cabecalho(format.initializationData[1])) }
+                    val b = format.initializationData[1]
+                    synchronized(TRAVA) {
+                        val doArquivo = arquivos[chaveArquivo(b)] ?: emptySet()
+                        val f = fontePronta()
+                        Decodificador(format, novaTrilha(b, f, doArquivo), b, doArquivo, f)
                     }
-                    Decodificador(format, t)
                 } catch (e: Throwable) {
                     Log.w("nuvio", "[ass] libass decoder failed, plain text: $e")
                     base.createDecoder(format.buildUpon().setSampleMimeType(MimeTypes.TEXT_SSA).build())
@@ -370,9 +410,60 @@ internal class AssLegenda {
         // the process rules that out. Everything that touches it goes under TRAVA.
         private val TRAVA = Any()
         private val ass by lazy { Ass() }            // loads libass only when an MKV has an ASS track or fonts
-        private val fontes = HashSet<String>()       // "name:size" of the fonts already given to libass
+        private val fontes = HashMap<String, Set<String>>()   // "name:size" of the fonts already given to libass -> their names
         private var fontesBytes = 0L
         private var fontesVersao = 0                 // fonts given to libass so far; a renderer older than this is stale
+
+        // Casa (2026-12-29): the subtitle font chosen in the app (NvPlayer.fonteLegenda, from C). ass-kt cannot change
+        // libass's default font, so FonteAss puts this name in the track wherever the file asks for a font it does
+        // not bring along; without a choice nothing is touched. `nome` is how libass finds it.
+        private class Escolha(val nome: String, val regular: String, val negrito: String)
+        @Volatile private var escolha: Escolha? = null
+        private var escolhaVista: Escolha? = null    // under TRAVA: the last one handed to libass, and its answer
+        private var escolhaPronta = ""
+
+        fun escolherFonte(nome: String, regular: String, negrito: String) {
+            escolha = if (nome.isEmpty() || regular.isEmpty()) null else Escolha(nome, regular, negrito)
+        }
+
+        fun arquivoEscolhido(): File? = escolha?.let { File(it.regular) }?.takeIf { it.canRead() }
+
+        // Name to write in the tracks, "" for none; gives the font to libass the first time. Under TRAVA.
+        private fun fontePronta(): String {
+            val e = escolha
+            if (e === escolhaVista) return escolhaPronta
+            escolhaVista = e
+            escolhaPronta = ""
+            if (e != null) try {
+                for (c in listOf(e.regular, e.negrito)) {
+                    if (c.isEmpty()) continue
+                    val f = File(c)
+                    val k = "$c:${f.length()}"
+                    if (k in fontes) continue
+                    ass.addFont(f.name, f.readBytes())
+                    fontes[k] = emptySet()
+                    fontesVersao++
+                }
+                escolhaPronta = e.nome
+            } catch (t: Throwable) { Log.w("nuvio", "[ass] chosen font not loaded: $t") }
+            Log.i("nuvio", "[ass] chosen font: ${escolhaPronta.ifEmpty { "none" }}")
+            return escolhaPronta
+        }
+
+        private fun novaTrilha(cab: ByteArray, fonte: String, doArquivo: Set<String>): AssTrack {
+            val c = cabecalho(cab)
+            return ass.createTrack().also {
+                it.readBuffer(if (fonte.isEmpty()) c else FonteAss.cabecalho(c, fonte, doArquivo))
+            }
+        }
+
+        // Font names of the last files, by track header: the decoder only gets the Format, and an id of the file in
+        // it would make Media3 see other tracks after a reload. Two episodes with one header bring the same fonts.
+        // The set fills up while the extractor reads the attachments, which come before the first event.
+        private val arquivos = object : LinkedHashMap<String, Set<String>>() {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Set<String>>?) = size > 64
+        }
+        private fun chaveArquivo(b: ByteArray) = "${b.size}:${b.contentHashCode()}"
 
         // Media3 keeps the output in a private field; without it (a Media3 that renamed it) nothing is swapped
         // and ASS stays Media3's plain text, as before. Kept by name in proguard-rules.pro.
@@ -394,7 +485,9 @@ internal class AssLegenda {
 
         // true when libass got a font it did not have.
         private fun adicionarFonte(nome: String, dados: ByteArray): Boolean = synchronized(TRAVA) {
-            if (!fontes.add("$nome:${dados.size}")) return false
+            if ("$nome:${dados.size}" in fontes) return false
+            // A font whose names we cannot read (WOFF) counts under its file name.
+            fontes["$nome:${dados.size}"] = FonteAss.nomes(dados).ifEmpty { setOf(FonteAss.chave(nome.substringBeforeLast('.'))) }
             ass.addFont(nome, dados)
             fontesBytes += dados.size
             fontesVersao++

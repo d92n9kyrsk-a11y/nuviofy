@@ -36,6 +36,7 @@
 #include "reacao.h"
 #include "perfisessao.h"
 #include "artereserva.h"
+#include "artelimpa.h"
 #include "artefontes.h"
 #include "idbase.h"
 #include "animepar.h"
@@ -469,6 +470,11 @@ static const char *ate(const char *ini, const char *fim, const char *agulha) {
     if (*ini == agulha[0] && memcmp(ini, agulha, n) == 0) return ini;
   return NULL;
 }
+// Casa (2026-12-29): GitHub #38, near textoDoTmdb.
+static int tmdbTitulo(const char *corpo, int serie, char *tit, size_t nt);
+static const char *tmdbLogoLinguas(void);
+static void tmdbLogoLingua(const char *corpo, int original, char *lingua, size_t n);
+static int tmdbTraduzido(const char *corpo, int serie);
 
 // The texture decoder only works with raster (png/jpg/webp/gif); an .svg path
 // downloads and dies with "response is not an image". A suffix is enough: TMDB
@@ -619,12 +625,12 @@ static void fotosDoElenco(CatItem *d, const char *imdbSerie, int serie, int mant
   // append_to_response=images: the title logo in the configured language replaces the
   // catalog's, which is almost always Cinemeta's English.
   if (ajustes_tmdb_basico() || ajustes_tmdb_arte()) {
-    char incImg[96] = "";
-    if (ajustes_tmdb_arte())
+    char incImg[144] = "";
+    if (ajustes_tmdb_arte() || ajustes_titulo_original())
       // include_image_language aceita a lista; "%.2s" de "pt-BR" da "pt".
       snprintf(incImg, sizeof incImg,
-               "&append_to_response=images%s&include_image_language=%.2s,null,en",
-               serie ? "" : ",keywords", desc_tmdb_idioma());
+               "&append_to_response=images%s&include_image_language=%.2s,null%s",
+               serie ? "" : ",keywords", desc_tmdb_idioma(), ajustes_titulo_original() ? tmdbLogoLinguas() : ",en");
     else if (!serie) snprintf(incImg, sizeof incImg, "&append_to_response=keywords");
     snprintf(url, sizeof url, "%s/%s/%ld?api_key=%s&language=%s%s",
              TMDB, serie ? "tv" : "movie", idTmdb, chave, desc_tmdb_idioma(),
@@ -652,10 +658,11 @@ static void fotosDoElenco(CatItem *d, const char *imdbSerie, int serie, int mant
             fundo[0] == '/')
           snprintf(d->backdropTmdb, sizeof d->backdropTmdb,
                    "https://image.tmdb.org/t/p/w1280%s", fundo); }
+      int comOriginal = 0;
       if (ajustes_tmdb_basico()) {
         char t[160], sin[900];
-        if (!(manter & DESC_MANTER_TITULO) &&
-            js_texto_raiz(corpo, serie ? "name" : "title", t, sizeof t) && t[0])
+        comOriginal = tmdbTitulo(corpo, serie, t, sizeof t);
+        if (!(manter & DESC_MANTER_TITULO) && t[0])
           snprintf(d->titulo, sizeof d->titulo, "%s", t);
         if (!(manter & DESC_MANTER_SINOPSE) &&
             js_texto_raiz(corpo, "overview", sin, sizeof sin) && sin[0])
@@ -665,7 +672,7 @@ static void fotosDoElenco(CatItem *d, const char *imdbSerie, int serie, int mant
             descSinopseInglesa(idTmdb, serie, sin, sizeof sin))
           snprintf(d->sinopse, sizeof d->sinopse, "%s", sin);
       }
-      if (ajustes_tmdb_arte()) {
+      if (ajustes_tmdb_arte() || comOriginal) {   // Casa (2026-12-29): the original title brings its logo even without the localized art
         // images.logos[]: prefers the one in the configured language; failing that, the one
         // with no language (iso_639_1 null reads as "") or English. Empty does not replace,
         // same rule as the title: a logo that did not come does not erase the current one.
@@ -679,20 +686,21 @@ static void fotosDoElenco(CatItem *d, const char *imdbSerie, int serie, int mant
         const char *im = strstr(corpo, "\"images\"");
         const char *imObj = im ? strchr(im, '{') : NULL;
         const char *imFim = imObj ? js_fim(imObj) : NULL;
-        char base[3] = "", esc[160] = "", escIso[8] = "";
+        char base[3] = "", esc[160] = "", escIso[8] = "", linguaLogo[8];
         snprintf(base, sizeof base, "%.2s", desc_tmdb_idioma());
+        tmdbLogoLingua(corpo, comOriginal, linguaLogo, sizeof linguaLogo);
         if (imObj && imFim) {
           size_t tam = (size_t)(imFim - imObj) + 1;
           char *imCopia = (char *)malloc(tam + 1);
           if (imCopia) {
             memcpy(imCopia, imObj, tam); imCopia[tam] = 0;
-            af_tmdb_logo(imCopia, base, esc, sizeof esc, escIso, sizeof escIso);
+            af_tmdb_logo(imCopia, linguaLogo, esc, sizeof esc, escIso, sizeof escIso);
             // TMDB's BACKGROUND too: the root backdrop_path may carry lettering in any language
             // (af_tmdb_fundo_padrao).
-            if (d->backdropTmdb[0]) {
+            if (d->backdropTmdb[0] && ajustes_tmdb_arte()) {
               const char *fp = strstr(d->backdropTmdb, "/t/p/w1280");
               char ok[160];
-              if (fp && af_tmdb_fundo_padrao(imCopia, base, fp + 10, ok, sizeof ok))
+              if (fp && af_tmdb_fundo_padrao(imCopia, desc_tmdb_idioma(), fp + 10, ok, sizeof ok))
                 snprintf(d->backdropTmdb, sizeof d->backdropTmdb,
                          "https://image.tmdb.org/t/p/w1280%s", ok);
               else if (fp) d->backdropTmdb[0] = 0;
@@ -702,9 +710,10 @@ static void fotosDoElenco(CatItem *d, const char *imdbSerie, int serie, int mant
         }
         // "ADDON LOGO" (Settings, off by default): the logo the addon sent in the catalog
         // stays; TMDB's only goes into whoever had none.
+        int noOriginal = comOriginal && !strncmp(escIso, linguaLogo, 2);
         int manterAddon = ajustes_logo_addon() && d->origem[0] && logoAntes[0] &&
                           !ehSvg(logoAntes) && strcmp(logoAntes, d->poster);
-        { if (esc[0] && !manterAddon) {
+        { if (esc[0] && !manterAddon && (noOriginal || ajustes_tmdb_arte())) {
             snprintf(d->logo, sizeof d->logo,
                      "https://image.tmdb.org/t/p/w500%s", esc);
             snprintf(d->logoIdioma, sizeof d->logoIdioma, "%s", escIso);
@@ -712,11 +721,16 @@ static void fotosDoElenco(CatItem *d, const char *imdbSerie, int serie, int mant
             // says. Without this the page repeated it under the buttons and moved them up, only from the second visit on.
             { char tl[160] = "", to[160] = "", lo[8] = "";
               if (js_texto_raiz(corpo, serie ? "name" : "title", tl, sizeof tl) && tl[0] &&
-                  js_texto_raiz(corpo, serie ? "original_name" : "original_title", to, sizeof to) && !strcmp(tl, to) &&
+                  js_texto_raiz(corpo, serie ? "original_name" : "original_title", to, sizeof to) && (noOriginal || !strcmp(tl, to)) &&
                   js_texto_raiz(corpo, "original_language", lo, sizeof lo) && lo[0] && !strncmp(lo, escIso, 2))
                 snprintf(d->logoIdioma, sizeof d->logoIdioma, "%s", base); }
             snprintf(d->logoIdiomaUrl, sizeof d->logoIdiomaUrl, "%s", d->logo);
           } }
+        // No logo with the original name: the one there says the translated one, and the page writes the title under it ("zz" is no language).
+        if (comOriginal && !noOriginal && d->logo[0] && tmdbTraduzido(corpo, serie)) {
+          snprintf(d->logoIdioma, sizeof d->logoIdioma, "zz");
+          snprintf(d->logoIdiomaUrl, sizeof d->logoIdiomaUrl, "%s", d->logo);
+        }
         // CLEANS WHAT WAS ALREADY POISONED: a catalog cache item may have come in with an
         // .svg logo (from this function before the filter, or from an addon that sends svg
         // in `logo`, see deMeta). With no usable value, it is removed.
@@ -1679,6 +1693,7 @@ static int deMeta(const char *ini, const char *fim, const char *tipo, CatItem *d
   { double nota = js_num(ini, fim, "imdbRating", 0.0);
     d->nota = (int)(nota * 10.0 + 0.5) / 1; }
   if (d->nota > 99) d->nota /= 10;
+  arte_item_limpar(d);   // Casa (2026-12-29): last, it needs the ids and the type read above
   return 1;
 }
 
@@ -1703,7 +1718,7 @@ static int lerCatalogo(const char *base, const char *tipo, const char *id,
   // lesson already recorded in the texture cache: there the timeout dropped from 25 to 8
   // for the same reason, with two dead URLs blocking both decode threads. A catalog that
   // does not answer in 8 s is not going to answer.
-  corpo = rede_baixar(url, 8);
+  corpo = metaprov_logo_sem_pais(rede_baixar(url, 8), base);
   if (!corpo) return 0;
   if (respondeu) *respondeu = 1;
   p = js_array(corpo, NULL, "metas");
@@ -1748,7 +1763,7 @@ static int lerCatalogoHomeParcial(const char *base, const char *tipo, const char
     if (skip) snprintf(extra, sizeof extra, "skip=%d", skip);
     w = catalogoUrl(url, sizeof url, base, tipo, id, extra);
     if (!descPedidoCoube(base, w, sizeof url)) break;
-    corpo = rede_baixar(url, 8);
+    corpo = metaprov_logo_sem_pais(rede_baixar(url, 8), base);
     if (!corpo) break;
     if (respondeu && !pagina) *respondeu = 1;
     for (const char *p = js_array(corpo, NULL, "metas"); p; p = js_prox(js_fim(p))) {
@@ -3388,7 +3403,7 @@ static int emAndamento(int pct) { return pct >= ajustes_cw_minimo() && pct < aju
 // item came in with instant 0, and the row sorted by response order.
 static long long instanteDaConta(const CatItem *c) {
   ProgRegistro r;
-  char id[24], chave[48];
+  char id[PROG_ID_TAM], chave[PROG_ID_TAM];
   int temp = c->temporada, ep = c->episodio;
   if (c->retomadoMs > 0) return c->retomadoMs;
   prog_content_id(id, sizeof id, c->imdb, &temp, &ep);
@@ -3401,7 +3416,7 @@ static long long instanteDaConta(const CatItem *c) {
 // only the part before ':', because "tt123:4:9" and "tt123:1:2" are two episodes of the same
 // series, and the row shows the series once.
 static int mesmaObra(const CatItem *a, const CatItem *b) {
-  char ia[24], ib[24];
+  char ia[PROG_ID_TAM], ib[PROG_ID_TAM];   // cut short, two films of the same add-on were one
   prog_content_id(ia, sizeof ia, a->imdb, NULL, NULL);
   prog_content_id(ib, sizeof ib, b->imdb, NULL, NULL);
   return ia[0] && !strcmp(ia, ib);
@@ -3413,7 +3428,7 @@ static int candidatoVence(const CatItem *novo, const CatItem *velho) {
   int np = emAndamento(novo->progresso), vp = emAndamento(velho->progresso);
   if (!np && vp) {
     ProgRegistro r;
-    char id[24], chave[48];
+    char id[PROG_ID_TAM], chave[PROG_ID_TAM];
     int t = velho->temporada, e = velho->episodio;
     prog_content_id(id, sizeof id, velho->imdb, &t, &e);
     prog_chave(chave, sizeof chave, id, t, e);
@@ -3505,7 +3520,7 @@ static void ajustarASeguir(CatItem *it) {
 // Casa (2026-12-13): an item whose newest record here is FINISHED no longer stays as a card at 100%
 // waiting for a next episode that may not exist (a finished series never left the row). It goes out,
 // and its series is noted here: contaASeguir looks for the next episode, and only a real one enters.
-static char terminadosAqui[CONT_MAX][24];
+static char terminadosAqui[CONT_MAX][PROG_ID_TAM];
 static int nTerminadosAqui;
 // Casa (2026-12-19): one logcat line per Continue watching source, with the active profile and its titles, so a card
 // from another profile can be traced to the account that sends it (Trakt, Simkl, Floppy or the Nuvio account).
@@ -3533,7 +3548,7 @@ static int filtrarRemoto(CatItem *v, int n, int (*aSeguir)(const char *),
     // (issue #38) read a /sync/playback that had not yet received the scrobble we had just sent, and
     // the finished title came back to show as "in progress" for a few minutes. The tie-break is by
     // instant: a local record OLDER than the remote paused_at does not decide anything.
-    { ProgRegistro r; char id[24], chave[48];
+    { ProgRegistro r; char id[PROG_ID_TAM], chave[PROG_ID_TAM];
       int tt = v[i].temporada, ee = v[i].episodio;
       prog_content_id(id, sizeof id, v[i].imdb, &tt, &ee);
       prog_chave(chave, sizeof chave, id, tt, ee);
@@ -3602,7 +3617,7 @@ static int filtrarRemoto(CatItem *v, int n, int (*aSeguir)(const char *),
     // account know better; their next episode, if there is one, comes in through contaASeguir. S1E1
     // of a show never started is not something to continue either.
     if (v[i].episodio > 0 && v[i].temporada >= 0) {
-      char id[24];
+      char id[PROG_ID_TAM];
       int prox = v[i].progresso == 0;
       prog_content_id(id, sizeof id, v[i].imdb, NULL, NULL);
       // A pause without a date cannot be told older than anything: it stays.
@@ -3904,6 +3919,8 @@ static int cwNovidade(const CatItem *c, long long agoraMs) {
 // Casa (2026-12-24): 1 = the last full round took the "next up" from the account. sync.c asks it when new watched
 // items arrive: only then does the row have to be rebuilt with Trakt or Simkl linked.
 static int cwDaConta;
+static int cwFalhou;                    // a linked service did not answer the last round (under contTrava)
+static NvPerfilSessao cwRespondida;     // session + 1 of the last round everyone answered; 0 = none
 int desc_continuar_da_conta(void) { return __atomic_load_n(&cwDaConta, __ATOMIC_RELAXED); }
 
 static int montarContinuarDe(CatItem *saida, int max, int soConta) {
@@ -4245,6 +4262,7 @@ static int montarContinuarDe(CatItem *saida, int max, int soConta) {
   int remotoFalhou = (querTrakt && trakt_ativo() && trakt_continuar_falhou()) ||
                      (querSimkl && simkl_continuar_falhou && simkl_continuar_falhou()) ||
                      (querFloppy && floppy_continuar_falhou());
+  cwFalhou = remotoFalhou;
   if (nJ == 0 && remotoFalhou) {
     int k = cat_copiar_fileira("continue_watching", saida, max, NULL);
     if (!ajustes_cw_proximo()) {
@@ -4418,6 +4436,7 @@ static void *fioContinuar(void *u) {
   }
   n = montarContinuar(lote, CONT_MAX);
   minhaGer = __atomic_load_n(&cwGer, __ATOMIC_RELAXED);
+  __atomic_store_n(&cwRespondida, cwFalhou ? 0 : sessao + 1, __ATOMIC_RELEASE);   // read only once this thread is over
   pthread_mutex_unlock(&contTrava);
   // Casa (2026-12-14): another round is already asked for and the row is on screen: this result is already
   // old, and publishing it only makes the cards jump twice. At most one skipped in a row.
@@ -4559,6 +4578,9 @@ int desc_montando(void) {
   pendente = pendente || cwVivo || cwDeNovo;
   pthread_mutex_unlock(&cwFilaTrava);
   return pendente;
+}
+int desc_continuar_respondida(void) {
+  return !desc_montando() && __atomic_load_n(&cwRespondida, __ATOMIC_ACQUIRE) == nv_perfil_sessao_ler() + 1;
 }
 // THE HOME'S LOAD (the "Carregando fileiras…" notice of the island) is the discovery cycle, not the
 // rebuild of Continue watching alone. That one queries no addon at all, runs at every player exit
@@ -6791,6 +6813,10 @@ static int idiomaNaoIngles(void) {
   return l && l[0] && strncmp(l, "en", 2) != 0;
 }
 
+// Casa (2026-12-29): GitHub #38. Does a title ask TMDB for its name in the Home? Another language, or the original titles, which an
+// English app has to ask too (the catalogs answer in English).
+static int locPrecisa(void) { return idiomaNaoIngles() || ajustes_titulo_original(); }
+
 // REMEMBERED FAILURE. An addon that did not answer (or answered 404) to this /meta is not asked again for 5 min: the title's sheet
 // queries the same source in more than one place (text, episodes, genres) and a slow addon cost the WHOLE timeout every time, so the
 // detail page stopped responding for it.
@@ -6839,7 +6865,7 @@ static char *metaDoAddonT(int i, const char *tipo, const char *id, int prazo) {
   if (metaNegAtiva(chave)) return NULL;
   if (!descPedidoCoube(base, nv_addon_url(url, sizeof url, base, "/meta/%s/%s.json", tipo, idUrl),
                        sizeof url)) return NULL;
-  c = metaprov_get_rede(url, prazo, NULL, NULL);
+  c = metaprov_logo_sem_pais(metaprov_get_rede(url, prazo, NULL, NULL), base);
   if (c) metaCacheGuardar(chave, c);
   else metaNegGuardar(chave);
   return c;
@@ -6878,6 +6904,32 @@ static int textoDoAddon(const char *tipo, const char *id, char *tit, size_t nt,
   return 0;
 }
 
+// Casa (2026-12-29): GitHub #38, "Original titles". The title of a TMDB answer (root of /tv or /movie): the translated one, or the
+// original when the setting asks for it and the app has the letters to write it (legivel.h). The plot is not touched. 1 = the original.
+static int tmdbTitulo(const char *corpo, int serie, char *tit, size_t nt) {
+  tit[0] = 0;
+  if (ajustes_titulo_original() &&
+      js_texto_raiz(corpo, serie ? "original_name" : "original_title", tit, nt) && tit[0] && nv_texto_legivel(tit)) return 1;
+  tit[0] = 0;
+  js_texto_raiz(corpo, serie ? "name" : "title", tit, nt);
+  return 0;
+}
+
+// The logo has to say the title on screen: with the original title it is looked for in the original language. The request goes out before
+// that language is known, so it asks for the languages most titles come from.
+static const char *tmdbLogoLinguas(void) { return ajustes_titulo_original() ? ",en,es,fr,de,it,pt,nl,sv,da,no,pl,tr,ru,hi" : ""; }
+static void tmdbLogoLingua(const char *corpo, int original, char *lingua, size_t n) {
+  char lo[8] = "";
+  snprintf(lingua, n, "%s", desc_tmdb_idioma());
+  if (original && js_texto_raiz(corpo, "original_language", lo, sizeof lo) && lo[0] && strncmp(lo, lingua, 2)) snprintf(lingua, n, "%.2s", lo);
+}
+// Has this title a translation? (root "name" against "original_name")
+static int tmdbTraduzido(const char *corpo, int serie) {
+  char tl[160] = "", to[160] = "";
+  return js_texto_raiz(corpo, serie ? "name" : "title", tl, sizeof tl) && tl[0] &&
+         js_texto_raiz(corpo, serie ? "original_name" : "original_title", to, sizeof to) && to[0] && strcmp(tl, to);
+}
+
 // Title and synopsis from TMDB in the configured language: /find + /tv|movie/<id>.
 // `logo` (may be NULL): with "Arte localizada" on, the TMDB logo IN THE LANGUAGE of the metadata, in the same request
 // (append_to_response=images). Only the one in that language: the no-language one and the English one are what Continue Watching
@@ -6891,10 +6943,10 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
                        char *poster, size_t np, int *semLogo) {
   const char *chave = desc_chave_tmdb();
   int serie = !strcmp(tipo, "series");
-  int querLogo = logo && nl && ajustes_tmdb_arte();
-  char url[460], *c;
+  int querLogo = logo && nl && (ajustes_tmdb_arte() || ajustes_titulo_original());
+  char url[520], *c;
   long idT = 0;
-  int trocado = 0;
+  int trocado = 0, original = 0;
   if (logo && nl) logo[0] = 0;
   if (poster && np) poster[0] = 0;
   if (semLogo) *semLogo = 0;
@@ -6907,11 +6959,11 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
     if (p) idT = (long)js_num(p, js_fim(p), "id", 0.0); }
   free(c);
   if (idT <= 0) return 0;
-  { char incImg[80] = "";
+  { char incImg[128] = "";
     if (querLogo)
       snprintf(incImg, sizeof incImg,
-               "&append_to_response=images&include_image_language=%.2s",
-               desc_tmdb_idioma());
+               "&append_to_response=images&include_image_language=%.2s%s",
+               desc_tmdb_idioma(), tmdbLogoLinguas());
     snprintf(url, sizeof url, "%s/%s/%ld?api_key=%s&language=%s%s",
              TMDB, serie ? "tv" : "movie", idT, chave, desc_tmdb_idioma(), incImg); }
   // Casa (2026-12-23): without this the readable "King" of Continue watching became "किंग", four squares (tmdbtit.h).
@@ -6919,32 +6971,32 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
   if (!c) return 0;
   tit[0] = sin[0] = 0;
   if (ajustes_tmdb_basico()) {
-    js_texto_raiz(c, serie ? "name" : "title", tit, nt);
+    original = tmdbTitulo(c, serie, tit, nt);
     js_texto_raiz(c, "overview", sin, ns);
   }
-  if (querLogo) {
+  if (querLogo && (original || ajustes_tmdb_arte())) {
     const char *im = strstr(c, "\"images\"");
     const char *imObj = im ? strchr(im, '{') : NULL;
     const char *imFim = imObj ? js_fim(imObj) : NULL;
     const char *p = (imObj && imFim) ? js_array(imObj, imFim, "logos") : NULL;
-    char base[3];
-    snprintf(base, sizeof base, "%.2s", desc_tmdb_idioma());
-    while (p && !logo[0]) {
+    char lingua[8];
+    int grau = 3;
+    tmdbLogoLingua(c, original, lingua, sizeof lingua);   // Casa (2026-12-29): GitHub #38. By country, not the first "pt" of the list
+    while (p && grau > 0) {
       const char *f = js_fim(p);
-      char iso[8] = "", fp[160] = "";
+      char iso[8] = "", pais[8] = "", fp[160] = "";
+      int g;
       js_texto(p, f, "iso_639_1", iso, sizeof iso);
+      js_texto(p, f, "iso_3166_1", pais, sizeof pais);
       js_texto(p, f, "file_path", fp, sizeof fp);
-      if (fp[0] == '/' && !ehSvg(fp) && !strcmp(iso, base))
+      g = af_lingua_grau(iso, pais, lingua);
+      if (fp[0] == '/' && !ehSvg(fp) && g >= 0 && g < grau) {
         snprintf(logo, nl, "https://image.tmdb.org/t/p/w500%s", fp);
+        grau = g;
+      }
       p = js_prox(f);
     }
-    if (!logo[0] && semLogo && !trocado) {   // an English title put in here is not a translation of the title
-      char tl[160] = "", to[160] = "";
-      if (js_texto_raiz(c, serie ? "name" : "title", tl, sizeof tl) && tl[0] &&
-          js_texto_raiz(c, serie ? "original_name" : "original_title", to, sizeof to) &&
-          to[0] && strcmp(tl, to))
-        *semLogo = 1;
-    }
+    if (!logo[0] && semLogo && !trocado && tmdbTraduzido(c, serie)) *semLogo = 1;   // an English title put in here is not a translation of the title
   }
   if (poster && np) {
     char pp[160] = "";
@@ -7001,7 +7053,10 @@ static int locProx;
 static pthread_mutex_t locTrava = PTHREAD_MUTEX_INITIALIZER;
 
 static void locChave(char *dst, size_t n, const char *tipo, const char *id) {
-  snprintf(dst, n, "%s/%s/%s/%d", tipo, id, desc_tmdb_idioma(), ajustes_meta_externo());
+  // Casa (2026-12-29): GitHub #38. Original and translated titles are two answers; "r" sets aside the Portuguese ones saved with the
+  // logo of the other country.
+  snprintf(dst, n, "%s/%s/%s/%d%s%s", tipo, id, desc_tmdb_idioma(), ajustes_meta_externo(), strncmp(desc_tmdb_idioma(), "pt", 2) ? "" : "r",
+           ajustes_titulo_original() ? "o" : "");
 }
 
 // 1 = found a valid entry; *ok says whether there is text. An expired negative entry = 0.
@@ -7227,7 +7282,7 @@ static int localizarTexto(const char *tipo, const char *id, char *tit, size_t nt
                           char *sin, size_t ns, char *logo, size_t nl,
                           char *fundo, size_t nf) {
   char chave[64], logoTmdb[512] = "", poster[160] = "";
-  int ok = 0, externo = ajustes_meta_externo(), naoIng = idiomaNaoIngles(), lido, semLogo = 0;
+  int ok = 0, externo = ajustes_meta_externo(), naoIng = locPrecisa(), lido, semLogo = 0;
   logo[0] = fundo[0] = 0;
   if (!externo && !naoIng) return 0;
   locLerDisco();
@@ -7245,7 +7300,8 @@ static int localizarTexto(const char *tipo, const char *id, char *tit, size_t nt
     if (!tit[0] && !sin[0]) ok = textoDoAddon(tipo, id, tit, nt, sin, ns, NULL);
   }
   if (arteDoAddon(tipo, id, logo, nl, fundo, nf)) ok = 1;
-  if (!logo[0] && logoTmdb[0]) { snprintf(logo, nl, "%s", logoTmdb); ok = 1; }
+  // Casa (2026-12-29): with the original titles the add-on's logo, in its own language, would say another name.
+  if (logoTmdb[0] && (!logo[0] || ajustes_titulo_original())) { snprintf(logo, nl, "%s", logoTmdb); ok = 1; }
   // Casa (2026-12-23): nobody has a title that can be drawn: none is kept, so it never replaces one the item already has.
   if (!nv_texto_legivel(tit)) tit[0] = 0;
   DESC_PUBLICAR(locGuardar(chave, tit, sin, logo, fundo, poster, semLogo, ok));
@@ -7274,16 +7330,12 @@ static int aplicarLocItem(CatItem *c) {
   if (tit[0] && strcmp(tit, c->titulo)) { snprintf(c->titulo, sizeof c->titulo, "%s", tit); ok = 2; }
   if (sin[0] && strcmp(sin, c->sinopse)) { snprintf(c->sinopse, sizeof c->sinopse, "%s", sin); ok = 2; }
   if (logo[0] && strcmp(logo, c->logo)) { snprintf(c->logo, sizeof c->logo, "%s", logo); ok = 2; }
-  if (fundo[0] && strcmp(fundo, c->backdrop)) {
-    snprintf(c->backdrop, sizeof c->backdrop, "%s", fundo);
-    snprintf(c->backdropCatalogo, sizeof c->backdropCatalogo, "%s", fundo);
-    ok = 2;
-  }
+  if (arte_item_fundo(c, fundo)) ok = 2;
   return ok == 2;
 }
 static int aplicarLocCache(CatItem *v, int n) {
   int i, mudou = 0;
-  if (!ajustes_meta_externo() && !idiomaNaoIngles()) return 0;
+  if (!ajustes_meta_externo() && !locPrecisa()) return 0;
   for (i = 0; i < n; i++) mudou += aplicarLocItem(&v[i]);
   return mudou;
 }
@@ -7292,7 +7344,7 @@ static int aplicarLocCache(CatItem *v, int n) {
 // saved there may have come out before the translation arrived. No network; only the main thread, at opening (home_iniciar), before discovery
 // starts publishing.
 int desc_localizar_catalogo_cache(void) {
-  int i, n = cat_n(), mudou = 0, loc = ajustes_meta_externo() || idiomaNaoIngles();
+  int i, n = cat_n(), mudou = 0, loc = ajustes_meta_externo() || locPrecisa();
   CatItem *e;
   e = malloc(sizeof *e);
   if (!e) return 0;
@@ -7408,7 +7460,7 @@ static void *fioLocalizar(void *u) {
 void desc_localizar_indices(const int *idx, int n) {
   pthread_t t;
   if (!idx || n < 1) return;
-  if (!ajustes_meta_externo() && !idiomaNaoIngles()) return;
+  if (!ajustes_meta_externo() && !locPrecisa()) return;
   if (n > LOC_LOTE) n = LOC_LOTE;
   pthread_mutex_lock(&locFilaTrava);
   memcpy(locIdx, idx, sizeof(int) * (size_t)n);
@@ -7431,7 +7483,7 @@ void desc_localizar_indices(const int *idx, int n) {
 static void localizarJuntar(const int *idx, int n) {
   pthread_t t;
   int i, j;
-  if (!idx || n < 1 || !idiomaNaoIngles()) return;
+  if (!idx || n < 1 || !locPrecisa()) return;
   pthread_mutex_lock(&locFilaTrava);
   if (!locVivo) locNIdx = 0;   // an idle thread already went through the old list
   for (i = 0; i < n; i++) {
@@ -7524,7 +7576,7 @@ int desc_loc_arte(const CatItem *c, char *poster, size_t np, char *titulo, size_
 static void tituloComFonte(CatItem *d, int *espera) {
   char id[24], tit[160] = "", sin[900], logo[512], fundo[512];
   const char *tipo;
-  if (nv_texto_legivel(d->titulo) || !idiomaNaoIngles()) return;
+  if (nv_texto_legivel(d->titulo) || !locPrecisa()) return;
   if (!locChaveDoItem(d, id, sizeof id, &tipo)) return;
   if (!locValoresDoItem(d, tit, sizeof tit, sin, sizeof sin, NULL, 0, NULL, 0)) {
     if (!espera || *espera < 1) {
@@ -7560,7 +7612,7 @@ static void tituloVarrer(void) {
 // the catalog's first item is Continue.
 static void localizarContinuarPublicado(void) {
   int r, nf = cat_n_fileiras(), idx[LOC_LOTE], k, n = 0;
-  if (!ajustes_meta_externo() && !idiomaNaoIngles()) return;
+  if (!ajustes_meta_externo() && !locPrecisa()) return;
   for (r = 0; r < nf; r++) {
     const CatFileira *f = cat_fileira(r);
     if (!f || strcmp(f->chave, "continue_watching")) continue;
@@ -7638,7 +7690,7 @@ static int descSinopseInglesaImdb(const char *tipo, const char *id, char *sin, s
 // Completes the text and logo of ONE shallow item. -1 = nothing to do (already has both, channel, id that is not from IMDb); 1 = filled
 // in; 0 = tried and lacked text/logo.
 // `get` is the network provider (NULL = the usual one); the test passes its own.
-// Casa (2026-12-19): an item whose id only an add-on knows ("mediaset:SE...", an Italian show) came back
+// Casa (2026-12-19): an item whose id only an add-on knows ("mediaset:SE...", Le Iene on Continue Watching) came back
 // from the account with a bare name and no art, and Nuvio/Cinemeta cannot answer for it. The add-ons whose idPrefixes
 // claim the id are asked for /meta instead, so the card gets its poster, background, logo, text and genres.
 static int completarPorAddon(CatItem *c) {
@@ -7670,7 +7722,7 @@ static int completarPorAddon(CatItem *c) {
       free(cheio);
     }
     free(corpo);
-    // The account sent the type label as the name ("Serie TV" for an Italian show): the add-on's name replaces it.
+    // The account sent the type label as the name ("Serie TV" for Le Iene): the add-on's name replaces it.
     if (tit[0] && (!c->titulo[0] || !strcmp(c->titulo, i18n(rotuloTipoSing(c->tipo)))))
       snprintf(c->titulo, sizeof c->titulo, "%s", tit);
     printf("[hero] arte do addon %s para %s\n", addons_nome(i), id);

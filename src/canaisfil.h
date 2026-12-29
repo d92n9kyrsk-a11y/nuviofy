@@ -16,4 +16,8 @@ int  canaisfil_e_guia(int c);              // the last card
 int  canaisfil_canal(int c, char *chave, size_t nc, char *id, size_t ni, char *nome, size_t nn);
 // Draws the card's body inside `card`; the focus ring and growth belong to home.c. `raio` as in gfx_cor.
 void canaisfil_cartao(int c, GfxRect card, float raio, Uint32 agora);
+// Casa (2026-12-29): Reddit JuniorEmergency7687, the compact row (AJ_CANAIS_FORMA): a pill with logo and name, nothing else.
+#define CANAISFIL_PIL_W 390.0f
+#define CANAISFIL_PIL_H  88.0f
+void canaisfil_pilula(int c, GfxRect card, Uint32 agora);
 #endif

@@ -92,5 +92,11 @@ int main(int argc, char **argv) {
   snprintf(p,sizeof p,"%s/abandoned.tmp",root); file(p,90L<<20,1);
   nv_android_cache_trim(NV_ANDROID_CACHE_BYTES);
   assert(nv_android_cache_size() <= NV_ANDROID_CACHE_BYTES);
+  /* Casa (2026-12-28): the shared ceiling leaves room for the art; little space keeps the old one. */
+  assert(nv_android_cache_cap_for(200ULL<<20) == NV_ANDROID_CACHE_BYTES);
+  assert(nv_android_cache_cap_for(1000ULL<<20) > NV_ANDROID_CACHE_BYTES + (149ULL<<20));
+  assert(nv_android_cache_cap_for(1000ULL<<20) <= NV_ANDROID_CACHE_BYTES + (150ULL<<20));
+  assert(nv_android_cache_cap_for(16ULL<<30) == NV_ANDROID_CACHE_BYTES + (256ULL<<20));
+  assert(nv_android_cache_cap() >= NV_ANDROID_CACHE_BYTES);
   puts("Android storage: LRU budget, recursive clear, symlinks and user state PASS");
 }

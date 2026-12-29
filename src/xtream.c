@@ -45,6 +45,8 @@ typedef struct FonteContexto {
   int formatoOk_;
   int conexoesModo_; // 0 Auto, 1 On, 2 Off; belongs to this account.
   int autoLimitada_; // Keep the login decision until this account/profile changes.
+  int semVod_;       // Casa (2026-12-28): 1 = the person turned this account's movies and series off (file line "vod\t0")
+  time_t contaMuda_; // Casa (2026-12-28): last time the panel did not answer the account question (movies and series only)
   int ultimaFalha_, ultimoHttp_, ultimoTotal_;
   int retryAfterUltimo_;
   pthread_mutex_t trava_;
@@ -67,6 +69,8 @@ typedef struct FonteContexto {
 #define formatoOk (contexto()->formatoOk_ )
 #define conexoesModo (contexto()->conexoesModo_ )
 #define autoLimitada (contexto()->autoLimitada_ )
+#define semVod (contexto()->semVod_ )
+#define contaMuda (contexto()->contaMuda_ )
 #define trava (contexto()->trava_ )
 
 static const char *arquivo(void) {
@@ -110,7 +114,7 @@ static void carregarTravado(void) {
   if (lido && p == perfilLido && sessao == sessaoLida) return;
   perfilLido = p; sessaoLida = sessao; lido = 1;
   servidor[0] = usuario[0] = senha[0] = 0;
-  memset(&conta, 0, sizeof conta); formatoOk = -1; conexoesModo = autoLimitada = 0;
+  memset(&conta, 0, sizeof conta); formatoOk = -1; conexoesModo = autoLimitada = semVod = 0; contaMuda = 0;
   b = dados_ler(arquivo());
   if (!b) return;
   for (linha = b; *linha; linha = fim) {
@@ -126,7 +130,7 @@ static void carregarTravado(void) {
     else if (!strcmp(linha, "senha")) snprintf(senha, sizeof senha, "%s", sep);
     else if (!strcmp(linha, "conexoesModo")) {
       int m = atoi(sep); conexoesModo = m >= 0 && m <= 2 ? m : 0;
-    }
+    } else if (!strcmp(linha, "vod")) semVod = atoi(sep) == 0;
   }
   free(b);
 }
@@ -138,12 +142,12 @@ void xtream_carregar(void) {
 }
 
 static int gravar(void) {
-  char txt[640];
+  char txt[720];
   snprintf(txt, sizeof txt,
            "# CREDENCIAL. Usuario e senha do Xtream vao dentro de toda URL de\n"
            "# canal: valem como a assinatura. Nao versionar, nao empacotar, nao\n"
            "# colar em issue nem em log.\n"
-           "servidor\t%s\nusuario\t%s\nsenha\t%s\nconexoesModo\t%d\n", servidor, usuario, senha, conexoesModo);
+           "servidor\t%s\nusuario\t%s\nsenha\t%s\nconexoesModo\t%d\nvod\t%d\n", servidor, usuario, senha, conexoesModo, !semVod);
   return dados_gravar(arquivo(), txt);
 }
 
@@ -168,7 +172,7 @@ int xtream_definir_servidor(const char *s) {
   { char limpo[sizeof servidor]; semControle(limpo, sizeof limpo, s); normalizarServidor(limpo, servidor, sizeof servidor); }
   int ok=gravar();
   if(!ok)memcpy(servidor,anterior,sizeof anterior);
-  else { autoLimitada = 0; memset(&conta, 0, sizeof conta); }
+  else { autoLimitada = 0; contaMuda = 0; memset(&conta, 0, sizeof conta); }
   pthread_mutex_unlock(&trava);
   return ok;
 }
@@ -183,13 +187,13 @@ int xtream_conta_definir(const char *s,const char *u,const char *p) {
   int atual=nv_perfil_sessao_travar(sessaoLida),ok=atual && gravar();
   if(atual)nv_perfil_sessao_destravar();
   if(!ok) { memcpy(servidor,antigoS,sizeof antigoS);memcpy(usuario,antigoU,sizeof antigoU);memcpy(senha,antigoP,sizeof antigoP); }
-  else { autoLimitada=0; memset(&conta,0,sizeof conta);formatoOk=-1; }
+  else { autoLimitada=0; contaMuda=0; memset(&conta,0,sizeof conta);formatoOk=-1; }
   memset(antigoP,0,sizeof antigoP);pthread_mutex_unlock(&trava);return ok;
 }
 void xtream_definir_usuario(const char *u) {
   pthread_mutex_lock(&trava);
   carregarTravado();
-  autoLimitada = 0; memset(&conta, 0, sizeof conta);
+  autoLimitada = 0; contaMuda = 0; memset(&conta, 0, sizeof conta);
   semControle(usuario, sizeof usuario, u);
   gravar();
   pthread_mutex_unlock(&trava);
@@ -197,16 +201,17 @@ void xtream_definir_usuario(const char *u) {
 void xtream_definir_senha(const char *s) {
   pthread_mutex_lock(&trava);
   carregarTravado();
-  autoLimitada = 0; memset(&conta, 0, sizeof conta);
+  autoLimitada = 0; contaMuda = 0; memset(&conta, 0, sizeof conta);
   semControle(senha, sizeof senha, s);
   gravar();
   pthread_mutex_unlock(&trava);
 }
 
 void xtream_esquecer(void) {
+  { char idx[64]; xtream_vod_arquivo(contexto()->sid, idx, sizeof idx); dados_apagar(idx); }   // Casa (2026-12-28): its film index goes with it
   pthread_mutex_lock(&trava);
   dados_apagar(arquivo());
-  conexoesModo = autoLimitada = 0; memset(&conta, 0, sizeof conta); formatoOk = -1;
+  conexoesModo = autoLimitada = semVod = 0; contaMuda = 0; memset(&conta, 0, sizeof conta); formatoOk = -1;
   servidor[0] = usuario[0] = senha[0] = 0;
   lido = 1; perfilLido = perfis_ativo();
   pthread_mutex_unlock(&trava);
@@ -279,16 +284,29 @@ int xtream_conexoes_limitadas(void) {
   pthread_mutex_lock(&trava); carregarTravado(); on = limitadaTravado();
   pthread_mutex_unlock(&trava); return on;
 }
+static int urlDe(const char *url, const char *srv) {
+  size_t n = strlen(srv);
+  return n && !strncmp(url, srv, n) && (!strncmp(url + n, "/live/", 6) ||
+         !strncmp(url + n, "/movie/", 7) || !strncmp(url + n, "/series/", 8) ||
+         !strncmp(url + n, "/timeshift/", 11));
+}
 int xtream_url_limitada(const char *url) {
   int on = 0;
+  if (!url) return 0;
   pthread_mutex_lock(&trava); carregarTravado();
-  if (url && servidor[0] && limitadaTravado()) {
-    size_t n = strlen(servidor);
-    if (!strncmp(url, servidor, n) && (!strncmp(url + n, "/live/", 6) ||
-        !strncmp(url + n, "/movie/", 7) || !strncmp(url + n, "/series/", 8) ||
-        !strncmp(url + n, "/timeshift/", 11))) on = 1;
+  if (limitadaTravado() && urlDe(url, servidor)) on = 1;
+  pthread_mutex_unlock(&trava);
+  if (on || (!strstr(url, "/movie/") && !strstr(url, "/series/"))) return on;
+  // Casa (2026-12-28): a film can come from any account, not only from the one selected in the guide or in Settings.
+  // Accounts not read yet have no URL in circulation. Lock order as in xtream_fontes_invalidar.
+  pthread_mutex_lock(&fontesTrava);
+  for (FonteContexto *c = fontesContextos; c && !on; c = c->proximo) {
+    pthread_mutex_lock(&c->trava_);
+    on = c->lido_ && (c->conexoesModo_ == 1 || (!c->conexoesModo_ && c->autoLimitada_)) && urlDe(url, c->servidor_);
+    pthread_mutex_unlock(&c->trava_);
   }
-  pthread_mutex_unlock(&trava); return on;
+  pthread_mutex_unlock(&fontesTrava);
+  return on;
 }
 
 // --- rede ---------------------------------------------------------------
@@ -323,7 +341,18 @@ static pthread_mutex_t travaRede = PTHREAD_MUTEX_INITIALIZER;
 // Retry-After of the last request to the panel (s; 0 = none came). xtepg.c reads it
 // after a 429.
 
-static char *chamarSt(const char *acao, int prazo, int *status, NvPerfilSessao sessao) {
+// Casa (2026-12-28): `esperaMs` >= 0 gives up when the panel's queue is busy that long (the channel list can hold it for
+// a minute, and a film search must not wait for it); -1 waits as before.
+static int filaRede(int esperaMs) {
+  struct timespec p = { 0, 25 * 1000000L };
+  if (esperaMs < 0) { pthread_mutex_lock(&travaRede); return 1; }
+  for (;; esperaMs -= 25) {
+    if (!pthread_mutex_trylock(&travaRede)) return 1;
+    if (esperaMs <= 0) return 0;
+    nanosleep(&p, NULL);
+  }
+}
+static char *chamarStEspera(const char *acao, int prazo, int esperaMs, int *status, NvPerfilSessao sessao) {
   char srv[256], u[300], s[300], url[1100];
   char *r;
   int st = 0;
@@ -342,7 +371,7 @@ static char *chamarSt(const char *acao, int prazo, int *status, NvPerfilSessao s
              srv, u, s, acao);
   else
     snprintf(url, sizeof url, "%s/player_api.php?username=%s&password=%s", srv, u, s);
-  pthread_mutex_lock(&travaRede);
+  if (!filaRede(esperaMs)) { if (status) *status = -1; return NULL; }   // -1: never asked, the queue was busy
   if (!nv_perfil_sessao_atual(sessao)) { pthread_mutex_unlock(&travaRede); return NULL; }
 #if XT_PROXY
   // SAMSUNG (#112): Tizen's Chromium blocks EVERY `http://` that leaves the app (log
@@ -373,6 +402,9 @@ static char *chamarSt(const char *acao, int prazo, int *status, NvPerfilSessao s
   if (!nv_perfil_sessao_atual(sessao)) { free(r); return NULL; }
   if (status) *status = st;
   return r;
+}
+static char *chamarSt(const char *acao, int prazo, int *status, NvPerfilSessao sessao) {
+  return chamarStEspera(acao, prazo, -1, status, sessao);
 }
 #define retryCanal (fonteFio()->retry)
 int xtream_ultimo_retry_after(void) { return retryCanal; }
@@ -751,11 +783,13 @@ int xtream_conta_parse(const char *json, XtreamConta *c) {
   return 1;
 }
 
-static int contaLerSessao(XtreamConta *out, NvPerfilSessao sessao) {
+// -1 = the panel was not asked, its queue was busy (only with `esperaMs` >= 0).
+static int contaLerEspera(XtreamConta *out, NvPerfilSessao sessao, int prazo, int esperaMs) {
   XtreamConta c;
   int st = 0, classe;
   rede_limpar_erro();   // an early return in chamarSt must not show an older request's error
-  char *corpo = chamarSt("", XT_PRAZO_S, &st, sessao);
+  char *corpo = chamarStEspera("", prazo, esperaMs, &st, sessao);
+  if (st < 0) { if (out) memset(out, 0, sizeof *out); return -1; }   // Casa (2026-12-28): says nothing about the account
   // Casa (2026-12-15): a Reddit user saw only "HTTP 0" for his panel; the transport error (DNS, refused, timeout,
   // TLS) is read right away, on this thread, before any other request overwrites it.
   const char *errTxt = rede_ultimo_erro();
@@ -785,7 +819,7 @@ static int contaLerSessao(XtreamConta *out, NvPerfilSessao sessao) {
   pthread_mutex_lock(&trava);
   int atual = nv_perfil_sessao_travar(sessao);
   if (atual) {
-    conta = c;
+    if (c.valido || esperaMs < 0) conta = c;   // Casa (2026-12-28): the short question of the film search does not replace what the guide knows
     if (c.valido && c.maxConexoes > 0 && (c.maxConexoes <= 1 || c.conexoes >= c.maxConexoes)) autoLimitada = 1;
     nv_perfil_sessao_destravar();
   }
@@ -793,6 +827,9 @@ static int contaLerSessao(XtreamConta *out, NvPerfilSessao sessao) {
   if (!atual) { if (out) memset(out, 0, sizeof *out); return 0; }
   if (out) *out = c;
   return c.valido;
+}
+static int contaLerSessao(XtreamConta *out, NvPerfilSessao sessao) {
+  return contaLerEspera(out, sessao, XT_PRAZO_S, -1);
 }
 
 int xtream_conta_ler(XtreamConta *out) {
@@ -1092,7 +1129,113 @@ void xtream_fontes_invalidar(void) {
   pthread_mutex_lock(&fontesTrava);
   for(FonteContexto *c=fontesContextos;c;c=c->proximo){ pthread_mutex_lock(&c->trava_); c->lido_=0;
     c->servidor_[0]=c->usuario_[0]=c->senha_[0]=0;memset(&c->conta_,0,sizeof c->conta_);c->formatoOk_=-1;
-    c->conexoesModo_=c->autoLimitada_=0;
+    c->conexoesModo_=c->autoLimitada_=c->semVod_=0;c->contaMuda_=0;
     pthread_mutex_unlock(&c->trava_); }
   pthread_mutex_unlock(&fontesTrava);
+}
+
+// --- movies and series ----------------------------------------------------------------
+// Casa (2026-12-28): the account side of xtreamvod.c (issue asked on Reddit: films and series of the Xtream account as
+// spare sources). Everything that needs the registration stays here; the catalogue and the matching live there.
+// The URLs carry user and password: they are never printed and never written to disk.
+void xtream_vod_arquivo(unsigned id, char *nome, size_t n) {
+  snprintf(nome, n, "xtream-vod-p%d-s%u.idx", perfis_ativo(), id);
+}
+int xtream_vod_ligado_conta(void) {
+  int on;
+  pthread_mutex_lock(&trava); carregarTravado(); on = !semVod;
+  pthread_mutex_unlock(&trava); return on;
+}
+void xtream_vod_definir(int ligado) {
+  pthread_mutex_lock(&trava); carregarTravado(); semVod = !ligado; gravar();
+  pthread_mutex_unlock(&trava);
+}
+int xtream_vod_ligado(unsigned id) {
+  unsigned a = usarFonte(id);
+  int on;
+  pthread_mutex_lock(&trava); carregarTravado();
+  on = !semVod && servidor[0] && usuario[0] && senha[0];
+#if XT_PROXY
+  if (!strncmp(servidor, "http://", 7)) on = 0;   // Tizen blocks http: neither the catalogue nor the file would load
+#endif
+  pthread_mutex_unlock(&trava);
+  usarFonte(a); return on;
+}
+// Which server and user an index belongs to, without writing them in it (FNV-1a).
+uint64_t xtream_vod_marca(unsigned id) {
+  unsigned a = usarFonte(id);
+  uint64_t h = 1469598103934665603ull;
+  const char *t[2]; int i;
+  pthread_mutex_lock(&trava); carregarTravado();
+  t[0] = servidor; t[1] = usuario;
+  for (i = 0; i < 2; i++) {
+    for (const char *p = t[i]; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull;
+    h = (h ^ 0xff) * 1099511628211ull;
+  }
+  pthread_mutex_unlock(&trava);
+  usarFonte(a); return h;
+}
+static int vodUrl(char *url, size_t n, uint64_t sessao, const char *fmt, const char *cauda) {
+  char u[300], s[300];
+  int k = -1;
+  pthread_mutex_lock(&trava);
+  if (nv_perfil_sessao_travar(sessao)) {
+    carregarTravado();
+    if (servidor[0] && usuario[0] && senha[0]) {
+      urlenc(usuario, u, sizeof u); urlenc(senha, s, sizeof s);
+      k = snprintf(url, n, fmt, servidor, u, s, cauda);
+    }
+    nv_perfil_sessao_destravar();
+  }
+  pthread_mutex_unlock(&trava);
+  if (k < 0 || (size_t)k >= n) { if (n) url[0] = 0; return 0; }
+  return 1;
+}
+int xtream_vod_url_lista(unsigned id, int serie, uint64_t sessao, char *url, size_t n) {
+  unsigned a = usarFonte(id);
+  int ok = vodUrl(url, n, sessao, "%s/player_api.php?username=%s&password=%s&action=%s",
+                  serie ? "get_series" : "get_vod_streams");
+  usarFonte(a); return ok;
+}
+int xtream_vod_url(unsigned id, int serie, unsigned long long item, const char *ext, uint64_t sessao,
+                   char *url, size_t n) {
+  char cauda[48];
+  unsigned a = usarFonte(id);
+  int ok;
+  snprintf(cauda, sizeof cauda, "%llu.%s", item, ext && *ext ? ext : "mp4");
+  ok = vodUrl(url, n, sessao, serie ? "%s/series/%s/%s/%s" : "%s/movie/%s/%s/%s", cauda);
+  usarFonte(a); return ok;
+}
+// Details of one film or series (episodes). NULL on any failure. Never waits more than `prazoMs` in the queue plus the
+// same again on the network.
+char *xtream_vod_info(unsigned id, int serie, unsigned long long item, int prazoMs, uint64_t sessao) {
+  char acao[80], *r;
+  int st = 0;
+  unsigned a = usarFonte(id);
+  snprintf(acao, sizeof acao, serie ? "get_series_info&series_id=%llu" : "get_vod_info&vod_id=%llu", item);
+  r = chamarStEspera(acao, prazoMs < 1000 ? 1 : prazoMs / 1000, prazoMs, &st, sessao);
+  usarFonte(a);
+  if (r && st >= 400) { free(r); r = NULL; }
+  return r;
+}
+// Can this account play now? The guide usually knows already; otherwise one short question, and a panel that does not
+// answer is left alone for ten minutes (its films would not play either).
+int xtream_vod_conta_ok(unsigned id, int prazoMs, uint64_t sessao) {
+  XtreamConta c;
+  unsigned a = usarFonte(id);
+  int ok, aviso, perguntou = 1;
+  time_t agora = time(NULL), muda;
+  ok = xtream_conta(&c);
+  if (!ok) {
+    pthread_mutex_lock(&trava); muda = contaMuda; pthread_mutex_unlock(&trava);
+    if (!muda || agora < muda || agora - muda >= 600) {
+      int r = contaLerEspera(&c, sessao, prazoMs < 1000 ? 1 : prazoMs / 1000, prazoMs);
+      ok = r > 0; perguntou = r >= 0;
+      if (r >= 0 && nv_perfil_sessao_atual(sessao)) { pthread_mutex_lock(&trava); contaMuda = ok ? 0 : agora; pthread_mutex_unlock(&trava); }
+    }
+  }
+  usarFonte(a);
+  if (!ok) return perguntou ? 0 : -1;
+  aviso = xtream_conta_aviso(&c, (long long)agora);
+  return aviso != XA_RECUSOU && aviso != XA_EXPIRADA && aviso != XA_DESATIVADA;
 }

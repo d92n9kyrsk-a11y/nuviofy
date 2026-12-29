@@ -79,6 +79,8 @@ int  ajustes_menu_perfil(void);
 //              e 4:3 na hora; cartaz em pe so aberto por "Expandir poster").
 enum { AJ_TRAILER_CARTAZ_DESLIGADO = 0, AJ_TRAILER_CARTAZ_CHEIA = 1, AJ_TRAILER_CARTAZ_CARD = 2 };
 int  ajustes_trailer_cartaz(void);
+int  ajustes_pagina_direta(void);   // Casa (2026-12-29): GitHub #39: 1 = in Essenziale OK on a poster opens the title page at once, without the carousel
+int  ajustes_titulo_original(void);   // Casa (2026-12-29): GitHub #38: 1 = the titles TMDB gives are the original ones, not the translated (needs "Title and synopsis" of TMDB)
 int  ajustes_relogio_data(void);   // Casa (2026-12-27): R85: the date under the hour, in the clock pill
 int  ajustes_ok_trailer(void);   // Casa (2026-12-27): R82: OK on the poster whose trailer is playing opens the trailer full screen
 // "Itens por fileira" da Home (#163): 12, 18 ou 24. Padrao 12.
@@ -223,6 +225,12 @@ int ajustes_fonte_primeira(void);
 int ajustes_fonte_ordem_addon(void);
 // Casa (2026-12-18): 1 = Sources sheet grouped by language (ignored with the addon order).
 int ajustes_fonte_grupo_idioma(void);
+int ajustes_fonte_classica(void);   // Casa (2026-12-29): 1 = films and episodes on the TV open the classic list (fontesclassica.inc)
+int ajustes_canais_compactos(void);   // Casa (2026-12-29): 1 = the Live TV row of Home has only logo and name
+int ajustes_fonte_arquivo(void);   // Casa (2026-12-29): 1 = the title page writes the name of the file Play will open (never with "choose the source yourself")
+int ajustes_fonte_compacta(void);   // Casa (2026-12-29): 1 = more sources on the screen, with smaller words (all the lists of films and episodes on the TV)
+float ajustes_relogio_player_opacidade(void);   // Casa (2026-12-29): idem, how much of it is seen (1 = all)
+float ajustes_relogio_player_escala(void);   // Casa (2026-12-29): how big the clock alone is in the player, 1 = as designed (plrilha.c)
 // 1 = a folha de Fontes mostra o nome e a descricao do addon como vieram.
 int ajustes_fonte_texto_addon(void);
 int ajustes_fonte_texto_logo(void);
@@ -379,6 +387,9 @@ int   ajustes_rail_recolhida(void);     // collapseSidebar
 // #461: 1 = o menu e uma barra no topo (menu.c), sem rail na esquerda. 0 no
 // layout Dinamica e no telefone em retrato.
 int   ajustes_menu_topo(void);
+int   ajustes_barra_essencial(void);   // Casa (2026-12-29): GitHub #39: Essenziale with the menu in a top bar (off by default)
+int   ajustes_barra_opera(void);       // the top bar has Opera's shape: Opera, or Essenziale with its bar
+int   ajustes_barra_casa(void);        // the menu follows Nuviofy's rules: Nuviofy, Opera, or Essenziale with its bar
 int   ajustes_abas_estilo(void);   // 0 Chips, 1 Menu suspenso, 2 Barra central, 3 Paginas, 4 Menu no topo
 void  ajustes_definir_abas_estilo(int estilo);
 int   ajustes_rail_moderna(void);       // modernSidebar
@@ -417,7 +428,7 @@ int   ajustes_amoled(void);             // Casa (2026-12-16): pure black page ba
 // cartaz que se abre). ajustes_home_layout() devolve MODERNA para ela; so o que
 // e do Cinema pergunta ajustes_home_cinema().
 enum { HOME_LAYOUT_MODERNA = 0, HOME_LAYOUT_PADRAO = 1, HOME_LAYOUT_DINAMICA = 2,
-       HOME_LAYOUT_CINEMA = 3, HOME_LAYOUT_NUVIOFY = 4, HOME_LAYOUT_OPERA = 5, HOME_LAYOUT_N = 6 };
+       HOME_LAYOUT_CINEMA = 3, HOME_LAYOUT_NUVIOFY = 4, HOME_LAYOUT_OPERA = 5, HOME_LAYOUT_NEWFLIX = 6, HOME_LAYOUT_N = 7 };
 // Casa (2026-12-18): "Opera" (5) is the Nuviofy home (ajustes_home_nuviofy() is 1 for it too) drawn with
 // Debrid Stream's proportions: one big rounded card hero that closes when the rows get the focus, a glass pill
 // menu at the top right and the Details page with the art on the right. Its own code asks ajustes_home_opera().
@@ -427,6 +438,15 @@ enum { HOME_LAYOUT_MODERNA = 0, HOME_LAYOUT_PADRAO = 1, HOME_LAYOUT_DINAMICA = 2
 int   ajustes_home_layout(void);
 int   ajustes_home_cinema(void);
 int   ajustes_home_nuviofy(void);
+// Casa (2026-12-29): "Newflix" (6), the fourth style: a TV streaming home with fixed frames (home_newflix.inc), and with it
+// Search, the Title page, the episodes, the ratings and the cast. Its texts, colours and times are its own, in real pixels.
+// It is a Nuviofy home for everything that is not drawing (ajustes_home_nuviofy() is 1), so rows, menu entries, player and
+// clock behave as there. The name is written once, V_HOME_LAYOUT[6].
+int   ajustes_home_newflix(void);
+void  ajustes_fonte_interface_conferir(void);   // Casa (2026-12-29): the default font follows the home style; free when nothing changed
+int   ajustes_busca_grade(void);        // Search with the letters in a grid and the posters beside it
+int   ajustes_ep_vertical(void);        // the episodes one under the other, the seasons on the left
+int   ajustes_det_menu(void);           // the Title page as a column of entries on the left
 int   ajustes_home_opera(void);         // Casa (2026-12-18): the Opera look (HOME_LAYOUT_OPERA)
 int   ajustes_hero_fonte(void);         // origem local da arte do hero (ARTEHERO_*)
 // 1 = destaque/detalhe com foto diferente da do card (regra em artehero.h).
@@ -586,6 +606,7 @@ int   ajustes_col_arte_conta(void);
 // Selos da folha de fontes em peca colorida por tipo (#198). Padrao ligado.
 int   ajustes_selos_coloridos(void);
 int   ajustes_trailer_som(void);         // UM ajuste de som para todo trailer que toca sozinho (Samsung .wgt sempre mudo)
+int   ajustes_trailer_som_cheia(void);   // Casa (2026-12-29): the sound of a trailer asked for in full screen (OK on the card, the Trailer button)
 Uint32 ajustes_trailer_hero_espera_ms(void); // repouso no titulo antes do trailer do destaque
 int   ajustes_trailer_qualidade(void); // teto em linhas (1080/720/480); 0 = a maior
 const char *ajustes_trailer_audio(void);  // "" auto (idioma da UI), "~" original, ou codigo ISO
@@ -781,6 +802,7 @@ int   ajustes_det_frases(void);       // Casa (2026-12-23): 1 = quotes (Wikiquot
 int   ajustes_det_imersiva(void);     // Casa (2026-12-22): R34, 1 = immersive series Title page: compact hero, glass panel with Episodes | More info (off by default)
 int   ajustes_vidro_estilo(void);     // Casa (2026-12-24): the glass in use, in gfx's numbering: 0 Classic (the glass of before), 1 Pearl (default), 2 Bubble
 int   ajustes_vidro_bolha(void);      // Casa (2026-12-27): the glass of the Bubble, in gfx's numbering: 0 the first Bubble, 1 Crystal (default), 2 Smoke, 3 Opal
+int   ajustes_det_numeros(void);      // Casa (2026-12-29): "Season by the numbers" on the Title page: 0 everything, 1 only the episode ratings, 2 off
 int   ajustes_notas_secao(void);      // Casa (2026-12-22): R27, Ratings section of the Title page: 0 large cards, 1 one line, 2 off
 int   ajustes_selo_icones(void);        // Casa (2026-12-15): 1 = the Details badge line also shows the content icons (violence, sex, language...); the age badge itself is always shown
 int   ajustes_selo_oficial(void);       // Casa (2026-12-15): item 52, 1 = Details age badge shows the official Italian age (T/6+/14+/18+), 0 = old TV badges
@@ -821,7 +843,7 @@ int   ajustes_gol_fim(void);            // the final whistle (on by default)
 int   ajustes_gol_lembrete(void);       // "starts in 10 min" (on by default)
 int   ajustes_gol_placar(void);         // the live score of the followed teams stays in a corner of the player (off by default)
 int   ajustes_relogio_player(void);      // Casa (2026-12-21): clock pill always visible during playback
-int   ajustes_grade_densa(void);         // Casa (2026-12-21): R26, two more columns in the See all Grid
+int   ajustes_catalogo_tamanho(void);    // Casa (2026-12-29): posters inside a catalogue, 0 small, 1 medium, 2 large (default), 3 extra large
 int   ajustes_imax(void);                // Casa (2026-12-21): R48, IMAX sources first within the resolution step
 int   ajustes_audio_noite(void);         // Casa (2026-12-21): R42 night mode (Android player compressor): 0 off, 1 light, 2 medium, 3 strong
 void  ajustes_definir_audio_noite(int nivel);        // Casa (2026-12-27): G665, from the player's Audio panel

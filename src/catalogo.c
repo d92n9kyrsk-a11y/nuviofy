@@ -5,6 +5,7 @@
 #include "idbase.h"
 #include "tendencia.h"
 #include "artereserva.h"
+#include "artelimpa.h"
 // WEAK: the light tests compile catalogo.c on their own (tests/catcache.sh and five
 // siblings) and do not want any ordering history. In the whole app tendencia.c defines
 // the real one, and it wins over this one.
@@ -2107,6 +2108,7 @@ void cat_atualizar_item(int i, const CatItem *item) {
   CatItem copia;
   if (!item) return;
   copia = *item;
+  arte_item_limpar(&copia);
   CAT_TESTE_ANTES_TRAVA();
   catTravar();
   if (itens && i >= 0 && i < n &&
@@ -2123,6 +2125,7 @@ void cat_atualizar_item_sem_abas(int i, const CatItem *item) {
   CatItem copia;
   if (!item) return;
   copia = *item;
+  arte_item_limpar(&copia);
   CAT_TESTE_ANTES_TRAVA();
   catTravar();
   if (itens && i >= 0 && i < n &&
@@ -2184,6 +2187,7 @@ int cat_completar_basico(int i, const CatItem *c) {
     if (c->backdrop[0] && strcmp(c->backdrop, c->poster) &&
         (!itens[i].backdrop[0] || !strcmp(itens[i].backdrop, itens[i].poster))) {
       snprintf(itens[i].backdrop, sizeof itens[i].backdrop, "%s", c->backdrop); ok = 1;
+      arte_item_limpar(&itens[i]);
     }
     if (!itens[i].meta[0] && c->meta[0]) {
       snprintf(itens[i].meta, sizeof itens[i].meta, "%s", c->meta); ok = 1;
@@ -2196,7 +2200,7 @@ int cat_completar_basico(int i, const CatItem *c) {
     if (!strstr(itens[i].genero, "\xc2\xb7") && strstr(c->genero, "\xc2\xb7")) {
       snprintf(itens[i].genero, sizeof itens[i].genero, "%s", c->genero); ok = 1;
     }
-    // Casa (2026-12-19): a name that is only the type label (the account sent "Serie TV" for an Italian show) is
+    // Casa (2026-12-19): a name that is only the type label (the account sent "Serie TV" for Le Iene) is
     // replaced; the item's genre line starts with that same label, so it is compared with that.
     if (c->titulo[0] && strcmp(itens[i].titulo, c->titulo) && itens[i].genero[0]) {
       size_t lt = strlen(itens[i].titulo);
@@ -2252,11 +2256,7 @@ int cat_aplicar_localizado(int i, const char *imdb, const char *titulo,
       snprintf(c->sinopse, sizeof c->sinopse, "%s", sinopse); ok = 1; }
     if (logo && logo[0] && strcmp(logo, c->logo)) {
       snprintf(c->logo, sizeof c->logo, "%s", logo); ok = 1; }
-    if (fundo && fundo[0] && strcmp(fundo, c->backdrop)) {
-      snprintf(c->backdrop, sizeof c->backdrop, "%s", fundo);
-      snprintf(c->backdropCatalogo, sizeof c->backdropCatalogo, "%s", fundo);
-      ok = 1;
-    }
+    if (arte_item_fundo(c, fundo)) ok = 1;
     if (ok) mudou();
   }
   pthread_mutex_unlock(&pubTrava);
@@ -2282,6 +2282,7 @@ int cat_acrescentar_lote(const CatItem *v, int qtd, int *saidaIdx) {
   memcpy(novo, itens, sizeof(CatItem) * (size_t)n);
   memcpy(&novo[n], v, sizeof(CatItem) * (size_t)qtd);
   { int k; for (k = 0; k < qtd; k++) {
+      arte_item_limpar(&novo[n + k]);
       if (v[k].poster[0])   arte_reserva_registrar(v[k].poster,   v[k].imdb, 1);
       if (v[k].backdrop[0]) arte_reserva_registrar(v[k].backdrop, v[k].imdb, 0); } }
   if (saidaIdx) for (k = 0; k < qtd; k++) saidaIdx[k] = n + k;
@@ -2334,6 +2335,7 @@ int cat_mesclar_listas(const CatItem *v, int qtd) {
     if (achou) { marcados++; continue; }
     if (m >= CAT_MAX) continue;
     novo[m] = v[k];
+    arte_item_limpar(&novo[m]);
     if (v[k].poster[0])   arte_reserva_registrar(v[k].poster,   v[k].imdb, 1);
     if (v[k].backdrop[0]) arte_reserva_registrar(v[k].backdrop, v[k].imdb, 0);
     m++; novos++;
@@ -2365,6 +2367,7 @@ int cat_acrescentar(const CatItem *item) {
   if (!novo) { pthread_mutex_unlock(&pubTrava); return -1; }
   memcpy(novo, itens, sizeof(CatItem) * (size_t)n);
   memcpy(&novo[n], item, sizeof(CatItem));
+  arte_item_limpar(&novo[n]);
   aposentar(itens);
   __atomic_store_n(&itens, novo, __ATOMIC_RELEASE);
   nAlocado = novoN;
@@ -2477,6 +2480,7 @@ void cat_definir_tudo(const CatItem *lista, int qtd,
     // ORDER history per row (tendencia.h), BEFORE the swap and over the parameters: it reads and writes the file, and after the swap `novo` may be freed by a following publication.
     // Art from addon host -> imdb, for the art reserve (#67).
     { int k; for (k = 0; k < novoN; k++) {
+        arte_item_limpar(&novo[k]);   // also what an older build saved in the cache (artelimpa.h)
         if (novo[k].poster[0])   arte_reserva_registrar(novo[k].poster,   novo[k].imdb, 1);
         if (novo[k].backdrop[0]) arte_reserva_registrar(novo[k].backdrop, novo[k].imdb, 0); } }
     // Casa (2026-12-18): not for the start-up cache. tend_registrar reads two files per row and, on the first start of a
@@ -2602,6 +2606,7 @@ void cat_trocar_continuar(const CatItem *lista, int qtd) {
   if (!novo) { pthread_mutex_unlock(&pubTrava); free(regs); return; }
   if (cwIni) memcpy(novo, itens, sizeof(CatItem) * (size_t)cwIni);
   if (qtd) memcpy(novo + cwIni, lista, sizeof(CatItem) * (size_t)qtd);
+  for (r = 0; r < qtd; r++) arte_item_limpar(&novo[cwIni + r]);
   if (qtd) herdarDoBloco(novo + cwIni, qtd, itens, n);   // Casa (2026-12-24): see herdarDetalhes
   if (n - cwIni - cwN > 0)
     memcpy(novo + cwIni + qtd, itens + cwIni + cwN,

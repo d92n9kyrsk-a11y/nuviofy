@@ -25,5 +25,5 @@ else
   libs=("${sdk_libs[@]}" -lz -lGLESv2 -pthread -lm -ldl)
   if [ -z "${DISPLAY:-}" ]; then run=(xvfb-run -a -s "-screen 0 1920x1080x24"); fi
 fi
-cc "${sources[@]}" tests/fontesnova.c "${flags[@]}" -o "$D/teste" "${libs[@]}" -Wno-deprecated-declarations
+cc "${sources[@]}" "tests/${TESTE:-fontesnova}.c" "${flags[@]}" -o "$D/teste" "${libs[@]}" -Wno-deprecated-declarations
 if [ $# -gt 0 ]; then mkdir -p "$1"; "${run[@]}" "$D/teste" "$1"; else "${run[@]}" "$D/teste"; fi

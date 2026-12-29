@@ -16,7 +16,8 @@ static int hcSoRighe(void) { return hcAtiva() && hcPrima() && !focoHero && foco.
 // Light of what leaves (p = linear time of the movement) and of what comes in.
 static float hcSaiA(float de, float p) { return de * anim_clamp((0.75f - p) / 0.30f, 0.0f, 1.0f); }
 static float hcEntraA(float de, float p) { return de + (1.0f - de) * fminf(1.0f, p * 5.0f); }
-static void hcPasso(float dt, int reduzido) {
+static Passaggio movRighe;   // Casa (2026-12-28): one trace line per row change
+static void hcPasso(float dt, Uint32 agora, int reduzido) {
   const int prima = hcPrima();
   int r = focoHero || foco.fileira < 0 ? 0 : foco.fileira, i, id;
   if (r >= nFileiras) r = nFileiras > 0 ? nFileiras - 1 : 0;
@@ -34,13 +35,16 @@ static void hcPasso(float dt, int reduzido) {
     // Their lights are kept by number, so after an arrival they start from the ones of the new order.
     if (mesma) hcDe.yF = hcY0 + soma;
     for (i = 0; i < MAX_FIL; i++) hcFilDe[i] = mesma ? hcFil[i] : !focoHero && i < r ? 0.0f : 1.0f;
+    if (hcT >= 1.0f && heroDesliza >= 1.0f) { homePassi = 1; homePasso = anim_passo(dt, 0); }   // Casa (2026-12-28): from rest
     hcT = 0.0f;
+    passaggio_comeca(&movRighe, "home-righe", HC_MS, agora);
   }
   hcId = id; hcMonta = homeMonta;
   if (hcT < 1.0f) {
-    const float d = dt > 1.0f / 30.0f ? 1.0f / 30.0f : dt;   // a long frame stretches the movement, it never makes it jump
-    hcT = fminf(1.0f, hcT + d * 1000.0f / HC_MS);
+    // The first long frame stretches the movement, it never makes it jump; the later ones follow the real time.
+    hcT = fminf(1.0f, hcT + homePasso * 1000.0f / HC_MS);
   }
+  passaggio_quadro(&movRighe, agora, hcT >= 1.0f);
   { const float e = hcCurva(hcT);
     hcVal.cv = hcMix(hcDe.cv, al.cv, e);
     hcVal.yF = hcMix(hcDe.yF, al.yF, e);

@@ -9,6 +9,7 @@
 #include "text.h"
 #include "idioma.h"
 #include "idadefiltro.h"   // Casa (2026-12-27): R81
+#include "ajustes.h"      // Casa (2026-12-29): ajustes_canais_compactos(), the compact Live TV row
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -124,6 +125,7 @@ void canaisfil_atualizar(Uint32 agora, int ocioso) {
   if (guia_home_rev() != revVista) { revVista = guia_home_rev(); refazer(); }
   // WHAT IS ON AIR, one card per frame and only the ones on screen. xtepg_passo and not epg_passo: the short guide of one
   // channel is a few KB, the other would start the download of the whole grid from Home.
+  if (ajustes_canais_compactos()) return;   // Casa (2026-12-29): nobody reads the programme there
   xtepg_passo();
   { time_t t = time(NULL);
     for (int i = 0; i < nCf; i++) {
@@ -185,4 +187,24 @@ void canaisfil_cartao(int i, GfxRect card, float raio, Uint32 agora) {
       if (b.w >= CF_BARRA_H) gfx_cor(b, 0.5f, 1, 1, 1, 0.9f);
     }
   }
+}
+
+// Casa (2026-12-29): the compact row. Everything is measured on the pill itself, so the growth of the focus takes it along whole; the
+// name starts at the same place with a wide logo, a square one or none.
+void canaisfil_pilula(int i, GfxRect card, Uint32 agora) {
+  const float k = card.h / CANAISFIL_PIL_H, yc = card.y + card.h * 0.5f;
+  const GfxRect logo = { card.x + 22.0f * k, card.y + 16.0f * k, 84.0f * k, card.h - 32.0f * k };
+  const float x = logo.x + logo.w + 16.0f * k;
+  const int guia = canaisfil_e_guia(i);
+  TxtLinha l;
+  gfx_cor(card, 0.5f, 0.105f, 0.11f, 0.125f, 1.0f);
+  if (!guia && (i < 0 || i >= nCf)) return;
+  if (guia) gfx_icone((GfxRect){ logo.x + (logo.w - 48.0f * k) * 0.5f, yc - 24.0f * k, 48.0f * k, 48.0f * k }, "aj_tv-minimal-play", 1, 1, 1, 0.92f);
+  else {
+    cf[i].vistoEm = agora ? agora : 1u;
+    guia_logo_desenhar(cf[i].logo, cf[i].nome, logo, logo.w, logo.h, 0.965f, 1.0f);
+  }
+  l = guia ? txt_linha_corta(TXT_R_CORPO, i18n("Guia de TV"), 255, 255, 255, 255, CANAISFIL_PIL_W - 122.0f - 24.0f)
+           : txt_linha_corta_crua(TXT_R_CORPO, cf[i].nome, 255, 255, 255, 255, CANAISFIL_PIL_W - 122.0f - 24.0f);
+  txt_desenhar_alpha(l, x, floorf(yc - (float)l.h * 0.5f), 1.0f);
 }

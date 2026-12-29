@@ -212,14 +212,14 @@ static float lgPerlaCabe(float (*L)[4], int devW, int devH, int orc, float *bord
 // THE LIGHT OF OK. The board: `okT = 0.12` at the key, the spring cupertino(0.5, 0) goes to 1 for as long as okT lasts
 // and back to 0, and the selection takes `press = max(0, okS.x)`, a white glow of 0.24 from its middle. Held down, the
 // same light stays for as long as the key does (the board has no long press; agreed with the owner's coordinator).
-// In real time: the glass of before is slowed by lg-ritmo.txt, the Pearl's springs are the board's as they are.
+// On the Pearl's own clock (vidroVivoMs), not the one lg-ritmo.txt slows.
 static struct { float x, v, t; Uint32 ult; int era; } lgPerlaOk;
 static void lgPerlaOkPasso(int tecla) {
-  const Uint32 agora = SDL_GetTicks();
+  const Uint32 agora = vidroVivoMs();
   float dt = (float)(Uint32)(agora - lgPerlaOk.ult) / 1000.0f, alvo;
   if (lgPerlaOk.ult == agora) return;
   lgPerlaOk.ult = agora;
-  if (dt > 1.0f / 30.0f) dt = 1.0f / 30.0f;
+  if (dt > VIDRO_PASSO_MAX) dt = VIDRO_PASSO_MAX;
   if (tecla && !lgPerlaOk.era) lgPerlaOk.t = 0.12f;
   lgPerlaOk.era = tecla;
   alvo = tecla || lgPerlaOk.t > 0.0f ? 1.0f : 0.0f;

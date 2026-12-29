@@ -77,7 +77,15 @@ __attribute__((weak)) int rede_host_sem_nome(const char *url) { (void)url; retur
 // player-mockup de 03/10): 820 de largura, a 40 das bordas, raio 36 — a
 // mesma folha dos Episodios no player.
 #include "telefoneui.h"
-#define FOLHA_W        telefoneui_largura(820.0f, NV_TELA_W, FOLHA_MARGEM)
+// Casa (2026-12-29): the classic list for films and episodes on the TV (fontesclassica.inc). Both are set when it opens: over
+// the title page it is wider, so the name of a file fits on one line; beside the film it keeps the width of the island.
+static int folhaClassica;
+static float folhaClassicaW;
+#define FOLHA_CLASSICA_W 1180.0f
+#define FOLHA_CHIP_TXT (folhaClassica ? TXT_R_APOIO : TXT_HERO_META)   // no text under 24 px in the classic list
+#define FOLHA_NUM_TXT  (folhaClassica ? TXT_R_APOIO : TXT_PG_FIM)
+#define FOLHA_BLOCO_LD (folhaClassica ? 32.0f : 28.0f)
+#define FOLHA_W        (folhaClassica ? folhaClassicaW : telefoneui_largura(820.0f, NV_TELA_W, FOLHA_MARGEM))
 #define FOLHA_MARGEM    40.0f
 #define FOLHA_RAIO_IL   36.0f
 #define FOLHA_PAD_E     48.0f  // da borda da folha ao cartao da linha
@@ -241,6 +249,9 @@ void stream_fit_fonte_metadados(double (*fonte)(const char *alvo)) { fitMetaFont
 static int (*fitLinhaFonte)(RedeVel *);
 static RedeVel fitLinha;
 void stream_fit_fonte_linha(int (*fonte)(RedeVel *)) { fitLinhaFonte = fonte; }
+static double (*fitAproxFonte)(const char *alvo);
+static double fitFotoAprox;      // seconds, 0 = the real one is known or nobody can tell
+void stream_fit_fonte_aproximada(double (*fonte)(const char *alvo)) { fitAproxFonte = fonte; }
 
 static void fitAbrir(void) {
   memset(&fitLinha, 0, sizeof fitLinha);
@@ -260,6 +271,11 @@ static void fitAbrir(void) {
     meta = isfinite(v) && v >= 1 && v <= 86400 ? v : 0;
   }
   fitFotoSeg = midia ? midia : meta;
+  fitFotoAprox = 0;
+  if (!fitFotoSeg && fitFotoAlvo[0] && fitAproxFonte) {
+    double v = fitAproxFonte(fitFotoAlvo);
+    fitFotoAprox = isfinite(v) && v >= 1 && v <= 86400 ? v : 0;
+  }
   fitFotoOrigem = midia ? SF_DUR_MEDIA : meta ? SF_DUR_METADATA : SF_DUR_DESCONHECIDA;
   fitN = 0;
   atomic_fetch_add(&folhaRevisao, 1);
@@ -423,6 +439,8 @@ static int titulosDe(const char *alvo, char t[][160], unsigned *versao) {
   pthread_mutex_unlock(&titTrava);
   return k;
 }
+// Casa (2026-12-28): for xtreamvodaddons.c, which compares the panel's names with these. `t` holds FT_TITULOS_MAX.
+int stream_titulos(const char *id, char t[][160]) { unsigned v; return titulosDe(id, t, &v); }
 static int titulosDaLista(char t[][160], unsigned *versao) { return titulosDe(alvoLista, t, versao); }
 int stream_lista_do_alvo(const char *id) {
   if (!id || !*id || !alvoLista[0] || n < 1) return 0;
@@ -1479,20 +1497,31 @@ void stream_automatico_erro_decoder(int indice, int codigo, int renderer) {
   pthread_mutex_unlock(&verTrava);
 }
 
+// Casa (2026-12-29): the short way of the release names, "DV.P5", "DVP8", "DoVi P8.1". Only a source that already is Dolby
+// Vision is asked, and the P stands alone or right after "DV": "HEVCP5" says nothing.
+static int perfilCurto(const char *t, char qual) {
+  for (const char *p = t; *p; p++) {
+    if ((*p != 'P' && *p != 'p') || p[1] != qual || isalnum((unsigned char)p[2])) continue;
+    if (qual == '5' && p[2] == '.' && (p[3] == '1' || p[3] == '0') && !isalnum((unsigned char)p[4])) continue;   // "DD+P5.1": channels
+    if (p == t || !isalnum((unsigned char)p[-1])) return 1;
+    if (p - t >= 2 && !strncasecmp(p - 2, "dv", 2) && (p - t == 2 || !isalnum((unsigned char)p[-3]))) return 1;
+  }
+  return 0;
+}
 // Perfil 8 declarado (ou camada base HDR10 marcada): a base HDR10 toca em tela
 // sem Dolby Vision. Sem nenhuma das duas o perfil e desconhecido.
 static int perfil8(const Stream *s) {
   const char *c[3] = { s->rotulo, s->descricao, s->arquivo };
   if (badges_fonte_hdr_marca(s->badges) >= 0) return 1;
   for (int i = 0; i < 3; i++)
-    if (acha(c[i], "profile 8") || acha(c[i], "profile8") || acha(c[i], "dvhe.08") ||
+    if (perfilCurto(c[i], '8') || acha(c[i], "profile 8") || acha(c[i], "profile8") || acha(c[i], "dvhe.08") ||
         acha(c[i], "dvh1.08") || acha(c[i], "hdr10")) return 1;
   return 0;
 }
 static int perfil5(const Stream *s) {
   const char *c[3] = { s->rotulo, s->descricao, s->arquivo };
   for (int i = 0; i < 3; i++)
-    if (acha(c[i], "profile 5") || acha(c[i], "profile5") || acha(c[i], "dvhe.05")) return 1;
+    if (perfilCurto(c[i], '5') || acha(c[i], "profile 5") || acha(c[i], "profile5") || acha(c[i], "dvhe.05")) return 1;
   return 0;
 }
 
@@ -1608,7 +1637,7 @@ int stream_idioma_requisito(void) { return idiomaRequisito(); }
 // Casa (2026-12-27): still to be downloaded by the service. Its language gives it no precedence: a source that cannot
 // start by itself is tried after every one that can, or its failures use up the attempts of the ready ones.
 static int porBaixar(const Stream *s) { return !s->filtro.naoVod && s->foraCache && !cacheConfirmado(s); }
-static int nivelPronta(const Stream *s) { return porBaixar(s) ? 0 : nivelIdioma(s); }
+static int nivelPronta(const Stream *s) { return porBaixar(s) || s->reserva ? 0 : nivelIdioma(s); }   // Casa (2026-12-28): nor a spare one
 // Casa (2026-12-27): a cam, a sample or another title gets no precedence from its language in the two queues that do not
 // leave them out (after a failure, next episode): there they go with the sources still to be downloaded, after all the
 // others. In the plain order by points they are last of all, below any level and penalty.
@@ -1757,7 +1786,17 @@ static void preferirAuto(int i, int pessoa) {
   static unsigned logGer; static int logPref = -2;
   int c, k, km = -1, cm = -1;
   stream_preferir_de(i, pessoa == 1);   // Casa (2026-12-27): 2 = keeps its language, not the ceiling (app.c, next episode)
-  if (preferida < 0 || !idiomaPreferidoFonte()[0]) return;
+  if (preferida < 0) return;
+  // Casa (2026-12-28): a spare source the automatic choice once fell back to is not remembered as the one to start: the
+  // others may have it today. The person's own pick stays, also for the next episode (2).
+  pthread_mutex_lock(&verTrava);
+  if (preferida < n && lista[preferida].reserva) {
+    if (pessoa) preferidaPessoa = 1; else preferida = -1;
+    pthread_mutex_unlock(&verTrava);
+    return;
+  }
+  pthread_mutex_unlock(&verTrava);
+  if (!idiomaPreferidoFonte()[0]) return;
   // The list grows under verTrava on the addon threads (realloc): read it under the same lock.
   // verTrava -> notaTrava is the order pontos() already uses.
   pthread_mutex_lock(&verTrava);
@@ -1838,6 +1877,7 @@ int stream_pesada_equilibrio(const Stream *s) { return pesadaEquilibrio(s); }
 // it out. One rule for every place that puts the remembered source first (first choice, fallback, next episode,
 // the "best for this TV" badge), so they cannot drift apart.
 static int preferidaAdmitida(const Stream *s) {
+  if (s->reserva) return 0;   // Casa (2026-12-28): a spare source that played once does not become the first choice
   return !(stream_pref_hdr() == 2 && stream_e_hdr(s)) && !pesadaEquilibrio(s);
 }
 // Casa (2026-12-24): the same for list index i, where the person's hand pick (preferidaPessoa) is not held to the Balanced
@@ -1913,6 +1953,9 @@ static long multasDeAlvo(const Stream *s, const char *alvo) {
   // cache: a altura desconhecida nao e prova de nada (#284). Maior que a
   // qualidade (< 50000), menor que cache/origem/teto.
   if (s->altura <= 0) m += 60000;
+  // Casa (2026-12-29): Dolby Vision profile 5 on a TV that surely has no Dolby Vision comes out green and purple: any plain
+  // version of a known resolution is better, whatever its size.
+  else if (s->dolbyVision && telaDv == 0 && perfil5(s)) m += 45000;
   if (!cabeNoTeto(s)) m += 1000000;
   // Fora de cache conhecido tambem sai do automatico (foraDoAuto, #402).
   // O peso continua util para quem inspeciona a pontuacao de uma fonte.
@@ -2097,12 +2140,14 @@ static int grupoCacheN, grupoCacheCap;
 static unsigned grupoCacheGer, grupoCacheVer;
 static FonteRegraCfg grupoCacheCfg;
 static int grupoDaFonte(const FonteRegraCfg *c, const Stream *s) {
+  int g;
   char t[sizeof s->provedor + sizeof s->rotulo + sizeof s->descricao + sizeof s->arquivo + 1200];
   // O hash so entra quando existe, como no oficial (streamSearchableText): com
   // " %s" vazio o texto terminava em espaco e "\.mkv$" nunca casava.
   snprintf(t, sizeof t, "%s %s %s %s %.1024s%s%s", s->provedor, s->rotulo, s->descricao,
            s->arquivo, s->url, s->infoHash[0] ? " " : "", s->infoHash);
-  return fonteregra_grupo(c, s->provedor, ehPlugin(s), t);
+  g = fonteregra_grupo(c, s->provedor, ehPlugin(s), t);
+  return g >= 0 && s->reserva ? FONTEAUTO_GRUPO_RESERVA : g;   // Casa (2026-12-28): after every other group
 }
 // Chamar com a lista estavel (verTrava, ou o fio da tela que e quem a troca).
 static int grupoDe(int i) {
@@ -2303,6 +2348,29 @@ static void soltarConf(void *u) {
   if (atomic_fetch_sub(&d->refs, 1) == 1) free(d);
 }
 
+#ifdef NV_ANDROID
+// Casa (2026-12-29): B86, hosts whose 429 passes by itself in a few seconds: Cloudflare R2 (HDHub), Workers (111477).
+static int hostOcupado(const char *url) {
+  static const char *const fins[] = { ".r2.cloudflarestorage.com", ".workers.dev" };
+  const char *h = strstr(url, "://");
+  size_t t, k, f;
+  if (!h) return 0;
+  h += 3;
+  t = strcspn(h, "/:?#");
+  for (k = 0; k < sizeof fins / sizeof *fins; k++) {
+    f = strlen(fins[k]);
+    if (t > f && !strncasecmp(h + t - f, fins[k], f)) return 1;
+  }
+  return 0;
+}
+#endif
+void (*stream_hls_lembrar)(const char *url);
+// Casa (2026-12-29): see streams.h. Both addresses, because some callers open the original and others the final one.
+static void dizerHls(const char *url, const char *fim, const char *mime) {
+  if (!stream_hls_lembrar || !mime || strcmp(mime, REDE_MIME_HLS)) return;
+  stream_hls_lembrar(url);
+  if (strcmp(url, fim)) stream_hls_lembrar(fim);
+}
 #ifdef NV_VIDAA
 __attribute__((unused))
 #endif
@@ -2327,8 +2395,56 @@ static int resolverUrl(const char *url, const char *cabecalhos, int segundos,
   }
   vetor[nc] = NULL;
   // O tipo e o tamanho do corpo vem da MESMA sonda: nenhum pedido a mais.
-  if (rede_url_final_tipo(url, segundos, nc ? vetor : NULL, fim, tam, &http,
-                          mime, mimeTam, corpo)) return 1;
+  // Casa (2026-12-28): B55, a late 503 on a playlist is an add-on still preparing the video (inicio.h): ask again, for
+  // as long as the player itself would wait. Another title opened meanwhile (new list) ends it: its job waits for this.
+  { Uint32 t0 = SDL_GetTicks(), t1 = t0, agora;
+    unsigned ger, passou;
+    int mudou, s = segundos;
+    pthread_mutex_lock(&verTrava); ger = listaGeracao; pthread_mutex_unlock(&verTrava);
+    for (;;) {
+      if (rede_url_final_tipo(url, s, nc ? vetor : NULL, fim, tam, &http,
+                              mime, mimeTam, corpo)) { dizerHls(url, fim, mime); return 1; }
+      agora = SDL_GetTicks();
+      passou = agora - t0;
+      if (!inicio_url_prepara(url) || !inicio_ainda_prepara(http, agora - t1) ||
+          passou + 1000u > INICIO_ABRE_PREPARA_LONGO_MS) break;
+      pthread_mutex_lock(&verTrava); mudou = ger != listaGeracao; pthread_mutex_unlock(&verTrava);
+      if (mudou) break;
+      printf("[fonte] HTTP 503 after %u ms: the add-on is still preparing the video, asking again\n", (unsigned)(agora - t1));
+      fflush(stdout);
+      if ((unsigned)s > (INICIO_ABRE_PREPARA_LONGO_MS - passou) / 1000u) s = (int)((INICIO_ABRE_PREPARA_LONGO_MS - passou) / 1000u);
+      t1 = agora;
+      http = 0;
+    } }
+#ifdef NV_ANDROID
+  // Casa (2026-12-29): B86. Some file servers refuse any name that is not a browser's, and official Nuvio always uses
+  // one: a good source was thrown out here before the player saw it. Asked once more, only when the add-on named no
+  // player; the player does the same on its side (TipoMidia.kt, same text).
+  if ((http == 401 || http == 403 || http == 406) && nc < 7) {
+    int k, temUa = 0;
+    for (k = 0; k < nc; k++) if (!strncasecmp(vetor[k], "User-Agent:", 11)) temUa = 1;
+    if (!temUa) {
+      vetor[nc++] = "User-Agent: Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+      vetor[nc] = NULL;
+      if (rede_url_final_tipo(url, segundos, vetor, fim, tam, &http, mime, mimeTam, corpo)) {
+        printf("[fonte] recusada ao app, aceita como navegador\n");
+        dizerHls(url, fim, mime);
+        return 1;
+      }
+    }
+  }
+  // Casa (2026-12-29): B86. 429 says "too many requests now", not "the link is dead". HDHub's storage gives it to about
+  // half of the requests, so half of its good sources were thrown out here (and a remembered source that was already
+  // opening was declared dead). The player waits and asks again (FreioHost): it decides. Only for the two hosts seen
+  // doing it (HDHub, 111477): a debrid that limits the account keeps losing to the next source at once.
+  if (http == 429 && strlen(url) < tam && hostOcupado(url)) {
+    memcpy(fim, url, strlen(url) + 1);
+    if (mime && mimeTam) mime[0] = 0;   // the type is the one of the error page
+    printf("[fonte] sonda HTTP 429: quem decide e o player\n");
+    return 1;
+  }
+#endif
 #ifdef __EMSCRIPTEN__
   // XHR nao manda estes cabecalhos; AVPlay manda. A recusa nao prova que a
   // fonte morreu (mesmo contrato de playlistVazia). 5xx nao entram aqui.
@@ -2508,7 +2624,7 @@ int stream_urls_para_aquecer(char dst[][256], int max) {
   pthread_mutex_lock(&verTrava);
   for (k = 0; k < n && q < max && vistas < 3; k++) {
     int i = ORD(k);
-    if (foraDoAuto(i)) continue;
+    if (foraDoAuto(i) || lista[i].reserva) continue;   // Casa (2026-12-28): an IPTV panel counts every connection
     if (lista[i].url[0]) {
       snprintf(dst[q++], 256, "%s", lista[i].url);
       vistas++;
@@ -2852,6 +2968,7 @@ static int falhaCandidatas(unsigned geracao, int escolhida, int primeira, FonteF
     c[q].ordemAddon = s->addonOrdem;
     c[q].lingua = suspeitas[i] ? 0 : nivelPronta(s);   // Casa (2026-12-27)
     c[q].pesada = pesadaAuto(&lista[i], NULL);
+    c[q].reserva = s->reserva;   // Casa (2026-12-28): after all the others
     snprintf(c[q].addon, sizeof c[q].addon, "%s", s->addonChave);
     c[q].identidade = id;
   }
@@ -2903,6 +3020,8 @@ int stream_falha_tem_proxima(const FonteFalhaSessao *sessao, unsigned geracao) {
   return tem;
 }
 int stream_falha_prazo_passou(void) {
+  // Casa (2026-12-28): everybody answered except the spare origin (Xtream films): nobody waits for that one.
+  if (addons_so_falta_reserva()) return 1;
   int prazo = ajustes_fonte_prazo_ms();
   if (prazo < 0) prazo = 10000;   // same cap as autoParcialPronto (app.c)
   return prazo == 0 || (prazo > 0 && addons_busca_ms() >= (unsigned)prazo);
@@ -3170,6 +3289,7 @@ StreamPreparo *stream_preparo_criar_alvo(const Stream *fontes, int total, int pr
   p->falhaAtiva = cfg.provedores || cfg.addons;
   p->teto = p->falhaAtiva ? 0 : fonteauto_tentativas(ajustes_fonte_primeira() ? FONTEAUTO_PRIMEIRA : FONTEAUTO_MELHOR, 8);
   for (int i = 0; i < DEBRID_N; i++) if (debrid_servico_disponivel(i)) disponiveis |= 1u << i;
+  if (preferidaNext >= 0 && fontes[preferidaNext].reserva) preferidaNext = -1;   // Casa (2026-12-28): see preferirAuto
   p->politica = fontefalha_sessao_nova(&cfg, disponiveis, preferidaNext);
   p->candidatas = calloc((size_t)total, sizeof *p->candidatas);
   ordem = malloc((size_t)total * sizeof *ordem); fila = malloc((size_t)total * sizeof *fila);
@@ -3231,6 +3351,7 @@ StreamPreparo *stream_preparo_criar_alvo(const Stream *fontes, int total, int pr
     c->filtro = s->filtro;
     c->lingua = suspeitas[i] ? 0 : nivelPronta(s);   // Casa (2026-12-27)
     c->pesada = pesadaAuto(s, alvo ? alvo : "");
+    c->reserva = s->reserva;
     snprintf(c->addon, sizeof c->addon, "%s", s->addonChave); p->nc++;
   }
   free(ordem); free(fila); free(rank); free(pts); free(acima); free(excl); free(grupo); free(suspeitas);
@@ -3452,6 +3573,8 @@ int stream_primeira_boa_sessao(int tentativas, uint64_t sessao) {
         // Casa (2026-12-23): nor one above the Balanced bitrate ceiling (pesadaEquilibrio).
         else if (pesadaEquilibrio(&lista[i]) && !preferidaPessoa)   // Casa (2026-12-24): not a hand pick
           printf("[fonte] remembered source %d is too heavy for balanced (%d kbps or UHD remux): not put first\n", i, stream_kbps(&lista[i]));
+        // Casa (2026-12-28): nor a spare source, unless the person picked it.
+        else if (lista[i].reserva && !preferidaPessoa) {}
         else posPref = q;
       }
       pts[q] = pontos(&lista[i]);
@@ -3592,12 +3715,12 @@ int stream_primeira_boa_sessao(int tentativas, uint64_t sessao) {
       static const char *const RX[3] = { "off", "require", "prefer" };
       // Grupo = (permitida 0 | os outros FR_GRUPO_OUTROS) + condicoes falhas.
       static const char *const GR[4] = { "allowed+match", "allowed", "other+match", "other" };
-      int g = grupoDe(escolhida), gi = g < 0 ? -1 : (g >= FR_GRUPO_OUTROS ? 2 : 0) + (g % FR_GRUPO_OUTROS ? 1 : 0);
+      int g = grupoDe(escolhida), gi = g < 0 || g == FONTEAUTO_GRUPO_RESERVA ? -1 : (g >= FR_GRUPO_OUTROS ? 2 : 0) + (g % FR_GRUPO_OUTROS ? 1 : 0);
       static const char *const OU[3] = { "off", "tie-break", "strict" };
       printf("[fonte] auto-play rules: order=%s(%d) scope=%s addons=%d plugins=%d regex=%s(%s) others=%s -> winner %s\n",
              OU[ordemUso], fonteregra_ordem_n(), ESC_[c.escopo], fonteregra_n(0), fonteregra_n(1), RX[c.regexModo],
              fonteregra_regex_estado() > 0 ? "ok" : fonteregra_regex_estado() < 0 ? "invalid, ignored" : "empty",
-             c.usarOutros ? "on" : "off", gi >= 0 ? GR[gi] : "remembered");
+             c.usarOutros ? "on" : "off", gi >= 0 ? GR[gi] : g == FONTEAUTO_GRUPO_RESERVA ? "spare" : "remembered");
     } }
   return escolhida;
 }
@@ -3692,6 +3815,8 @@ int stream_auto_pode_decidir(int preferida, int prefPendente, int prazoPassou, i
   // escopo, todo add-on conta, como antes. pendenteGrupoMin ja e o menor grupo
   // entre os pendentes PERMITIDOS (99 = nenhum).
   p.algumPendente = p.pendenteGrupoMin < 99;
+  // Casa (2026-12-28): a spare source decides nothing while an add-on may still answer, not even past the wait.
+  if (p.algumPendente) for (q = 0; q < total; q++) if (grp[q] == FONTEAUTO_GRUPO_RESERVA && q != posPref) excl[q] = 1;
   p.rank = rk; p.ordemUso = ajustes_fonte_ordem_uso();
   p.pendenteRankMin = p.ordemUso == FR_ORDEM_ESTRITA ? addons_pendente_grupo_min(pendenteRankCb, &rc) : 99;
   // Casa (2026-12-13): "all add-ons" gives way to the source remembered for this title and to the 10 s cap.
@@ -4010,7 +4135,7 @@ int stream_proxima_sem_perda(int atual) {
     long p = pontos(&lista[i]);
     if (melhor < 0 || g < gMelhor || (g == gMelhor && p > maior)) { maior = p; melhor = i; gMelhor = g; }
   }
-  if (melhor < 0) return 0;
+  if (melhor < 0 || (lista[melhor].reserva && !lista[atual].reserva)) return 0;   // Casa (2026-12-28): a spare one is worse
   // Casa (2026-12-27): out of the preferred language is worse too.
   if (nivelIdioma(&lista[melhor]) < nivelIdioma(&lista[atual])) return 0;
   return lista[melhor].altura >= lista[atual].altura &&
@@ -4039,7 +4164,7 @@ int stream_mais_leve_vod(int atual) {
         int i = ORD(k);
         const Stream *s = &lista[i];
         FonteNota ns;
-        if (i == atual || foraDoAuto(i) || grupoDe(i) < 0 || !s->url[0] || s->urlP2P) continue;
+        if (i == atual || foraDoAuto(i) || grupoDe(i) < 0 || !s->url[0] || s->urlP2P || s->reserva) continue;
         if (classeIdioma(s) < ci || nivelIdioma(s) < nivelIdioma(a)) continue;   // Casa (2026-12-27): + requirement
         notaDe(s, &ns);
         if (pesadaParaTroca(s, &ns)) continue;
@@ -4056,9 +4181,12 @@ static int proximaVODComFiltro(int atualIdx, const FonteFiltroConfig *filtro) {
   // na ordem do addon. Falhas anteriores ja estao excluidas nesta lista.
   // Casa (2026-12-27): with the audio requirement, those that name the preferred language first, then the unknown ones,
   // then the others; add-on order inside each. Without it every level is 0 and the first one is the answer, as before.
+  // Casa (2026-12-28): the spare sources in a second round, only when the first one found nothing.
   int melhor = -1, nivel = -1;
-  for (int k = 0; k < n && nivel < FN_PEDIDO_CERTO; k++) {
-    int i = ORD(k), v;
+  for (int k = 0; k < 2 * n && nivel < FN_PEDIDO_CERTO; k++) {
+    int i = ORD(k % n), v;
+    if (k == n && melhor >= 0) break;
+    if (lista[i].reserva != (k >= n)) continue;
     if (i == atualIdx || foraDoAutoComFiltro(i, filtro) || grupoDe(i) < 0) continue;
     v = nivelIdioma(&lista[i]);
     if (!v) { if (melhor < 0) melhor = i; break; }
@@ -4627,7 +4755,9 @@ typedef struct {
 } TextoAddon;
 static TextoAddon *textoAddon;
 static int textoAddonN, textoAddonCap;
+static void folhaClassicaLimpar(void);
 static void textoAddonLimpar(void) {
+  folhaClassicaLimpar();   // Casa (2026-12-29): the same list
   free(textoAddon); textoAddon = NULL; textoAddonN = textoAddonCap = 0;
 }
 static const TextoAddon *textoAddonDa(int i) {
@@ -5113,7 +5243,9 @@ static int temMarca(int i, int automatica) {
 }
 // Altura de uma linha: base, marca, e o nome do arquivo que abre por mola na
 // linha em foco. Usa nOrdem como o indice que a linha vai receber.
+static float clAltura(int i, int automatica);
 static float alturaLinha(int i, int automatica, float abertura) {
+  if (folhaClassica) return clAltura(i, automatica);   // Casa (2026-12-29): the focus never changes it
   float h = FOLHA_LINHA_H + (temMarca(i, automatica) ? FOLHA_MARCA_H : 0);
   if (ajustes_fonte_texto_addon()) {
     int nl = textoAddonDa(i)->nl;
@@ -5154,8 +5286,8 @@ static float medirDicaTorrents(void) {
   char texto[1536];
   dicaTorrentsAltura = 0;
   if (filtro != -1 && nFiltrados() && dicaTorrents(texto, sizeof texto))
-    dicaTorrentsAltura = 12 + txt_bloco(TXT_PG_FIM, texto, 110,110,108,0,0,
-      FOLHA_W-FOLHA_PAD_E-FOLHA_PAD_D-2*FOLHA_TXT,28,0,0);
+    dicaTorrentsAltura = 12 + txt_bloco(FOLHA_NUM_TXT, texto, 110,110,108,0,0,
+      FOLHA_W-FOLHA_PAD_E-FOLHA_PAD_D-2*FOLHA_TXT,FOLHA_BLOCO_LD,0,0);
   return dicaTorrentsAltura;
 }
 // Casa (2026-12-18): language layer of a source for the shown list. 0 = the preferred audio
@@ -5304,7 +5436,7 @@ static void folhaDados(void) {
   static int busy, valid;
   static struct FolhaChave {
     unsigned revisao, regras, mortas, abas;
-    int valores[31];
+    int valores[32];
     char audio[96], qualidade[32];
     FonteFalhaConfig falhas;
     int decoder[8];
@@ -5327,7 +5459,8 @@ static void folhaDados(void) {
     ajustes_dolby_vision(), ajustes_dv_mkv(), ajustes_dolby_atmos(),
     ajustes_tamanho_min_gb(), ajustes_tamanho_max_gb(), ajustes_idioma(),
     ondever_n(alvoPedido), fitN, ajustes_fonte_grupo_idioma(),   // Casa (2026-12-18): + language groups
-    idiomaRequisito()};   // Casa (2026-12-27): + the audio requirement
+    idiomaRequisito(),   // Casa (2026-12-27): + the audio requirement
+    folhaClassica ? (int)folhaClassicaW * 2 + ajustes_fonte_compacta() : 0};   // Casa (2026-12-29): the rows of the classic list have heights of their own
   memcpy(key.valores, v, sizeof v);
   snprintf(key.audio, sizeof key.audio, "%s", idiomaFiltroAudio());
   snprintf(key.qualidade, sizeof key.qualidade, "%s", ajustes_qualidade());
@@ -5419,12 +5552,13 @@ float stream_folha_painel(void) { return folhaNova && fnPainel ? (anim < 0.001f 
 static void folhaVeu(float x, float w, float a);
 static void folhaCartao(GfxRect r, float raio, float a);
 void stream_folha_nova(int sim) { novaLigada = sim != 0; }
-int stream_folha_nova_vale(void) { return novaLigada && !canalFolha && !telefoneui_ativo(); }
+int stream_folha_nova_vale(void) { return novaLigada && !canalFolha && !telefoneui_ativo() && !ajustes_fonte_classica(); }   // Casa (2026-12-29): + the classic one
 static void novaAbrir(void);
 static void novaEvento(const SDL_Event *e);
 static void novaAtualizar(float dt);
 static void novaDesenhar(Uint32 agora);
 static int novaSel(void);
+static int novaTrocouAgora(void);
 static int novaRecarregarFoco(void);
 static void novaTecla(const SDL_Event *e);
 // The source the keys act on, whichever screen is open.
@@ -5443,8 +5577,8 @@ static void folhaGeometria(void) {
     folhaBase = NV_TELA_H - FOLHA_MARGEM - 16.0f;
   }
   const char *dica = fraseDicaChips();
-  folhaDica = dica ? 18.0f + txt_bloco(TXT_HERO_META, dica, 255,255,255, 0,0,
-      FOLHA_W-FOLHA_PAD_E-FOLHA_PAD_D+4.0f-48.0f, 28.0f, 0, 0) : 0.0f;
+  folhaDica = dica ? 18.0f + txt_bloco(FOLHA_CHIP_TXT, dica, 255,255,255, 0,0,
+      FOLHA_W-FOLHA_PAD_E-FOLHA_PAD_D+4.0f-48.0f, FOLHA_BLOCO_LD, 0, 0) : 0.0f;
 }
 static float areaLista(void) { return folhaBase - FOLHA_TOPO; }
 // A linha em foco no meio da area; a primeira de um grupo leva o cabecalho
@@ -5506,6 +5640,12 @@ void stream_folha_abrir(void) {
   { float ix, iy, iw, ih;
     folhaRelogio = !player_aberto() && ajustes_relogio_ligado() && ilha_rect(&ix, &iy, &iw, &ih); }
   folhaNova = stream_folha_nova_vale();   // Casa (2026-12-27): see novaLigada
+  // Casa (2026-12-29): the choice of Settings, taken here so the open list never changes under the hand.
+  { const int era = folhaClassica;
+    const float larg = player_aberto() ? 820.0f : FOLHA_CLASSICA_W;
+    folhaClassica = novaLigada && !folhaNova && !canalFolha && !telefoneui_ativo();
+    if (folhaClassica != era || (folhaClassica && larg != folhaClassicaW)) folhaClassicaLimpar();
+    folhaClassicaW = larg; }
   if (folhaNova) folhaRelogio = 0;
   recarregarFonteConfirmacao = 0;
   recarregarFontePerfil = nv_perfil_sessao_ler();
@@ -5702,6 +5842,19 @@ static int linhaAceitaPartes(int i) {
   return partes_disponivel() && !canalFolha && i >= 0 && i < n &&
          (!strncmp(lista[i].url, "http", 4) || lista[i].infoHash[0]);
 }
+// Casa (2026-12-28): asked on Reddit (B55), a single source in another player. The files panel above does not exist on
+// Android, so holding OK there was free: it picks the source as OK does, and the player asks "Internal or External"
+// (extplayer.c). Not for channels, nor for a torrent played by the app's own engine, which stops when the player closes.
+static int escolhaExterna;
+int stream_folha_escolha_externa(void) { return escolhaExterna; }
+static int linhaAceitaExterno(int i) {
+#ifdef NV_ANDROID
+  return !canalFolha && i >= 0 && i < n && !lista[i].filtro.naoVod && !lista[i].urlP2P &&
+         (!strncmp(lista[i].url, "http", 4) || (!lista[i].url[0] && lista[i].infoHash[0] && debrid_ativo()));
+#else
+  (void)i; return 0;
+#endif
+}
 static void partesAbrirPainel(int i) {
   if (!ptAberto) memset(&ptJan, 0, sizeof ptJan);
   ptAberto = 1; ptFonte = i; ptFoco = 0; ptFocoPosto = 0; ptRol = ptRolAlvo = 0; ptDesde = SDL_GetTicks();
@@ -5890,7 +6043,7 @@ int stream_partes_escolheu(int *fonte, PartesLista *l, int *k) {
 static void okNaLinha(void) {
   int i = linhaAtual();
   if (i >= 0 && folhaNova && fnPainel && i == atual && player_com_video()) { aberta = 0; fechouVoltar = 1; return; }   // Casa (2026-12-28): it is playing already
-  if (i >= 0) { escolha=i; escolhaGeracao=listaGeracao; aberta=0; }
+  if (i >= 0) { escolha=i; escolhaExterna=0; escolhaGeracao=listaGeracao; aberta=0; }
   else if (i <= -2) {
     OndeVer o;
     // Casa (2026-12-22): the sheet stays open under the other app. It used to close here, and with "Pick the source
@@ -5898,6 +6051,13 @@ static void okNaLinha(void) {
     // "Could not open the source".
     if (ondever_item(alvoPedido,-i-2,&o)) ondever_abrir_titulo(alvoPedido,o.nome);
   }
+}
+
+// The held OK: the files of the source where there is that panel, else the question about the player.
+static void okSeguroNaLinha(void) {
+  int i = linhaAtual();
+  if (linhaAceitaPartes(i)) partesAbrirPainel(i);
+  else if (linhaAceitaExterno(i)) { escolha = i; escolhaExterna = 1; escolhaGeracao = listaGeracao; aberta = 0; }
 }
 
 void stream_folha_evento(const SDL_Event *e) {
@@ -5919,7 +6079,7 @@ void stream_folha_evento(const SDL_Event *e) {
   // so age no KEYUP. Linha que nao aceita (canal, "Onde ver", cabecalho) segue
   // o caminho de antes, com o OK no KEYDOWN.
   if (aberta && grupo == 1 && (e->type == SDL_KEYDOWN || e->type == SDL_KEYUP)) {
-    switch (ctxhold_evento(&folhaHold, e, linhaAceitaPartes(linhaAtual()))) {
+    switch (ctxhold_evento(&folhaHold, e, linhaAceitaPartes(linhaAtual()) || linhaAceitaExterno(linhaAtual()))) {
       case CTXH_CONSUMIDO:
         // OK afundou numa fonte: a busca comeca ja, na lista da memoria, para a
         // modal abrir pronta se o dedo segurar.
@@ -5928,8 +6088,11 @@ void stream_folha_evento(const SDL_Event *e) {
           if (linhaAceitaPartes(i)) partes_pedir_cedo(&lista[i], nomeFolha);
         }
         return;
-      case CTXH_TOQUE: okNaLinha(); return;
-      case CTXH_LONGO: { int i = linhaAtual(); if (linhaAceitaPartes(i)) partesAbrirPainel(i); } return;
+      case CTXH_TOQUE:
+        // Casa (2026-12-28): the same guard as fnOkLista, now that OK acts when it is let go.
+        if (folhaNova && novaTrocouAgora()) return;
+        okNaLinha(); return;
+      case CTXH_LONGO: okSeguroNaLinha(); return;
       default: break;
     }
   }
@@ -6060,8 +6223,7 @@ void stream_folha_atualizar(float dt, Uint32 agora) {
   }
   // O dedo ainda segura OK numa fonte: no limiar abre a lista de arquivos.
   if (aberta && !ptAberto && grupo == 1 && ctxhold_passo(&folhaHold, agora, 1)) {
-    int i = linhaAtual();
-    if (linhaAceitaPartes(i)) partesAbrirPainel(i);
+    okSeguroNaLinha();
     ctxhold_cancelar(&folhaHold);
   }
   detAnim=anim_mola(detAnim,detAberto?1:0,dt,NV_MOLA_TELA);
@@ -6179,9 +6341,9 @@ static void desenharOnde(GfxRect r, float tx, float tr, const OndeVer *o, int se
   // the name only gives way to the logo and never changes its cut when the label does (the app list and the id of the
   // title arrive after the row is on screen), and the label takes all the subscription line leaves free. It had a
   // fixed 260 px, and "Available on this service" was cut in Italian and other languages.
-  lm = txt_linha_corta(TXT_HERO_META, o->gratis ? "Grátis / com anúncios" : "Na assinatura", cd, cd, cd, 255,
+  lm = txt_linha_corta(FOLHA_CHIP_TXT, o->gratis ? "Grátis / com anúncios" : "Na assinatura", cd, cd, cd, 255,
                        (tr - tx) * .5f);
-  la = txt_linha_corta(TXT_PG_FIM, action, cp, cp, cp - 2, 255, tr - tx - lm.w - 28.0f);
+  la = txt_linha_corta(FOLHA_NUM_TXT, action, cp, cp, cp - 2, 255, tr - tx - lm.w - 28.0f);
   if (logo) gfx_rect((GfxRect){tr - side, cy, side, side}, logo, GFX_CARD, 0, 0, 0, .2f, 1, 1, 1,
                      a * (selected ? 1.0f : .85f));
   txt_desenhar_alpha(la, tr - la.w, cy + side + 6.0f, a);
@@ -6189,6 +6351,23 @@ static void desenharOnde(GfxRect r, float tx, float tr, const OndeVer *o, int se
   txt_desenhar_alpha(lm, tx, cy + 44.0f + (FOLHA_SELO_H - 26.0f) * .5f, a);
 }
 
+// Casa (2026-12-29): a badge image that failed is tried again after 2, 10 and 60 s, and meanwhile tex_falhou says no:
+// the name went back to an empty place and the row changed width. What failed once keeps its name until the image comes.
+// An address the cache does not take (too long) never comes nor fails: it has its name at once.
+static int seloSemImagem(const char *url) {
+  static unsigned long falhas[64];
+  static int prox;
+  unsigned long h = 5381;
+  const char *c;
+  int i;
+  for (c = url; *c; c++) h = h * 33 + (unsigned char)*c;
+  if (c - url >= NV_TEX_URL_MAX) return 1;
+  if (!h) h = 1;
+  for (i = 0; i < 64; i++) if (falhas[i] == h) return 1;
+  if (!tex_falhou(url)) return 0;
+  falhas[prox] = h; prox = (prox + 1) % 64;
+  return 1;
+}
 // Texto em maiusculas espacadas da linha de marca e dos cabecalhos de grupo.
 // i18n antes da caixa alta: a tabela de idioma guarda a frase normal.
 // A FILEIRA DO PACOTE DE SELOS (selospacote.h): cada filtro que casou, na ordem
@@ -6261,7 +6440,7 @@ static float selosDesenhar(const unsigned short *ids, int n, float x, float y, f
       }
       // Ainda baixando: guarda o lugar (a fileira nao pula quando chega) e nao
       // desenha. Se falhou, mostra o nome.
-      pronta = tex_falhou(f->imagem);
+      pronta = seloSemImagem(f->imagem);
       if (!pronta) {
         w = h * 2.0f;
         if (x + w > x0 + maxW) break;
@@ -6273,7 +6452,8 @@ static float selosDesenhar(const unsigned short *ids, int n, float x, float y, f
     { int tr = f->temTexto ? (int)(f->texto[0] * 255.0f + .5f) : 235,
           tg = f->temTexto ? (int)(f->texto[1] * 255.0f + .5f) : 235,
           tb = f->temTexto ? (int)(f->texto[2] * 255.0f + .5f) : 238;
-      TxtLinha l = txt_linha_corta(TXT_MINI, f->nome, tr, tg, tb, 255, 200.0f);
+      // Casa (2026-12-29): on the picture of the new list of versions (h 40) the 15 px of the old rows cannot be read from the sofa.
+      TxtLinha l = txt_linha_corta(h >= 40.0f ? TXT_R_APOIO : TXT_MINI, f->nome, tr, tg, tb, 255, h >= 40.0f ? 260.0f : 200.0f);
       float ph = h + 6.0f, raio = 6.0f / ph;
       GfxRect p;
       w = (float)l.w + padX * 2.0f;
@@ -6367,12 +6547,12 @@ static void chipFolha(GfxRect r, const char *rot, float rotW, const char *icone,
     gfx_icone((GfxRect){ r.x + (r.w - g) * .5f, r.y + (r.h - g) * .5f, g, g }, icone,
               cr / 255.0f, cg / 255.0f, cb / 255.0f, a);
   } else if (icone) {
-    TxtLinha l = txt_linha_corta(TXT_HERO_META, rot, cr, cg, cb, 255, rotW);
+    TxtLinha l = txt_linha_corta(FOLHA_CHIP_TXT, rot, cr, cg, cb, 255, rotW);
     float x0 = r.x + (r.w - g - 10.0f - l.w) * .5f;
     gfx_icone((GfxRect){ x0, r.y + (r.h - g) * .5f, g, g }, icone, cr / 255.0f, cg / 255.0f, cb / 255.0f, a);
     txt_desenhar_alpha(l, x0 + g + 10.0f, r.y + (r.h - l.h) * .5f, a);
   } else {
-    TxtLinha l = txt_linha_corta(TXT_HERO_META, rot, cr, cg, cb, 255, rotW);
+    TxtLinha l = txt_linha_corta(FOLHA_CHIP_TXT, rot, cr, cg, cb, 255, rotW);
     txt_desenhar_alpha(l, r.x + (r.w - l.w) * .5f, r.y + (r.h - l.h) * .5f, a);
   }
 }
@@ -6412,7 +6592,7 @@ static void medirCabecalho(void) {
       if (ic) { icoCab[i] = ic; rotCab[i] = NULL; bwCab[i] = FOLHA_CHIP_H; }
       else if (nivelCab < 2) {
         icoCab[i] = NULL; rotCab[i] = rotuloBotao(b);
-        rotWCab[i] = (float)txt_linha(TXT_HERO_META, rotCab[i], 255, 255, 255, 255).w;
+        rotWCab[i] = (float)txt_linha(FOLHA_CHIP_TXT, rotCab[i], 255, 255, 255, 255).w;
         bwCab[i] = rotWCab[i] + 2 * pad;
       } else {
         icoCab[i] = iconeFiltro(b); rotCab[i] = NULL; bwCab[i] = FOLHA_CHIP_H;
@@ -6438,7 +6618,7 @@ static void medirCabecalho(void) {
   if (nivelCab == 2 && grupo == -1 && foco >= 0 && foco < nbt && !iconeBotao(botaoDe(foco))) {
     float g = FOLHA_CHIP_H * .42f, w, antes = bwCab[foco];
     rotCab[foco] = rotuloBotao(botaoDe(foco));
-    w = (float)txt_linha(TXT_HERO_META, rotCab[foco], 255, 255, 255, 255).w + 1.0f;
+    w = (float)txt_linha(FOLHA_CHIP_TXT, rotCab[foco], 255, 255, 255, 255).w + 1.0f;
     if (soma - antes + 16.0f + g + 10.0f + w + 18.0f > livre) rotCab[foco] = NULL;
     else { rotWCab[foco] = w; bwCab[foco] = 16.0f + g + 10.0f + w + 18.0f; soma += bwCab[foco] - antes; }
   }
@@ -6784,6 +6964,7 @@ static void desenhaPartes(float x, float w, int ptr, Uint32 agora) {
     txt_desenhar_alpha(txt_linha_corta(TXT_R_APOIO, dica, 176, 176, 174, 255, iw), ix, cy + ch - pad - 10, a); }
   gfx_janela_fim(ji);
 }
+#include "fontesclassica.inc"   // Casa (2026-12-29): the classic one
 #include "fontesnova.inc"   // Casa (2026-12-27): the new sources screen, films and episodes on the TV
 // Camada ampliada (escala.h): o corpo desenha na tela virtual.
 void stream_folha_desenhar(Uint32 agora) {
@@ -6821,7 +7002,7 @@ static void stream_folha_desenharCorpo_(Uint32 agora) {
     return;
   }
   if (folhaRelogio) {
-    if (aberta) { ilha_corpo(FOLHA_W, folhaBase + 16.0f - ilha_topo(), corpoIlhaFolha, NULL); ilha_corpo_sem_sombra(); }
+    if (aberta) { ilha_corpo(FOLHA_W, folhaBase + 16.0f - ilha_topo(), corpoIlhaFolha, NULL); ilha_corpo_sem_sombra(); if (folhaClassica) ilha_corpo_opaco(.90f); }
     return; // ilha_desenhar owns the surface, dim and closing.
   }
   float x=NV_TELA_W-FOLHA_W-FOLHA_MARGEM+(1-anim)*(FOLHA_W+FOLHA_MARGEM);
@@ -6907,9 +7088,14 @@ static void corpoFolha(float x, float w, float anim, Uint32 agora, int ilha) {
         ? "Mostrando só containers MP4 (útil para achar Dolby Vision em MP4). OK tira o filtro."
         : "Filtra a lista para fontes em MP4. OK liga o filtro.";
   }
-  if (ajuda) txt_desenhar_alpha(txt_linha_corta(TXT_HERO_META,ajuda,160,160,158,255,rw-FOLHA_TXT),tx,oy+70,anim);
+  const float dyApoio = folhaClassica ? 8.0f : 0.0f;   // Casa (2026-12-29): the taller line keeps clear of the title
+  const int cApoio = folhaClassica ? 190 : 160;
+  if (ajuda) txt_desenhar_alpha(txt_linha_corta(FOLHA_CHIP_TXT,ajuda,cApoio,cApoio,cApoio-2,255,rw-FOLHA_TXT),tx,oy+70-dyApoio,anim);
   else { float cw = 0, ch = 0;
-    if (contexto[0]) {
+    if (contexto[0] && folhaClassica) {   // Casa (2026-12-29)
+      TxtLinha k = txt_linha_corta_crua(TXT_R_APOIO, contexto, 190, 190, 190, 255, rw*.55f);
+      txt_desenhar_alpha(k, tx, oy+62, anim); cw = k.w + 22.0f; ch = 9.0f;
+    } else if (contexto[0]) {
       // Kicker do Glass UI: 15/700 em caixa alta espacada, cinza 45%.
       cw = plrui_kicker(contexto,tx,oy+74,243,242,239,anim*.45f) + 22.0f; ch = 18.0f;
     }
@@ -6918,11 +7104,11 @@ static void corpoFolha(float x, float w, float anim, Uint32 agora, int ilha) {
     // contexto, no acento, para nao disputar com o titulo nem com a ajuda.
     if (n > 0 && addons_ocupado() && rw-360-cw > 80) {
       if (cw > 0) gfx_cor((GfxRect){tx+cw-13.5f,oy+74+ch*.5f-2.5f,5,5},.5f,.5f,.5f,.49f,anim);
-      txt_desenhar_alpha(txt_linha_corta(TXT_HERO_META,"Buscando mais fontes…",ai,(int)(ag*255),(int)(ab*255),255,rw-360-cw),tx+cw,oy+72,anim);
+      txt_desenhar_alpha(txt_linha_corta(FOLHA_CHIP_TXT,"Buscando mais fontes…",ai,(int)(ag*255),(int)(ab*255),255,rw-360-cw),tx+cw,oy+72-dyApoio-(folhaClassica?2.0f:0.0f),anim);
     } else if (grupo == 1 && linhaAceitaPartes(filtrado(foco)) && rw-360-cw > 80) {
       // O GESTO NAO SE ADIVINHA: a dica fica no lugar do "Buscando mais fontes".
       if (cw > 0) gfx_cor((GfxRect){tx+cw-13.5f,oy+74+ch*.5f-2.5f,5,5},.5f,.5f,.5f,.49f,anim);
-      txt_desenhar_alpha(txt_linha_corta(TXT_HERO_META,"Segure OK: todos os arquivos",130,130,128,255,rw-360-cw),tx+cw,oy+72,anim);
+      txt_desenhar_alpha(txt_linha_corta(FOLHA_CHIP_TXT,"Segure OK: todos os arquivos",cApoio-30,cApoio-30,cApoio-32,255,rw-360-cw),tx+cw,oy+72-dyApoio-(folhaClassica?2.0f:0.0f),anim);
     } }
   medirCabecalho();
   txt_desenhar_alpha(txt_linha_corta(TXT_ILHA_TITULO,"Fontes",243,242,239,255,titMaxCab),tx,oy+94,anim);
@@ -6953,10 +7139,10 @@ static void corpoFolha(float x, float w, float anim, Uint32 agora, int ilha) {
       const char *cont = contagemProvedorAba(i);
       if (cont) snprintf(q, sizeof q, "%s", cont);
       else snprintf(q, sizeof q, "%d", i < 0 ? ondever_n(alvoPedido) : cnt[i]);
-      nome[qidx]=txt_linha_corta(TXT_HERO_META,i<0?"Onde ver":i?provedores[i]:"Todos",c,c,c,255,260);
-      num[qidx]=txt_linha(TXT_PG_FIM,q,foc?c:sel?170:100,foc?c:sel?170:100,foc?c:sel?170:100,255);
+      nome[qidx]=txt_linha_corta(FOLHA_CHIP_TXT,i<0?"Onde ver":i?provedores[i]:"Todos",c,c,c,255,260);
+      num[qidx]=txt_linha(FOLHA_NUM_TXT,q,foc?c:sel?170:100,foc?c:sel?170:100,foc?c:sel?170:100,255);
       // Casa (2026-12-14): room for two digits from the start, or the whole row moved while the counts grew.
-      iw[qidx]=nome[qidx].w+10.0f+fmaxf((float)num[qidx].w,txt_largura_fixa(TXT_PG_FIM,"00"))+44.0f; }
+      iw[qidx]=nome[qidx].w+10.0f+fmaxf((float)num[qidx].w,txt_largura_fixa(FOLHA_NUM_TXT,"00"))+44.0f; }
     int ini=-1; float soma;
     for(;;){ soma=2*pin; for(int i=ini;i<=filtro&&i<nProvedores;i++) soma+=iw[i+1]+6.0f;
       if(soma<=maxW||ini>=filtro) break; ini++; }
@@ -7012,13 +7198,13 @@ static void corpoFolha(float x, float w, float anim, Uint32 agora, int ilha) {
   // (ou toque) tira todos. Reserva todas as linhas, inclusive a acao de recuperar.
   { const char *dica = fraseDicaChips();
     if (dica) {
-      float tw = (float)txt_linha(TXT_HERO_META, dica, 255, 255, 255, 255).w;
+      float tw = (float)txt_linha(FOLHA_CHIP_TXT, dica, 255, 255, 255, 255).w;
       GfxRect r = {lx-2.0f, FOLHA_ABAS_Y+oy+FOLHA_ABAS_H+6.0f, fminf(tw+48.0f, rw+4.0f), folhaDica-6.0f};
       if (ptr) ponteiro_alvo(r.x, r.y, r.w, r.h, ponteiroFolhaDica, NULL, 0, 0);
       chipFolha(r, "", r.w-48.0f, NULL, grupo==2, 1, anim);
       int c = gfx_vidro_tinta_sobre(ajustes_tinta_foco());   // Casa (2026-12-22): as chipFolha's own label
-      txt_bloco(TXT_HERO_META, dica, grupo==2?c:ai, grupo==2?c:(int)(ag*255),
-                grupo==2?c:(int)(ab*255), r.x+24.0f, r.y+6.0f, r.w-48.0f, 28.0f, anim, 0);
+      txt_bloco(FOLHA_CHIP_TXT, dica, grupo==2?c:ai, grupo==2?c:(int)(ag*255),
+                grupo==2?c:(int)(ab*255), r.x+24.0f, r.y+6.0f, r.w-48.0f, FOLHA_BLOCO_LD, anim, 0);
     } }
   // The list comes in from the side the new tab is on, fading up.
   const float animLista=anim, dxLista=trocaDir*28.0f*(1-trocaEase(agora));
@@ -7044,9 +7230,9 @@ static void corpoFolha(float x, float w, float anim, Uint32 agora, int ilha) {
     int gr=g<FOLHA_RES?g:FOLHA_RES-1;
     { TxtLinha l=txt_linha(TXT_PAINEL_ITEM,GRUPO_NOME[gr],242,242,240,255);
       txt_desenhar_alpha(l,tx,y+8,anim);
-      if(GRUPO_SUB[gr][0]) caixaAlta(GRUPO_SUB[gr],120,120,118,tx+l.w+16,y+15,anim); }
+      if(GRUPO_SUB[gr][0] && !folhaClassica) caixaAlta(GRUPO_SUB[gr],120,120,118,tx+l.w+16,y+15,anim); }   // Casa (2026-12-29): the classic list says 4K and the count
     snprintf(q,sizeof q,i18n(secN[g]==1?"%d fonte":"%d fontes"),secN[g]);
-    { TxtLinha l=txt_linha(TXT_PG_FIM,q,110,110,108,255);
+    { const int c=folhaClassica?176:110; TxtLinha l=txt_linha(FOLHA_NUM_TXT,q,c,c,c-2,255);
       txt_desenhar_alpha(l,tr-l.w,y+12,anim); }
     gfx_cor((GfxRect){lx,y+FOLHA_SEC_H-14,rw,1},0,1,1,1,.08f*anim);
   }
@@ -7095,6 +7281,7 @@ static void corpoFolha(float x, float w, float anim, Uint32 agora, int ilha) {
       // on the panel; the focused one stays the brighter plate above.
       gfx_cor(r,FOLHA_RAIO/h,1,1,1,.07f*anim);
     }
+    if (folhaClassica) { clLinha(i, tx, tr, y, sel, automatica, melhor, anim); continue; }   // Casa (2026-12-29)
     // COLUNA DA DIREITA: tamanho grande, addon embaixo. Medida primeiro: o
     // titulo e a fileira de logos param antes dela.
     { char gb[24]="";
@@ -7349,18 +7536,18 @@ static void corpoFolha(float x, float w, float anim, Uint32 agora, int ilha) {
 #else
 #define ONDE_RODAPE "Disponibilidade: TMDB / JustWatch. Abre o app, não o título."
 #endif
-    txt_desenhar_alpha(txt_linha_corta(TXT_PG_FIM,ONDE_RODAPE,110,110,108,255,tr-tx),
+    txt_desenhar_alpha(txt_linha_corta(FOLHA_NUM_TXT,ONDE_RODAPE,110,110,108,255,tr-tx),
                        tx,FOLHA_TOPO+alturaTotal-rolagem+12.0f,anim);
   if(!nf && filtro == -1) {
     const int state=ondever_status(alvoPedido);
     const char *message=state==ONDE_BUSCANDO ? "Buscando onde assistir…" : state==ONDE_FALHOU ? "Não foi possível consultar a disponibilidade." : "Nenhum serviço informado para esta região.";
-    txt_desenhar_alpha(txt_linha_corta(TXT_PG_FIM,message,160,164,172,255,rw),lx,FOLHA_TOPO+36,anim);
+    txt_desenhar_alpha(txt_linha_corta(FOLHA_NUM_TXT,message,160,164,172,255,rw),lx,FOLHA_TOPO+36,anim);
   }
   if (nf && filtro != -1 && dicaTorrentsAltura > 0) {
     char texto[1536];
     if (dicaTorrents(texto, sizeof texto))
-      txt_bloco(TXT_PG_FIM,texto,110,110,108,tx,
-        FOLHA_TOPO+alturaTotal-dicaTorrentsAltura-rolagem+12,tr-tx,28,anim,0);
+      txt_bloco(FOLHA_NUM_TXT,texto,110,110,108,tx,
+        FOLHA_TOPO+alturaTotal-dicaTorrentsAltura-rolagem+12,tr-tx,FOLHA_BLOCO_LD,anim,0);
   }
   if(!nFiltrados() && filtro != -1) {
     // A FOLHA VAZIA DIZ A CAUSA (B6/#107, D5). So quando a lista esta vazia
@@ -7397,7 +7584,7 @@ static void corpoFolha(float x, float w, float anim, Uint32 agora, int ilha) {
           : i18n("Use Recarregar para tentar novamente.")); s=frase; }
     }
     // Com servicos de streaming na lista, a frase vem DEPOIS deles.
-    txt_bloco(TXT_PG_FIM,s,196,199,204,tx,FOLHA_TOPO+20,rw-52,28,anim,3);
+    txt_bloco(FOLHA_NUM_TXT,s,196,199,204,tx,FOLHA_TOPO+20,rw-52,FOLHA_BLOCO_LD,anim,3);
   }
   gfx_foco_grupo_fim();
   anim=animLista; lx-=dxLista; tx-=dxLista; tr-=dxLista;

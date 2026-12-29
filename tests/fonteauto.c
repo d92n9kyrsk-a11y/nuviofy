@@ -154,6 +154,14 @@ static void grupos(void) {
             "distancia: %d [%d %d %d %d %d]", nf, fila[0], fila[1], fila[2], fila[3], fila[4]);
     nf = fonteauto_fila_g(FONTEAUTO_PRIMEIRA, 5, -1, pt, NULL, ex, gd, 1, fila);
     CONFERE(nf == 1 && fila[0] == 1, "distancia (primeira): %d", fila[0]); }
+  // Casa (2026-12-28): the spare group comes after the last of "the others", whatever its points; alone, it plays.
+  { signed char gr[5] = { FR_GRUPO_OUTROS + FR_FALTAS_MAX, -1, -1, -1, FONTEAUTO_GRUPO_RESERVA };
+    long pr[5] = { 1, 0, 0, 0, 1000000 };
+    nf = fonteauto_fila_g(FONTEAUTO_MELHOR, 5, -1, pr, NULL, ex, gr, 8, fila);
+    CONFERE(nf == 2 && fila[0] == 0 && fila[1] == 4, "riserva: %d [%d %d]", nf, fila[0], fila[1]);
+    gr[0] = -1;
+    nf = fonteauto_fila_g(FONTEAUTO_PRIMEIRA, 5, -1, pr, NULL, ex, gr, 1, fila);
+    CONFERE(nf == 1 && fila[0] == 4, "riserva da sola: %d", nf); }
   // Without groups it is the same as the usual queue.
   nf = fonteauto_fila_g(FONTEAUTO_MELHOR, 5, -1, pt, NULL, ex, NULL, 1, fila);
   CONFERE(fila[0] == 4, "sem grupos mudou a fila: %d", fila[0]);

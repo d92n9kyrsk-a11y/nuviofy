@@ -267,9 +267,9 @@ static void mnPilulaMenu(void) {
 }
 static void mnBarra(const MnH *h, float a) {
   static const char *const V[5] = { "Explorar", "Filmes", "Séries", "TV", "Biblioteca" };
-  float y = h->opera ? 25 : 22, x = 541, w = 838, cx;
+  float y = h->opera || h->ess ? 25 : 22, x = 541, w = 838, cx;
   int i;
-  if (h->ess) { mnPilulaMenu(); return; }
+  if (h->ess && !ajustes_barra_essencial()) { mnPilulaMenu(); return; }
   if (a < 0.01f) return;
   y -= (1 - a) * 110;
   mnCor(x, y, w, 74, 37, 0.10f, 0.105f, 0.12f, 0.90f * a);
@@ -699,6 +699,7 @@ static void mnPilula(const char *s, float x, float y, float px, float a) {
   mnCor(x, y, w, px * 1.8f, px * 0.9f, 0.08f, 0.085f, 0.10f, 0.86f * a);
   mnTxt(s, px, 1, x + px * 0.65f, y + px * 0.3f, a);
 }
+static int mnCanaisPil;   // Casa (2026-12-29): 1 = the compact row, logo and name
 static void mnCanais(const MnH *h, float y, float a) {   // live channels: wide cards with the programme that is on
   static const int V[6] = { 14, 22, 37, 1, 9, 28 };
   static const char *const N[6] = { "Rai 1", "La7", "Nove", "Rai 2", "TV8", "Rai 3" };
@@ -706,7 +707,12 @@ static void mnCanais(const MnH *h, float y, float a) {   // live channels: wide 
   float x = mnFilaX0(h);
   mnTxt("Canais ao vivo", mnCoe(h) ? NV_R_TXT_SECAO : 30, 1, x, y, 0.95f * a);
   y += mnTitoloAlt(h) - 48;
-  for (i = 0; i < 6; i++, x += 344) {
+  for (i = 0; i < 6 && mnCanaisPil; i++, x += 374) {
+    mnCor(x, y + 48, 350, 80, 40, 1, 1, 1, 0.12f * a);
+    mnImg(AJA_FUNDO, V[i], x + 22, y + 64, 84, 48, 10, a);
+    mnTxt(N[i], 34, 1, x + 126, y + 66, a);
+  }
+  for (i = 0; i < 6 && !mnCanaisPil; i++, x += 344) {
     mnImg(AJA_FUNDO, V[i], x, y + 48, 320, 180, 18, a);
     mnVeu(x, y + 48, 320, 180, 18, 0.6f, 0.8f * a);
     mnTxt(N[i], 28, 1, x + 20, y + 48 + 126, a);
@@ -803,9 +809,9 @@ static int mnCenaHome(int op) {
       mnCam(800, 540, 1.2f);
       mnHome(&h);
       return 1;
-    case AJ_HOME_LAYOUT: case AJ_HERO: case AJ_HERO_ESTILO: case AJ_BARRA_TOPO:
+    case AJ_HOME_LAYOUT: case AJ_HERO: case AJ_HERO_ESTILO: case AJ_BARRA_TOPO: case AJ_BARRA_ESSENCIAL:
       if (op == AJ_HERO_ESTILO) h.est = mnVi(op);
-      if (op == AJ_BARRA_TOPO) ida = 0;
+      if (op == AJ_BARRA_TOPO || op == AJ_BARRA_ESSENCIAL) ida = 0;
       h.rol = h.hero ? ida : 1;
       if (ida > 0.5f || !h.hero) h.foco = h.hero ? 0 : p;
       if (mnCoe(&h) && h.foco >= 0) h.t0 = h.t1 = mnTitDe(MN_R1[0]);
@@ -899,8 +905,10 @@ static int mnCenaHome(int op) {
       if (prox) mnMarca(mnFilaX0(&h) - 4, fy + mnTitoloAlt(&h) - 4, 328, 188, 24);   // Casa (2026-12-27): the capsule says which episode
       mnFila(&h, h.fila2, MN_R2, fy + mnTitoloAlt(&h) + 180 + 60, -1, 1, 0);
       return 1; }
+    case AJ_CANAIS_FORMA:   // Casa (2026-12-29): the same row, as it is chosen
     case AJ_BIB_HOME: case AJ_CANAIS_HOME: case AJ_POPULARES: {
-      float k = mnLiga(op) ? 1 : 0, alt, w, ht, fy;
+      const int forma = op == AJ_CANAIS_FORMA;
+      float k = forma || mnLiga(op) ? 1 : 0, alt, w, ht, fy;
       h.rol = 1; h.foco = -1; h.cw = AJ_CW_VISUAL_VIDRO; h.est = h.opera ? 0 : h.est;
       if (h.est) h.est = 0;
       mnCam(960, 720, 1.15f);
@@ -908,10 +916,11 @@ static int mnCenaHome(int op) {
       mnCartazMedida(&h, &w, &ht);
       mnContinua(&h, fy, -1, 1);
       fy += mnTitoloAlt(&h) + 180 + 52;
-      alt = mnTitoloAlt(&h) + (op == AJ_BIB_HOME ? ht : 180) + 48;
+      mnCanaisPil = forma && mnVi(op) == 1;
+      alt = mnTitoloAlt(&h) + (op == AJ_BIB_HOME ? ht : mnCanaisPil ? 80 : 180) + 48;
       if (k > 0) {
         if (op == AJ_BIB_HOME) mnFila(&h, "Biblioteca", MN_R2, fy, -1, 1, 0);
-        else if (op == AJ_CANAIS_HOME) mnCanais(&h, fy, 1);
+        else if (op == AJ_CANAIS_HOME || forma) mnCanais(&h, fy, 1);
         else mnServicos(&h, fy, 1);
         mnMarca(mnFilaX0(&h) - 18, fy - 12, 1770, alt - 18, 22);
         fy += alt;
@@ -1011,6 +1020,15 @@ static int mnCenaPlayer(int op) {
       mnTxt("21:07", 44, 1, 1816 - w, 62, r);
       mnTxt(fim, 30, 0, 1816 - mnLarg(fim, 30, 0), 120, 0.8f * r);
       if (mnLiga(op)) mnMarca(1816 - 320, 46, 344, 126, 20);
+      return 1; }
+    case AJ_RELOGIO_TAM: case AJ_RELOGIO_OPAC: {   // Casa (2026-12-29): the film with the clock alone over it, as it is chosen
+      const float e = ajustes_relogio_player_escala(), o = ajustes_relogio_player_opacidade();
+      const float h = 60 * e, px = 30 * e, w = mnLarg("21:07", px, 1) + mnLarg(fim, px, 0) + 76 * e;
+      mnCam(1920, 0, 2.2f);
+      mnVideo(33, 1, 0);
+      mnCor(1856 - w, 48, w, h, h * 0.5f, 0.10f, 0.11f, 0.13f, 0.72f * o);
+      mnTxt(fim, px, 0, 1856 - w + 24 * e, 48 + 11 * e, 0.85f * o);
+      mnTxt("21:07", px, 1, 1856 - 24 * e - mnLarg("21:07", px, 1), 48 + 11 * e, o);
       return 1; }
     case AJ_PLR_FORMATO: case AJ_PLR_FORMATO_POS: {
       int m = mnVi(AJ_PLR_FORMATO), pos = mnVi(AJ_PLR_FORMATO_POS);

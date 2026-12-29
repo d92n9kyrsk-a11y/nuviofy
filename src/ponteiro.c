@@ -88,6 +88,7 @@ static int toqueSemAlvos;
 static Uint32 toqueDesde;
 static float toqueUltX, toqueUltY;
 static int toqueLongo, okLongoToque;
+static int okDoPonteiro;   // Casa (2026-12-29): ponteiro_ok
 static int toqueParouInercia;
 static PonteiroRolagemFn toqueRolagem;
 
@@ -319,7 +320,9 @@ static void tecla(void (*entregar)(const SDL_Event *), Uint32 tipo, SDL_Keycode 
   SDL_Event t; SDL_zero(t);
   t.type = tipo; t.key.keysym.sym = k;
   t.key.state = tipo == SDL_KEYDOWN ? SDL_PRESSED : SDL_RELEASED;
+  okDoPonteiro = k == SDLK_RETURN;
   entregar(&t);
+  okDoPonteiro = 0;
 }
 
 // Trail to check on the TV (/tmp/nuvio.log) without flooding the log: the first focus changes and clicks of the session, with the target and how many there were in the list.
@@ -382,6 +385,7 @@ static int porToque;   // 1 durante focar/ativar disparados por dedo
 int ponteiro_toque(void) { return porToque; }
 int ponteiro_tem_toque(void) { return toqueDisponivel; }
 int ponteiro_ok_longo(void) { return okLongoToque; }
+int ponteiro_ok(void) { return okDoPonteiro; }
 
 static void alvoPorToque(const PonteiroAlvo *al, int focar, int ativar) {
   porToque = 1;

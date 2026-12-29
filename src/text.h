@@ -222,6 +222,8 @@ typedef enum {
   // Casa (2026-12-27): the new sources screen, sizes of the approved design, always drawn in real px (ESCALA_REAL).
   TXT_FN_28, TXT_FN_28B, TXT_FN_35B, TXT_FN_37, TXT_FN_38, TXT_FN_38B, TXT_FN_40B, TXT_FN_42B,
   TXT_FN_32, TXT_FN_33B, TXT_FN_39B, TXT_FN_44B, TXT_FN_46B, TXT_FN_50B, TXT_FN_52B, TXT_FN_62B,
+  // Casa (2026-12-29): the Newflix style (home_newflix.inc and the others), measured on Netflix's TV app, always in real px.
+  TXT_NF_25, TXT_NF_25M, TXT_NF_28, TXT_NF_28M, TXT_NF_28B, TXT_NF_32M, TXT_NF_32B, TXT_NF_36B, TXT_NF_44B, TXT_NF_60B,
   TXT_NFONTES
 } TxtEstilo;
 
@@ -245,12 +247,20 @@ typedef enum {
   TXT_FAMILIA_ROBOTO,
   TXT_FAMILIA_ATKINSON,
   TXT_FAMILIA_JETBRAINS,
+  // Casa (2026-12-28): asked by 7ax4 (Reddit), a modern Arabic font for the subtitles. Subtitles only: it lacks many
+  // accented letters (Polish, Turkish, Czech, Romanian, Hungarian), so the menus stop at TXT_FAMILIA_UI_N.
+  TXT_FAMILIA_PLEX_ARABE,
   TXT_FAMILIA_N,
+  TXT_FAMILIA_UI_N = TXT_FAMILIA_PLEX_ARABE,
+  // Casa (2026-12-29): the font of the Newflix home style. Not one of the choices (the lists stop at TXT_FAMILIA_N): the
+  // interface wears it on its own while that style is on and the font setting is the default one. Subtitles never do.
+  TXT_FAMILIA_NEWFLIX = TXT_FAMILIA_N,
+  TXT_FAMILIA_TODAS,
   // Imported identities; never persisted as bundled family IDs.
   TXT_FAMILIA_IMPORTADA1 = 100, TXT_FAMILIA_IMPORTADA2, TXT_FAMILIA_IMPORTADA_UI
 } TxtFamilia;
 
-extern const char *const TXT_FAMILIAS_PT[TXT_FAMILIA_N];
+extern const char *const TXT_FAMILIAS_PT[TXT_FAMILIA_TODAS];
 
 // The interface and the caption keep independent preferences. The interface family affects only txt_linha()/the blocks and invalidates the text
 // textures when it changes; txt_linha_familia calls keep using the
@@ -270,6 +280,8 @@ void txt_estilo_medidas(TxtEstilo estilo, int *corpo, int *peso);
 // A caption line already broken -> visual order, Arabic shaped only if the font has
 // the presentation forms (bidi.c). Returns as bidi_visual_utf8.
 int txt_bidi_legenda(TxtFamilia familia, TxtEstilo estilo, const char *in, char *out, size_t tam);
+// Casa (2026-12-29): file of a bundled family (Regular or Bold), for whoever draws text outside text.c.
+const char *txt_familia_arquivo(TxtFamilia familia, int negrito);
 const char *txt_fonte_da_linha(TxtFamilia familia, TxtEstilo estilo, const char *s);
 // The VISUAL text that the line would draw (Arabic/Hebrew shaped and in right-to-left
 // order; Latin the same as `s`), in how many font runs

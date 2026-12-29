@@ -358,6 +358,30 @@ int main(void) {
   valor[AJ_ONDE_PAIS] = 0;
   // Casa (2026-12-27): R82, OK on the poster opens the trailer: off by default, this TV's, only where the poster's trailer plays.
   assert(!ajustes_ok_trailer() && somenteDesteAparelho(AJ_OK_TRAILER) && !strcmp(CHAVE[AJ_OK_TRAILER], "okTrailerLocal"));
+  assert(!ajustes_fonte_classica() && somenteDesteAparelho(AJ_FONTE_ELENCO) && !strcmp(CHAVE[AJ_FONTE_ELENCO], "fonteElencoLocal"));   // Casa (2026-12-29): guided until one asks for the classic one
+  // Casa (2026-12-29): the player's hour, as it was until one asks otherwise.
+  assert(ajustes_relogio_player_escala() == 1.0f && ajustes_relogio_player_opacidade() == 1.0f);
+  assert(somenteDesteAparelho(AJ_RELOGIO_TAM) && !strcmp(CHAVE[AJ_RELOGIO_TAM], "relogioTamLocal"));
+  assert(somenteDesteAparelho(AJ_RELOGIO_OPAC) && !strcmp(CHAVE[AJ_RELOGIO_OPAC], "relogioOpacLocal"));
+  valor[AJ_RELOGIO_TAM] = 1; valor[AJ_RELOGIO_OPAC] = 1;
+  assert(ajustes_relogio_player_escala() < 0.75f && ajustes_relogio_player_opacidade() == 0.75f);
+  valor[AJ_RELOGIO_TAM] = 0; valor[AJ_RELOGIO_OPAC] = 0;
+  assert(!ajustes_fonte_compacta() && somenteDesteAparelho(AJ_FONTE_DENSO) && !strcmp(CHAVE[AJ_FONTE_DENSO], "fonteDensoLocal"));
+  // The file on the title page: off, of this TV, and nothing to name for who picks the source by hand.
+  assert(valor[AJ_FONTE_ARQUIVO] == 1 && !ajustes_fonte_arquivo() && somenteDesteAparelho(AJ_FONTE_ARQUIVO) && !strcmp(CHAVE[AJ_FONTE_ARQUIVO], "fonteArquivoLocal"));
+  { const int era = valor[AJ_FONTE_MANUAL];
+    valor[AJ_FONTE_ARQUIVO] = 0;
+    valor[AJ_FONTE_MANUAL] = 0; assert(!ajustes_fonte_arquivo());
+    valor[AJ_FONTE_MANUAL] = 1; assert(ajustes_fonte_arquivo());
+    valor[AJ_FONTE_MANUAL] = era; valor[AJ_FONTE_ARQUIVO] = 1; }
+  assert(!ajustes_canais_compactos() && somenteDesteAparelho(AJ_CANAIS_FORMA) && !strcmp(CHAVE[AJ_CANAIS_FORMA], "canaisFormaLocal"));
+  // Casa (2026-12-29): the sound of the trailers: on and off as they were (same saved values), full screen only as the third.
+  { const int era = valor[AJ_HERO_TRAILER_SOM];
+    assert(OPCOES[AJ_HERO_TRAILER_SOM].n == 3 && limita(AJ_HERO_TRAILER_SOM, 2) == 2);
+    valor[AJ_HERO_TRAILER_SOM] = 0; assert(ajustes_trailer_som() && ajustes_trailer_som_cheia());
+    valor[AJ_HERO_TRAILER_SOM] = 1; assert(!ajustes_trailer_som() && !ajustes_trailer_som_cheia());
+    valor[AJ_HERO_TRAILER_SOM] = 2; assert(!ajustes_trailer_som() && ajustes_trailer_som_cheia());
+    valor[AJ_HERO_TRAILER_SOM] = era; }
   { const int era = valor[AJ_FOCO_TRAILER];
     valor[AJ_FOCO_TRAILER] = AJ_TRAILER_CARTAZ_DESLIGADO; assert(inativa(AJ_OK_TRAILER) && uxRequisito(AJ_OK_TRAILER) == AJ_FOCO_TRAILER);
     valor[AJ_FOCO_TRAILER] = AJ_TRAILER_CARTAZ_CARD; assert(!inativa(AJ_OK_TRAILER));
@@ -370,6 +394,39 @@ int main(void) {
     valor[AJ_RELOGIO] = 0; assert(!inativa(AJ_RELOGIO_DATA));
     valor[AJ_RELOGIO_DATA] = 0; assert(ajustes_relogio_data());
     valor[AJ_RELOGIO_DATA] = 1; valor[AJ_RELOGIO] = era; }
+  // Casa (2026-12-29): the season numbers of the Title page: everything by default (as before), this TV's, never out of range.
+  assert(ajustes_det_numeros() == 0 && somenteDesteAparelho(AJ_DET_NUMEROS) && !strcmp(CHAVE[AJ_DET_NUMEROS], "detNumerosLocal") && OPCOES[AJ_DET_NUMEROS].n == 3);
+  valor[AJ_DET_NUMEROS] = 1; assert(ajustes_det_numeros() == 1 && !inativa(AJ_DET_NUMEROS));
+  valor[AJ_DET_NUMEROS] = 2; assert(ajustes_det_numeros() == 2);
+  valor[AJ_DET_NUMEROS] = 7; assert(ajustes_det_numeros() == 0);
+  valor[AJ_DET_NUMEROS] = 0;
+  // Casa (2026-12-29): GitHub #38, "Original title": off by default, this TV's, and nothing without "Title and synopsis" of TMDB.
+  assert(!ajustes_titulo_original() && somenteDesteAparelho(AJ_TITULO_ORIGINAL) && !strcmp(CHAVE[AJ_TITULO_ORIGINAL], "tituloOriginalLocal"));
+  { int era = valor[AJ_TMDB_BASICO], eraL = valor[AJ_TMDB_LIGADO];
+    valor[AJ_TITULO_ORIGINAL] = 0; valor[AJ_TMDB_LIGADO] = valor[AJ_TMDB_BASICO] = 0;
+    assert(ajustes_titulo_original() && !inativa(AJ_TITULO_ORIGINAL));
+    valor[AJ_TMDB_BASICO] = 1; assert(!ajustes_titulo_original() && inativa(AJ_TITULO_ORIGINAL) && uxRequisito(AJ_TITULO_ORIGINAL) == AJ_TMDB_ITENS);
+    valor[AJ_TMDB_LIGADO] = 1; assert(uxRequisito(AJ_TITULO_ORIGINAL) == AJ_TMDB_LIGADO);
+    valor[AJ_TMDB_BASICO] = era; valor[AJ_TMDB_LIGADO] = eraL; valor[AJ_TITULO_ORIGINAL] = 1; }
+  // Casa (2026-12-29): GitHub #39, Essenziale without the carousel: off by default, this TV's, greyed on the other layouts.
+  assert(!ajustes_pagina_direta() && somenteDesteAparelho(AJ_PAGINA_DIRETA) && !strcmp(CHAVE[AJ_PAGINA_DIRETA], "paginaDiretaLocal"));
+  { int era = valor[AJ_HOME_LAYOUT];
+    valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_OPERA; assert(inativa(AJ_PAGINA_DIRETA) && uxRequisito(AJ_PAGINA_DIRETA) == AJ_HOME_LAYOUT);
+    valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_DINAMICA; assert(!inativa(AJ_PAGINA_DIRETA));
+    valor[AJ_PAGINA_DIRETA] = 0; assert(ajustes_pagina_direta());
+    valor[AJ_PAGINA_DIRETA] = 1; valor[AJ_HOME_LAYOUT] = era; }
+  // Casa (2026-12-29): GitHub #39, the top bar of Essenziale: off by default, this TV's, a row of that layout only, and there it
+  // takes the place of the other "Top bar". On, Movies and Series join the menu; the other homes do not read it.
+  assert(!lig(AJ_BARRA_ESSENCIAL) && somenteDesteAparelho(AJ_BARRA_ESSENCIAL) && !strcmp(CHAVE[AJ_BARRA_ESSENCIAL], "barraEssencialLocal"));
+  { int era = valor[AJ_HOME_LAYOUT];
+    valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_DINAMICA;
+    assert(!ajustes_menu_topo() && !ajustes_barra_casa() && ajOpcaoDisponivel(AJ_BARRA_ESSENCIAL) && !ajOpcaoDisponivel(AJ_BARRA_TOPO) && !ajOpcaoDisponivel(AJ_MENU_FILMES));
+    valor[AJ_BARRA_ESSENCIAL] = 0;
+    assert(ajustes_menu_topo() && ajustes_barra_opera() && ajustes_barra_casa() && !ajustes_nuv_sem_barra() && ajOpcaoDisponivel(AJ_MENU_FILMES));
+    valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_OPERA;
+    assert(!ajustes_barra_essencial() && ajustes_barra_opera() && !ajOpcaoDisponivel(AJ_BARRA_ESSENCIAL) && ajOpcaoDisponivel(AJ_BARRA_TOPO));
+    valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_NUVIOFY; assert(!ajustes_barra_opera() && ajustes_barra_casa());
+    valor[AJ_BARRA_ESSENCIAL] = 1; valor[AJ_HOME_LAYOUT] = era; }
   // Casa (2026-12-26): a Bubble that never blurs: the two rows about the blur are greyed and say why, the opacity is not.
   assert(inativa(AJ_VIDRO_FOSCO) && inativa(AJ_VIDRO_QUALIDADE) && !inativa(AJ_VIDRO_OPAC) && !inativa(AJ_VIDRO_CONTORNO));
   assert(uxRequisito(AJ_VIDRO_FOSCO) == AJ_VIDRO_BOLHA && uxRequisito(AJ_VIDRO_QUALIDADE) == AJ_VIDRO_BOLHA);
@@ -434,7 +491,7 @@ int main(void) {
   assert(valor[AJ_ESTAT_LADO] == 0 && ajustes_estat_lado() == 0);
   valor[AJ_ESTAT_LADO] = 1; assert(ajustes_estat_lado() == 1); valor[AJ_ESTAT_LADO] = 0;
   // 13/10: the "Apple TV" layout is called Dinamica; the stored value does not change.
-  assert(HOME_LAYOUT_DINAMICA == 2 && HOME_LAYOUT_CINEMA == 3 && HOME_LAYOUT_NUVIOFY == 4 && HOME_LAYOUT_OPERA == 5 && HOME_LAYOUT_N == 6 && OPCOES[AJ_HOME_LAYOUT].n == 6);
+  assert(HOME_LAYOUT_DINAMICA == 2 && HOME_LAYOUT_CINEMA == 3 && HOME_LAYOUT_NUVIOFY == 4 && HOME_LAYOUT_OPERA == 5 && HOME_LAYOUT_NEWFLIX == 6 && HOME_LAYOUT_N == 7 && OPCOES[AJ_HOME_LAYOUT].n == 7);
   assert(!strcmp(V_HOME_LAYOUT[HOME_LAYOUT_NUVIOFY], "Nuviofy"));
   assert(!strcmp(V_HOME_LAYOUT[HOME_LAYOUT_CINEMA], "Cinema"));
   assert(!strcmp(V_HOME_LAYOUT[HOME_LAYOUT_DINAMICA], "Essencial"));

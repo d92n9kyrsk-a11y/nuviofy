@@ -15,3 +15,11 @@ int video_precarregar_proximo(const char *url, const char *cab, double seg, doub
 int video_precarregar_estado(unsigned token) { (void)token; return 0; }
 void video_precarregar_cancelar(unsigned token) { (void)token; }
 void video_precarregar_adotar(unsigned token) { (void)token; }
+int video_legenda_fonte(const char *nome, const char *regular, const char *negrito);
+int video_legenda_fonte(const char *nome, const char *regular, const char *negrito) {
+  (void)nome; (void)regular; (void)negrito; return 1;
+}
+// Casa (2026-12-28): Android-only calls added to player.c later; without them these tests did not link.
+void video_retida(int on) { (void)on; }
+void video_definir_duracao_prevista(double s) { (void)s; }
+int  teclach_existe(void) { return 1; }

@@ -42,6 +42,8 @@ void fontevolta_guardar(const char *alvo, const char *conta, int perfil,
 // from another person, is deleted here (0).
 int  fontevolta_pegar(const char *alvo, const char *conta, int perfil,
                       Uint32 agora, Stream *saida);
+// Casa (2026-12-29): the same answer for the title page, which only wants to know: nothing written in the log when there is one.
+int  fontevolta_ver(const char *alvo, const char *conta, int perfil, Uint32 agora, Stream *saida);
 
 // 1 when the saved URL may start before the source sheet. escolherManual is
 // "Escolher a fonte ao reproduzir": the sheet picks, so a live URL from the

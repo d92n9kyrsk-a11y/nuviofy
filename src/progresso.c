@@ -104,10 +104,12 @@ static int lerLinhaAntiga(const char *linha, ProgRegistro *r) {
 
 // NEW-format line (10 columns, tab, plus `tocou` since #205):
 // perfil chave contentId tipo temp ep posSeg durSeg lastMs pendente [tocou]
+// Casa (2026-12-29): the widths are PROG_ID_TAM - 1 and only the tab ends a field. With %23s a film of an add-on with its own
+// long id, or with a space in it, was written whole and not read back: it left Continue watching when the app closed.
 static int lerLinhaNova(const char *linha, ProgRegistro *r) {
   int n;
   memset(r, 0, sizeof *r);
-  n = sscanf(linha, "%d\t%47s\t%23s\t%7s\t%d\t%d\t%lf\t%lf\t%lld\t%d\t%d",
+  n = sscanf(linha, "%d\t%47[^\t]\t%47[^\t]\t%7[^\t]\t%d\t%d\t%lf\t%lf\t%lld\t%d\t%d",
              &r->perfil, r->chave, r->contentId, r->tipo,
              &r->temporada, &r->episodio, &r->posSeg, &r->durSeg,
              &r->lastWatchedMs, &r->pendente, &r->tocou);
@@ -176,7 +178,7 @@ static int gravar(void) {
     if (escrito < 0 || (size_t)escrito >= livre) { free(buf); return 0; }
     p += escrito;
   }
-  ok = dados_gravar(ARQ, buf);
+  ok = dados_gravar_fundo(ARQ, buf);   // Casa (2026-12-29): called by the drawing thread on Back
   free(buf);
   return ok;
 }
@@ -404,11 +406,11 @@ void prog_remover(const char *chave) {
 // 32 fit comfortably: the row shows 12, and nobody removes more than that in one session. When full, the oldest slot is reused - the one the server has had the
 // most time to reflect.
 #define PROG_REMOVIDOS_MAX 32
-static struct { int perfil; char obra[24]; long long ms; } removidos[PROG_REMOVIDOS_MAX];
+static struct { int perfil; char obra[PROG_ID_TAM]; long long ms; } removidos[PROG_REMOVIDOS_MAX];
 static int nRemovidos;
 
 void prog_marcar_removido(const char *imdb) {
-  char obra[24];
+  char obra[PROG_ID_TAM];
   int i, alvo = -1, perfil = perfis_ativo();
   long long agora = prog_agora_ms();
   prog_content_id(obra, sizeof obra, imdb, NULL, NULL);
@@ -438,7 +440,7 @@ int prog_removido_vence(const char *imdb, long long instanteMs) {
 }
 
 static int removidoVenceDe(int perfil, const char *imdb, long long instanteMs) {
-  char obra[24];
+  char obra[PROG_ID_TAM];
   int i;
   long long ms = 0;
   prog_content_id(obra, sizeof obra, imdb, NULL, NULL);
@@ -468,7 +470,7 @@ static int removidoVenceDe(int perfil, const char *imdb, long long instanteMs) {
 // the series would be stuck outside the row forever.
 #define ARQ_OCULTO "cwoculto.txt"
 #define OCULTOS_MAX 64
-static struct { int perfil; char obra[24]; long long ms; } ocultos[OCULTOS_MAX];
+static struct { int perfil; char obra[PROG_ID_TAM]; long long ms; } ocultos[OCULTOS_MAX];
 static int nOcultos, ocultosCarregado;
 
 static void ocultosCarregar(void) {
@@ -480,8 +482,8 @@ static void ocultosCarregar(void) {
   if (!buf) return;
   for (linha = strtok_r(buf, "\n", &ctx); linha && nOcultos < OCULTOS_MAX;
        linha = strtok_r(NULL, "\n", &ctx)) {
-    int perfil = 0, n = 0; long long ms = 0; char obra[24];
-    if (sscanf(linha, "%d\t%23[^\t]\t%lld%n", &perfil, obra, &ms, &n) < 3) continue;
+    int perfil = 0, n = 0; long long ms = 0; char obra[PROG_ID_TAM];
+    if (sscanf(linha, "%d\t%47[^\t]\t%lld%n", &perfil, obra, &ms, &n) < 3) continue;
     ocultos[nOcultos].perfil = perfil;
     snprintf(ocultos[nOcultos].obra, sizeof ocultos[nOcultos].obra, "%s", obra);
     ocultos[nOcultos].ms = ms;
@@ -491,7 +493,7 @@ static void ocultosCarregar(void) {
 }
 
 static void ocultosGravar(void) {
-  char *buf = (char *)malloc((size_t)nOcultos * 64 + 8), *p;
+  char *buf = (char *)malloc((size_t)nOcultos * (PROG_ID_TAM + 48) + 8), *p;
   int i;
   if (!buf) return;
   p = buf; *p = 0;
@@ -509,7 +511,7 @@ static int ocultoIndice(int perfil, const char *obra) {
 }
 
 void prog_ocultar_continuar(const char *imdb) {
-  char obra[24];
+  char obra[PROG_ID_TAM];
   int i, perfil = perfis_ativo();
   long long agora = prog_agora_ms();
   prog_content_id(obra, sizeof obra, imdb, NULL, NULL);
@@ -542,7 +544,7 @@ static int ocultoVence(int perfil, const char *obra, long long instanteMs) {
 }
 
 int prog_oculto_vence(const char *imdb, long long instanteMs) {
-  char obra[24];
+  char obra[PROG_ID_TAM];
   int r;
   prog_content_id(obra, sizeof obra, imdb, NULL, NULL);
   if (!obra[0]) return 0;
@@ -554,7 +556,7 @@ int prog_oculto_vence(const char *imdb, long long instanteMs) {
 }
 
 int prog_oculto_soltar(const char *imdb, long long instanteMs) {
-  char obra[24];
+  char obra[PROG_ID_TAM];
   int i, r = 0, perfil = perfis_ativo();
   prog_content_id(obra, sizeof obra, imdb, NULL, NULL);
   if (!obra[0]) return 0;

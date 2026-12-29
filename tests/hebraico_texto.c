@@ -19,6 +19,7 @@ void marco(const char *nome) { (void)nome; }
 float gfx_px_por_unidade(void) { return 1; }
 float gfx_escala_ui(void) { return 1; }
 float gfx_escala(void) { return 1; }
+int gfx_tinta_sob_lente;
 int  gfx_mini_alvo(GfxMini *m, int w, int h) { (void)m; (void)w; (void)h; return 0; }
 void gfx_mini_comecar(GfxMini *m, float x0, float y0, float esc) { (void)m; (void)x0; (void)y0; (void)esc; }
 void gfx_mini_terminar(void) { }

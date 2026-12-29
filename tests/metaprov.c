@@ -219,6 +219,20 @@ int main(void) {
   c = metaprov_meta_com("movie", "tt1375666", 10, falso, NULL, &prov);
   CHECK(c && prov == METAPROV_NUVIO); free(c);
 
+  // Casa (2026-12-29): GitHub #38. In Portuguese the Nuvio logo is set aside (its country is unknown); another add-on's, or another
+  // language, stays. "logo" as a VALUE is not touched.
+  { static const char L[] = "{\"meta\":{\"id\":\"tt1\",\"name\":\"logo\",\"logo\" : \"https://x/l.png\",\"videos\":[]}}";
+    char b[200]; const char *era = idiomaFalso;
+    corpoNuvio = L; stNuvio = 200;
+    idiomaFalso = "pt-BR"; c = metaprov_meta_com("series", "tt1", 10, falso, NULL, &prov);
+    CHECK(c && prov == METAPROV_NUVIO && !strstr(c, "\"logo\" :") && strstr(c, "\"Logo\" : \"https://x/l.png\"") && strstr(c, "\"name\":\"logo\"")); free(c);
+    idiomaFalso = "it-IT"; c = metaprov_meta_com("series", "tt1", 10, falso, NULL, &prov);
+    CHECK(c && !strcmp(c, L)); free(c);
+    idiomaFalso = "pt-PT"; snprintf(b, sizeof b, "%s", L);
+    CHECK(!strcmp(metaprov_logo_sem_pais(b, "https://addon.test"), L));
+    CHECK(strcmp(metaprov_logo_sem_pais(b, "https://catalog.nuvio.tv"), L) && metaprov_logo_sem_pais(NULL, "x") == NULL);
+    idiomaFalso = era; }
+
   // Duracao: "148m" (filme do Nuvio), "25min" (episodio), "148 min" (Cinemeta).
   { const char *in[] = { "148m", "25min", "148 min", "54 min", "1h 30m", "", "abc", "0m" };
     const char *out[] = { "148 min", "25 min", "148 min", "54 min", "1h 30m", "", "abc", "0m" };

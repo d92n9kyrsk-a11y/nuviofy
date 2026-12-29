@@ -12,6 +12,7 @@
 #include "layout.h"
 #include "plrui.h"
 #include "linguas.h"
+#include "artefontes.h"
 #include "detail.h"
 #include "ponteiro.h"
 #include "rolagemtoque.h"
@@ -143,41 +144,43 @@ typedef struct {
   char imdb[32];
   long tmdb;
   int serie;
-  char lingua[4];
+  char lingua[8];
 } TaPedido;
 
-typedef struct { char fp[96]; char iso[8]; double nota; } TaImg;
+typedef struct { char fp[96]; char iso[8], pais[4]; double nota; } TaImg;
 
 static const char *linguaAlvo;
 // Background: the one in the metadata language, the one with no language (the photo
 // with no lettering, which goes with our logo), English, the others; within each,
 // the most voted. Same order as the automatic choice (af_tmdb_fundo_padrao).
 static int pesoFundo(const TaImg *x) {
-  if (linguaAlvo && linguaAlvo[0] && !strcmp(x->iso, linguaAlvo)) return 0;
-  if (!x->iso[0]) return 1;
-  if (!strcmp(x->iso, "en")) return 2;
-  return 3;
+  int g = af_lingua_grau(x->iso, x->pais, linguaAlvo);   // Casa (2026-12-29): GitHub #38, the country of the language first
+  if (g >= 0) return g;
+  if (!x->iso[0]) return 3;
+  if (!strcmp(x->iso, "en")) return 4;
+  return 5;
 }
 static int cmpFundo(const void *a, const void *b) {
   const TaImg *x = (const TaImg *)a, *y = (const TaImg *)b;
   int px = pesoFundo(x), py = pesoFundo(y);
   if (px != py) return px - py;
-  if (px == 3) { int c = strcmp(x->iso, y->iso); if (c) return c; }   // outros agrupados
+  if (px == 5) { int c = strcmp(x->iso, y->iso); if (c) return c; }   // outros agrupados
   return x->nota < y->nota ? 1 : x->nota > y->nota ? -1 : 0;
 }
 // Logo: the one in the language, English, the one with no language, the others
 // (af_tmdb_logo).
 static int pesoLogo(const TaImg *x) {
-  if (linguaAlvo && linguaAlvo[0] && !strcmp(x->iso, linguaAlvo)) return 0;
-  if (!strcmp(x->iso, "en")) return 1;
-  if (!x->iso[0]) return 2;
-  return 3;
+  int g = af_lingua_grau(x->iso, x->pais, linguaAlvo);
+  if (g >= 0) return g;
+  if (!strcmp(x->iso, "en")) return 3;
+  if (!x->iso[0]) return 4;
+  return 5;
 }
 static int cmpLogo(const void *a, const void *b) {
   const TaImg *x = (const TaImg *)a, *y = (const TaImg *)b;
   int px = pesoLogo(x), py = pesoLogo(y);
   if (px != py) return px - py;
-  if (px == 3) { int c = strcmp(x->iso, y->iso); if (c) return c; }
+  if (px == 5) { int c = strcmp(x->iso, y->iso); if (c) return c; }
   return x->nota < y->nota ? 1 : x->nota > y->nota ? -1 : 0;
 }
 
@@ -190,6 +193,7 @@ static int lerImagens(const char *corpo, const char *campo, TaImg *v, int max) {
     memset(m, 0, sizeof *m);
     js_texto(p, f, "file_path", m->fp, sizeof m->fp);
     js_texto(p, f, "iso_639_1", m->iso, sizeof m->iso);
+    js_texto(p, f, "iso_3166_1", m->pais, sizeof m->pais);
     m->nota = js_num(p, f, "vote_average", 0.0);
     { size_t L = strlen(m->fp);
       // SVG does not decode (see artehero_url_logo): it is dropped before it becomes a
@@ -372,7 +376,7 @@ void trocaarte_abrir(const CatItem *it) {
       snprintf(q->imdb, sizeof q->imdb, "%s", tt);
       q->tmdb = item.tmdb;
       q->serie = ehSerie();
-      snprintf(q->lingua, sizeof q->lingua, "%.2s", desc_tmdb_idioma());
+      snprintf(q->lingua, sizeof q->lingua, "%s", desc_tmdb_idioma());
       buscando = 1;
       if (pthread_create(&f, NULL, fioTmdb, q) == 0) pthread_detach(f);
       else { buscando = 0; free(q); }

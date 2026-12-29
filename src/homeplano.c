@@ -16,6 +16,8 @@
 #define QUIETO_MS    2500u    // no round in the air for this long, with the account's sources in: nothing else is coming
 #define PARADO_MS   30000u    // the same when the account does not answer
 #define TETO_MS     90000u    // whatever happens: outlines never stay for good
+#define CW_CERTA_MS   500u
+#define CW_TETO_MS 180000u    // Continue watching alone: its place, while the account and the services have not answered
 #define GRAVA_MS     3000u
 #define FALTA_MAX       3      // starts a row of an add-on that does not answer keeps its place
 
@@ -117,14 +119,14 @@ void homeplano_passo(Uint32 agora) {
   static int perfil = -1, carregando;
   static uint64_t sessao;
   static unsigned geracao;
-  static Uint32 desde, quietoDesde, gravaEm;
+  static Uint32 desde, quietoDesde, gravaEm, certaDesde;
   const int p = perfis_ativo();
   const uint64_t s = perfis_sessao_geracao();
   const unsigned g = fil_passada_ler().geracao;
   if (p != perfil || s != sessao || g != geracao) {
     perfil = p; sessao = s; geracao = g;
     ler(p);
-    carregando = 1; desde = agora; quietoDesde = 0;
+    carregando = 1; desde = agora; quietoDesde = certaDesde = 0;
   }
   if (carregando) {
     if (desc_montando()) quietoDesde = 0;
@@ -136,6 +138,18 @@ void homeplano_passo(Uint32 agora) {
       home_plano_fim();
     }
     return;
+  }
+  // Casa (2026-12-29): empty only when everyone it depends on has answered. A row that came fills its place by itself.
+  // For half a second in a row: between two rounds of the row there is an instant with none in the air.
+  if (home_plano_cw_espera()) {
+    int certa = desc_continuar_respondida() && (!sessao_logada() || sync_continuar_pronto());
+    if (!certa) certaDesde = 0;
+    else if (!certaDesde) certaDesde = agora ? agora : 1u;
+    certa = certa && agora - certaDesde >= CW_CERTA_MS;
+    if (certa || agora - desde >= CW_TETO_MS) {
+      printf("[homeplano] continuar assistindo: %s em %u ms\n", certa ? "vazia" : "sem resposta", (unsigned)(agora - desde));
+      home_plano_cw_fim(certa);
+    }
   }
   if (agora - gravaEm < GRAVA_MS) return;
   gravaEm = agora;

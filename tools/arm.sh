@@ -466,7 +466,7 @@ if [ "$1" = "--build" ] || [ "$2" = "--build" ]; then exit 0; fi
 # ares-install tambem nao serve aqui: ele espera prisoner@<ip>:9922 do Developer
 # Mode, e esta TV nao roda o Developer Mode — e root na 22 com senha alpine.
 APPDIR=/media/developer/apps/usr/palm/applications/$APP_ID
-# NUVIO_SSH_OPTS: o ~/.ssh/config manda a TV por um ProxyJump (Tailscale);
+# NUVIO_SSH_OPTS: o ~/.ssh/config manda a TV por ProxyJump <host> (Tailscale);
 # com o Tailscale parado o salto morre em "Operation timed out" e a TV parece
 # fora. Na mesma LAN: NUVIO_SSH_OPTS="-o ProxyJump=none" vai direto.
 SSH="sshpass -p $TV_PASS ssh -o StrictHostKeyChecking=no ${NUVIO_SSH_OPTS:-}"

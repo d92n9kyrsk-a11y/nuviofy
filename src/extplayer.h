@@ -34,6 +34,11 @@ int         extplayer_app_instalado(const char *pkg);
 // Never logs the URL.
 int  extplayer_tentar(const char *url, const char *titulo, int anime,
                       void (*interno)(const char *url), void (*sair)(void));
+// Casa (2026-12-28): the source just picked by holding OK asks "Internal or External" whatever the setting says. For one
+// opening only: used by the next extplayer_tentar, and every player_abrir clears it.
+void extplayer_uma_vez(int perguntar);
+// 1 while that question is on screen: nothing is opening yet, so no deadline may run.
+int  extplayer_perguntando(void);
 void extplayer_acao(const char *chave, int botao);
 void extplayer_passo(unsigned agora);
 #endif

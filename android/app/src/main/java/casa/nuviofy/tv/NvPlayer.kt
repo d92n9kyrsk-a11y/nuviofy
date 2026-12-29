@@ -1654,6 +1654,13 @@ object NvPlayer {
     // Declared kbps of the next open (0 = unknown/trailer), sticky like buffer().
     @Volatile private var kbpsDeclarado = 0
     @JvmStatic fun kbps(k: Int) { kbpsDeclarado = k.coerceIn(0, 400_000) }
+    // Casa (2026-12-29): the subtitle font chosen in the app, for the ASS tracks libass draws (AssLegenda, mpv).
+    @JvmStatic fun fonteLegenda(nome: String, regular: String, negrito: String) =
+        AssLegenda.escolherFonte(nome, regular, negrito)
+    // Casa (2026-12-29): the source check (streams.c) read the start of this link and it is an HLS playlist: what
+    // is opened or prepared after that check does not fail once with "container unsupported" to find out (a source
+    // opened while it is still being checked, or picked by hand, still goes through perguntarTipo).
+    @JvmStatic fun linkHls(url: String) = TipoMidia.lembrar(url, TipoMidia.Resultado(MimeTypes.APPLICATION_M3U8, false))
     // Casa (2026-12-12): a 24 fps trailer made Android take the TV from 60 to 24 Hz, and back when the
     // focus moved: each change is a new HDMI handshake, seconds of black (seen on the Mi Box with
     // "match content frame rate" = always). A trailer keeps the mode the interface runs at; films and
@@ -2194,7 +2201,7 @@ object NvPlayer {
 
     // Casa (2026-12-25): free space of the app's cache folder, where the disk slots live; 0 = unknown (no disk slots).
     private fun discoLivre(act: Activity): Long = try {
-        act.cacheDir.also { ReservaNativa.pastaDisco = it }.usableSpace
+        act.cacheDir.also { ReservaNativa.pastaDisco = it }.usableSpace + ReservaNativa.discoAApagar()
     } catch (_: Exception) { 0L }
 
     // Cold opens and prepared opens share renderers, headers, cache, decoder
@@ -3620,8 +3627,11 @@ object NvPlayer {
                 error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
             if (!formato && status !in listOf(400, 401, 403, 406, 416, 428)) return false
             // An expired film link: the next source must not wait for a question with a known answer.
-            if (!formato && TipoMidia.ficheiro(u)) return false
-            perguntou = true
+            // Casa (2026-12-29): B86. Except a refusal of who is asking (401/403/406) when the add-on named no player:
+            // official Nuvio always presents itself as a browser, we as Dalvik. One request with that name settles it.
+            val arquivo = !formato && TipoMidia.ficheiro(u)
+            if (arquivo && status !in listOf(401, 403, 406)) return false
+            if (arquivo && TipoMidia.querNavegador(u)) return false
             val c = cabAtual
             val props = HashMap<String, String>()
             var ua: String? = null
@@ -3632,9 +3642,11 @@ object NvPlayer {
                 if (nome.equals("User-Agent", true)) ua = linha.substring(i + 1).trim()
                 else if (nome.isNotEmpty()) props[nome] = linha.substring(i + 1).trim()
             }
+            if (arquivo && ua != null) return false
+            perguntou = true
             val exo = error as? ExoPlaybackException
             Thread({
-                val r = try { TipoMidia.perguntar(u, ua, props) } catch (_: Exception) { null }
+                val r = try { TipoMidia.perguntar(u, ua, props, arquivo) } catch (_: Exception) { null }
                 principal.post {
                     if (!atual(minha)) return@post
                     if (r == null) { relatarErro(error, exo, player); return@post }

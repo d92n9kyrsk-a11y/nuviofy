@@ -1085,18 +1085,28 @@ void notasui_folha_desenhar(Uint32 agora) {
 #define MAPA_ROT_W   60.0f
 #define MAPA_GAP      6.0f
 
-void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float aa) {
+#define MAPA_L_CAB  104.0f   // title and support line, as in serieaud_bloco
+#define MAPA_L_MAX  104.0f   // tallest square of the grid by itself
+#define MAPA_L_H    690.0f   // the block and its title always fit on one screen
+// Room under the grid by itself: the gap and one line of legend + best/worst, or the two stacked.
+static float mapaPe(int umaLinha) { return 26.0f + LINHA_APOIO * (umaLinha ? 1.0f : 3.4f); }
+
+// Casa (2026-12-29): `larga` = the grid is the whole section (notasui_mapa_secao): it starts at the top of the card, its squares
+// fill the width, the numbers are larger and legend and best/worst share the last line.
+static void mapaCard(const NotasSecao *s, GfxRect c, int selT, int selI, float aa, int larga) {
   int t, i, nt = 0, maxEps = 0;
   int melhorT = -1, melhorI = -1, piorT = -1, piorI = -1, melhor = 0, pior = 1000;
   float px = c.x + MAPA_PAD, pw = c.w - MAPA_PAD * 2.0f, py = c.y + 30.0f;
   float gx, gw, gy, gh, cw, ch;
-  TxtLinha lt;
+  const float maxW = larga ? 190.0f : 72.0f, maxH = larga ? MAPA_L_MAX : 46.0f;
+  const int umaLinha = larga && pw >= 1200.0f;   // the phone stacks the two
   if (c.y >= NV_TELA_H || c.y + c.h <= 0.0f) return;
   painel(c, CARD_RAIO, aa);
-  lt = texto(TXT_R_APOIO_B, "Notas por episódio", 245);
-  txt_desenhar_alpha(lt, px, py, aa);
-  py += (float)lt.h + 6.0f;
-  { TxtLinha l = txt_linha_corta(TXT_R_APOIO, "Cada quadrado é um episódio; a cor é a nota.",
+  if (!larga) {
+    TxtLinha lt = texto(TXT_R_APOIO_B, "Notas por episódio", 245);
+    txt_desenhar_alpha(lt, px, py, aa);
+    py += (float)lt.h + 6.0f;
+    TxtLinha l = txt_linha_corta(TXT_R_APOIO, "Cada quadrado é um episódio; a cor é a nota.",
                                  180, 184, 192, 255, pw);
     txt_desenhar_alpha(l, px, py, aa); py += (float)l.h + 22.0f; }
   if (s && s->nTemp > 0 && s->nEps && s->epNota) {
@@ -1115,13 +1125,24 @@ void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float
   }
   // Grid space: from the end of the subtitle down to the legend and the footer sentence.
   gx = px + MAPA_ROT_W; gw = pw - MAPA_ROT_W;
-  gy = py; gh = c.y + c.h - 30.0f - 140.0f - gy;   // Casa (2026-12-22): 100 -> 140, legend and footer at 24 px
+  gy = py; gh = c.y + c.h - 30.0f - (larga ? mapaPe(umaLinha) : 140.0f) - gy;   // Casa (2026-12-22): 100 -> 140, legend and footer at 24 px
   if (nt > 0 && maxEps > 0) {
-    int ntD = nt;
+    int ntD = nt, t0 = 0;
     cw = (gw - MAPA_GAP * (float)(maxEps - 1)) / (float)maxEps;
-    if (cw > 72.0f) cw = 72.0f;
+    if (cw > maxW) cw = maxW;
     ch = (gh - MAPA_GAP * (float)(nt - 1)) / (float)nt;
-    if (ch > 46.0f) ch = 46.0f;
+    if (ch > maxH) ch = maxH;
+    // Casa (2026-12-29): the grid by itself is there to be read: with many seasons it keeps rows that hold the number and shows
+    // the ones around the season chosen above (15 seasons or more).
+    if (larga && ch < 34.0f) {
+      ch = 34.0f;
+      ntD = (int)((gh + MAPA_GAP) / (ch + MAPA_GAP));
+      if (ntD < 1) ntD = 1;
+      if (ntD > nt) ntD = nt;
+      t0 = selT - ntD / 2;
+      if (t0 > nt - ntD) t0 = nt - ntD;
+      if (t0 < 0) t0 = 0;
+    }
     // Huge series: the seasons that fit with 12 px cells, without hiding the grid.
     if (ch < 12.0f) {
       ch = 12.0f;
@@ -1131,17 +1152,17 @@ void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float
     { float gap = ch < 20.0f ? 3.0f : MAPA_GAP;
       int numDentro = cw >= 40.0f && ch >= 28.0f;
       int rotTodos = ch >= 18.0f;
-      for (t = 0; t < ntD; t++) {
-        float ry = gy + (ch + gap) * (float)t;
+      for (t = t0; t < t0 + ntD; t++) {
+        float ry = gy + (ch + gap) * (float)(t - t0);
         int n = s->nEps(t);
         if (n > EX_EP_MAX) n = EX_EP_MAX;
         if (rotTodos || (s->tempNum(t) % 5) == 0 || t == 0) {
-          char rot[12];
+          char rot[24];
           TxtLinha l;
-          snprintf(rot, sizeof rot, "T%d", s->tempNum(t));
+          snprintf(rot, sizeof rot, i18n("T%d"), s->tempNum(t));   // Casa (2026-12-29): "S1" where the language says so, as at the foot of the card
           // Casa (2026-12-22): the 24 px of the rules wherever the line is tall enough; below that (series with many
           // seasons) the old small faces, or the labels would run into each other.
-          l = texto(ch >= 26.0f ? TXT_R_APOIO : rotTodos ? TXT_G20M : TXT_ILHA_NUM, rot, 180);
+          l = texto(larga && ch >= 34.0f ? TXT_R_APOIO_B : ch >= 26.0f ? TXT_R_APOIO : rotTodos ? TXT_G20M : TXT_ILHA_NUM, rot, 180);
           txt_desenhar_alpha(l, px, ry + (ch - (float)l.h) * 0.5f, aa);
         }
         for (i = 0; i < maxEps; i++) {
@@ -1157,18 +1178,18 @@ void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float
               char v[8];
               TxtLinha l;
               snprintf(v, sizeof v, virgula() ? "%d,%d" : "%d.%d", d / 10, d % 10);
-              l = txt_linha(cw >= 56.0f && ch >= 34.0f ? TXT_R_APOIO_B : TXT_LOG_19B, v, 13, 18, 16, 255);
+              l = txt_linha(larga && cw >= 64.0f && ch >= 40.0f ? TXT_R_CORPO_B : cw >= 56.0f && ch >= 34.0f ? TXT_R_APOIO_B : TXT_LOG_19B, v, 13, 18, 16, 255);
               txt_desenhar_alpha(l, q.x + (cw - (float)l.w) * 0.5f, q.y + (ch - (float)l.h) * 0.5f, aa);
             }
           }
           if (t == selT && i == selI)
-            gfx_anel_fora(q, rr, 2.0f, 2.0f, 1, 1, 1, 0.85f * aa);
+            gfx_anel_fora(q, rr, larga ? 3.0f : 2.0f, 2.0f, 1, 1, 1, (larga ? 1.0f : 0.85f) * aa);
         }
       }
       gy += (ch + gap) * (float)ntD - gap; }
   }
   // Legend: 6 ... 9+ on the ramp (only with a grid to explain it).
-  if (nt > 0 && maxEps > 0) { float ly = gy + 24.0f, lx = px;
+  if (nt > 0 && maxEps > 0) { float ly = umaLinha ? c.y + c.h - 30.0f - LINHA_APOIO : gy + 24.0f, lx = px;
     int k, seg = 16;
     float sw = 160.0f / (float)seg;
     TxtLinha l0 = texto(TXT_R_APOIO, "6", 160), l1 = texto(TXT_R_APOIO, "9+", 160);
@@ -1191,9 +1212,41 @@ void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float
                s->epNum(piorT, piorI), pior / 10.0f); idioma_decimal_texto(b2, ajustes_idioma());
       snprintf(b, sizeof b, "%s.   %s.", b1, b2);
     } else snprintf(b, sizeof b, "%s.", b1);
+    if (umaLinha) {
+      TxtLinha l = txt_linha_corta(TXT_R_APOIO, b, 180, 184, 192, 255, pw - 320.0f);
+      txt_desenhar_alpha(l, px + pw - (float)l.w, c.y + c.h - 30.0f - LINHA_APOIO, aa);
+      return;
+    }
     txt_bloco_corta(TXT_R_APOIO, b, 180, 184, 192, px, c.y + c.h - 30.0f - 2.0f * LINHA_APOIO,
                     pw, LINHA_APOIO, aa, 2);
   }
+}
+void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float a) { mapaCard(s, c, selT, selI, a, 0); }
+
+// Casa (2026-12-29): Reddit plsgivefreexboxlive, "only keep the episode ratings": the grid by itself, as wide as the page. Its
+// height comes from the seasons the title already declared (the tabs above), never from the ratings that arrive later.
+static float mapaLinha(int n) { return n <= 1 ? MAPA_L_MAX : n == 2 ? 84.0f : n <= 4 ? 66.0f : n <= 6 ? 56.0f : 46.0f; }
+static float mapaCardH(int n) {
+  float h;
+  if (n < 1) n = 1;
+  h = 60.0f + mapaPe(NV_TELA_W >= 1500) + mapaLinha(n) * (float)n + MAPA_GAP * (float)(n - 1);
+  return h < MAPA_L_H ? h : MAPA_L_H;
+}
+float notasui_mapa_altura(int nTemp) { return MAPA_L_CAB + mapaCardH(nTemp); }
+void notasui_mapa_sagoma(float x, float y, float w, int nTemp, float a) {
+  const GfxRect c[2] = { { x, y + 6.0f, 380.0f, 30.0f }, { x, y + MAPA_L_CAB, w, mapaCardH(nTemp) } };
+  for (int i = 0; i < 2; i++)
+    if (c[i].y < NV_TELA_H && c[i].y + c[i].h > 0.0f)
+      gfx_esqueleto(c[i], i ? CARD_RAIO / c[i].h : 0.5f, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
+}
+void notasui_mapa_secao(const NotasSecao *s, float x, float y, float w, int nTemp, int selT, int selI, float a) {
+  TxtLinha l;
+  if (y >= NV_TELA_H || y + notasui_mapa_altura(nTemp) <= 0.0f) return;
+  l = txt_linha(TXT_HEADLINE, "Notas por episódio", 245, 248, 255, 255);
+  txt_desenhar_alpha(l, x, y, a);
+  { TxtLinha l2 = txt_linha_corta(TXT_R_APOIO, "Cada quadrado é um episódio; a cor é a nota.", 180, 184, 192, 255, w);
+    txt_desenhar_alpha(l2, x, y + (float)l.h + 8.0f, a); }
+  mapaCard(s, (GfxRect){ x, y + MAPA_L_CAB, w, mapaCardH(nTemp) }, selT, selI, a, 1);
 }
 
 // Casa (2026-12-18): the green thumb and percentage, the same mark as the title page and the home hero, sized for

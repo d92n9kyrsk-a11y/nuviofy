@@ -34,6 +34,10 @@ const char *ptv_plataforma_nome(PtvPlataforma p);
 int  ptv_gpu_fraca(const char *renderer);
 // Utgard (Mali-400/450/470): o subconjunto mais fraco de ptv_gpu_fraca.
 int  ptv_gpu_utgard(const char *renderer);
+// Casa (2026-12-29): the small GPUs of the TV boxes and TVs of these years (Mali-G31, G51, G52, PowerVR GE8xxx): fine at
+// 1080p, never at 4K (a G52 took 53-59 ms per frame there, resolucao.h). Not "fraca": effects and images stay the same,
+// it only skips Automatic's 4K try-out (main.c).
+int  ptv_gpu_modesta(const char *renderer);
 void ptv_definir_gpu_fraca(int fraca);
 int  ptv_gpu_fraca_atual(void);
 // 2.0.3 (#286, UA40N5300): the GPU is Utgard (Mali-400/450/470). Only the .tpk sets it (gpunivel.c); whoever

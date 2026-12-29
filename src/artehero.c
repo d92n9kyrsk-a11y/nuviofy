@@ -1,5 +1,6 @@
 #include "artehero.h"
 #include "artereserva.h"
+#include "artelimpa.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -152,8 +153,18 @@ const char *artehero_poster_vertical(const CatItem *item, const char *p, float a
     return m ? m : p; }
 }
 
+// Casa (2026-12-29): the clean background that replaced a printed one (artelimpa.h) does not exist anywhere: the picture the
+// add-on sent, text included, is still better than an empty screen. NULL in every other case.
+static const char *reservaEstampada(const CatItem *item) {
+  if (!item->backdropCatalogo[0] || !strcmp(item->backdrop, item->backdropCatalogo) || !falhou(item->backdrop) ||
+      !arte_estampada(item->backdropCatalogo) || falhou(item->backdropCatalogo)) return NULL;
+  return item->backdropCatalogo;
+}
+
 const char *artehero_url_card(const CatItem *item) {
+  const char *r;
   if (!item) return NULL;
+  if ((r = reservaEstampada(item)) != NULL) return r;
   if (item->backdrop[0]) return item->backdrop;
   // WITHOUT A BACKGROUND, THE SAME RULE AS THE HIGHLIGHT (artehero_url): the metahub builds one by IMDb id
   // before falling back to the poster. The landscape card only had the poster, and a portrait poster inside a
@@ -232,6 +243,7 @@ const char *artehero_url(const CatItem *item) {
   if (!item) return NULL;
   // THE MANUAL CHOICE WINS (#142): the player, the pause background and the detail all go through here.
   if ((b = artehero_url_escolhida(item)) != NULL) return b;
+  if ((b = reservaEstampada(item)) != NULL) return b;
   b = item->backdrop;
   // Search seeds may repeat the poster as a backdrop. Resolve by TMDB ID.
   if (!strncmp(item->imdb, "tmdb:", 5) &&
@@ -683,6 +695,8 @@ const char *artehero_url_destaque(const CatItem *item, int fonte, int diferente)
   }
   for (i = 0; i < (int)(sizeof ORDEM / sizeof *ORDEM); i++) {
     if (ORDEM[i] == fonte) continue;
+    // Nobody picked the catalogue here: a printed picture is not "other art".
+    if (ORDEM[i] == ARTEHERO_CATALOGO && arte_estampada(item->backdropCatalogo)) continue;
     u = urlDaFonte(item, ORDEM[i], 1, tmp, sizeof tmp);
     if (u && !falhou(u) && !mesmaFoto(u, card)) return fixar(u, tmp);
   }

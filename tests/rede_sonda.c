@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <string.h>
 
+// Casa (2026-12-28): resolverUrl reads the clock for its 503 deadline; this test links without SDL.
+unsigned int SDL_GetTicks(void) { return 0; }
+
 int main(int argc, char **argv) {
   char url[200], fim[4096];
   const char *cab[] = { "Referer: https://media.example/", "User-Agent: Nuvio-test", NULL };
@@ -35,6 +38,15 @@ int main(int argc, char **argv) {
     snprintf(url, sizeof url, "%s/video", argv[1]);
     assert(rede_url_final_tipo(url, 2, NULL, fim, sizeof fim, &http, mime, sizeof mime, &corpo));
     assert(!strcmp(mime, "video/mp4") && corpo == 64 && stream_url_serve(url, NULL)); }
+  // Casa (2026-12-29): the first bytes decide what is a playlist, through the redirect too.
+  { static const struct { const char *c, *m; } t[] = { { "hls-texto", REDE_MIME_HLS }, { "hls-bom", REDE_MIME_HLS },
+      { "hls-redirect", REDE_MIME_HLS }, { "falso-hls", "application/octet-stream" } };
+    char mime[64]; unsigned i;
+    for (i = 0; i < sizeof t / sizeof *t; i++) {
+      snprintf(url, sizeof url, "%s/%s", argv[1], t[i].c);
+      assert(rede_url_final_tipo(url, 2, NULL, fim, sizeof fim, &http, mime, sizeof mime, NULL));
+      assert(!strcmp(mime, t[i].m) && stream_url_serve(url, NULL));
+    } }
   snprintf(url, sizeof url, "%s/partial", argv[1]);
   assert(rede_url_final_cab(url, 2, NULL, fim, sizeof fim, &http) && http == 206);
   snprintf(url, sizeof url, "%s/redirect", argv[1]);

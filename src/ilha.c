@@ -185,6 +185,7 @@ static int modalDono;
 static float vidroT(const GfxMenuVidro *m) { return m->viva ? fmaxf(m->p[0], 0.0001f) : 0.0f; }
 // THE REQUESTED BODY (ilha_corpo): valid for one frame; the last one is kept for the exit.
 static int corpoPed, corpoSemSombra;
+static float corpoOpaco;   // Casa (2026-12-29): ilha_corpo_opaco
 static float corpoW, corpoH, corpoT;
 static float corpoWa, corpoHa;   // the size on its way (the request changes)
 static IlhaCorpo corpoFn;
@@ -865,7 +866,7 @@ void ilha_posicionar(int guia) {
 // interface size, the clock's top was scaled with it and the clock sat higher than they do. With the bar at the top the
 // clock is centred on the bar's own line. In the island's units; at 100 % it is NV_ILHA_Y, as it always was.
 float ilha_topo(void) {
-  if (ajustes_menu_topo()) return (NV_CHROME_TOP + NV_CHROME_H * 0.5f) / gfx_escala_ui() - ilha_altura() * 0.5f;
+  if (ajustes_menu_topo()) return menu_topo_centro() / gfx_escala_ui() - ilha_altura() * 0.5f;
   return NV_ILHA_Y / gfx_escala_txt();
 }
 
@@ -964,7 +965,7 @@ static void operaEspacoMedir(void) {
   // Casa (2026-12-19): owner, Mi Box: the wide island next to the profile circle looked misplaced. The pill is centred
   // again, so the room is now from the right end of the pill to the island's own corner, where the clock lives.
   (void)bx; (void)av;
-  if (ajustes_home_opera() && menu_topo_direita(&bx))
+  if (ajustes_barra_opera() && menu_topo_direita(&bx))
     operaEspaco = fmaxf(240.0f, (NV_TELA_W - margemDir()) -
                                 (bx + NV_OPERA_ILHA_VAO * gfx_escala_ui_base()) / gfx_escala());
 #ifdef NV_TOUCH_UI
@@ -2381,11 +2382,12 @@ static void salvarVoo(Uint32 agora, GfxRect br) {
 static void ilha_desenharCorpo_(Uint32 agora);
 // Enlarged layer (escala.h): the body draws on the virtual screen.
 void ilha_corpo(float w, float h, IlhaCorpo corpo, void *u) {
-  corpoPed = 1; corpoW = w; corpoH = h; corpoFn = corpo; corpoU = u; corpoSemSombra = 0;
+  corpoPed = 1; corpoW = w; corpoH = h; corpoFn = corpo; corpoU = u; corpoSemSombra = 0; corpoOpaco = 0.0f;
   if (modalAberto) ilha_modal_fechar(1);
 }
 float ilha_corpo_t(void) { return corpoT; }
 void ilha_corpo_sem_sombra(void) { corpoSemSombra = 1; }
+void ilha_corpo_opaco(float opaco) { corpoOpaco = opaco; }
 
 // The hour of the pill at rest, at its exact place: with the body open and the pill showing something else
 // (warning, card), it is the one that stays in the header.
@@ -2942,14 +2944,17 @@ static void ilha_desenharCorpo_(Uint32 agora) {
     // Casa (2026-12-23): grown into a notice it ends as the banner's shadow (ks 0), not as a panel's.
     // Casa (2026-12-24): the Pearl's clock casts none (the board's glassB(clock, B_CLEAR) has no shadow), and what grows
     // out of it carries its own in the glass (lgPerlaSuperficie).
-    if (!(corpoSemSombra && corpoT > 0.0f) && !gfx_lg_perla()) gfx_rect((GfxRect){ R.x - 16.0f - 24.0f * ks, R.y - 6.0f - 10.0f * ks,
+    // Casa (2026-12-29): in the Newflix style the hour alone is only written on the page, as the words of its bar.
+    const int nua = !V && ajustes_home_newflix() && mostra == M_RELOGIO && dsMostra == DS_DESLIGADO && !trocando;
+    if (!(corpoSemSombra && corpoT > 0.0f) && !gfx_lg_perla() && !nua) gfx_rect((GfxRect){ R.x - 16.0f - 24.0f * ks, R.y - 6.0f - 10.0f * ks,
                         R.w + 32.0f + 48.0f * ks, R.h + 34.0f + 50.0f * ks }, 0, GFX_SOMBRA,
              1.0f, 0, 0, 0.5f, 0, 0, 0, (0.34f + 0.16f * ks - 0.12f * bk * (1.0f - k)) * A);
     // At rest (no modal, no body) the island is the A27 top chrome: the same
     // material and tint as the bar and the avatar chip (gfx_chrome). In Nuviofy it is the same glass,
     // on the smaller rectangle. Growing, that glass becomes the menu's.
     // Casa (2026-12-24): in the Pearl the clock is a clear button, as on the board (B_CLEAR), not the bar's dark glass.
-    if (!V && gfx_lg_perla()) gfx_vidro_painel(R, raio, 0.55f, A);
+    if (nua) { }
+    else if (!V && gfx_lg_perla()) gfx_vidro_painel(R, raio, 0.55f, A);
     else if (!V) gfx_chrome(R, raio, A);
     else if (ajustes_vidro()) gfx_menu_vidro_face(V, A);
     else if (V == &banVidro) {
@@ -2967,6 +2972,8 @@ static void ilha_desenharCorpo_(Uint32 agora) {
       if (em > 0.01f) gfx_anel(R, raio, 1.5f, 1.0f, 1.0f, 1.0f, 0.085f * em * A);
       gfx_luz_canto(R, raio, R.w * 0.25f, -R.h * 0.9f, R.w * 0.85f, 1.0f, 1.0f, 1.0f, 0.07f * A);
     }
+    if (corpoOpaco > 0.0f && corpoT > 0.0f && ajustes_vidro())
+      gfx_cor(R, raio, 0.082f, 0.086f, 0.102f, corpoOpaco * anim_clamp(corpoT, 0.0f, 1.0f) * A);
     central_segurar_desenhar(R, raio, A, agora);
     if (aPil > 0.0f) {
       if (V) gfx_recorte(R.x + 6.0f, R.y, R.w - 12.0f, R.h);

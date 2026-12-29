@@ -696,4 +696,229 @@ class ParaleloDataSourceTest {
             FreioHost.avisarNativo = { ms -> NvPlayer.nativeFreioHost(ms) }
         }
     }
+
+    // Casa (2026-12-29): B86. A server that accepts one continuous request and treats the 4 MB pieces as abuse.
+    // The bytes follow a pattern, so a hole or a repeated piece shows up as a wrong byte.
+    private class ServidorSemPedacos(private val total: Long, private val negar: (HttpURLConnection) -> Int) {
+        val continuos = AtomicInteger()
+        val negados = AtomicInteger()
+        @Volatile var negarContinuo = false
+        fun abrir(url: URL): HttpURLConnection = object : ConexaoFalsa(url) {
+            private var ini = 0L
+            private var fim = total - 1
+            private var codigo = 0
+            override fun setRequestProperty(key: String?, value: String?) {
+                if (key != "Range" || value == null) return
+                val f = value.removePrefix("bytes=")
+                ini = f.substringBefore('-').toLong()
+                fim = f.substringAfter('-').toLongOrNull()?.coerceAtMost(total - 1) ?: (total - 1)
+            }
+            override fun getResponseCode(): Int {
+                if (codigo != 0) return codigo
+                val pedaco = ini > 0 && fim - ini < ParaleloDataSource.PEDACO
+                codigo = if (pedaco || (negarContinuo && ini > 0)) { negados.incrementAndGet(); negar(this) } else HTTP_PARTIAL
+                if (codigo == HTTP_PARTIAL && ini > 0 && !pedaco) continuos.incrementAndGet()
+                return codigo
+            }
+            override fun getContentLengthLong(): Long = fim - ini + 1
+            override fun getHeaderField(name: String?): String? =
+                if (name == "Content-Range") "bytes $ini-$fim/$total" else null
+            override fun getInputStream(): InputStream = object : InputStream() {
+                private var p = ini
+                override fun read(): Int = if (p > fim) -1 else (valor(p++).toInt() and 0xff)
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    if (p > fim) return -1
+                    val n = minOf(len.toLong(), fim - p + 1).toInt()
+                    for (k in 0 until n) b[off + k] = valor(p + k)
+                    p += n
+                    return n
+                }
+            }
+        }
+        companion object { fun valor(p: Long): Byte = (p * 31 + (p shr 16)).toByte() }
+    }
+
+    private fun lerInteiro(servidor: ServidorSemPedacos, url: String, total: Long) {
+        val fonte = ParaleloDataSource(null, emptyMap(), novaConexao = { servidor.abrir(it) }, dormir = {})
+        try {
+            assertEquals(total, fonte.open(DataSpec(android.net.Uri.parse(url))))
+            val b = ByteArray(64 * 1024)
+            var p = 0L
+            while (true) {
+                val n = fonte.read(b, 0, b.size)
+                if (n == C.RESULT_END_OF_INPUT) break
+                for (k in 0 until n) if (b[k] != ServidorSemPedacos.valor(p + k)) throw AssertionError("byte errado em ${p + k}")
+                p += n
+            }
+            assertEquals(total, p)
+        } finally { fonte.close() }
+        assertEquals("conexoes contadas depois do close", 0, ParaleloDataSource.Estat.conexoes.get())
+    }
+
+    private fun comFreioDeTeste(corpo: () -> Unit) {
+        FreioHost.zerar()
+        FreioHost.agora = { 1_000L }
+        FreioHost.avisarNativo = {}
+        ParaleloDataSource.Estat.zerar()
+        try { corpo() } finally {
+            FreioHost.zerar()
+            FreioHost.agora = { android.os.SystemClock.elapsedRealtime() }
+            FreioHost.avisarNativo = { ms -> NvPlayer.nativeFreioHost(ms) }
+        }
+    }
+
+    @Test fun pedacosRecusadosPassamAConexaoUnicaSemPararOFilme() = comFreioDeTeste {
+        for (codigo in listOf(403, 503, 509)) {
+            FreioHost.zerar()
+            val total = 20L shl 20
+            val s = ServidorSemPedacos(total) { codigo }
+            val url = "https://um$codigo.example.invalid/filme.mkv"
+            lerInteiro(s, url, total)
+            assertTrue(s.negados.get() > 0)
+            assertEquals(1, s.continuos.get())
+            // A host that refused the pieces is not asked for them again at the next seek.
+            assertTrue(FreioHost.freado(URL(url)))
+        }
+    }
+
+    @Test fun conexoesExtrasDerrubadasPassamAConexaoUnica() = comFreioDeTeste {
+        val total = 20L shl 20
+        val s = ServidorSemPedacos(total) { throw java.net.SocketException("Connection reset") }
+        lerInteiro(s, "https://queda.example.invalid/filme.mkv", total)
+        assertEquals(1, s.continuos.get())
+        // A dropped connection may be the Wi-Fi: the host keeps its parallel openings.
+        assertFalse(FreioHost.freado(URL("https://queda.example.invalid/filme.mkv")))
+    }
+
+    @Test fun memoriaEsgotadaNosPedacosPassaAConexaoUnica() = comFreioDeTeste {
+        val total = 20L shl 20
+        val s = ServidorSemPedacos(total) { throw OutOfMemoryError("test") }
+        lerInteiro(s, "https://memoria.example.invalid/filme.mkv", total)
+        assertEquals(1, s.continuos.get())
+    }
+
+    @Test fun link404NoMeioNaoTentaConexaoUnica() = comFreioDeTeste {
+        val total = 20L shl 20
+        val s = ServidorSemPedacos(total) { 404 }
+        try {
+            lerInteiro(s, "https://sumiu.example.invalid/filme.mkv", total)
+            throw AssertionError("devia falhar")
+        } catch (e: FalhaDownloadParalelo) { assertEquals(404, (e.cause as RespostaHttp).status) }
+        assertEquals(0, s.continuos.get())
+    }
+
+    // Casa (2026-12-29): B86, HDHub's storage. One request per opening (no probe plus reopening), no pieces, and a short
+    // pause after its 429 although it asks for 5 s.
+    @Test fun armazemR2UmPedidoPorAberturaEPausaCurta() = comFreioDeTeste {
+        val total = 40L * 1024 * 1024
+        val url = "https://conta.r2.cloudflarestorage.com/filme.mkv"
+        val faixas = java.util.Collections.synchronizedList(ArrayList<String>())
+        val esperas = java.util.Collections.synchronizedList(ArrayList<Long>())
+        val s = ServidorSemPedacos(total) { throw AssertionError("pedaco pedido") }
+        val fonte = ParaleloDataSource(null, emptyMap(), novaConexao = { u ->
+            val c = s.abrir(u)
+            val negar = faixas.isEmpty()
+            object : ConexaoFalsa(u) {
+                override fun setRequestProperty(key: String?, value: String?) {
+                    if (key == "Range") faixas += value!!
+                    c.setRequestProperty(key, value)
+                }
+                override fun getResponseCode(): Int = if (negar) 429 else c.responseCode
+                override fun getHeaderField(name: String?): String? =
+                    if (negar) (if (name == "Retry-After") "5" else null) else c.getHeaderField(name)
+                override fun getInputStream(): InputStream = c.inputStream
+            }
+        }, dormir = { esperas += it })
+        try {
+            assertEquals(total - 7, fonte.open(DataSpec(android.net.Uri.parse(url), 7, C.LENGTH_UNSET.toLong())))
+            val b = ByteArray(64 * 1024)
+            var p = 7L
+            while (true) {
+                val n = fonte.read(b, 0, b.size)
+                if (n < 0) break
+                for (k in 0 until n) if (b[k] != ServidorSemPedacos.valor(p + k)) throw AssertionError("byte errado em ${p + k}")
+                p += n
+            }
+            assertEquals(total, p)
+        } finally { fonte.close() }
+        assertEquals(listOf("bytes=7-", "bytes=7-"), faixas.toList())
+        assertEquals(1, esperas.size)
+        assertTrue("pausa ${esperas[0]}", esperas[0] in 1..2000)
+    }
+
+    // The first 429 of another host: the request that follows is already the whole window, not a probe to reopen.
+    @Test fun depoisDo429OPedidoSeguinteJaEOArquivoInteiro() = comFreioDeTeste {
+        val faixas = java.util.Collections.synchronizedList(ArrayList<String>())
+        val s = ServidorSemPedacos(40L * 1024 * 1024) { 503 }
+        val fonte = ParaleloDataSource(null, emptyMap(), novaConexao = { u ->
+            val c = s.abrir(u)
+            val negar = faixas.isEmpty()
+            object : ConexaoFalsa(u) {
+                override fun setRequestProperty(key: String?, value: String?) {
+                    if (key == "Range") faixas += value!!
+                    c.setRequestProperty(key, value)
+                }
+                override fun getResponseCode(): Int = if (negar) 429 else c.responseCode
+                override fun getHeaderField(name: String?): String? = if (negar) null else c.getHeaderField(name)
+                override fun getInputStream(): InputStream = c.inputStream
+            }
+        }, dormir = {})
+        try {
+            fonte.open(DataSpec(android.net.Uri.parse("https://ocupado.example.invalid/f.mkv"), 0, C.LENGTH_UNSET.toLong()))
+            assertTrue(fonte.read(ByteArray(1024), 0, 1024) > 0)
+        } finally { fonte.close() }
+        assertEquals(listOf("bytes=0-1048575", "bytes=0-"), faixas.toList())
+    }
+
+    // A drop after pieces already came is the network: the error goes up and the core reopens in parallel.
+    @Test fun quedaDepoisDePedacosServidosNaoPrendeNumaConexao() = comFreioDeTeste {
+        val total = 40L * 1024 * 1024
+        val s = ServidorSemPedacos(total) { throw java.net.SocketException("Connection reset") }
+        val bom = ServidorSemPedacos(total) { HttpURLConnection.HTTP_PARTIAL }
+        val abertas = AtomicInteger()
+        val fonte = ParaleloDataSource(null, emptyMap(),
+            novaConexao = { if (abertas.incrementAndGet() <= 5) bom.abrir(it) else s.abrir(it) }, dormir = {})
+        try {
+            fonte.open(DataSpec(android.net.Uri.parse("https://cai.example.invalid/f.mkv")))
+            val b = ByteArray(64 * 1024)
+            try { while (fonte.read(b, 0, b.size) >= 0) {}; throw AssertionError("devia falhar") } catch (_: IOException) {}
+        } finally { fonte.close() }
+        assertEquals(0, s.continuos.get())
+    }
+
+    // A server that cuts every answer short must not end the film early as if it were complete.
+    @Test fun respostaCurtaNaConexaoUnicaNaoTerminaOFilme() = comFreioDeTeste {
+        val total = 40L * 1024 * 1024
+        val s = ServidorSemPedacos(total) { 403 }
+        val fonte = ParaleloDataSource(null, emptyMap(), novaConexao = { u ->
+            val c = s.abrir(u)
+            object : ConexaoFalsa(u) {
+                override fun setRequestProperty(key: String?, value: String?) {
+                    val ini = value?.removePrefix("bytes=")?.substringBefore('-')?.toLongOrNull() ?: 0L
+                    val fimPedido = value?.substringAfter('-')?.toLongOrNull() ?: (total - 1)
+                    // Only the long answer is cut: first byte asked + 5 MB.
+                    c.setRequestProperty(key, if (key == "Range" && ini > 0 && fimPedido - ini > 5_000_000) "bytes=$ini-${ini + 5_000_000}" else value)
+                }
+                override fun getResponseCode(): Int = c.responseCode
+                override fun getHeaderField(name: String?): String? = c.getHeaderField(name)
+                override fun getInputStream(): InputStream = c.inputStream
+            }
+        }, dormir = {})
+        try {
+            fonte.open(DataSpec(android.net.Uri.parse("https://corta.example.invalid/f.mkv")))
+            val b = ByteArray(64 * 1024)
+            try { while (fonte.read(b, 0, b.size) >= 0) {}; throw AssertionError("acabou antes do fim") } catch (_: IOException) {}
+        } finally { fonte.close() }
+    }
+
+    @Test fun recusadaTambemNaConexaoUnicaDevolveOErroOriginal() = comFreioDeTeste {
+        val total = 20L shl 20
+        val s = ServidorSemPedacos(total) { 403 }.also { it.negarContinuo = true }
+        val url = "https://vencido.example.invalid/filme.mkv"
+        try {
+            lerInteiro(s, url, total)
+            throw AssertionError("devia falhar")
+        } catch (e: FalhaDownloadParalelo) { assertEquals(403, (e.cause as RespostaHttp).status) }
+        assertFalse(FreioHost.freado(URL(url)))
+    }
 }

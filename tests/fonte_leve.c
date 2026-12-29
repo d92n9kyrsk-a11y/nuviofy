@@ -30,6 +30,8 @@ const SeloFiltro *selospacote_filtro(unsigned short id) { (void)id; return NULL;
 const char *i18n(const char *s) { return s; }
 // Casa (2026-12-18): vazao_url_aviso now comes from the real src/vazao.c the script links.
 int ajustes_fonte_ordem_addon(void) { return modo; }
+int ajustes_fonte_classica(void) { return 0; }   // Casa (2026-12-29)
+int ajustes_fonte_compacta(void) { return 0; }   // Casa (2026-12-29)
 int ajustes_fonte_texto_addon(void) { return 0; }
 int ajustes_fonte_grupo_idioma(void) { return 0; }   // Casa (2026-12-18)
 int debrid_ativo(void) { return 1; }

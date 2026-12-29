@@ -16,6 +16,8 @@ const char *desc_chave_tmdb(void) { return chave; }
 const char *desc_chave_tmdb_reserva(void) { return chave; }
 static const char *idiomaTmdb = "pt-BR";
 const char *desc_tmdb_idioma(void) { return idiomaTmdb; }
+static int tituloOriginal;   // Casa (2026-12-29)
+int ajustes_titulo_original(void) { return tituloOriginal; }
 // ONE PIECE (tt0388629 / TMDB 37854): real responses from 23/09/2026, reduced to the fields the fallback reads (tests/fixtures/onepiece). TMDB splits the seasons
 // differently and numbers by absolute; /episode/ of any season >= 2 from Cinemeta answers 404, as on the TV.
 static int modoOP, pedidosOP, pedidosTemporadaOP;
@@ -493,6 +495,18 @@ int main(void) {
      "tmdb idioma: so coreano = nenhum fundo do TMDB (fica a arte atual)");
   idiomaTmdb = "pt-BR";
   resposta = NULL;
+  // Casa (2026-12-29): GitHub #38. The logo of a title that came without one (in Portuguese, all those of the Nuvio catalog): by country, each
+  // language and "Original title" with its own answer kept.
+  { const char *U = "https://nuvio.invalid/arte/tmdblogo/w500/tt11280740/t95396";
+    arte_fonte_cache_limpar();
+    resposta = "{\"id\":95396,\"logos\":[{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"PT\",\"file_path\":\"/pt1.png\"},{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"BR\",\"file_path\":\"/br1.png\"},"
+               "{\"iso_639_1\":\"en\",\"iso_3166_1\":\"US\",\"file_path\":\"/en.png\"}]}";
+    OK(arte_fonte_resolver(U, s, sizeof s) == 1 && strstr(s, "/br1.png"), "logo: pt-BR, the Brazilian one");
+    idiomaTmdb = "pt-PT"; OK(arte_fonte_resolver(U, s, sizeof s) == 1 && strstr(s, "/pt1.png"), "logo: pt-PT, the one from Portugal, not the answer kept for pt-BR");
+    tituloOriginal = 1; OK(arte_fonte_resolver(U, s, sizeof s) == 1 && strstr(s, "/en.png"), "logo: original title, no translated logo");
+    tituloOriginal = 0; idiomaTmdb = "pt-BR"; resposta = NULL;
+    OK(arte_fonte_resolver(U, s, sizeof s) == 1 && strstr(s, "/br1.png"), "logo: the first answer is still there");
+    arte_fonte_cache_limpar(); }
   // Casa (2026-12-27): THE PHOTO OF AN EPISODE FROM ANOTHER HOST (MasterChef Italia: the addon's photo host did not resolve). The
   // still of TMDB, then the other source's photo, then metahub's; the picture of the series is nobody's business here.
   { const char *morta = "https://addon.invalid/puntata/4.jpg", *altra = "https://altra.example/s14e4.jpg", *sola = "https://addon.invalid/puntata/5.jpg";

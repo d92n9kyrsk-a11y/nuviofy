@@ -161,7 +161,7 @@ int js_cadeia(const char *p, char *dst, size_t tam) {
   return lerTextoEm(p, p + strlen(p), dst, tam);
 }
 
-// Casa (2026-12-19): see js.h. Genres were copied raw, so "Variet\u00e0" reached the screen on an Italian show.
+// Casa (2026-12-19): see js.h. Genres were copied raw, so "Variet\u00e0" reached the screen on Le Iene.
 int js_cadeia_curta(const char *p, char *dst, size_t tam) {
   if (!dst || tam == 0) return 0;
   dst[0] = 0;

@@ -80,9 +80,11 @@ int extplayer_app_instalado(const char *pkg) {
   return 0;
 }
 
-static int perguntaAberta;
+static int perguntaAberta, umaVez;
+void extplayer_uma_vez(int perguntar) { umaVez = perguntar != 0; }
+int  extplayer_perguntando(void) { return perguntaAberta; }
 static Uint32 perguntaDesde;
-static char pendUrl[2048], pendTitulo[160];
+static char pendUrl[2048], pendTitulo[160], pendPkg[96];   // pendPkg: the app of the setting, "" = Android asks which
 static void (*pendInterno)(const char *);
 static void (*pendSair)(void);
 
@@ -100,10 +102,11 @@ static void abrirExterno(const char *url, const char *titulo, const char *pkg,
 
 int extplayer_tentar(const char *url, const char *titulo, int anime,
                      void (*interno)(const char *url), void (*sair)(void)) {
-  int avisar, d, recuou;
+  int avisar, d, recuou, pergunta;
   const char *pkg;
   if (!url || !url[0]) return 0;
   if (perguntaAberta) return 1;   // modal aberto: o segundo pedido espera a resposta
+  pergunta = umaVez; umaVez = 0;
   // Casa (2026-12-22): the list of installed players is a blocking question to Android's PackageManager
   // (one label load per app) and it was asked here, on the draw thread, at EVERY source open: films,
   // episodes and each channel the guide's preview opens. It is the only blocking call between the marks
@@ -116,6 +119,7 @@ int extplayer_tentar(const char *url, const char *titulo, int anime,
                          ajustes_player_externo(1), ajustes_player_pacote(1),
                          extplayer_app_instalado, &pkg, &recuou);
   if (recuou) printf("[extplayer] app salvo nao esta instalado; perguntando\n");
+  if (pergunta) d = EXTPLAYER_PERGUNTAR;   // Casa (2026-12-28): held OK; `pkg` stays, "External" opens the app of the setting
   d = extplayer_decidir(d, video_cabecalhos(), &avisar);
   if (avisar) player_toast(i18n("Player externo indisponível; usando o interno"), 3500u);
   if (d == EXTPLAYER_INTERNO) return 0;
@@ -125,6 +129,7 @@ int extplayer_tentar(const char *url, const char *titulo, int anime,
     IlhaAvisoEx e;
     snprintf(pendUrl, sizeof pendUrl, "%s", url);
     snprintf(pendTitulo, sizeof pendTitulo, "%s", titulo ? titulo : "");
+    snprintf(pendPkg, sizeof pendPkg, "%s", pkg ? pkg : "");
     pendInterno = interno; pendSair = sair;
     memset(&m, 0, sizeof m);
     snprintf(m.kicker, sizeof m.kicker, "%s", i18n("Player"));
@@ -148,7 +153,7 @@ static void concluir(int externo) {
   void (*interno)(const char *) = pendInterno;
   void (*sair)(void) = pendSair;
   perguntaAberta = 0;
-  if (externo) abrirExterno(pendUrl, pendTitulo, "", interno, sair);
+  if (externo) abrirExterno(pendUrl, pendTitulo, pendPkg, interno, sair);
   else interno(pendUrl);
   pendUrl[0] = 0;
 }

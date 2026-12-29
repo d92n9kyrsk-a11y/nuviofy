@@ -82,6 +82,8 @@ typedef struct {
 } HomePlanoFila;
 void home_plano_dar(const HomePlanoFila *v, int n, int assinatura);
 void home_plano_fim(void);
+int  home_plano_cw_espera(void);          // the load is over and the place of Continue watching is still held
+void home_plano_cw_fim(int vazia);        // 1 = it is known to be empty; 0 = nobody answered in time
 int  home_plano_ler(HomePlanoFila *v, int max, int *assinatura);   // 0 = not settled, nothing to keep
 int  home_plano_tem(const char *chave);
 int  home_plano_serve(const HomePlanoFila *p);   // may this row still come, with today's settings?

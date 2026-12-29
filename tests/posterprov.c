@@ -241,8 +241,8 @@ int main(void) {
     IGUAL(m, quer);
     assert(posterprov_pictorium_modelo("https://pictorium.elfhosted.com/u/11111111-1111-4111-8111-111111111111/configure", m, sizeof m));
     IGUAL(m, quer);
-    assert(posterprov_pictorium_modelo("https://pictorium.example.org/u/11111111-1111-4111-8111-111111111111", m, sizeof m));
-    assert(!strncmp(m, "https://pictorium.example.org/api/poster/", 41));
+    assert(posterprov_pictorium_modelo("https://pictorium.duckdns.org/u/11111111-1111-4111-8111-111111111111", m, sizeof m));
+    assert(!strncmp(m, "https://pictorium.duckdns.org/api/poster/", 41));
     assert(posterprov_pictorium_modelo(quer, m, sizeof m));
     IGUAL(m, quer);
     assert(!posterprov_pictorium_modelo("", m, sizeof m));

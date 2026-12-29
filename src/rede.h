@@ -292,6 +292,8 @@ int rede_url_final_cab(const char *url, int segundos, const char *const *cabecal
 // or -1 when it cannot be known: 206, body cut). Any output pointer
 // may be NULL. No extra request: it is data from the same probe. It serves
 // naovideo.h (warning link that answers HTML/JSON instead of video).
+// Casa (2026-12-29): REDE_MIME_HLS exactly when the body starts as an HLS playlist, whatever the label said (libcurl path).
+#define REDE_MIME_HLS "application/vnd.apple.mpegurl"
 int rede_url_final_tipo(const char *url, int segundos, const char *const *cabecalhos,
                         char *dst, unsigned tam, int *status,
                         char *mime, unsigned mimeTam, long *corpo);

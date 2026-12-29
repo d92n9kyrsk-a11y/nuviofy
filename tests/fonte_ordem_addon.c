@@ -11,13 +11,25 @@ static int negativa, consultas;
 int debrid_resolver_cache(const char *h, int f, char *u, unsigned t, int *fora) {
   (void)h; (void)f; (void)u; (void)t; consultas++; *fora = negativa; return 0;
 }
+// Casa (2026-12-28): B55, a server that answers 503 because it is still preparing the video (inicio.h).
+static Uint32 relogio = 1000;
+static int preparo, sondas, prontoNa, http503, trocaLista;
+static unsigned demora;
+static int sondaPreparo(const char *u, char *d, unsigned t, int *st) {
+  sondas++;
+  relogio += demora;
+  if (trocaLista) listaGeracao++;
+  if (prontoNa && sondas >= prontoNa) { *st = 206; snprintf(d, t, "%s", u); return 1; }
+  *st = http503; return 0;
+}
 int rede_url_final_tipo(const char *u, int s, const char *const *c, char *d,
                         unsigned t, int *st, char *m, unsigned mt, long *b) {
-  (void)u; (void)s; (void)c; (void)d; (void)t; (void)st; (void)m; (void)mt; (void)b;
+  (void)s; (void)c; (void)m; (void)mt; (void)b;
+  if (preparo) return sondaPreparo(u, d, t, st);
   assert(!"esta fixture so consulta torrent"); return 0;
 }
 char *rede_baixar_st(const char *u, int s, const char *const *c, int *st) {
-  (void)u; (void)s; (void)c; (void)st; assert(!"sem rede nesta fixture"); return NULL;
+  (void)u; (void)s; (void)c; (void)st; if (preparo) return NULL; assert(!"sem rede nesta fixture"); return NULL;
 }
 int ajustes_selos_coloridos(void) { return 0; }
 int ajustes_idioma(void) { return IDIOMA_EN; }
@@ -30,12 +42,16 @@ const SeloFiltro *selospacote_filtro(unsigned short id) { (void)id; return NULL;
 const char *i18n(const char *s) { return s; }
 // Casa (2026-12-18): vazao_url_aviso now comes from the real src/vazao.c the script links.
 int ajustes_fonte_ordem_addon(void) { return modo; }
+int ajustes_fonte_classica(void) { return 0; }   // Casa (2026-12-29)
+int ajustes_fonte_compacta(void) { return 0; }   // Casa (2026-12-29)
 int ajustes_fonte_texto_addon(void) { return 0; }
 int ajustes_fonte_grupo_idioma(void) { return 0; }   // Casa (2026-12-18)
 int debrid_ativo(void) { return 1; }
 // Casa (2026-12-23): streams.c asks TorBox early (tbCedoAgendar); no usable key in this test.
 void debrid_tb_conferir_cedo(const char *const *h, int nh) { (void)h; (void)nh; }
 int debrid_tb_pronto(void) { return 0; }
+// Casa (2026-12-28): streams.c asks this since the "known missing" cache; without the stub this test did not link.
+int debrid_sabido_fora(const char *h) { (void)h; return 0; }
 int p2p_ativo(void) { return 0; }
 const char *ajustes_p2p_url(void) { return ""; }
 float gfx_escala_ui(void) { return 1; }
@@ -53,7 +69,7 @@ int selospacote_casar(const char *const *p, int q, unsigned short *o, int m) {
 // Casa (2026-12-22): montarBase asks for the glass since 2.1.6 (55d5c8fa5); without this the test did not link.
 int ajustes_vidro(void) { return 0; }
 int ondever_n(const char *id) { (void)id; return 0; }
-Uint32 SDL_GetTicks(void) { return 1000; }
+Uint32 SDL_GetTicks(void) { return relogio; }
 char *dados_ler(const char *nome) { (void)nome; return NULL; }
 int dados_gravar(const char *nome, const char *s) { (void)nome; (void)s; return 1; }
 // Casa (2026-12-18): streams.c grew new settings, rules and partial addon tabs since this fixture was written.
@@ -171,5 +187,25 @@ int main(void) {
   assert(!verificarUma(2, &c) && consultas == 2); // nao consulta de novo
   const int consultadaQ[] = {0,2,1}, consultadaA[] = {1,0,2};
   modo = 0; conferir(consultadaQ, 3); modo = 1; conferir(consultadaA, 3);
+  // Casa (2026-12-28): B55, a late 503 on a playlist is asked again within 75 s; an early one, another code or a file is not.
+  { char fim[256], mime[96] = ""; long corpo = -1;
+    const char *lista8 = "http://mux.invalid/hls/x/index.m3u8";
+    preparo = 1; http503 = 503; demora = 29000; prontoNa = 2; sondas = 0;
+    assert(resolverUrl(lista8, "", 35, fim, sizeof fim, mime, sizeof mime, &corpo) && sondas == 2 && !strcmp(fim, lista8));
+    prontoNa = 3; sondas = 0;
+    assert(resolverUrl(lista8, "", 35, fim, sizeof fim, mime, sizeof mime, &corpo) && sondas == 3);
+    prontoNa = 0; sondas = 0;
+    assert(!resolverUrl(lista8, "", 35, fim, sizeof fim, mime, sizeof mime, &corpo) && sondas == 3);
+    // Another title opened while the server was answering: no second request.
+    { unsigned g0 = listaGeracao; trocaLista = 1; sondas = 0;
+      assert(!resolverUrl(lista8, "", 35, fim, sizeof fim, mime, sizeof mime, &corpo) && sondas == 1);
+      trocaLista = 0; listaGeracao = g0; }
+    demora = 4000; sondas = 0;
+    assert(!resolverUrl(lista8, "", 35, fim, sizeof fim, mime, sizeof mime, &corpo) && sondas == 1);
+    demora = 29000; http503 = 502; sondas = 0;
+    assert(!resolverUrl(lista8, "", 35, fim, sizeof fim, mime, sizeof mime, &corpo) && sondas == 1);
+    http503 = 503; sondas = 0;
+    assert(!resolverUrl("http://mux.invalid/a.mkv", "", 35, fim, sizeof fim, mime, sizeof mime, &corpo) && sondas == 1);
+    preparo = 0; relogio = 1000; }
   puts("fonte_ordem_addon: PASS (qualidade, addon, chegada inversa, filtros, melhor fonte, StreamFit, troca, vazio)");
 }

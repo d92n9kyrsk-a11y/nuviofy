@@ -5,7 +5,8 @@
 //     missing ones hold their place, with their title and the outlines of their cards;
 //   - a row nobody foresaw never opens a gap on screen: it goes in when its place is out of sight, or above the row in focus,
 //     which stays where it is (hcPasso);
-//   - at the end of the load, the places nobody filled close.
+//   - at the end of the load, the places nobody filled close. Continue watching keeps its own until the account and the
+//     services have answered: its titles can come long after the catalogs (planoCw).
 // Without homeplano.c (the tests of the rows) nothing here takes effect.
 #define PLANO_SAGOMAS    12     // outlines per row: more than any row shows at once
 #define PLANO_SAGOMAS_0   8     // the same when nobody knows how many cards are coming
@@ -17,6 +18,9 @@ static int filsAplicadas, assinaturaPrefs(void), homeFiltroTipo(void);   // defi
 static HomePlanoFila plano[HOME_PLANO_MAX];
 static int nPlano, planoAssin, planoAtivo, planoCarrega, planoNovo;
 static int planoPend;             // rows left waiting for a place out of sight
+// Casa (2026-12-29): the place of Continue watching on a profile that had the row when it last settled.
+enum { PLANO_CW_NAO, PLANO_CW_ESPERA, PLANO_CW_MUDO };   // never had it, or known to be empty; its place is held; nobody answered in time
+static int planoCw;
 static float filY[MAX_FIL];       // top of each row in the last frame drawn
 
 // What gives a row its shape and place: a list saved under other settings foresees nothing.
@@ -26,14 +30,22 @@ void home_plano_dar(const HomePlanoFila *v, int n, int assinatura) {
   nPlano = n < 0 ? 0 : n > HOME_PLANO_MAX ? HOME_PLANO_MAX : n;
   if (nPlano) memcpy(plano, v, sizeof plano[0] * (size_t)nPlano);
   planoAssin = assinatura;
+  planoCw = PLANO_CW_NAO;
+  for (int i = 0; i < nPlano; i++) if (!strcmp(plano[i].chave, "continue_watching")) planoCw = PLANO_CW_ESPERA;
   planoAtivo = planoCarrega = planoNovo = 1;
   filsAplicadas = -1;
 }
 void home_plano_fim(void) { planoCarrega = 0; filsAplicadas = -1; }
+int home_plano_cw_espera(void) { return !planoCarrega && planoCw == PLANO_CW_ESPERA; }
+void home_plano_cw_fim(int vazia) { planoCw = vazia ? PLANO_CW_NAO : PLANO_CW_MUDO; filsAplicadas = -1; }
 
 int home_plano_ler(HomePlanoFila *v, int max, int *assinatura) {
   int r, n = 0;
-  if (planoCarrega || planoPend || homeFiltroTipo()) return 0;
+  if (planoCw == PLANO_CW_MUDO)
+    for (r = 0; r < nFileiras; r++)
+      if (fileiras[r].n > 0 && !strcmp(fileiras[r].chave, "continue_watching")) planoCw = PLANO_CW_NAO;   // it came, late
+  // With Continue watching still unknown the list on disk stays as it is, with its place.
+  if (planoCarrega || planoPend || planoCw || homeFiltroTipo()) return 0;
   for (r = 0; r < nFileiras && n < max; r++) {
     const Fileira *f = &fileiras[r];
     HomePlanoFila *p = &v[n];
@@ -83,13 +95,20 @@ int home_plano_serve(const HomePlanoFila *p) { return planoServe(p); }
 
 // The places of the rows still on their way, each right after the one that comes before it in the list.
 static int planoReservar(Fileira *v, int n) {
-  int i, j;
+  int i, j, soCw = 0;
   for (i = 0; i < n; i++) v[i].espera = 0;
-  if (!planoCarrega) return n;
+  if (!planoCarrega) {
+    if (planoCw != PLANO_CW_ESPERA) return n;
+    i = planoAchar(v, n, "continue_watching");
+    if (i >= 0 && v[i].n > 0) { planoCw = PLANO_CW_NAO; return n; }   // it came
+    soCw = 1;
+  }
   if (planoVale())
     for (i = 0; i < nPlano; i++) {
       const HomePlanoFila *p = &plano[i];
-      int onde = planoAchar(v, n, p->chave);
+      int onde;
+      if (soCw && strcmp(p->chave, "continue_watching")) continue;
+      onde = planoAchar(v, n, p->chave);
       if (onde >= 0) { if (v[onde].n < 1) v[onde].espera = p->n; continue; }
       if (n >= MAX_FIL || !planoServe(p)) continue;
       onde = n > 0 && !strcmp(v[0].chave, "last_session");
@@ -114,7 +133,7 @@ static int planoReservar(Fileira *v, int n) {
         f->espera = p->n > 0 ? p->n : 1; }
     }
   // Reserved by the saved order (#392), or a first start with nothing to foresee: outlines all the same.
-  for (i = 0; i < n; i++) if (v[i].ini < 0 && v[i].n < 1 && !v[i].espera) v[i].espera = PLANO_SAGOMAS_0;
+  if (!soCw) for (i = 0; i < n; i++) if (v[i].ini < 0 && v[i].n < 1 && !v[i].espera) v[i].espera = PLANO_SAGOMAS_0;
   if (!planoVale() && !homeFiltroTipo() && ajustes_cw_ligado() && n < MAX_FIL && !fil_oculta("continue_watching")
       && planoAchar(v, n, "continue_watching") < 0) {
     const int onde = n > 0 && !strcmp(v[0].chave, "last_session");
@@ -127,7 +146,7 @@ static int planoReservar(Fileira *v, int n) {
     v[onde].tipo = v[onde].tipoAuto = ajustes_cw_estilo() != 2 || homeNuv() ? FILEIRA_CONTINUE : FILEIRA_NORMAL;
     v[onde].espera = PLANO_SAGOMAS_0;
   }
-  if (!planoVale() || n < 1)
+  if (!soCw && (!planoVale() || n < 1))
     while (n < PLANO_FILAS_0) {
       memset(&v[n], 0, sizeof *v);
       v[n].ini = -1; v[n].escala = v[n].fator = 1.0f;
@@ -151,6 +170,10 @@ static int planoAdiar(Fileira *v, int n, const Fileira *velhas, int nVelhas, int
     if (!v[k].chave[0] || !strcmp(v[k].chave, "last_session") || planoAchar(velhas, nVelhas, v[k].chave) >= 0) continue;
     for (m = k + 1; m < n && seg < 0; m++) seg = planoAchar(velhas, nVelhas, v[m].chave);
     if (seg < 0 || filY[seg] >= NV_TELA_H || (!focoHero && seg <= foco.fileira)) continue;
+    // Casa (2026-12-29): the first Continue watching of a profile that never had the row goes in under the hero, the only time it moves
+    // the rows below. It used to wait for as long as the person stayed there, and meanwhile the list on disk was not saved either,
+    // so the next start had no place for it. Who had the row finds its place held (planoCw).
+    if (focoHero && planoCw == PLANO_CW_NAO && !strcmp(v[k].chave, "continue_watching")) continue;
     printf("[home] fileira espera a vez: %s\n", v[k].chave);
     memmove(v + k, v + k + 1, sizeof *v * (size_t)(n - k - 1));
     n--; k--;
@@ -188,7 +211,7 @@ static void planoSagomas(int r, float y, float cardY) {
     const float x = homeFileiraX(r, c) + xOffTipo(f->tipo);
     if (x > NV_TELA_W) break;
     if (x + w < 0.0f) continue;
-    gfx_esqueleto((GfxRect){ x, cardY, w, h }, f->estiloCol == FILEIRA_REDONDA || f->tipo == FILEIRA_REDONDA ? 0.5f : raioDe(w, h),
+    gfx_esqueleto((GfxRect){ x, cardY, w, h }, f->estiloCol == FILEIRA_REDONDA || f->tipo == FILEIRA_REDONDA || (f->tipo == FILEIRA_CANAIS && ajustes_canais_compactos()) ? 0.5f : raioDe(w, h),
                   NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f);
   }
 }

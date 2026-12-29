@@ -159,6 +159,17 @@ void metaprov_chave(char *dst, size_t n, const char *tipo, const char *id) {
            id ? id : "");
 }
 
+static const char *pulaEsp(const char *p);
+char *metaprov_logo_sem_pais(char *corpo, const char *base) {
+  char *p = corpo;
+  if (!corpo || !base || !strstr(base, "catalog.nuvio.tv") || strncmp(metaprov_idioma(), "pt", 2)) return corpo;
+  while ((p = strstr(p, "\"logo\"")) != NULL) {
+    if (*pulaEsp(p + 6) == ':') p[1] = 'L';
+    p += 6;
+  }
+  return corpo;
+}
+
 static const char *pulaEsp(const char *p) {
   while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
   return p;
@@ -266,8 +277,8 @@ static char *sondaCorpo(Sonda *s, int aspetta) {
   return c;
 }
 
-char *metaprov_meta_com(const char *tipo, const char *id, int seg_cine,
-                        MetaprovGet get, void *ctx, int *prov) {
+static char *metaDe(const char *tipo, const char *id, int seg_cine,
+                    MetaprovGet get, void *ctx, int *prov) {
   char url[400], *c;
   int st = 0, segN = seg_cine > 0 && seg_cine < METAPROV_NUVIO_S ? seg_cine
                                                                  : METAPROV_NUVIO_S;
@@ -329,6 +340,14 @@ char *metaprov_meta_com(const char *tipo, const char *id, int seg_cine,
     printf("[meta] %s/%s: Cinemeta\n", tipo, id);
   }
   return c;
+}
+
+char *metaprov_meta_com(const char *tipo, const char *id, int seg_cine,
+                        MetaprovGet get, void *ctx, int *prov) {
+  int p = -1;
+  char *c = metaDe(tipo, id, seg_cine, get, ctx, &p);
+  if (prov) *prov = p;
+  return p == METAPROV_NUVIO ? metaprov_logo_sem_pais(c, METAPROV_NUVIO_HOST) : c;
 }
 
 // Validate the entire response before either positive or negative caching.
@@ -442,7 +461,7 @@ char *metaprov_busca_com(const char *tipo, const char *termo, int seg_nuvio,
     c = get(url, seg_nuvio > 0 ? seg_nuvio : METAPROV_NUVIO_S, &st, ctx);
     if (c && metaprov_busca_valida(c)) {
       if (prov) *prov = METAPROV_NUVIO;
-      return c;
+      return metaprov_logo_sem_pais(c, METAPROV_NUVIO_HOST);
     }
     free(c);
     if (falhaDeRede(st)) nuvioPausar();

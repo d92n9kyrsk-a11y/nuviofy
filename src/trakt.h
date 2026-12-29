@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 int  trakt_carregar(const char *dirArte);   // 1 quando ha credencial
+int  trakt_ativo(void);   // Casa (2026-12-29): defined in trakt.c; detail.c asks it before playing, the prototype was missing in this branch
 
 // Builds the three headers that EVERY request to Trakt requires (token, api version
 // and the app key) in `cab`, which must have 4 positions: the

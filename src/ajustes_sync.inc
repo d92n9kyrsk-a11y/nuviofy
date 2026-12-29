@@ -179,7 +179,7 @@ static int ajustesExtrasAplicar(const char *json, const char *web) {
   if (valor[AJ_IDIOMA] == 0) idiomaEscolhido();
   else if (ajustes_idioma() != idiomaAntes && idiomaPosArranque && idiomaGancho)
     idiomaGancho(idiomaauto_codigo(ajustes_idioma()), IDA_PADRAO, 0);
-  txt_definir_fonte_interface((TxtFamilia)valor[AJ_FONTE_UI]);
+  ajFonteInterfaceAplicar();   // Casa (2026-12-29): one place decides it, Newflix included
   if (mudou) gravar();
   return mudou;
 }

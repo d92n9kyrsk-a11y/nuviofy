@@ -13,8 +13,9 @@
 static int perfil = 1;
 int perfis_ativo(void) { return perfil; }
 static struct { char nome[64]; char *txt; } disco[64];
-static int nd;
+static int nd, discoCheio;   // discoCheio: Casa (2026-12-29), every write is refused
 int dados_gravar(const char *nome, const char *c) {
+  if (discoCheio) return 0;
   for (int i = 0; i < nd; i++) if (!strcmp(disco[i].nome, nome)) { free(disco[i].txt); disco[i].txt = strdup(c); return 1; }
   snprintf(disco[nd].nome, sizeof disco[nd].nome, "%s", nome); disco[nd++].txt = strdup(c); return 1;
 }
@@ -26,6 +27,13 @@ int dados_apagar(const char *nome) {
   for (int i = 0; i < nd; i++) if (!strcmp(disco[i].nome, nome)) { free(disco[i].txt); disco[i].txt = NULL; }
   return 1;
 }
+// Casa (2026-12-28): called by selospacote.c since 18/12; without it this test had stopped linking.
+void sync_proteger_ajustes_locais(void);
+void sync_proteger_ajustes_locais(void) { }
+// Casa (2026-12-28): Reddit B81. bionic up to Android 11 opens tmpfile() only in /data/local/tmp, where an app cannot
+// write, so there it always fails: the packs must reach the disk without it. The linker sends every call here.
+FILE *__wrap_tmpfile(void);
+FILE *__wrap_tmpfile(void) { return NULL; }
 // Profile switch and new start-up: forgets the module's memory (reread from disk).
 extern void selospacote_iniciar(void);
 static void reiniciarPerfil(int p) { perfil = p; }
@@ -53,8 +61,60 @@ static void casa(const char *campos[], int nc, const char *esperado[], int ne) {
   for (int i = 0; i < ne; i++) assert(!strcmp(selospacote_filtro(ids[i])->nome, esperado[i]));
 }
 
+// Casa (2026-12-28): Reddit B81, "my JSON had disappeared after restarting the app". What was added must come back
+// from the disk with the same names, patterns and colours, and a disk that refuses must not be taken for a success.
+static void reinicioDoApp(void) {
+  static const char *ESTRANHO =
+    "{\"groups\":[{\"id\":\"g\",\"name\":\"Qualit\\u00e9 \\\"VF\\\"\"}],\"filters\":["
+    "{\"name\":\"a\\tb\\\\c\",\"pattern\":\"(?i)\\\\bmulti\\\\b\",\"tagColor\":\"#112233\"}]}";
+  const char *c[] = { "Film.MULTi.1080p.mkv" };
+  unsigned short ids[4];
+  char *grande;
+  size_t n, cap = 400000;
+  perfil = 4;
+  assert(selospacote_adicionar(ESTRANHO, "https://fr.invalid/badges.json") == SELOS_OK);
+  selospacote_recarregar();
+  assert(selospacote_n() == 1 && selospacote_da_tv(0) && selospacote_ativo() == 0);
+  assert(!strcmp(selospacote_nome(0), "Qualit\xc3\xa9 \"VF\"") && !strcmp(selospacote_url(0), "https://fr.invalid/badges.json"));
+  assert(selospacote_casar(c, 1, ids, 4) == 1);
+  assert(!strcmp(selospacote_filtro(ids[0])->nome, "a b\\c") && selospacote_filtro(ids[0])->temTag);
+  // a big one: the text grows well past the first block
+  assert((grande = malloc(cap)));
+  n = (size_t)snprintf(grande, cap, "{\"filters\":[");
+  for (int i = 0; i < 200; i++)
+    n += (size_t)snprintf(grande + n, cap - n, "%s{\"name\":\"F%d\",\"pattern\":\"zz%d\",\"imageURL\":\"https://i.invalid/%0900d.png\"}", i ? "," : "", i, i, i);
+  snprintf(grande + n, cap - n, "]}");
+  assert(selospacote_adicionar(grande, "https://grande.invalid/g.json") == SELOS_OK);
+  free(grande);
+  n = (size_t)selospacote_n_filtros(1);
+  selospacote_recarregar();
+  assert(selospacote_n() == 2 && n > 60 && (size_t)selospacote_n_filtros(1) == n);
+  assert(selospacote_remover(1) == 1 && selospacote_remover(0) == 1);
+  selospacote_recarregar();
+  assert(selospacote_n() == 0);
+  discoCheio = 1;
+  assert(selospacote_adicionar(ESTRANHO, "https://fr.invalid/badges.json") == SELOS_ERR_DISCO);
+  assert(selospacote_n() == 1 && selospacote_ativo() == 0);   // usable until the app closes
+  discoCheio = 0;
+  selospacote_recarregar();
+  assert(selospacote_n() == 0);
+  // the first of two is taken off while the disk refuses: the second one is not lost
+  assert(selospacote_adicionar(ESTRANHO, "https://um.invalid/1.json") == SELOS_OK);
+  assert(selospacote_adicionar(ESTRANHO, "https://dois.invalid/2.json") == SELOS_OK);
+  discoCheio = 1;
+  assert(selospacote_remover(0) == 1 && selospacote_n() == 1);
+  discoCheio = 0;
+  selospacote_recarregar();
+  { int achou = 0;
+    for (int i = 0; i < selospacote_n(); i++) achou |= !strcmp(selospacote_url(i), "https://dois.invalid/2.json");
+    assert(achou); }
+  while (selospacote_n()) assert(selospacote_remover(0) == 1);
+}
+
 int main(void) {
   char e[96];
+  reinicioDoApp();
+  perfil = 1;
   // ---- as 3 formas de JSON ----
   assert(selospacote_n() == 0 && selospacote_ativo() == -1);
   assert(selospacote_adicionar("nao e json", "https://a.invalid/x") == SELOS_ERR_JSON);

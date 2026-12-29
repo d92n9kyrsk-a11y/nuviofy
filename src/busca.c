@@ -61,6 +61,7 @@
 #include "ctxlista.h"
 #include "generocat.h"
 #include "addons.h"
+#include "badges.h"
 #include "detail.h"
 #include "vertudo.h"
 #include "plrui.h"
@@ -422,7 +423,8 @@ static void kbMontar(void) {
   int r, resto;
   kbTemLayout = idiomaCirilico();
   if (!kbTemLayout) layoutCir = 0;
-  kbCarregar(pagSim ? SIMBOLOS : layoutCir ? LAYOUT_CIRILICO : teclado_alfabeto());
+  if (ajustes_busca_grade()) pagSim = 0;   // Casa (2026-12-29): that page has no key for the signs, and its numbers end with 0
+  kbCarregar(pagSim ? SIMBOLOS : layoutCir ? LAYOUT_CIRILICO : ajustes_busca_grade() ? "abcdefghijklmnopqrstuvwxyz1234567890" : teclado_alfabeto());
   kbFil = (kbN + BU_KB_COLS - 1) / BU_KB_COLS;
   resto = kbN - (kbFil - 1) * BU_KB_COLS;
   for (r = 0; r < kbFil; r++) KB_COLUNAS[r] = (r == kbFil - 1) ? resto : BU_KB_COLS;
@@ -688,7 +690,9 @@ static Uint32 redePendDesde;
 static char   redePendTermo[BU_MAX_CONSULTA];
 static char   redeDisparado[BU_MAX_CONSULTA];   // ultimo termo entregue a desc_buscar
 // Casa (2026-12-28): 1 = the rows on screen are the ones montarSugestoes would make now.
+static int nbSugestoesUguali(void);
 static int popUguali(void) {
+  if (ajustes_busca_grade()) return nbSugestoesUguali();   // Casa (2026-12-29)
   int v[BU_MAX_POR_FIL], q = 0;
   for (int r = 0, nCat = cat_n_fileiras(); r < nCat && q < 2; r++) {
     const int n = sugestaoLinha(cat_fileira(r), v);
@@ -869,6 +873,15 @@ static int buPostiFissi(int r, int melhorIdx, int titoli, int persone) {
   if (persone) { buFilaPersone(r); n++; }
   return n;
 }
+static void buPedirPessoa(int q) {   // the filmography of person `q`, opened by app.c
+  memset(&pedidoP, 0, sizeof pedidoP);
+  pedidoP.tipo = SPOT_PESSOA; pedidoP.indice = pess[q].ref2; pedidoP.tmdb = pess[q].tmdb;
+  pedidoP.tituloTmdb = pess[q].tituloTmdb;
+  snprintf(pedidoP.tituloTipo, sizeof pedidoP.tituloTipo, "%s", pess[q].tituloTipo);
+  snprintf(pedidoP.nome, sizeof pedidoP.nome, "%s", pess[q].nome);
+  snprintf(pedidoP.arte, sizeof pedidoP.arte, "%s", pess[q].foto);
+  pedidoPessoa = 1;
+}
 // Is the text the name of one of the people found? The whole name, or the start of it once the surname has begun.
 static int buPersonaScritta(const char *alvo) {
   const size_t n = strlen(alvo);
@@ -888,6 +901,8 @@ static int buPersPosto(const char *alvo, int righe, int esatto) {
 }
 // TV: is there a place for the best result? Not when the only thing found is people, unless they are already standing under it.
 static int buPostoMigliore(int titoli) { return titoli || desc_buscando() || buPersVista >= 0; }
+
+#include "busca_newflix.inc"
 
 static void refiltrar(void) {
   char alvo[BU_MAX_CONSULTA * 2];
@@ -921,6 +936,7 @@ static void refiltrar(void) {
     filtroSel = BU_F_TUDO;   // Casa (2026-12-14): a new search starts unfiltered
     redePend = 0; nVelho = 0; redeDisparado[0] = 0; buMostrato = 0; buFocoPend = 0;
     if (genAtivo) genMontarGrade();
+    else if (ajustes_busca_grade()) nbMontarSugestoes();   // Casa (2026-12-29)
     else montarSugestoes();
     goto montado;
   }
@@ -1080,7 +1096,7 @@ static void refiltrar(void) {
   // first, which is the addon's own relevance. With no title matching the text (the addon matched on something else) that is
   // again the first title of the first row.
   for (int i = 0; i < nFil; i++) { fil[i].melhor = 0; fil[i].pessoas = 0; fil[i].filtro = 0; fil[i].grade = 0; fil[i].vago = 0; }
-  if (!ajustes_busca_estilo()) {
+  if (!buUnida()) {
     int br = -1, bc = 0, bp = -1, melhorIdx = -1, voto = 0;
     filtroSel = BU_F_TUDO;
     if (nFil > BU_MAX_FILEIRAS - 2) nFil = BU_MAX_FILEIRAS - 2;
@@ -1151,7 +1167,7 @@ static void refiltrar(void) {
     static char vistoTit[BU_MAX_FILEIRAS * BU_MAX_POR_FIL][160];
     const int cols = buGradeCols();
     int nPl = 0, pl, u;
-    if (filtroSel < 0 || filtroSel >= BU_F_N) filtroSel = BU_F_TUDO;
+    if (filtroSel < 0 || filtroSel >= BU_F_N || ajustes_busca_grade()) filtroSel = BU_F_TUDO;
     u = filtroSel != BU_F_TUDO;
     if (u && filtroMostrato != filtroSel) { buMigl[1] = 0; buMiglOk[1] = nFermo[1] = buViste[1] = 0; }   // Casa (2026-12-27): another page
     if (filtroSel != BU_F_PESSOAS)
@@ -1204,10 +1220,17 @@ static void refiltrar(void) {
         while (b < nPl - 1 && buGiaVisto(u, cols, cat_item(plano[b]))) b++;
       deciso = buScegli(u, buSegno(cat_item(plano[b])), pontos[b] > 400000);
       { const int v = plano[b]; memmove(&plano[1], &plano[0], (size_t)b * sizeof plano[0]); plano[0] = v; }
-      buTenerOrdine(plano + 1, nPl - 1, u, cols);
+      // Casa (2026-12-29): in the Newflix page the best result is the first of the grid.
+      { const int fora = !ajustes_busca_grade(); buTenerOrdine(plano + fora, nPl - fora, u, cols); }
     }
     montarPessoas(alvo);
     nFil = 0;
+    if (ajustes_busca_grade()) {
+      // Casa (2026-12-29): only the titles, the best one first; the people are in the list on the left. Until the first place is
+      // decided the page stays a skeleton, or the first poster would change under the eyes.
+      if (nPl > 0 && !deciso) { buMostrato = 0; goto montado; }
+      nbLinhas(plano, nPl);
+    } else
     // Nothing at all and no filter chosen: the empty state of the screen, as in the classic layout. With a filter chosen
     // the chips stay, or there would be no way back to "Tudo".
     if (!buTelefone()) {
@@ -1337,7 +1360,8 @@ montado:
   if (nFil == 0 && painel == 1) painel = genAtivo && sugestao ? 3 : 0;
   // Casa (2026-12-22): a page added to the genre grid leaves the posters already there as they are (no second fade).
   // Casa (2026-12-27): nor does a late answer: the rows on screen kept their places, and so do the focus and the pictures.
-  if (!(genSegue && genAtivo && sugestao) && !(seguito && filtroMostrato == filtroSel)) { memset(animRes, 0, sizeof animRes); memset(revRes, 0, sizeof revRes); }
+  if (!(genSegue && genAtivo && sugestao) && !(seguito && filtroMostrato == filtroSel) &&
+      !(ajustes_busca_grade() && sugestao && mesmaConsulta && !genNova)) { memset(animRes, 0, sizeof animRes); memset(revRes, 0, sizeof revRes); }
   if (!mesmaConsulta || genNova) {
     genNova = 0;
 #ifdef NV_TOUCH_UI
@@ -1351,6 +1375,7 @@ montado:
     buFocoPend = 0;
     if (nFil > 0 && painel == 0) { buscasrec_registrar(consulta); painel = 1; campoFoco = 0; }
   }
+  if (ajustes_busca_grade()) nbMontarLista();   // Casa (2026-12-29)
 }
 
 static float buPasso(void);
@@ -1793,6 +1818,7 @@ int busca_iniciar(void) {
   genFechar(); genFoco = genNova = 0;
   memset(genAnim, 0, sizeof genAnim); genAnimErro = 0.0f;
   genVistaSeguir(); genPadrao();
+  if (ajustes_busca_grade()) nbIniciar();   // Casa (2026-12-29)
   // "Do sistema" in the Teclado setting: opens the IME as soon as you enter the search.
   // Matches: on TV, Automatico keeps the app's keyboard; the system one only with OK on the field (campoOk). On the phone it keeps opening by itself.
   if (st_ime_disponivel() && st_teclado_modo() != 1 &&
@@ -1869,14 +1895,7 @@ static void abrirResultado(void) {
     }
     registrarConsulta();
     if (fil[focoRes.fileira].pessoas) {
-      int q = fil[focoRes.fileira].itens[focoRes.coluna];
-      memset(&pedidoP, 0, sizeof pedidoP);
-      pedidoP.tipo = SPOT_PESSOA; pedidoP.indice = pess[q].ref2; pedidoP.tmdb = pess[q].tmdb;
-      pedidoP.tituloTmdb = pess[q].tituloTmdb;
-      snprintf(pedidoP.tituloTipo, sizeof pedidoP.tituloTipo, "%s", pess[q].tituloTipo);
-      snprintf(pedidoP.nome, sizeof pedidoP.nome, "%s", pess[q].nome);
-      snprintf(pedidoP.arte, sizeof pedidoP.arte, "%s", pess[q].foto);
-      pedidoPessoa = 1;
+      buPedirPessoa(fil[focoRes.fileira].itens[focoRes.coluna]);
     } else pedido = buResolver(focoRes.fileira, focoRes.coluna);
   }
 }
@@ -1947,6 +1966,7 @@ static void busca_evento_(const SDL_Event *e) {
       Uint32 dur = ponteiro_ok_longo() ? NV_HOLD_MS : SDL_GetTicks() - okDesde;
       okPress = 0; okDesde = 0;
       if (okLongo) okLongo = 0;
+      else if (ajustes_busca_grade()) { if (dur >= NV_HOLD_MS) nbListaLongo(); else nbListaOk(); }   // Casa (2026-12-29)
       else if (dur >= NV_HOLD_MS) recentesRemover();
       else recentesAcionar();
     }
@@ -1965,10 +1985,27 @@ static void busca_evento_(const SDL_Event *e) {
     return;
   }
   if (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == SDLK_BACKSPACE) {
+    if (ajustes_busca_grade()) { if (!nbVoltar()) { registrarConsulta(); sair = 1; } return; }   // Casa (2026-12-29)
     if (genVoltar()) return;   // Casa (2026-12-22): grid -> pills -> start page
     // On the results, Back returns to the keyboard: it is the reverse of the movement that got there. Only from the keyboard does it close the screen.
     if (painel != 0) painel = 0;
     else { registrarConsulta(); sair = 1; }
+    return;
+  }
+
+  // Casa (2026-12-29): the page of the Newflix style has its own places and its own moves. A letter of a real keyboard types from
+  // the list too, as below.
+  if (ajustes_busca_grade()) {
+    const int letra = !(e->key.keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)) && e->key.keysym.scancode != NV_SCANCODE_BLUE &&
+                      ((k >= SDLK_a && k <= SDLK_z) || (k >= SDLK_0 && k <= SDLK_9) || k == SDLK_SPACE);
+    if (letra && painel != 1) {
+      if (nConsulta + 1 < BU_MAX_CONSULTA && (k != SDLK_SPACE || nConsulta)) {
+        char um[2] = { (char)k, 0 };
+        painel = 0; campoAcrescentar(um); refiltrar();
+      }
+      return;
+    }
+    nbEvento(k, e->key.repeat);
     return;
   }
 
@@ -2155,6 +2192,7 @@ static float buCartazW(void) {
 }
 // Casa (2026-12-14): how many posters fit side by side: the width of one line of the unified grid.
 static int buGradeCols(void) {
+  if (ajustes_busca_grade()) return NB_COLS;   // Casa (2026-12-29)
   float larg = BU_DIR - BU_RES_X, passo = buPasso(), vao = buTelefone() ? 22.0f : BU_LOC_VAO * gfx_poster_k();
   int cols = passo > 1.0f ? (int)((larg + vao + 0.5f) / passo) : 1;
   if (cols < 1) cols = 1;
@@ -2350,7 +2388,7 @@ static void busca_atualizar_(float dt, Uint32 agora) {
     spotpessoa_atualizar(agora);
     if (sugestao && !genAtivo && cat_n() != ultimoCat) {
       ultimoCat = cat_n();
-      if (nFil < 2) refiltrar();   // Casa (2026-12-27): with both rows there, a rebuild only blinked the posters
+      if (nFil < (ajustes_busca_grade() ? NB_SUG / NB_COLS : 2) && !popUguali()) refiltrar();   // Casa (2026-12-27): with both rows there, a rebuild only blinked the posters
     } }
   { char alvo[BU_MAX_CONSULTA * 2];
     static int ultimoRemoto = -1, ultimoChegou = -1;
@@ -2404,7 +2442,7 @@ static void busca_atualizar_(float dt, Uint32 agora) {
   else if (ctxhold_passo(&holdRes, agora, 1) && menuNoResultado()) ctxhold_cancelar(&holdRes);
   if (painel == 2 && okPress && !okLongo && segurar_venceu(agora, okDesde ? okDesde : 1, "busca recentes")) {
     okLongo = 1;
-    recentesRemover();
+    if (ajustes_busca_grade()) nbListaLongo(); else recentesRemover();   // Casa (2026-12-29)
   }
   if (painel != 2) { okPress = 0; okLongo = 0; }
   for (int i = 0; i < BU_REC_ITENS; i++) {
@@ -2413,6 +2451,7 @@ static void busca_atualizar_(float dt, Uint32 agora) {
                            alvo > animRec[i] ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
   }
 
+  if (ajustes_busca_grade()) { nbAtualizar(dt); return; }   // Casa (2026-12-29)
   // Scrolls only what is needed for the focused row to fit whole in the usable area: proportional scrolling by index would hide the first row before the user had reached it.
   if (painel == 1 && nFil > 0) {
     int r = focoRes.fileira;
@@ -3553,6 +3592,7 @@ void busca_aquecer(void) {
   static unsigned quadro;
   if (quadro++ % 12) return;
   TXT_INI();
+  if (ajustes_busca_grade()) { nbAquecer(); TXT_FIM(); return; }   // Casa (2026-12-29)
   cw = buCartazW();
   for (r = 0; r < nCat && linhas < 2; r++) {
     if ((n = sugestaoLinha(cat_fileira(r), itens)) < 3) continue;
@@ -3571,6 +3611,7 @@ static void busca_desenhar_(Uint32 agora) {
 #ifdef NV_TOUCH_UI
   if (buTelefone()) ponteiro_rolagem(toqueBuscaRolar);
 #endif
+  if (ajustes_busca_grade()) { nbDesenhar(agora); desenhaOndaVoz(agora); return; }   // Casa (2026-12-29)
   ajustes_ui_fundo();
   // The page .fundo in the mockup (black 70% at the top, 92% at 60%): the results and the keyboard read over the artwork without competing with it.
   { GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
@@ -3608,7 +3649,7 @@ int busca_teste_id(int k, char *dst, int cap) {
   return 0;
 }
 // How many of them have been seen: they may not move any more.
-int busca_teste_visti(void) { return sugestao ? 0 : buFermi(buPagina(), ajustes_busca_estilo() ? buGradeCols() : 0); }
+int busca_teste_visti(void) { return sugestao ? 0 : buFermi(buPagina(), buUnida() ? buGradeCols() : 0); }
 // The vertical place of the people row (-1 = none): the same for the whole search.
 int busca_teste_persone(void) {
   for (int i = 0; i < nFil; i++) if (fil[i].pessoas) return (int)filTopo(i);

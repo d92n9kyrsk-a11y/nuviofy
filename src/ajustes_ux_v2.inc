@@ -123,7 +123,7 @@ static void aj2ChipsMedir(void) {
   const float livre = AJ2_MENU_W - 2 * AJ2_MENU_PAD, vao = 10.0f;
   float nat[3];
   int k, a, c, achou = 0;
-  if (aj2Chips.pronto && aj2Chips.idioma == ajustes_idioma() && aj2Chips.fonte == valor[AJ_FONTE_UI]) return;
+  if (aj2Chips.pronto && aj2Chips.idioma == ajustes_idioma() && aj2Chips.fonte == (int)txt_fonte_interface()) return;
   for (k = 0; k < 3 && !achou; k++) {
     for (c = 0; c < 3; c++) nat[c] = aj2ChipNatural(c, E[k]);
     for (a = 0; a < 4 && !achou; a++) {
@@ -153,7 +153,7 @@ static void aj2ChipsMedir(void) {
     }
   }
   for (c = 0; c < 3; c++) uxChipLinha[c] = aj2Chips.lin[c];
-  aj2Chips.idioma = ajustes_idioma(); aj2Chips.fonte = valor[AJ_FONTE_UI]; aj2Chips.pronto = 1;
+  aj2Chips.idioma = ajustes_idioma(); aj2Chips.fonte = (int)txt_fonte_interface(); aj2Chips.pronto = 1;
 }
 // Altura do cabecalho do indice (as pilulas e o fio), que empurra a lista.
 static float aj2ChipsTopo(void) {

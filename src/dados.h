@@ -38,6 +38,19 @@ int dados_gravar(const char *nome, const char *conteudo);
 // User data still goes through dados_gravar.
 int dados_gravar_leve(const char *nome, const char *conteudo);
 
+// Casa (2026-12-29): dados_gravar for the DRAWING THREAD. Android only (elsewhere it is dados_gravar): the content is
+// copied and a worker writes it, so a slow flash no longer freezes the screen. 1 = written or queued. A newer content
+// for the same name replaces the one still waiting; dados_ler and dados_apagar already see the queued one. Every
+// write of a given file must go through the same function. For the files written on the way out of the player.
+#if defined(NV_ANDROID) || defined(NV_DADOS_FUNDO_TESTE)
+int dados_gravar_fundo(const char *nome, const char *conteudo);
+// Waits until everything queued above is on disk: going to background and exit, when the process may be killed.
+void dados_esperar_fundo(void);
+#else
+#define dados_gravar_fundo dados_gravar
+#define dados_esperar_fundo() ((void)0)
+#endif
+
 // Reads `nome` whole into a new NUL-terminated buffer (freed by the caller).
 char *dados_ler(const char *nome);
 

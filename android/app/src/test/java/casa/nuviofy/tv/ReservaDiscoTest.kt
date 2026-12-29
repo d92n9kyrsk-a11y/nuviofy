@@ -14,8 +14,11 @@ class ReservaDiscoTest {
     private fun mb(n: Long) = n shl 20
     private val pasta = java.nio.file.Files.createTempDirectory("reserva").toFile()
 
+    private fun arquivos() = pasta.listFiles { f -> f.name.startsWith("leitura-adiante") }!!.toList()
+
     @After fun limpar() {
         while (ReservaNativa.capacidade() > 0) ReservaNativa.devolver()
+        ReservaNativa.esperarFaxina()
         pasta.deleteRecursively()
         ReservaNativa.pastaDisco = null
     }
@@ -56,7 +59,8 @@ class ReservaDiscoTest {
         val volta = ByteArray(100_000)
         assertTrue(ReservaNativa.ler(disco, 0, volta, 0, 100_000))
         assertArrayEquals(dados, volta)
-        assertTrue(java.io.File(pasta, "leitura-adiante.bin").exists())
+        ReservaNativa.esperarFaxina()   // the first session's file goes, this one stays
+        assertEquals(1, arquivos().size)
 
         // A returned memory slot is handed out again before the free disk slots.
         ReservaNativa.soltar(mem[3])
@@ -66,7 +70,9 @@ class ReservaDiscoTest {
         assertFalse(ReservaNativa.escrever(disco, 0, dados, 0, 10))
         ReservaNativa.devolver()
         assertEquals(0, ReservaNativa.capacidade())
-        assertFalse(java.io.File(pasta, "leitura-adiante.bin").exists())
+        ReservaNativa.esperarFaxina()
+        assertEquals(0, arquivos().size)
+        assertEquals(0L, ReservaNativa.discoAApagar())
     }
 
     @Test fun arquivoDeixadoPorProcessoMortoSai() {
@@ -75,7 +81,29 @@ class ReservaDiscoTest {
         ReservaNativa.liberarMem = {}
         ReservaNativa.pastaDisco = pasta
         assertTrue(ReservaNativa.obter(8, 0))
+        ReservaNativa.esperarFaxina()
         assertFalse(velho.exists())
+    }
+
+    // Casa (2026-12-29): Back, then another film at once: the first film's file is deleted while the second one plays.
+    @Test fun filmeNovoSubitoDepoisNaoPerdeOArquivo() {
+        ReservaNativa.alocar = { ByteBuffer.allocate(it) }
+        ReservaNativa.liberarMem = {}
+        ReservaNativa.pastaDisco = pasta
+        val dados = ByteArray(50_000) { (it * 7).toByte() }
+        repeat(50) {
+            assertTrue(ReservaNativa.obter(8, 8))
+            val v = (0 until 9).map { ReservaNativa.tomar()!! }.last()
+            assertTrue(ReservaNativa.escrever(v, 0, dados, 0, dados.size))
+            val volta = ByteArray(dados.size)
+            assertTrue(ReservaNativa.ler(v, 0, volta, 0, volta.size))
+            assertArrayEquals(dados, volta)
+            ReservaNativa.devolver()
+            assertEquals(0, ReservaNativa.capacidade())
+            assertFalse(ReservaNativa.escrever(v, 0, dados, 0, 10))
+        }
+        ReservaNativa.esperarFaxina()
+        assertEquals(0, arquivos().size)
     }
 
     @Test fun soDiscoQuandoAMemoriaNaoChega() {

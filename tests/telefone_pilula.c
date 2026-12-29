@@ -16,6 +16,9 @@ float gfx_escala_ui(void) { return 1.0f; }
 static int retrato(void) { return layout_modo_mobile() && NV_LAYOUT_REAL_H > NV_LAYOUT_REAL_W; }
 int ajustes_home_layout(void) { return lay; }
 int ajustes_home_nuviofy(void) { return nuviofy; }
+int ajustes_barra_essencial(void) { return 0; }   // Casa (2026-12-29)
+int ajustes_barra_casa(void) { return nuviofy; }
+int ajustes_barra_opera(void) { return ajustes_home_opera(); }
 int ajustes_menu_topo(void) { return nuviofy && !semBarra && lay != HOME_LAYOUT_DINAMICA && !retrato(); }
 int ajustes_nuv_sem_barra(void) { return nuviofy && semBarra && lay != HOME_LAYOUT_DINAMICA && !retrato(); }
 int ajustes_rail_recolhida(void) { return retrato() || ajustes_nuv_sem_barra(); }

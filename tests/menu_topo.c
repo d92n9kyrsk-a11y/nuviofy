@@ -1,9 +1,11 @@
 // #461: menu on the top bar. The rail disappears (the content uses the full width) and the
 // arrows turn: LEFT/RIGHT move through the items, DOWN gives the focus back to the content,
 // UP does nothing, OK chooses, Back closes. Off, the rail comes back.
+// Casa (2026-12-29): OK opens the page and the focus STAYS on the bar; only DOWN (or Back) goes into the page.
 #include "ajustes.h"
 #include "layout.h"
 #include "menu.h"
+#include "ponteiro.h"
 #include "text.h"
 #include "biblioteca.h"
 #include "agendaui.h"
@@ -14,6 +16,7 @@
 #include "sistexto.h"
 #include <SDL2/SDL.h>
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <unistd.h>
 #include "nvtmp.h"
@@ -28,6 +31,20 @@ static SDL_Event evento(SDL_Keycode k) {
 static void tecla(SDL_Keycode k) {
   SDL_Event e = evento(k);
   menu_evento(&e);
+}
+static void solta(SDL_Keycode k) {
+  SDL_Event e = evento(k);
+  e.type = SDL_KEYUP;
+  menu_evento(&e);
+}
+// Casa (2026-12-29): one click of the mouse / one tap, through the real pointer: no target registered, so it is a plain OK.
+static void clique(void) {
+  SDL_Event e;
+  SDL_memset(&e, 0, sizeof e);
+  e.type = SDL_MOUSEBUTTONDOWN; e.button.button = SDL_BUTTON_LEFT; e.button.x = 960; e.button.y = 60;
+  ponteiro_evento(&e, menu_evento);
+  e.type = SDL_MOUSEBUTTONUP;
+  ponteiro_evento(&e, menu_evento);
 }
 static void agendaTecla(SDL_Keycode k) {
   SDL_Event e = evento(k);
@@ -81,6 +98,41 @@ int main(void) {
   tecla(SDLK_RIGHT); tecla(SDLK_LEFT); tecla(SDLK_RETURN);
   assert(menu_escolheu() && menu_destino() == MENU_EXPLORAR);
 
+  // Casa (2026-12-29), Reddit Ace_f_Hz: "I want to stay there on press of ok and only if I press down I come down".
+  assert(menu_aberto() && menu_mudou_destino());
+  tecla(SDLK_RETURN);                         // the page already open: nothing changes, the focus stays
+  assert(menu_aberto() && !menu_mudou_destino() && menu_destino() == MENU_EXPLORAR);
+  menu_escolheu();
+  tecla(SDLK_LEFT); tecla(SDLK_RETURN);       // the next choice starts from the pill just chosen
+  assert(menu_aberto() && menu_mudou_destino() && menu_destino() == MENU_INICIO && menu_destino_anterior() == MENU_EXPLORAR);
+  menu_escolheu();
+  tecla(SDLK_RIGHT); tecla(SDLK_RETURN); tecla(SDLK_DOWN);   // DOWN enters the page just opened
+  assert(!menu_aberto() && menu_destino() == MENU_EXPLORAR);
+  abrir(MENU_INICIO);
+  tecla(SDLK_RIGHT); tecla(SDLK_RETURN); tecla(SDLK_ESCAPE); // Back too: the page has the keys, and the next Back is its own
+  assert(!menu_aberto() && menu_destino() == MENU_EXPLORAR && menu_escolheu() && menu_mudou_destino());
+
+  // Search: a short OK opens the page on release and the focus stays; held, quick search opens and the bar gives way.
+  abrir(MENU_BUSCAR);
+  menu_definir_destino(MENU_INICIO);
+  tecla(SDLK_RETURN);
+  assert(menu_aberto() && !menu_escolheu());
+  solta(SDLK_RETURN);
+  assert(menu_aberto() && menu_escolheu() && menu_destino() == MENU_BUSCAR);
+  abrir(MENU_BUSCAR);
+  tecla(SDLK_RETURN);
+  menu_atualizar(0.016f, SDL_GetTicks() + 5000);
+  assert(!menu_aberto() && menu_pediu_spotlight());
+  solta(SDLK_RETURN);
+  assert(!menu_aberto() && !menu_escolheu());
+
+  // A finger or the mouse touches the page directly: there the bar still closes with the choice, or the first touch on
+  // the page would only close it.
+  abrir(MENU_INICIO);
+  tecla(SDLK_RIGHT);
+  clique();
+  assert(!menu_aberto() && menu_escolheu() && menu_destino() == MENU_EXPLORAR);
+
   abrir(MENU_INICIO);
   tecla(SDLK_RIGHT); tecla(SDLK_DOWN);        // down goes back to the content
   assert(!menu_aberto() && !menu_escolheu() && menu_destino() == MENU_INICIO);
@@ -89,6 +141,27 @@ int main(void) {
   // Casa (2026-12-27): R85, the profile circle is the last one on the RIGHT, and OK opens its small menu.
   tecla(SDLK_LEFT); tecla(SDLK_LEFT); tecla(SDLK_RETURN);   // nothing to the left of Home
   assert(menu_escolheu() && !menu_pediu_trocar() && menu_destino() == MENU_INICIO);
+  // Casa (2026-12-29): on the circle no entry of the bar looks chosen: neither the page's mark nor the glass lens, which went
+  // back across the whole bar to the open page. LEFT returns to the last entry, from there and not from Home.
+  { static const int paginas[] = { MENU_INICIO, MENU_EXPLORAR, MENU_AJUSTES };
+    for (int j = 0; j < 3; j++) {
+      MenuTopoGeo g;
+      int k, sel = -1;
+      abrir(paginas[j]); assentar(); menu_topo_geo(&g);
+      for (k = 0; k < g.n; k++) if (fabsf(g.x[k] - g.sel[0]) < 1.0f) sel = k;
+      assert(sel >= 0 && g.sel[2] > 0.99f && g.lente == sel);
+      for (int i = 0; i < 20; i++) tecla(SDLK_RIGHT);
+      menu_topo_geo(&g); assert(g.lente < 0);               // at once: it never sets off for the page
+      assentar(); menu_topo_geo(&g);
+      assert(g.sel[2] < 0.01f && g.foc[2] < 0.01f && g.lente < 0);
+      for (k = 0; k < g.n; k++) assert(g.foco[k] < 0.01f);
+      tecla(SDLK_LEFT); menu_atualizar(0.016f, 0); menu_topo_geo(&g);
+      assert(g.lente == g.n - 1 && fabsf(g.foc[0] - g.x[g.n - 1]) < 1.0f);
+      assentar(); menu_topo_geo(&g);
+      assert(g.foco[g.n - 1] > 0.99f && g.sel[2] > 0.99f && fabsf(g.sel[0] - g.x[sel]) < 1.0f);
+      tecla(SDLK_RIGHT); tecla(SDLK_DOWN); assentar(); menu_topo_geo(&g);   // out of the bar: the page's mark is back
+      assert(!menu_aberto() && g.sel[2] > 0.99f && g.lente == sel);
+    } }
   abrir(MENU_INICIO);
   for (int i = 0; i < 20; i++) tecla(SDLK_RIGHT);
   tecla(SDLK_RETURN);
@@ -122,6 +195,15 @@ int main(void) {
   // In Dynamic the option does not apply: its pill is already the top.
   gravar("homeLayoutLocal 2\nmodernSidebar 0\nmenuTopoLocal 1\nbarraTopoLocal 0\n");
   assert(!ajustes_menu_topo());
+
+  // Casa (2026-12-29): the side panel covers the page: there OK still closes it.
+  gravar("homeLayoutLocal 4\nmodernSidebar 0\nbarraTopoLocal 1\n");
+  menu_fechar(); assentar(); menu_escolheu(); menu_mudou_destino(); menu_definir_destino(MENU_INICIO);
+  menu_abrir();
+  assert(menu_aberto() && menu_lateral_aberto());
+  tecla(SDLK_DOWN); tecla(SDLK_RETURN);
+  assert(!menu_aberto() && menu_escolheu());
+  assentar(); menu_mudou_destino(); menu_definir_destino(MENU_INICIO);
 
   // Off again: no bar.
   gravar("homeLayoutLocal 4\nmodernSidebar 0\nbarraTopoLocal 1\n");

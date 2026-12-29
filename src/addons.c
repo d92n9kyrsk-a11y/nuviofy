@@ -263,7 +263,8 @@ static char progChaveEx[ADD_EXTRA_MAX][FONTEFALHA_CHAVE];
 // Goes up on each progMarcar/progMarcarEx: the sheet watches and re-evaluates the tabs even
 // when a part ended with no sources (0 or a failure do not generate an Arrival).
 static _Atomic unsigned progRev;
-static Chegada progFila[ADD_MAX * 2 + ADD_EXTRA_MAX];
+#define PROG_FILA_MAX (ADD_MAX * 2 + ADD_EXTRA_MAX + 3)   // + 3: one arrival for each quiet origin (progPublicarMuda)
+static Chegada progFila[PROG_FILA_MAX];
 static int progN;
 static int progLigado, progPublicou, progExtraPublicou;
 // WHAT HAS ALREADY BEEN PUBLISHED IN THIS SEARCH, in arrival order (blocker 2.0.3, the
@@ -274,7 +275,7 @@ static int progLigado, progPublicou, progExtraPublicou;
 // then "+2 de MegaEmbed (lista com 2)" and the automatic choice picking from 2. Only the UI
 // thread touches it here (progDrenar, buscarPedido, progLimpar). Cost: a copy of the sources
 // while the search lasts; progLimpar releases it at the end.
-static Chegada progPub[ADD_MAX * 2 + ADD_EXTRA_MAX];
+static Chegada progPub[PROG_FILA_MAX];
 static int progPubN;
 static Uint32 progInicio;
 
@@ -359,6 +360,23 @@ static void progMarcarEx(int k, const char *nome, const char *id, const Stream *
   if (nome) snprintf(progNomeEx[k], sizeof progNomeEx[k], "%s", nome);
   if (chave[0]) snprintf(progChaveEx[k], sizeof progChaveEx[k], "%s", chave);
   if (copia && progN < (int)(sizeof progFila / sizeof *progFila)) {
+    progFila[progN].idx = ADD_MAX + k; progFila[progN].a = copia; progFila[progN].n = n;
+    progN++; copia = NULL;
+  }
+  pthread_mutex_unlock(&progTrava);
+  free(copia);
+}
+
+// Casa (2026-12-28): an origin without progress rows (the Plex server) shows its sources as soon as it ends, like the
+// scrapers do. They used to wait for the slowest extra origin, which is now the spare one (Xtream films).
+static void progPublicarMuda(int k, const Stream *a, int n) {
+  Stream *copia = a && n > 0 ? malloc(sizeof(Stream) * (size_t)n) : NULL;
+  if (!copia) return;
+  memcpy(copia, a, sizeof(Stream) * (size_t)n);
+  stream_preparar_dica_p2p(copia, n);
+  atomic_fetch_add(&progRev, 1);
+  pthread_mutex_lock(&progTrava);
+  if (progN < PROG_FILA_MAX) {
     progFila[progN].idx = ADD_MAX + k; progFila[progN].a = copia; progFila[progN].n = n;
     progN++; copia = NULL;
   }
@@ -856,7 +874,7 @@ AddEstado addons_estado(void) {
 // On the UI thread. A search response that is no longer the one on screen (a new request in the
 // queue, account/profile switched) is thrown away here, without ever reaching the list.
 static void progDrenar(void) {
-  static Chegada local[ADD_MAX * 2 + ADD_EXTRA_MAX]; // only the UI thread drains
+  static Chegada local[PROG_FILA_MAX]; // only the UI thread drains
   int q, k;
   if (!progLigado) return;
   pthread_mutex_lock(&progTrava);
@@ -909,6 +927,11 @@ int addons_busca_parcial(void) {
 }
 
 unsigned addons_parcial_rev(void) { return atomic_load(&progRev); }
+
+// Casa (2026-12-28): what the on-screen search still waits for, the spare origin left out: the add-ons (1) plus one for
+// each other extra origin. There is one such search at a time (fioVivo).
+static atomic_int progNormais;
+int addons_so_falta_reserva(void) { return addons_busca_parcial() && atomic_load(&progNormais) <= 0; }
 
 unsigned addons_busca_ms(void) {
   return addons_busca_parcial() ? SDL_GetTicks() - progInicio : 0;
@@ -2983,13 +3006,15 @@ static void segundaChance(Consulta *c, int fios) {
 // compiling on its own in the tests. It runs on its own thread AT THE SAME TIME as the add-ons; each scraper enters the
 // sheet as one more origin (progMarcarEx), and the final list adds its sources after those of the add-ons, with the
 // scraper's name as the provider.
-// Up to two origins (the Nuvio plugins and the Plex server matched by IMDb/TMDB), each on its own thread: the fast Plex
+// Up to three origins (the Nuvio plugins, the Xtream films and the Plex server matched by IMDb/TMDB), each on its own thread: the fast Plex
 // query does not wait for the scrapers, and the scrapers do not hold up the server's sources. The lists add up in registration order.
-#define ORIGENS_EXTRA_MAX 2
+#define ORIGENS_EXTRA_MAX 3
 static OrigemExtra origensExtra[ORIGENS_EXTRA_MAX];
 static int (*origensExtraAtiva[ORIGENS_EXTRA_MAX])(void);
 static OrigemPreparoOps origensExtraPreparo[ORIGENS_EXTRA_MAX];
 static int nOrigensExtra;
+static OrigemExtra origemReserva;   // Casa (2026-12-28): see addons_origem_extra_de_reserva
+void addons_origem_extra_de_reserva(OrigemExtra f) { origemReserva = f; }
 void addons_definir_origem_extra(OrigemExtra f, int (*ativa)(void)) {
   int i;
   if (!f) return;
@@ -3028,6 +3053,7 @@ typedef struct {
   PedidoExtra *pai;
   OrigemExtra f;
   Stream *l; int n, indice;
+  _Atomic int avisou;   // it told of its parts: they are on the sheet already
   // Callbacks from distinct scrapers write distinct lines; the final read happens only after the origin finishes and joins its workers.
   char chaves[ADD_EXTRA_MAX][FONTEFALHA_CHAVE];
 } UmaOrigem;
@@ -3040,6 +3066,7 @@ static void avisoExtra(void *u, int k, const char *nome, const char *id,
   UmaOrigem *o = u;
   PedidoExtra *p = o->pai;
   if (cancelaExtra(p)) return;
+  atomic_store(&o->avisou, 1);
   if (fontes && n > 0 && k >= 0 && k < ADD_EXTRA_MAX) {
     const Stream *s = fontes;
     if (s->addonChave[0]) snprintf(o->chaves[k], sizeof o->chaves[k], "%s", s->addonChave);
@@ -3073,7 +3100,16 @@ static void *fioUmaOrigem(void *u) {
       for (int k = 0; k < ADD_EXTRA_MAX; k++)
         if (!strcmp(o->l[i].addonChave, o->chaves[k])) { ordem = k; break; }
     o->l[i].addonOrdem = ADD_MAX + ordem;
+    o->l[i].reserva = o->f == origemReserva;
   }
+  if (o->f != origemReserva && o->pai->progresso) {
+    if (o->n > 0 && !atomic_load(&o->avisou) && !cancelaExtra(o->pai) && nv_perfil_sessao_travar(o->pai->sessao)) {
+      progPublicarMuda(o->indice, o->l, o->n);
+      nv_perfil_sessao_destravar();
+    }
+    atomic_fetch_sub(&progNormais, 1);   // after publishing: whoever sees zero finds the sources in the queue
+  }
+  if (o->f == origemReserva) return NULL;   // Casa (2026-12-28): no film in the account is the normal answer, not a failure
   // ponytail: zero can also be a failure without callbacks (Plex/TMDB).
   // Do not cache until the origins can tell a failure from an empty response.
   if (o->n <= 0) atomic_store(&o->pai->incompleta, 1);
@@ -3087,7 +3123,7 @@ static void *fioExtra(void *u) {
   memset(o, 0, sizeof o);
   for (i = 0; i < nOrigensExtra; i++) {
     vivo[i] = 0;
-    if (!origemExtraViva(i)) continue;
+    if (!origemExtraViva(i)) { if (origensExtra[i] != origemReserva && p->progresso) atomic_fetch_sub(&progNormais, 1); continue; }
     o[i].pai = p; o[i].f = origensExtra[i]; o[i].indice = i;
     // A ultima origem roda neste fio; as anteriores em fios proprios.
     if (i + 1 < nOrigensExtra) {
@@ -3145,6 +3181,7 @@ static int consultar(const char *id, const char *tipo, const char *base, int fio
   memset(&extra, 0, sizeof extra);
   if (!(base && *base) && addons_origem_extra_ativa()) {
     pthread_attr_t a;
+    if (progresso) for (i = 0; i < nOrigensExtra; i++) if (origensExtra[i] != origemReserva) atomic_fetch_add(&progNormais, 1);
     extra.id = id; extra.tipo = tipo; extra.cancelado = cancelado; extra.ctx = ctx;
     extra.progresso = progresso; extra.sessao = sessao;
     pthread_attr_init(&a);
@@ -3154,6 +3191,7 @@ static int consultar(const char *id, const char *tipo, const char *base, int fio
     if (!temExtra) fioExtra(&extra);
   }
   if (c.nOrigens <= 0) {
+    if (progresso) atomic_fetch_sub(&progNormais, 1);
     if (temExtra) pthread_join(fioEx, NULL);
     if (rs) rs->extraIncompleta = extra.pendentes != 0 || extra.incompleta;
     free(c.origens);
@@ -3296,6 +3334,7 @@ static int consultar(const char *id, const char *tipo, const char *base, int fio
   free(c.baldes); free(c.origens);
   pthread_mutex_destroy(&c.trava);
   pthread_mutex_destroy(&arm.trava);
+  if (progresso) atomic_fetch_sub(&progNormais, 1);
   if (temExtra) pthread_join(fioEx, NULL);
   if (rs) rs->extraIncompleta = extra.pendentes != 0 || extra.incompleta;
   if (progresso) addonstats_salvar();
@@ -3543,7 +3582,8 @@ static void *fioExtraCapturado(void *u) {
                                 cancelaConsultaCapturada, o->pai,
                                 avisoExtraCapturado, o, &o->fontes);
   debrid_contexto_sair();
-  if (o->n < 0 || (o->n > 0 && !o->fontes) || atomic_load(&o->pendentes) ||
+  int reserva = o->origem->origem == origemReserva;   // Casa (2026-12-28): a spare origin that fails must not discard the others
+  if ((!reserva && (o->n < 0 || (o->n > 0 && !o->fontes))) || atomic_load(&o->pendentes) ||
       cancelaConsultaCapturada(o->pai)) atomic_store(&o->incompleta, 1);
   for (int i = 0; o->fontes && i < o->n; i++) {
     int ordem = o->origem->ordem;
@@ -3552,6 +3592,7 @@ static void *fioExtraCapturado(void *u) {
       for (int k = 0; k < ADD_EXTRA_MAX; k++)
         if (!strcmp(o->fontes[i].addonChave, o->chaves[k])) { ordem = k; break; }
     o->fontes[i].addonOrdem = ADD_MAX + ordem;
+    o->fontes[i].reserva = (unsigned char)reserva;
   }
   return NULL;
 }
@@ -3792,6 +3833,7 @@ static void dispararBusca(void) {
   progLigado = alvoVod();
   progPublicou = 0; progExtraPublicou = 0;
   progInicio = SDL_GetTicks();
+  atomic_store(&progNormais, 1);
   addons_capturar_escopo(&fioEscopo);
   snprintf(fioBase, sizeof fioBase, "%s", alvoBase);
   alvoBase[0] = 0;   // consumed: the origin belongs to the request, not to the session

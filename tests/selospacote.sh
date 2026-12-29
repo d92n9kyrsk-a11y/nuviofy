@@ -7,6 +7,6 @@ set -eu
 cd "$(dirname "$0")/.."
 out="${TMPDIR:-/tmp}/nuvio-selospacote"
 cc src/regexjs.c src/selospacote.c tests/selospacote.c -Isrc -o "$out" \
-  -O1 -g -Wall -Wextra -fsanitize=address,undefined
+  -O1 -g -Wall -Wextra -fsanitize=address,undefined -Wl,--wrap=tmpfile
 "$out"
 rm -f "$out"

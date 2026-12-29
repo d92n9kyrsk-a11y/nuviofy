@@ -185,6 +185,7 @@ int   cat_completar_sinopse(int i, const char *im, const char *si, const char *t
 int cat_completar_basico(int i, const CatItem *c) { (void)i; (void)c; return 0; }
 int   cat_aplicar_localizado(int i, const char *im, const char *ti, const char *si, const char *lo, const char *fu) { (void)i; (void)im; (void)ti; (void)si; (void)lo; (void)fu; return 0; }
 int   ajustes_tmdb_basico(void)            { return 0; }
+int   ajustes_titulo_original(void)        { return 0; }   // Casa (2026-12-29)
 int   ajustes_fundo_addon(void)              { return 0; }
 int   ajustes_logo_addon(void)               { return 0; }
 int   ajustes_tmdb_arte(void)              { return 0; }

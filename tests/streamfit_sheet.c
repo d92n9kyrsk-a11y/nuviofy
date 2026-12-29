@@ -84,6 +84,8 @@ static const char *qualidadeTeste = "Automatica";
 static int prioridadeTeste;
 const char *ajustes_qualidade(void) { return qualidadeTeste; }
 int ajustes_fonte_texto_addon(void) { return 0; }
+int ajustes_fonte_classica(void) { return 0; }   // Casa (2026-12-29)
+int ajustes_fonte_compacta(void) { return 0; }   // Casa (2026-12-29)
 int ajustes_fonte_grupo_idioma(void) { return 0; }   // Casa (2026-12-18)
 // Externals that the build/automatic path pulls since #402/#409: without a stub,
 // dynamic_lookup leaves them NULL and the sheet dies before the first assert. The

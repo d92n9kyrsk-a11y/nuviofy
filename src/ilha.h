@@ -347,5 +347,8 @@ void  ilha_corpo(float w, float h, IlhaCorpo corpo, void *u);
 float ilha_corpo_t(void);
 // Call right after ilha_corpo: this body (and its exit) without the falling shadow.
 void  ilha_corpo_sem_sombra(void);
+// Casa (2026-12-29): the same, a dark veil over the glass (0 to 1), under the clock and under the body: the classic list of
+// the sources is made of words, over the bare glass they cannot be read. As PlrIlhaPedido.opaco. Off at every ilha_corpo.
+void  ilha_corpo_opaco(float opaco);
 
 #endif

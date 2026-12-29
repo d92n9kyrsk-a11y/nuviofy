@@ -72,6 +72,8 @@ typedef struct {
   // Casa (2026-12-27): too heavy for the connection or over the size limit. Counts only with a level above: between two
   // sources equally sure of the audio the light one goes first, whatever their services and add-ons.
   int pesada;
+  // Casa (2026-12-28): a spare source (Stream.reserva): it gets a turn only when no other one is left and the search is over.
+  int reserva;
 } FonteFalhaCandidata;
 typedef struct { int indice, servico, candidata; } FonteFalhaRota;
 enum { FONTEFALHA_FIM = 0, FONTEFALHA_PROXIMA = 1, FONTEFALHA_ESPERAR = 2 };

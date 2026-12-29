@@ -124,6 +124,7 @@ static int addonsCedo;   // PRONTO_PUBLICAR/PRONTO_LER, ver fioPronto
 // to the main thread after this publication; running keeps the count in the cycle itself and does not
 // read it again while it is being consumed.
 static int progressoCedo;
+static NvPerfilSessao progressoOk;   // main thread only: session + 1 whose progress arrived and was applied
 static int progressoAplicadoCedo; // main thread only: re-evaluate if the account settings change
 // Order and collections do not depend on the progress or the uploads of this cycle. The two bodies stop
 // belonging to the thread after this gate; no push reads them. Home readiness is distinct from the full
@@ -1715,6 +1716,7 @@ void sync_passo(unsigned agoraMs) {
   if (PRONTO_LER(progressoCedo)) {
     __atomic_store_n(&progressoCedo, 0, __ATOMIC_RELAXED);
     if (perfilDoCicloAtual()) {
+      progressoOk = sessaoDoCiclo + 1;
       if (syncprog_aplicar(NULL) > 0) {
         progressoAplicadoCedo = 1;
         desc_refazer_continuar();
@@ -2417,6 +2419,8 @@ int sync_home_fontes_prontas(void) {
          PRONTO_LER(estruturaPerfilAplicado) == perfis_ativo() &&
          nv_perfil_sessao_atual(PRONTO_LER(estruturaSessaoAplicada));
 }
+
+int sync_continuar_pronto(void) { return sync_perfil_pronto() && progressoOk == nv_perfil_sessao_ler() + 1; }
 
 // Casa (21/12/2026): R44. The blob is replaced by the sync thread under the profile-session lock; the copy is taken
 // under the same lock and only when it belongs to the active profile.

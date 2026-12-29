@@ -102,6 +102,19 @@ int ptv_gpu_fraca(const char *r) {
   return 0;
 }
 
+int ptv_gpu_modesta(const char *r) {
+  static const char *const m[] = { "Mali-G31", "Mali-G51", "Mali-G52", "PowerVR Rogue GE8", NULL };
+  int i;
+  if (!r) return 0;
+  if (ptv_gpu_fraca(r)) return 1;
+  for (i = 0; m[i]; i++) {
+    const char *p = strstr(r, m[i]);
+    char c = p ? p[strlen(m[i])] : 0;
+    if (p && (i == 3 || c < '0' || c > '9')) return 1;   // "Mali-G310" (the new Mi Box) is not a G31
+  }
+  return 0;
+}
+
 PtvPlataforma ptv_plataforma(void) {
 #if defined(__EMSCRIPTEN__)
   return PTV_TIZEN;

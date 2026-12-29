@@ -451,8 +451,7 @@ static int linguaViva(const FonteFalhaSessao *s, const FonteFalhaCandidata *c, i
   }
   return nivel;
 }
-int fontefalha_proxima(FonteFalhaSessao *s, const FonteFalhaCandidata *c, int n, int completa, FonteFalhaRota *r) {
-  if (!s || !r || n < 0 || (n && !c)) return FONTEFALHA_FIM;
+static int proximaDe(FonteFalhaSessao *s, const FonteFalhaCandidata *c, int n, int completa, FonteFalhaRota *r) {
   // A escolha explicita pode abrir enquanto outros addons respondem. Depois
   // dessa primeira tentativa, esperar a coleta evita gastar o limite num
   // addon de prioridade menor so porque ele respondeu primeiro.
@@ -500,6 +499,36 @@ int fontefalha_proxima(FonteFalhaSessao *s, const FonteFalhaCandidata *c, int n,
   if (i >= 0) { *r = (FonteFalhaRota){c[i].indice, -1, i}; return FONTEFALHA_PROXIMA; }
   if (completa != FONTEFALHA_LISTA_COMPLETA && (s->cfg.addons || (!s->aberta && !s->diretas))) return FONTEFALHA_ESPERAR;
   return FONTEFALHA_FIM;
+}
+// Casa (2026-12-28): the spare sources (films of the Xtream accounts) are kept out of the policy above, so its order of
+// services, add-ons and languages does not change: they are asked for only once it has nothing left. The person's own
+// pick is the exception: it opens first, as for any other source.
+int fontefalha_proxima(FonteFalhaSessao *s, const FonteFalhaCandidata *c, int n, int completa, FonteFalhaRota *r) {
+  int nr = 0, vale = 0, res;
+  if (!s || !r || n < 0 || (n && !c)) return FONTEFALHA_FIM;
+  for (int i = 0; i < n; i++) if (c[i].reserva) {
+    nr++;
+    if (!candidataVale(s, &c[i], -1)) continue;
+    vale = 1;
+    if (!s->nTentada && s->preferido >= 0 && c[i].indice == s->preferido) {
+      *r = (FonteFalhaRota){c[i].indice, -1, i}; return FONTEFALHA_PROXIMA;
+    }
+  }
+  if (!nr) return proximaDe(s, c, n, completa, r);
+  FonteFalhaCandidata *v = malloc((size_t)n * sizeof *v);
+  int *de = malloc((size_t)n * sizeof *de);
+  if (!v || !de) { free(v); free(de); return proximaDe(s, c, n, completa, r); }
+  res = FONTEFALHA_FIM;
+  for (int passo = 0; passo < 2; passo++) {
+    int m = 0;
+    for (int i = 0; i < n; i++) if (!!c[i].reserva == passo) { v[m] = c[i]; de[m++] = i; }
+    res = proximaDe(s, v, m, completa, r);
+    if (res == FONTEFALHA_PROXIMA) r->candidata = de[r->candidata];
+    if (res != FONTEFALHA_FIM) break;
+    if (completa != FONTEFALHA_LISTA_COMPLETA) { if (vale) res = FONTEFALHA_ESPERAR; break; }
+  }
+  free(v); free(de);
+  return res;
 }
 int fontefalha_tentar(FonteFalhaSessao *s, const FonteFalhaCandidata *c, int servico) {
   if (!s || !c || servico < -1 || servico >= 4 || !candidataVale(s, c, servico)) return 0;

@@ -321,20 +321,20 @@ int layout_modo_mobile(void);
 #define NV_NUV2_GRADE_BASE   408.0f
 #define NV_NUV2_GRADE_Y      432.0f
 // The title change of the compact styles: slow start and slow end (anim_suave), not the 520 ms exit curve.
-#define NV_NUV2_DESLIZA_MS   680.0f
+#define NV_NUV2_DESLIZA_MS   460.0f   // Casa (2026-12-29): it was 680, see NV_MOLA2_SCROLL
 // Casa (2026-12-15): the carousel card changing row slides vertically in this time (home.c, heroVertDir).
 // Casa (2026-12-15, later): 460 ms with a braking curve read as a hard cut to the owner; 600 ms on a soft
 // critically damped curve (heroCurvaCarta) looks like a card being dealt. While it moves, the old card sinks
 // to NV_NUV2_VERT_ESCALA and darkens up to NV_NUV2_VERT_VEU; the new one casts a soft shadow of
 // NV_NUV2_VERT_SOMBRA px at NV_NUV2_VERT_SOMBRA_A alpha. At rest both are back to 1 and 0.
-#define NV_NUV2_VERT_MS      600.0f
+#define NV_NUV2_VERT_MS      420.0f   // Casa (2026-12-29): it was 600; the soft curve is what keeps it from reading as a cut
 #define NV_NUV2_VERT_ESCALA    0.95f
 #define NV_NUV2_VERT_VEU       0.60f
 #define NV_NUV2_VERT_SOMBRA   44.0f
 #define NV_NUV2_VERT_SOMBRA_A  0.55f
-#define NV_NUV2_FADE_MS      340.0f   // a change in place: rows, collections, neighbours coming and going
-#define NV_NUV2_COL_MS       480.0f   // a collection's card coming in over the title's, and leaving
-#define NV_NUV2_MOLA_TECLA     7.5f   // the carousel's spring: after a key press (half way in ~0.22 s)
+#define NV_NUV2_FADE_MS      240.0f   // a change in place: rows, collections, neighbours coming and going
+#define NV_NUV2_COL_MS       340.0f   // a collection's card coming in over the title's, and leaving
+#define NV_NUV2_MOLA_TECLA    11.0f   // the carousel's spring: after a key press (half way in ~0.15 s; Casa, 2026-12-29: it was 7.5, 0.22 s)
 #define NV_NUV2_MOLA_AUTO      4.8f   // and when it turns by itself, calmer
 #define NV_NUV2_PEQ_W        480.0f   // the small picture, for the neighbours and while the big one loads
 // Width of the copy on the card, and the least height a logo gives up its synopsis lines for.
@@ -365,7 +365,7 @@ int layout_modo_mobile(void);
 // Casa (2026-12-13): the focused Continue watching card grows 8%: 16 px a side (24 of gap, 4 of ring)
 // and 9 px up, with the row title 15 px above. 13 rad/s settles in about a third of a second.
 #define NV_NUV_CW_ZOOM       0.08f
-#define NV_NUV_CW_ZOOM_W     16.0f   // Casa (2026-12-14): the opening of the new shapes, ~250 ms
+#define NV_NUV_CW_ZOOM_W     22.0f   // Casa (2026-12-29): ~215 ms, before the row it is on has stopped (it was 16)
 // Casa (2026-12-27): the owner wants the chosen card ON the row, not hanging below it: every card of "Continue watching" has one
 // height, open or closed, and the focused one opens sideways only; the ones after it make room on the same spring. The same day,
 // once seen: smaller, "it covers a bit too much". 180 (16:9 of 320) holds the logo over the capsule, or two lines and the bar; the
@@ -507,8 +507,8 @@ int layout_modo_mobile(void);
 // focused row and the light on the title (GFX_HOLOFOTE).
 #define NV_PALCO_INFO_W    480.0f
 #define NV_PALCO_INFO_VAO  36.0f
-#define NV_PALCO_MOVE_MS   340u
-#define NV_PALCO_START_MS   40u
+#define NV_PALCO_MOVE_MS   240u
+#define NV_PALCO_START_MS    0u   // Casa (2026-12-29): it was 40: the first frame after the key moves
 #define NV_PALCO_TEXT_MS   200u
 #define NV_PALCO_TEXT_DELAY_MS 80u
 #define NV_HOLOFOTE_VEU    0.62f
@@ -887,7 +887,7 @@ extern float nv_cor_fundo_viva[3];   // corviva.c
 // there is a moment with TWO rings on the screen, which the reference never shows.
 #define NV_MOLA_FOCO     25.0f    // entrando no foco  (95% em 120ms)
 #define NV_MOLA_DESFOCO  25.0f    // saindo dele       (mesmo tempo: ver acima)
-#define NV_MOLA_SCROLL    8.0f
+#define NV_MOLA_SCROLL   12.0f    // Casa (2026-12-29): it was 8, see NV_MOLA2_SCROLL
 // How long the detail page waits, settled and at the top, before swapping the art for the muted trailer (trailer.h). Time to read the
 // title and the synopsis.
 #define NV_TRAILER_ESPERA_MS 2500
@@ -913,12 +913,18 @@ extern float nv_cor_fundo_viva[3];   // corviva.c
 // 11.5 is the value that makes the whole curve match, because in this spring the tail is only half of the adjustment:
 // p(t)=1-(1+wt)e^-wt crosses the half at 1.678/w = 146 ms with w=11.5, and the measured one was ~145 ms. See anim_mola2() in anim.h for why
 // the spring was changed.
-#define NV_MOLA2_SCROLL  11.5f
-#define NV_MOLA_TELA      9.0f
+// Casa (2026-12-29): THE PACE OF THE WHOLE APP. The owner and a Reddit user (Ace_f_Hz): "you can feel the inertia". The first
+// movement was always on the frame after the key; what was long was the rest: 412 ms to be 95% there for every row, 333 ms for every
+// page that opens. A step to the next card is made hundreds of times in an evening, so it has to be over before the next
+// key: 17 is 95% in 279 ms, half way in 99. The curve is the same (soft start, no overshoot), only shorter. Faster than about
+// 22 the row reads as a cut from the sofa. Everything timed with these moves together: NV_MOLA2_EXP, HC_MS, the glass
+// (VIDRO_SVELTO), the top bar's capsule. Before: 11.5 and 9.
+#define NV_MOLA2_SCROLL  17.0f
+#define NV_MOLA_TELA     13.0f    // 95% in 230 ms
 // Opening the detail's SECTIONS PAGE. MEASURED in the web app's sheet: `.series-detail-shell.detail-scrolled .series-detail-backdrop` goes to
 // `opacity: 0.15` in 0.8s cubic-bezier(0.4, 0, 0.2, 1). exp(-3.8*0.8) = 0.05, that is 95% of the way in 800ms. With NV_MOLA_TELA (9.0) the spring
 // settles in ~330ms and the art fades in a blink, which is less than half the web's time.
-#define NV_MOLA_PAGINA    3.8f
+#define NV_MOLA_PAGINA    6.5f   // Casa (2026-12-29): 95% in 460 ms, it was 3.8 (800 ms), the longest movement of all
 
 // Detail screen: a CARD of the art covering almost everything, with the home showing through the frame. The card's flight uses NV_MOLA_TELA,
 // slower than the focus spring on purpose: a screen change is a bigger movement, and at the focus stiffness it would become a cut.

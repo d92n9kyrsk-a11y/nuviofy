@@ -85,6 +85,11 @@ int  notasui_folha_teste_foco(void);
 // x episodes inside `card`; (selT, selI) is the episode in focus in the block
 // (season index in `s`, episode index), -1 = none.
 void  notasui_mapa_card(const NotasSecao *s, GfxRect card, int selT, int selI, float a);
+// Casa (2026-12-29): the same grid as a whole section (title, support line, card of width `w`), its skeleton and its height, which
+// depends only on how many seasons the title has.
+float notasui_mapa_altura(int nTemp);
+void  notasui_mapa_sagoma(float x, float y, float w, int nTemp, float a);
+void  notasui_mapa_secao(const NotasSecao *s, float x, float y, float w, int nTemp, int selT, int selI, float a);
 
 // ESCALA DE COR comum as notas e aos graficos: laranja < 70, amarelo 70..82,
 // verde > 82 (0..100). A rampa e a mesma paleta, continua, para nota de

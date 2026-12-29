@@ -2606,16 +2606,16 @@ static char *rede_baixar_interno3(const char *url, int segundos, long *tam,
   return baldeFinal(&b);
 }
 
-typedef struct { size_t n; int limitado; } UrlSonda;
+typedef struct { size_t n; int limitado; char ini[16]; } UrlSonda;
 // CURLINFO_CONTENT_TYPE = CURLINFO_STRING (0x100000) + 18.
 #define INFO_CONTENT_TYPE 1048594
 static size_t receberSonda(void *dados, size_t tam, size_t qtd, void *u) {
   UrlSonda *s = u;
-  size_t bytes;
-  (void)dados;
+  size_t bytes, k;
   if (tam && qtd > SIZE_MAX / tam) return 0;
   if (redeCancelLocal && *redeCancelLocal) { redeCancelouLocal = 1; return 0; }
   bytes = tam * qtd;
+  for (k = 0; k < bytes && s->n + k < sizeof s->ini; k++) s->ini[s->n + k] = ((const char *)dados)[k];
   if (bytes > 64 - s->n) { s->n = 64; s->limitado = 1; return 0; }
   s->n += bytes;
   return bytes;
@@ -2670,6 +2670,13 @@ int rede_url_final_tipo(const char *url, int segundos, const char *const *cab,
     for (pv = ct; pv && *pv && *pv != ';' && k2 + 1 < mimeTam; pv++)
       if (*pv != ' ' && *pv != '\t') mime[k2++] = (char)tolower((unsigned char)*pv);
     mime[k2] = 0;
+    // Casa (2026-12-29): the first bytes decide what is an HLS playlist, not the label: servers send playlists as
+    // text/plain or octet-stream (thrown out as "not a video"), and other files labelled mpegurl.
+    if (http >= 200 && http < 300 && s.n >= 7) {
+      const char *p = s.n >= 10 && !memcmp(s.ini, "\xEF\xBB\xBF", 3) ? s.ini + 3 : s.ini;
+      if (!memcmp(p, "#EXTM3U", 7)) snprintf(mime, mimeTam, "%s", REDE_MIME_HLS);
+      else if (strstr(mime, "mpegurl")) snprintf(mime, mimeTam, "application/octet-stream");
+    }
   }
   // A known full body only in a 200 that ended before our 64 B ceiling.
   if (corpo && http == 200 && !s.limitado && !r) *corpo = (long)s.n;

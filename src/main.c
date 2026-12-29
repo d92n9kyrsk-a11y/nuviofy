@@ -110,6 +110,7 @@ static int androidNoFundo;
 #include "video.h"
 #include "addons.h"
 #include "watchstate_envio.h"
+#include "anim.h"   // Casa (2026-12-28): anim_passo_antigo
 #include "ajustes.h"
 #include "canaistv.h"   // Casa (2026-12-28)
 #include "perfiltv.h"
@@ -234,6 +235,7 @@ static void aoSinalTerminar(int sig) {
 #include "layout.h"
 #include "plugins.h"
 #include "plex.h"
+#include "xtreamvod.h"   // Casa (2026-12-29): xtreamvod_ligar_aos_addons() is called at startup; without its prototype the Android build stops (implicit declaration is an error there)
 #include "esmaecer.h"
 #include "descanso.h"
 
@@ -1178,7 +1180,7 @@ int main(int argc, char **argv) {
   dados_iniciar(dirArte);
 #ifdef NV_ANDROID
   nv_android_cache_migrate(dados_dir());
-  nv_android_cache_trim(NV_ANDROID_CACHE_BYTES);
+  nv_android_cache_trim(nv_android_cache_cap());   // Casa (2026-12-28)
 #endif
   dados_espaco_iniciar(dirArte);
   negcache_disco(dados_ler, dados_gravar_leve);   // 404 de API de metadados lembrado entre arranques
@@ -1665,7 +1667,15 @@ int main(int argc, char **argv) {
 #endif
   gpun_iniciar(dw, dh);
   { const char *gr = (const char *)glGetString(GL_RENDERER);
-    if (ptv_gpu_utgard(gr)) ajustes_trailer_hero_vetar(gr); }
+    if (ptv_gpu_utgard(gr)) ajustes_trailer_hero_vetar(gr);
+    // Casa (2026-12-29): Automatic does not try 4K out on a small GPU. Android has no GPU clock here (#318), so the try-out went
+    // by the frame rate of two reports with the Home standing still: a Mali-G31 passes that, keeps 4K for the whole version, and
+    // then crawls as soon as anything moves. 4K chosen by hand is not touched.
+    if (autoPediu && dw > (int)NV_TELA_W && ptv_gpu_modesta(gr)) {
+      printf("[4k] automatico: 1080p (%s nao segura 4K em movimento)\n", gr);
+      gpun_alvo_1080();
+      dados_gravar(RES_ARQ_AUTO, "1080 " NV_VERSAO "\n");
+    } }
   gputempo_iniciar();   // GPU clock per frame: Android diagnostic, opt-in (gputempo.h)
   int gpuPref = ajustes_gpu_efeitos();
   if (gpuPref) gpun_preferencia(gpuPref);
@@ -1803,6 +1813,7 @@ int main(int argc, char **argv) {
   // ligacao como mais uma origem da busca de fontes.
   plugins_iniciar();
   plugins_ligar_aos_addons();
+  xtreamvod_ligar_aos_addons();   // Casa (2026-12-28): films and series of the Xtream accounts, as spare sources
   plex_ligar_aos_addons();   // Plex: server file as one more source on matching titles
   // Ajustes tambem sao do USUARIO, nao do pacote.
   ajustes_dir(dirDados);
@@ -2492,10 +2503,14 @@ int main(int argc, char **argv) {
     SDL_GL_SwapWindow(win);
 #endif
 #ifndef __EMSCRIPTEN__
-    { unsigned wait = player_frame_wait(playerUi, SDL_GetTicks() - frameStarted);
+    { Uint32 gasto = SDL_GetTicks() - frameStarted;
+      unsigned wait = player_frame_wait(playerUi, gasto);
 #ifdef NV_ANDROID
       // Casa (2026-12-17): no swap means no vsync wait: keep the loop at about 60 Hz on its own.
-      if (semTroca == 1 && SDL_GetTicks() - frameStarted < 16u) wait = 16u - (SDL_GetTicks() - frameStarted);
+      // Casa (2026-12-28): GitHub #31, #33, #35, app dead while the film goes on. The clock was read twice here, once
+      // for the test and once for the subtraction: with 15 ms and then 17 ms the unsigned 16 - 17 became 4294967295
+      // and SDL_Delay slept 49 days. One reading only (tests/attesa_furo.sh).
+      if (semTroca == 1) wait = player_frame_wait(1, gasto);
       if (semTroca == 2) wait = 0;   // Casa (2026-12-27): a frame held by the text gate goes straight to the next one
 #endif
       if (wait) SDL_Delay(wait); }
@@ -2778,6 +2793,8 @@ int main(int argc, char **argv) {
           if (__system_property_get("debug.nuvio.quadros", pv) > 0 && pv[0] && pv[0] != '0') rastroQuadros = 1;
           pv[0] = 0;
           forcaFill = __system_property_get("debug.nuvio.fill", pv) > 0 && pv[0] && pv[0] != '0';
+          pv[0] = 0;   // Casa (2026-12-28): 1 = the old step cap (anim_passo), for a before/after on one APK
+          anim_passo_antigo = __system_property_get("debug.nuvio.passo", pv) > 0 && pv[0] && pv[0] != '0';
           pv[0] = 0;
           if (__system_property_get("debug.nuvio.gpunivel", pv) > 0 && pv[0] >= '0' && pv[0] <= '3' &&
               pv[0] - '0' != gpun_nivel())
@@ -2878,6 +2895,7 @@ int main(int argc, char **argv) {
   ajustes_novidades_gravar();   // Casa (2026-12-27)
   ajustes_log_vazar_tudo();
   corviva_gravar_se_preciso(1);
+  dados_esperar_fundo();   // Casa (2026-12-29)
   tex_encerrar();
   txt_encerrar();
   gfx_encerrar();

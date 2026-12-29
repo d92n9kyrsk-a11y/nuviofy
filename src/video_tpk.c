@@ -161,7 +161,7 @@ static struct {
   Uint32 abriuEm;
   int seekPend; double seekAlvo; Uint32 seekEm;
   int voltar;           // voltando ao original: escolher a faixa `rotuloVolta`
-  char rotuloVolta[48];
+  char rotuloVolta[96];   // as VideoFaixa
   int recusadas;        // entradas DTS/TrueHD acrescentadas ao menu (original)
   int offLogado;
   double inicio;        // position of the source where the converted one opened

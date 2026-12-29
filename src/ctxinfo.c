@@ -203,7 +203,8 @@ static void montar(const CatItem *ci, const CtxInfoEstado *st, Modelo *m) {
     int emCurso = ci->progresso > 0 && ci->progresso < 100;
     if (serie && ci->temporada > 0 && ci->episodio > 0)
       snprintf(ep, sizeof ep, i18n("T%dE%d"), ci->temporada, ci->episodio);
-    if (emCurso && ci->restanteMin > 0) snprintf(resto, sizeof resto, i18n("%d min restantes"), ci->restanteMin);
+    if (emCurso && ci->restanteMin >= 60) snprintf(resto, sizeof resto, i18n("%d h %02d min restantes"), ci->restanteMin / 60, ci->restanteMin % 60);   // Casa (2026-12-29): as the card
+    else if (emCurso && ci->restanteMin > 0) snprintf(resto, sizeof resto, i18n("%d min restantes"), ci->restanteMin);
     else if (emCurso) snprintf(resto, sizeof resto, i18n("%d%% assistido"), ci->progresso);
     if (emCurso) {
       juntar(m->prog, sizeof m->prog, ep);
@@ -421,13 +422,14 @@ static float fazer(const CatItem *ci, const CtxInfoEstado *st, float x, float y,
   if (m.prog[0]) {
     y += linhaIcone("aj_circle-play", m.prog, cx, y, cw, noVidro(ca, y, y + LINHA_H), desenhar);
     if (m.progFrac > 0.0f) {
+      const int nfx = ajustes_home_newflix();   // Casa (2026-12-29): the red of the card it opens from (NFX_VERMELHO)
       const float ca0 = ca, ca = noVidro(ca0, y, y + 4.0f);
       float ar, ag, ab;
       ajustes_acento(&ar, &ag, &ab);
       if (desenhar) {
         gfx_cor((GfxRect){ cx + ICONE + 12.0f, y, cw - ICONE - 12.0f, 4.0f }, 0.5f, 1, 1, 1, .14f * ca);
         gfx_cor((GfxRect){ cx + ICONE + 12.0f, y, (cw - ICONE - 12.0f) * m.progFrac, 4.0f }, 0.5f,
-                ar, ag, ab, ca);
+                nfx ? 0.898f : ar, nfx ? 0.035f : ag, nfx ? 0.078f : ab, ca);
       }
       y += 10.0f;
     }

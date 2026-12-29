@@ -20,6 +20,7 @@
 #include "anim.h"
 #include "movimento.h"
 #include "ajustes.h"
+#include "detrotulo.h"
 #include "progresso.h"
 #include "salvos.h"
 #include "ilhasalvar.h"
@@ -301,6 +302,7 @@ enum { OP_LISTA = 1, OP_ASSISTIDO, OP_TIRAR_CONTINUAR, OP_RECOMENDAR, OP_DISPENS
        OP_OCULTAR_CONTINUAR,   // Casa (2026-12-14)
        OP_TRAILER,             // Casa (2026-12-15)
        OP_FONTES,              // Casa (2026-12-22): R50
+       OP_TOCAR,               // Casa (2026-12-29)
        OP_EXTRA = 100 };   // OP_EXTRA + k = extras[k] (modo social)
 // "Mover para categoria" pedido no modo painel: o IMDb do titulo, consumido
 // uma vez pelo painel (ctx_pediu_categoria), que abre a escolha dele.
@@ -518,6 +520,9 @@ static void montar(void) {
   // Casa (2026-12-15): on every title the page and its trailer open the menu. On Continue watching OK plays,
   // and elsewhere the trailer was two screens away; they are what a person holds the key for.
   if (!doPainel && infoTitulo(ci)) {
+    // Casa (2026-12-29): Reddit S4S3350Z, play from the poster without crossing the page. Same word as the page's button.
+    if (!strcmp(ci->tipo, "movie") || !strcmp(ci->tipo, "series"))
+      juntar(det_rotulo_primario(ci->progresso, ajustes_cw_concluido()), OP_TOCAR);
     juntar("Ver detalhes", OP_DETALHES);
     // Casa (2026-12-22): R50 (Reddit DoubleExcellent7743): on Continue watching, OK resumes with the source the app
     // picks; this line opens the source sheet of the same episode instead, as Nuvio's "play manually".
@@ -1170,11 +1175,12 @@ static void aplicar(void) {
       // bloco a cada republicacao da descoberta.
       if (recenviar_abrir(ci)) aberto = 0;
       break;
+    case OP_TOCAR:     // Casa (2026-12-29)
     case OP_DETALHES:
     case OP_FONTES:    // Casa (2026-12-22): R50
     case OP_TRAILER:   // app.c opens the page (ctx_pediu_titulo), from whatever screen the menu was on
       pedTitulo = indiceAtual();
-      pedTituloTrailer = acao == OP_TRAILER ? 1 : acao == OP_FONTES ? 2 : 0;
+      pedTituloTrailer = acao == OP_TRAILER ? 1 : acao == OP_FONTES ? 2 : acao == OP_TOCAR ? 3 : 0;
       aberto = 0;
       pagina = 0;
       break;
@@ -2538,6 +2544,7 @@ static void ctx_desenharCorpo_(Uint32 agora) {
       case OP_OCULTAR_CONTINUAR: icone = "aj_minus"; break;
       case OP_DISPENSAR:  icone = "aj_x"; break;
       case OP_RECOMENDAR: icone = "aj_users"; break;
+      case OP_TOCAR:      icone = "aj_play"; break;
       case OP_DETALHES:   icone = "aj_info"; break;
       case OP_TRAILER:    icone = "aj_clapperboard"; break;
       case OP_FONTES:     icone = "aj_list-video"; break;   // Casa (2026-12-22): R50

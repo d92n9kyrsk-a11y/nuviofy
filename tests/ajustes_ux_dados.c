@@ -109,7 +109,7 @@ static void padroesEValores(void) {
   for (op = 0; op < AJ_N; op++) {
     assert(!uxDiferente(op));
     if (OPCOES[op].tipo == OP_ACAO || OPCOES[op].tipo == OP_LEITURA ||
-        (CHAVE[op][0] == '-' && op != AJ_XTREAM_CONEXOES && !ajFalhaBackend(op) && !ajLegendaPrincipal(op)) || op == AJ_PERFIL_PESQ)
+        (CHAVE[op][0] == '-' && op != AJ_XTREAM_CONEXOES && op != AJ_XTREAM_VOD && !ajFalhaBackend(op) && !ajLegendaPrincipal(op)) || op == AJ_PERFIL_PESQ)
       assert(!uxTemPadrao(op));
     else {
       assert(uxTemPadrao(op));
@@ -588,7 +588,18 @@ int main(void) {
   // Support the project (apoio.h): action at the end, no value, once on screen.
   assert(AJ_APOIAR == AJ_FONTE_ESCOPO - 3 && AJ_APOIAR == AJ_TAM_MIN + 1 && !strcmp(CHAVE[AJ_APOIAR], "-apoiar") && valorPadrao[AJ_APOIAR] == 0);
   assert(AJ_PLR_CLASSIF == AJ_LEG_FORCADA + 1 && AJ_PLR_CLASSIF == AJ_FONTE_ESCOPO - 1 && !strcmp(CHAVE[AJ_PLR_CLASSIF], "classifPlayerLocal") && valorPadrao[AJ_PLR_CLASSIF] == 0);
-  assert(AJ_PROPORCAO_PADRAO == AJ_FONTE_ESCOPO + 9 && AJ_PROPORCAO_PADRAO == AJ_ESPACO_TITULOS + 1 && !strcmp(CHAVE[AJ_PROPORCAO_PADRAO], "proporcaoPadraoLocal") && valorPadrao[AJ_PROPORCAO_PADRAO] == 0 && OPCOES[AJ_PROPORCAO_PADRAO].n == 9 && ajustes_proporcao_padrao() == -1 && somenteDesteAparelho(AJ_PROPORCAO_PADRAO) && !dePerfil(AJ_PROPORCAO_PADRAO));
+  assert(AJ_PROPORCAO_PADRAO == AJ_FONTE_ESCOPO + 9 && AJ_PROPORCAO_PADRAO == AJ_ESPACO_TITULOS + 1 && !strcmp(CHAVE[AJ_PROPORCAO_PADRAO], "proporcaoPadraoLocal") && valorPadrao[AJ_PROPORCAO_PADRAO] == 0 && OPCOES[AJ_PROPORCAO_PADRAO].n == 10 && ajustes_proporcao_padrao() == -1 && somenteDesteAparelho(AJ_PROPORCAO_PADRAO) && !dePerfil(AJ_PROPORCAO_PADRAO));
+  // Each choice opens the mode with that same name, and the ones already saved keep their meaning (4 = Slight zoom).
+  { int v, antes = valor[AJ_PROPORCAO_PADRAO];
+    assert(OPCOES[AJ_PROPORCAO_PADRAO].n == PLR_ASP_N + 1);
+    for (v = 1; v < OPCOES[AJ_PROPORCAO_PADRAO].n; v++) {
+      valor[AJ_PROPORCAO_PADRAO] = v;
+      assert(ajustes_proporcao_padrao() == v - 1 && !strcmp(V_PROPORCAO[v], player_aspecto_rotulo(v - 1)));
+    }
+    valor[AJ_PROPORCAO_PADRAO] = 4; assert(ajustes_proporcao_padrao() == PLR_ASP_ZOOM_LEVE);
+    valor[AJ_PROPORCAO_PADRAO] = 9; assert(ajustes_proporcao_padrao() == PLR_ASP_ZOOM_10);
+    valor[AJ_PROPORCAO_PADRAO] = 10; assert(ajustes_proporcao_padrao() == -1);
+    valor[AJ_PROPORCAO_PADRAO] = antes; }
   // 2.0.2: "Tambem em Continuar assistindo". Local, last, default OFF (= one title, one place), once on screen.
   assert(AJ_CW_RETIDO_TAMBEM == AJ_PROPORCAO_PADRAO + 1 && AJ_CW_RETIDO_TAMBEM == AJ_FONTE_ESCOPO + 10 && AJ_DV_MKV == AJ_FONTE_ESCOPO + 13);
   assert(!strcmp(CHAVE[AJ_CW_RETIDO_TAMBEM], "cwRetidoTambemLocal") && OPCOES[AJ_CW_RETIDO_TAMBEM].n == 2 && valorPadrao[AJ_CW_RETIDO_TAMBEM] == 1);

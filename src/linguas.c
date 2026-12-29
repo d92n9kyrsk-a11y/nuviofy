@@ -212,6 +212,21 @@ void ling_normalizar(const char *raw, char *out, unsigned tam) {
   }
   c = ling_do_nome(t);
   if (c) { snprintf(out, tam, "%s", c); return; }
+  // Casa (2026-12-29): "eng (SDH)", "ita sdh", "en (ai)": a known code with a remark after it. Cut to 7 letters it matched no
+  // language, and the subtitle was thrown away before the list. A plain word after it is no remark ("no language").
+  { static const char *const NOTA[] = { "sdh", "cc", "hi", "ai", "forced", "full", "auto" };
+    unsigned k = 0, d, j;
+    while (t[k] >= 'a' && t[k] <= 'z') k++;
+    for (d = k; t[d] == ' '; d++) { }
+    if (t[d] && k >= 2 && k <= 3) {
+      int nota = !(t[d] >= 'a' && t[d] <= 'z');
+      for (j = 0; j < sizeof NOTA / sizeof *NOTA && !nota; j++) nota = !strncmp(t + d, NOTA[j], strlen(NOTA[j])) && !(t[d + strlen(NOTA[j])] >= 'a' && t[d + strlen(NOTA[j])] <= 'z');
+      for (i = 0; i < NOMES_N && nota; i++)
+        if (strlen(NOMES[i].cod) == k && !strncmp(t, NOMES[i].cod, k)) {
+          if (t[k] == '-' || t[k] == '_') break;   // "pt-br (forced)", "zh-hant": the region says something, and stays
+          snprintf(out, tam, "%s", NOMES[i].cod); return;
+        }
+    } }
   snprintf(out, tam, "%.7s", t);
 }
 
@@ -559,6 +574,17 @@ int ling_nome_vence(const char *peloNome, const char *etiqueta) {
   if (!peloNome) return 0;
   if (!etiqueta || !etiqueta[0] || !ling_casa(peloNome, etiqueta)) return 1;
   return ling_variante(peloNome) && ling_variante(peloNome) != ling_variante(etiqueta);
+}
+
+// Casa (2026-12-29): the language of one track, from its tag and its name. A track with no tag called "English" was "Subtitle 1" on
+// Android and never matched "Subtitle language"; and a file with no tag at all is read there as English (the MKV default), so
+// "Italiano" was offered as English. The same rule as video.c (LG) and faixasmkv.c (Samsung).
+void ling_da_faixa(const char *etiqueta, const char *nome, char *out, unsigned tam) {
+  const char *peloNome = ling_do_nome(nome);
+  const int muda = !etiqueta || !etiqueta[0] || !strcasecmp(etiqueta, "und") || !strcasecmp(etiqueta, "unknown") || !strcasecmp(etiqueta, "zxx");
+  char base[16];
+  snprintf(base, sizeof base, "%s", muda ? "" : etiqueta);
+  snprintf(out, tam, "%s", ling_nome_vence(peloNome, base) ? peloNome : base);
 }
 
 // ------------------------------------------------------------ legenda automatica

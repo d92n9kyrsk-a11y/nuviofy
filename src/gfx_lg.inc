@@ -641,7 +641,7 @@ static void lgLuzPasso(int tecla) {
   lgPerlaOkPasso(tecla);   // Casa (2026-12-24): the Pearl's light of OK, on its own clock
   if (lgLuz.ult == agora) return;
   lgLuz.ult = agora;
-  if (dt > 1.0f / 30.0f) dt = 1.0f / 30.0f;   // their dt = min(real, 1/30)
+  if (dt > VIDRO_PASSO_MAX) dt = VIDRO_PASSO_MAX;   // (theirs: min(real, 1/30))
   if (anim_politica_reduzida) { lgLuz.x = tecla ? 1.0f : 0.0f; lgLuz.v = 0.0f; return; }
   if (tecla) lgMola(&lgLuz.x, &lgLuz.v, 1.0f, 2.0f * 3.14159265f / 0.24f, 1.0f - 0.2f, dt);
   else lgMola(&lgLuz.x, &lgLuz.v, 0.0f, 2.0f * 3.14159265f / 0.42f, 1.0f, dt);
@@ -1019,6 +1019,8 @@ static void lgAlvoFosco(int texel, int *fw, int *fh) {
 //        windows) is drawn as before.
 // 1024 = over the live video every grade is drawn with the three materials of 22/12 again (lgMatVideo), as up to the
 //        ninth build: the way back from the grades over the video, and the other half of a side by side on the TV.
+// 4096 = Casa (2026-12-28): the new glasses of the Bubble drawn whole with their edge program again, without the short one
+//        for the flat middle of a wide one (lgCrMeio): the same picture, to measure the two side by side.
 // Casa (2026-12-23): THE HOLD IS ON BY DEFAULT. Measured on the Mi Box with the tenth build (giro.sh, 24 arrows on the
 // Home): 40-42 frames a second without it, 57-58 with 512, and the bar clean while the page scrolls. So 512 is no
 // longer needed to turn it on (it is still accepted and changes nothing), and
@@ -4144,7 +4146,7 @@ static void lgJanelaEstado(GfxJanela *j, int aberta) {
   if (j->quadro == gfx_quadro_n || !j->viva || !j->aberta) return;
   if (j->visto && (Uint32)(agora - j->t0) < 600u && gfx_lg_glisse()) {   // (j->visto: a window filled in by hand has no last frame to measure from)
     const double real = lgAgoraMs();
-    const float gap = (float)(Uint32)(agora - j->visto), fora = (float)((real - j->real) / (vidroR > 0.0f ? vidroR : 1.0f));
+    const float gap = (float)(Uint32)(agora - j->visto), fora = (float)((real - j->real) / vidroRitmoOra());
     if (gap > 50.0f && fabsf(gap - fora) <= 0.25f * gap + 8.0f) j->t0 += (Uint32)(gap - 50.0f);
     j->real = real;
   }
@@ -4164,6 +4166,8 @@ static float lgEscalaIni(float cx, float cy, float s) {
   gfxTrJan = gfxTr;
   return 2.0f;
 }
+// Casa (2026-12-29): the same for a piece of screen drawn smaller (the player's clock, plrilha.c), closed by gfx_janela_fim(what it returns).
+float gfx_escala_grupo(float cx, float cy, float s) { return lgEscalaIni(cx, cy, s); }
 float gfx_submenu_ini(GfxJanela *j, float ox, float oy, int aberta, float *a) {
   float t, e, op, s;
   lgJanelaEstado(j, aberta);
@@ -4635,7 +4639,7 @@ static int lgCtrlAchar(int id, float alvo, float *dt) {
     lgCtrlEst[i].usado = 1; lgCtrlEst[i].id = id; lgCtrlEst[i].pos = alvo;
     lgCtrlEst[i].posV = lgCtrlEst[i].press = lgCtrlEst[i].pressV = lgCtrlEst[i].stretch = 0.0f; lgCtrlEst[i].t = agora;
   }
-  *dt = lgClamp((float)(Uint32)(agora - lgCtrlEst[i].t) / 1000.0f, 0.0f, 1.0f / 30.0f);
+  *dt = lgClamp((float)(Uint32)(agora - lgCtrlEst[i].t) / 1000.0f, 0.0f, VIDRO_PASSO_MAX);
   lgCtrlEst[i].t = agora; lgCtrlEst[i].quadro = gfx_quadro_n;
   return i;
 }
@@ -5059,7 +5063,7 @@ int gfx_lg_lente_passo(int id, GfxRect alvo, GfxRect *agora) {
   Uint32 t = vidroMs();
   float cx = alvo.x + alvo.w * 0.5f, dt;
   int novo = !lgLenteEst[i].usado || lgLenteEst[i].quadro + 3 < gfx_quadro_n;
-  dt = novo ? 0.0f : lgClamp((float)(Uint32)(t - lgLenteEst[i].t) / 1000.0f, 0.0f, 1.0f / 30.0f);
+  dt = novo ? 0.0f : lgClamp((float)(Uint32)(t - lgLenteEst[i].t) / 1000.0f, 0.0f, VIDRO_PASSO_MAX);
   lgLenteEst[i].t = t; lgLenteEst[i].quadro = gfx_quadro_n;
   if (novo) {
     lgLenteEst[i].usado = 1; lgLenteEst[i].ativo = 0;
@@ -5568,7 +5572,7 @@ static int lgFocoHerda(LgViajaPosto *g, int id, float ax, float ay) {
 // One frame of the selection `id`. tem: there is a row for it to be on, `alvo` (layout px). Gives 1 and where its
 // body is now, or 0 while there is none.
 static int lgFocoGota(int id, int tem, GfxRect alvo, float ax, float ay, GfxRect *corpo) {
-  const Uint32 agora = SDL_GetTicks();
+  const Uint32 agora = vidroVivoMs();
   LgViajaPosto *g;
   int i, livre = 0, novo, mudou = 0;
   float dt, cx, cy, w, h;
@@ -5579,9 +5583,9 @@ static int lgFocoGota(int id, int tem, GfxRect alvo, float ax, float ay, GfxRect
   if (i == LG_FOCO_N) { i = livre; memset(&lgFocoG[i], 0, sizeof lgFocoG[i]); lgFocoG[i].id = id; }
   g = &lgFocoG[i];
   novo = !g->usado || g->quadro + 3 < gfx_quadro_n;   // new, or not asked for a while: it starts on its row
-  dt = novo ? 0.0f : lgClamp((float)(Uint32)(agora - g->t) / 1000.0f, 0.0f, 1.0f / 30.0f);
+  dt = novo ? 0.0f : lgClamp((float)(Uint32)(agora - g->t) / 1000.0f, 0.0f, VIDRO_PASSO_MAX);
   if (tem && (novo || !g->tinha) && lgFocoHerda(g, id, ax, ay)) {   // Casa (2026-12-27): (there and back at once too)
-    novo = 0; dt = lgClamp((float)(Uint32)(agora - g->t) / 1000.0f, 0.0f, 1.0f / 30.0f);
+    novo = 0; dt = lgClamp((float)(Uint32)(agora - g->t) / 1000.0f, 0.0f, VIDRO_PASSO_MAX);
   }
   g->t = agora; g->quadro = gfx_quadro_n; g->ax = ax; g->ay = ay; g->tinha = tem;
   if (novo) {
@@ -5629,7 +5633,7 @@ static float lgLenteViaja(int id, int tem, GfxRect alvo, float raio, float ax, f
                           const float *cor, float a, float fraco, GfxRect *onde) {
   // Casa (2026-12-24): the Bubble's selection moves as the Pearl's (lgBolhaMov), by the real clock as that does.
   const int gota = !gfx_lg_perla() && gfx_lg_glisse() && lgBolha() ? lgBolhaMov() : 0;   // Casa (2026-12-25): 2 = liquid
-  const Uint32 agora = gota ? SDL_GetTicks() : vidroMs();
+  const Uint32 agora = gota ? vidroVivoMs() : vidroMs();
   int i, livre = 0, novo, parado, mudou = 0;
   float dt, p, pc, hx, hy, op;
   const int temDono = lgDono.on;   // Casa (2026-12-27): for this lens alone
@@ -5641,7 +5645,7 @@ static float lgLenteViaja(int id, int tem, GfxRect alvo, float raio, float ax, f
   }
   if (i == LG_VIAJA_N) { i = livre; memset(&lgViaja[i], 0, sizeof lgViaja[i]); lgViaja[i].id = id; }
   novo = !lgViaja[i].usado || lgViaja[i].quadro + 3 < gfx_quadro_n;   // new, or not drawn for a while: it comes in again
-  dt = novo ? 0.0f : lgClamp((float)(Uint32)(agora - lgViaja[i].t) / 1000.0f, 0.0f, 1.0f / 30.0f);
+  dt = novo ? 0.0f : lgClamp((float)(Uint32)(agora - lgViaja[i].t) / 1000.0f, 0.0f, VIDRO_PASSO_MAX);
   lgViaja[i].t = agora; lgViaja[i].quadro = gfx_quadro_n;
   if (novo) {
     if (!tem) { lgViaja[i].usado = 0; return 0.0f; }   // nothing to leave from

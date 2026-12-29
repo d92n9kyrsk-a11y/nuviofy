@@ -3,7 +3,8 @@
 //   (b) the settled list goes to disk and comes back the same;
 //   (c) the next load: a row that arrives finds its own place, whatever the order of arrival;
 //   (d) a row nobody foresaw waits while its place is on screen, and never moves the row in focus;
-//   (e) at the end of the load the places nobody filled close.
+//   (e) at the end of the load the places nobody filled close;
+//   (f) Continue watching keeps its place after the load, until it comes or is known to be empty.
 // Casa (2026-12-28): perfisessao.h (through descoberta.h) declares the session functions weak, which turns the double below weak too;
 // catalogo.c's own weak default, always 0, then won the link and the second start of (c) never read the list again.
 #define NV_PERFIL_SESSAO_FORTE
@@ -18,6 +19,9 @@ int  desc_montando(void) { return montando; }
 void desc_home_carga(DescHomeCarga *c) { memset(c, 0, sizeof *c); c->falhas = falhas; }
 int  sessao_logada(void) { return 0; }
 int  sync_home_fontes_prontas(void) { return 1; }
+static int cwRespondida = 1;
+int  desc_continuar_respondida(void) { return cwRespondida && !montando; }
+int  sync_continuar_pronto(void) { return cwRespondida; }
 static uint64_t sessaoTeste = 1;
 uint64_t perfis_sessao_geracao(void) { return sessaoTeste; }
 
@@ -53,6 +57,14 @@ static void ordem(const char *onde, const char *const *esp, int n) {
     k++;
   }
   if (k != n) { fprintf(stderr, "%s: %d file, attese %d\n", onde, k, n); abort(); }
+}
+// The app opens again on the same profile; `vuoto` = with nothing on disk.
+static void perfilNovo(int vuoto) {
+  reabrir(); homeplano_teste_reabrir();
+  if (vuoto) dados_gravar_leve("homeplano-p1.txt", "");
+  cat_definir_tudo(it, 48, NULL, 0);
+  nFileiras = 0; fileirasVistasEm = 0; sessaoTeste++;
+  montando = 1; quadro(); montando = 0;
 }
 
 int main(void) {
@@ -157,6 +169,71 @@ int main(void) {
     free(t);
   }
   { char *t = dados_ler("homeplano-p1.txt"); assert(t && strstr(t, "pl_5")); free(t); }
+  // (f) A profile that had Continue watching keeps its place after the load, until the row comes or is known to be empty.
+  { static CatFileira c[N + 1];
+    const char *CW = "continue_watching";
+    float antes[MAX_FIL];
+    int giro;
+    c[0] = nova; c[0].base[0] = c[0].catId[0] = 0; c[0].n = 3;
+    snprintf(c[0].chave, sizeof c[0].chave, "%s", CW);
+    snprintf(c[0].titulo, sizeof c[0].titulo, "Continuar assistindo");
+    for (i = 0; i < N; i++) c[i + 1] = todas[i];
+    falhas = 0;
+    // The first one ever, late, with the focus on the hero: the only time it goes in and moves the rows. It used to stay out.
+    perfilNovo(1);
+    chegam(todas, N);
+    focoHero = 1; foco.fileira = 0; foco.coluna = 0;
+    quadros(8000);
+    assert(!planoCarrega && idx(CW) < 0);
+    chegam(c, N + 1);
+    if (idx(CW) != 0) { fprintf(stderr, "prima volta: riga %d, in attesa %d\n", idx(CW), planoPend); abort(); }
+    quadros(5000);
+    { char *t = dados_ler("homeplano-p1.txt"); assert(t && strstr(t, CW)); free(t); }
+
+    // giro 0: the titles come 60 s late. giro 1: it is empty. giro 2: the same with the focus on a row. giro 3: nobody answers.
+    // giro 4: the next start after nobody answered still has the place.
+    for (giro = 0; giro < 5; giro++) {
+      perfilNovo(0);
+      cwRespondida = 0;
+      focoHero = 1; foco.fileira = 0; foco.coluna = 0;
+      chegam(todas, N);
+      quadros(60000);
+      assert(!planoCarrega);
+      if (idx(CW) != 0 || !planoFalta(0)) { fprintf(stderr, "giro %d: il posto si e' chiuso (riga %d)\n", giro, idx(CW)); abort(); }
+      ordem("posto tenuto", SEIS, N);
+      memcpy(antes, filY, sizeof antes);
+      if (giro == 0 || giro == 4) {
+        chegam(c, N + 1);
+        assert(idx(CW) == 0 && !planoFalta(0) && fileiras[0].n == 3 && focoHero && !planoPend);
+        for (r = 0; r < nFileiras; r++) assert(filY[r] == antes[r]);   // nothing moved
+        quadros(5000);
+        { char *t = dados_ler("homeplano-p1.txt"); assert(t && strstr(t, CW)); free(t); }
+      } else if (giro == 3) {
+        quadros(200000);
+        assert(idx(CW) < 0);
+        chegam(c, N + 1);
+        quadros(5000);
+        assert(idx(CW) < 0 && planoPend == 1);   // too late for its place: out of sight, as for the others
+        { char *t = dados_ler("homeplano-p1.txt"); assert(t && strstr(t, CW)); free(t); }
+        focoHero = 0; quadros(500);
+        assert(idx(CW) == 0 && foco.fileira == 1);
+        quadros(5000);
+      } else {
+        if (giro == 2) {
+          focoHero = 0; foco.fileira = idx("pl_2"); foco.coluna = 1; foco.colunaLembrada[foco.fileira] = 1;
+          posCapturar();
+        }
+        cwRespondida = 1;
+        quadros(700);
+        assert(idx(CW) < 0 && focoHero == (giro == 1));
+        if (giro == 2) assert(!strcmp(fileiras[foco.fileira].chave, "pl_2") && foco.coluna == 1);
+        quadros(5000);
+        { char *t = dados_ler("homeplano-p1.txt"); assert(t && !strstr(t, CW)); free(t); }
+        focoHero = 1; foco.fileira = 0; foco.coluna = 0;
+        chegam(c, N + 1); quadros(5000);   // it is on disk again for the next round
+        assert(idx(CW) == 0);
+      }
+    } }
   puts("home plano: PASS (sagome al primo avvio, lista su disco, ogni riga al suo posto, il fuoco non si sposta)");
   return 0;
 }

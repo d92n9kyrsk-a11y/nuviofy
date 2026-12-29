@@ -77,6 +77,7 @@
 #include "livecat.h"   /* section suggested by Jev for a channel without a category */
 #include "xtepg.h"     /* grade curta por canal do Xtream (#158) */
 #include "dados.h"
+#include "temporario.h"   // Casa (2026-12-29): B82, tmpfile() always fails up to Android 11
 #include "perfis.h"   /* perfis_ativo: o cache do guia e por perfil */
 #include "perfisessao.h"
 #include "marco.h"
@@ -635,7 +636,7 @@ static int sCanalAdd(int f, const GCru *c) {
     memcpy(record, h, sizeof h);
     memcpy(record + sizeof h, c->id, h[2] - 1);
     memcpy(record + sizeof h + h[2], c->nome, h[3] - 1);
-    if (!sInventarioDisco) sInventarioDisco = tmpfile();
+    if (!sInventarioDisco) sInventarioDisco = arquivo_temporario();
     if (sInventarioDisco) {
       long pos = ftell(sInventarioDisco);
       int ok = pos >= 0;
@@ -1927,7 +1928,7 @@ static void cacheCru(int f, const char *grupo, const GCru *c) {
     sCacheCortada[f] = sLtvF[f].cortada = 1;
     return;
   }
-  if (!sCache[f]) sCache[f] = tmpfile();
+  if (!sCache[f]) sCache[f] = arquivo_temporario();
   FILE *fp = sCache[f];
   if (!fp || !(cStr(fp, grupo) && cInt(fp, c->numero) && cStr(fp, c->id) &&
       cStr(fp, c->nome) && cStr(fp, c->logo) && cStr(fp, c->desc) &&
@@ -1943,7 +1944,7 @@ static void cacheCru(int f, const char *grupo, const GCru *c) {
 // Casa (2026-12-15): on the Mi Box the first open of the TV guide froze the screen ("[quadro] pior=3122ms",
 // then 1.4 s after a first fix) right before "[guia] cache gravado": every .tmp, its close, the rename and
 // the index were written on the draw thread. Now the draw thread only serialises into memory
-// (open_memstream) and, for a raw Xtream copy, hands over the staging tmpfile; one detached thread writes
+// (open_memstream) and, for a raw Xtream copy, hands over the staging temporary file; one detached thread writes
 // every file, renames, then writes the index. One save at a time: while one runs, the next does the same
 // disk work inline under another .tmp name, so two writers never share a file.
 typedef struct { char *buf; size_t n; FILE *src; char tmp[620], caminho[600]; } GravaFonte;
@@ -6493,10 +6494,11 @@ static void desenharSemFonte(float a) {
   // Casa (2026-12-22): button of the rules (72 px, text 29) instead of plrui_botao's 21 px text.
   if (telefoneui_ativo()) plrui_botao(x, y, i18n("Conectar os canais"), NULL, focoTopo ? 0.0f : 1.0f, a);
   else {
-    int k = focoTopo ? 230 : foco_comando_tinta();
+    const int solto = focoTopo || menu_aberto();   // Casa (2026-12-29): the open bar has the focus, one lit button at a time
+    int k = solto ? 230 : foco_comando_tinta();
     TxtLinha t = txt_linha(TXT_R_CORPO_B, i18n("Conectar os canais"), k, k, k, 255);
     GfxRect r = { x, y, (float)t.w + 64.0f, NV_R_ALT_COMANDO };
-    if (focoTopo) plrui_botao_repouso(r, a);
+    if (solto) plrui_botao_repouso(r, a);
     else foco_comando(r, NV_R_RAIO_PILULA, 1.0f, a);
     txt_desenhar_alpha(t, r.x + 32.0f, r.y + (r.h - (float)t.h) * 0.5f, a);
   }
@@ -8765,7 +8767,7 @@ void guia_desenhar(Uint32 agora) {
       // Casa (2026-12-19): while the focus is in the left column the row keeps a faint surface (where RIGHT returns).
       if (passo == 0 && !focoTopo && focoSupOk) {
         GfxRect fr = {rx, G_L_TOPO - rolL + focoSupY - 4.0f, NV_TELA_W - rx, G_L_CEL + 8.0f};
-        if (focoMenu) gfx_cor(fr, 0, 1, 1, 1, 0.07f * a);
+        if (focoMenu || menu_aberto()) gfx_cor(fr, 0, 1, 1, 1, 0.07f * a);
         else plrui_linha_foco(fr, 0.0f, a);
       }
       for (l = 0; l < nLinhas(); l++) {
@@ -8789,7 +8791,7 @@ void guia_desenhar(Uint32 agora) {
         }
         y += G_L_HEAD;
         for (i = 0; i < n; i++, y += G_L_ROW) {
-          int foc = l == focoLin && i == focoCol && !focoTopo && !focoMenu;
+          int foc = l == focoLin && i == focoCol && !focoTopo && !focoMenu && !menu_aberto();
           GfxRect alvo;
           if (y + G_L_ROW < G_L_TOPO - 8.0f || y > G_L_BASE) continue;
           if (passo == 0 && a > 0.99f)
@@ -8874,7 +8876,7 @@ void guia_desenhar(Uint32 agora) {
             ponteiro_alvo_faixa(x, y + G_HEAD_H, G_CARD_W, G_CARD_H, G_TOPO - 8.0f, G_L_BASE,
                               ponteiroCanal, NULL, l, i);
           desenharCard(linhaItem(l, i), x, y + G_HEAD_H,
-                       l == focoLin && i == focoCol ? 1.0f : 0.0f,
+                       l == focoLin && i == focoCol && !menu_aberto() ? 1.0f : 0.0f,
                        a * dim, agoraT);
         } }
     }

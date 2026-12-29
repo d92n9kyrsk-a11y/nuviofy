@@ -171,6 +171,17 @@ static void pullAceitaOsFormatosDoServidor(void) {
   s = porChave("tt8111088");
   assert(s.chave[0] && !strcmp(s.tipo, "series"));
   puts("ok  pull: serie sem episodio continua serie");
+
+  // Casa (2026-12-29): the long id of an add-on's film comes back whole; cut, it was another film, without title or poster.
+  zerar();
+  proximaResposta =
+    "[{\"content_id\":\"hdhub:o-senhor-dos-aneis-o-retorno-do-rei\",\"content_type\":\"movie\","
+    "  \"position\":1200000,\"duration\":7200000,\"last_watched\":1757000150000}]";
+  assert(syncprog_puxar() == 1);
+  { int casaram = -1; syncprog_aplicar(&casaram); }
+  s = porChave("hdhub:o-senhor-dos-aneis-o-retorno-do-rei");
+  assert(s.chave[0] && !strcmp(s.contentId, "hdhub:o-senhor-dos-aneis-o-retorno-do-rei"));
+  puts("ok  pull: id longo de addon inteiro");
 }
 
 static void rollbackNaoAcontece(void) {

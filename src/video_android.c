@@ -86,8 +86,11 @@ static jmethodID mVelocidade;
 static jmethodID mAudioAtraso;   // Casa: sincronia do audio (opcional)
 static jmethodID mInfoTaxas;     // Casa (2026-12-15): fps and refresh for the stats panel (optional)
 static jmethodID mInfoDecoder;   // Casa (2026-12-21): GitHub #25 (R57), decoder names for the stats panel (optional)
+static jmethodID mFonteLegenda;  // Casa (2026-12-29): font for the ASS tracks drawn by libass (optional)
+static jmethodID mLinkHls;       // Casa (2026-12-29): the check saw an HLS playlist behind this link (optional)
 static jmethodID mRepreparar;    // Casa (2026-12-14): same player, same picture, load again (optional)
 
+static void lembrarHls(const char *url);
 static int resolverMetodos(JNIEnv *env) {
   mAbrir    = (*env)->GetStaticMethodID(env, gCls, "abrir", "(Ljava/lang/String;Ljava/lang/String;)V");
   mParar    = (*env)->GetStaticMethodID(env, gCls, "parar", "()V");
@@ -131,6 +134,8 @@ static int resolverMetodos(JNIEnv *env) {
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mQuadroPausa = NULL; }
   mBuffer = (*env)->GetStaticMethodID(env, gCls, "buffer", "(I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mBuffer = NULL; }
+  mFonteLegenda = (*env)->GetStaticMethodID(env, gCls, "fonteLegenda", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+  if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mFonteLegenda = NULL; }
   mKbps = (*env)->GetStaticMethodID(env, gCls, "kbps", "(I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mKbps = NULL; }
   mGanho = (*env)->GetStaticMethodID(env, gCls, "ganho", "(I)V");
@@ -143,6 +148,9 @@ static int resolverMetodos(JNIEnv *env) {
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mAudioAtraso = NULL; }
   mRepreparar = (*env)->GetStaticMethodID(env, gCls, "repreparar", "()V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mRepreparar = NULL; }
+  mLinkHls = (*env)->GetStaticMethodID(env, gCls, "linkHls", "(Ljava/lang/String;)V");
+  if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mLinkHls = NULL; }
+  if (mLinkHls) stream_hls_lembrar = lembrarHls;
   mPreparar = (*env)->GetStaticMethodID(env, gCls, "preparar", "(Ljava/lang/String;Ljava/lang/String;IIIIILjava/lang/String;I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mPreparar = NULL; }
   mPrepararProximo = (*env)->GetStaticMethodID(env, gCls, "prepararProximo", "(Ljava/lang/String;Ljava/lang/String;IIIIILjava/lang/String;I)V");
@@ -283,6 +291,16 @@ static JNIEnv *ambiente(void) {
 }
 static void fimChamada(JNIEnv *env) {
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); printf("[video] android: excecao no NvPlayer\n"); fflush(stdout); }
+}
+// Casa (2026-12-29): stream_hls_lembrar, from the thread of the source check. Same address the player will receive.
+static void lembrarHls(const char *url) {
+  JNIEnv *env = ambiente();
+  jstring u;
+  if (!env || !mLinkHls || !url || !*url) return;
+  u = paraJString(env, nv_media_url(url));
+  if (u && !(*env)->ExceptionCheck(env)) (*env)->CallStaticVoidMethod(env, gCls, mLinkHls, u);
+  if (u) (*env)->DeleteLocalRef(env, u);
+  fimChamada(env);
 }
 static void kSemArg(jmethodID m) {
   JNIEnv *env = ambiente();
@@ -501,6 +519,7 @@ JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeFaixa(JNIEnv *env, jc
   f->numero = idx;
   f->ordinalMkv = tipo ? idx : -1;
   if (strcmp(l, "und") && strcmp(l, "unknown") && strcmp(l, "zxx")) snprintf(f->idioma, sizeof f->idioma, "%s", l);
+  if (tipo) ling_da_faixa(l, nm, f->idioma, sizeof f->idioma);   // Casa (2026-12-29): the name counts for a subtitle, as on the other TVs
   // Casa (2026-12-27): "Latino" and "Castellano" both come tagged "spa"; the name says which one it is. Only that: another
   // language in the name stays with the tag here, as it was.
   { const char *pn = ling_do_nome(nm);
@@ -1617,6 +1636,18 @@ void video_legenda_estilo(const VideoLegendaEstilo *e) {
     (*env)->CallStaticVoidMethod(env, gCls, mEscolher, (jint)2, (jint)e->atrasoMs);
     fimChamada(env);
   }
+}
+int video_legenda_fonte(const char *nome, const char *regular, const char *negrito) {
+  JNIEnv *env = ambiente();
+  if (!env) return 0;
+  if (!mFonteLegenda) return 1;
+  jstring n = paraJString(env, nome), r = n ? paraJString(env, regular) : NULL, b = r ? paraJString(env, negrito) : NULL;
+  if (n && r && b) (*env)->CallStaticVoidMethod(env, gCls, mFonteLegenda, n, r, b);
+  if (n) (*env)->DeleteLocalRef(env, n);
+  if (r) (*env)->DeleteLocalRef(env, r);
+  if (b) (*env)->DeleteLocalRef(env, b);
+  fimChamada(env);
+  return 1;
 }
 int  video_tem_atmos(void) { return atmosAtual; }
 int  video_tem_dolby_vision(void) { return dvAtual; }

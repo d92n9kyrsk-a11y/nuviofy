@@ -31,15 +31,22 @@ const char *af_decodificar(const char *s, char *dst, size_t n);
 int af_tmdb_fundos(const char *corpo, const char *evitar,
                    char *padrao, size_t np, char *outro, size_t no);
 
+// Casa (2026-12-29): GitHub #38. TMDB marks an image with the language AND the country (iso_639_1 "pt", iso_3166_1 "PT" or "BR"), and one
+// language can hold two titles: "Severance" is "Ruptura" in Brazil and "Separação" in Portugal. `lingua` is the full code of the
+// settings ("pt-BR"); without a country every image of the language is the same. How close the image `iso`/`pais` is: 0 this
+// language and country, 1 the language with no country marked, 2 the language of another country, -1 another language. In
+// Portuguese the other country counts as another language; in the others the titles agree and an image without a country is worth 0.
+int af_lingua_grau(const char *iso, const char *pais, const char *lingua);
+
 // The AUTOMATIC TMDB background in one language: `raiz` (the backdrop_path, or the one from /find) stays if it
-// is in images.backdrops with iso_639_1 = `base` ("ar", the first two letters) or with no language; otherwise
-// the `base` one with the highest rating, otherwise the no-language one. No language beyond those (a sign in
+// is in images.backdrops in `lingua` ("ar-SA", see af_lingua_grau) or with no language; otherwise
+// the `lingua` one with the highest rating, otherwise the no-language one. No language beyond those (a sign in
 // Korean is never the automatic one). With no backdrop list in the body, `raiz` stays. 1 if `out` came out.
-int af_tmdb_fundo_padrao(const char *corpo, const char *base, const char *raiz,
+int af_tmdb_fundo_padrao(const char *corpo, const char *lingua, const char *raiz,
                          char *out, size_t n);
-// The automatic logo: the first of `base`, otherwise English, otherwise no-language (SVG excluded). `iso`
-// receives base/"en"/"und". 1 if found.
-int af_tmdb_logo(const char *corpo, const char *base, char *fp, size_t n,
+// The automatic logo: the first of `lingua` (its country before the others), otherwise English, otherwise no-language (SVG
+// excluded). `iso` receives the two letters of `lingua`, "en" or "und". 1 if found.
+int af_tmdb_logo(const char *corpo, const char *lingua, char *fp, size_t n,
                  char *iso, size_t ni);
 
 // fanart.tv v3 (/movies/{id} or /tv/{tvdb}). No-language background ("" or "00") before the one with a language;

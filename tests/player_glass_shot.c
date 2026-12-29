@@ -379,6 +379,7 @@ int main(int argc, char **argv) {
     fprintf(f, "idioma 0\nselected_theme 2\n");
     { const char *fo = getenv("NUVIO_SHOT_FONTE");   // 3 = Montserrat, the owner's TV one
       if (fo && *fo) fprintf(f, "fonteInterface %d\n", atoi(fo)); }
+    { const char *aj = getenv("NUVIO_SHOT_AJ"); if (aj && *aj) fprintf(f, "%s\n", aj); }   // Casa (2026-12-29): other settings, one per line
     fclose(f);
     ajustes_dir(getenv("NUVIO_DADOS")); }
   ajustes_iniciar();

@@ -818,8 +818,20 @@ static int residente(const Item *it) {
          distancia(it) <= cachePerfil().fileiras;
 }
 static int despejar(int forcar);
-static int slotLivre(void) {
-  if (emVoo() >= (ptv_plataforma() == PTV_ANDROID && nMax / 3 > 8 ? 8 : nMax / 3)) return -1;   // pede de novo no proximo quadro
+static int tetoVoo(void) { return ptv_plataforma() == PTV_ANDROID && nMax / 3 > 8 ? 8 : nMax / 3; }
+// Casa (2026-12-28): the art already past the network: in the decode queue, being decoded or waiting for the upload.
+static int emDecode(void) {
+  int n = 0;
+  for (int i = 0; i < nMax; i++)
+    if ((itens[i].estado == PENDENTE && itens[i].naFilaDec) || itens[i].estado == DECODIFICADO) n++;
+  return n;
+}
+// Casa (2026-12-28): `doDisco` = the file is already saved. With the network silent for 15 s, eight requests waiting for
+// it filled the ceiling and the Home stayed without the art the TV already had. Saved art now counts only against what
+// is past the network, so at most two ceilings are in flight; the memory of the decode is still bounded by decodeCabe.
+static int slotLivre(int doDisco) {
+  if (doDisco && emVoo() >= 2 * tetoVoo()) return -1;
+  if ((doDisco ? emDecode() : emVoo()) >= tetoVoo()) return -1;   // pede de novo no proximo quadro
   // Casa (2026-12-18): a slot emptied by desistir() kept falhas, tentarEm, lookahead, the GIF magic and the
   // ceilings of the old URL, and the new art inherited them (wrong backoff, never judged obsolete). It is cleared like
   // the reused FALHOU slot below; desistir() only empties slots without a texture, so there is nothing to release.
@@ -1681,7 +1693,11 @@ static void *fioGravador(void *arg) {
 // first time, here, in the background thread and before the index, the art cache
 // is emptied; the mark prevents repeating it. Art is only cache: it is downloaded
 // again on demand.
+// Casa (2026-12-28): never on Android. This folder was born there after 1.4.3 (the old one, dados/cache, is dropped by
+// nv_android_cache_migrate), and the mark is the oldest file of the shared cache: nv_android_cache_trim took it first,
+// and the next start emptied the whole art cache again (Mi Box: 410 files on 22/12, 514 on 28/12).
 static void limparCacheEnvenenado(void) {
+#ifndef NV_ANDROID
   char marca[600], cam[1100];
   DIR *d;
   struct dirent *e;
@@ -1703,6 +1719,7 @@ static void limparCacheEnvenenado(void) {
   if (f) { fputs("1\n", f); fclose(f); }
   printf("[tex] cache de arte limpo uma vez (1.4.3): %ld arquivo(s)\n", n);
   fflush(stdout);
+#endif
 }
 static void iniciarGravador(void) {
   pthread_t t;
@@ -2187,6 +2204,17 @@ static int acertoDisco(const char *dst, TexFetchTrace *trace) {
   if (trace) trace->cacheMs += SDL_GetTicks() - cacheEm;
   return valido;
 }
+
+#ifndef __EMSCRIPTEN__
+// Casa (2026-12-28): the saved file of a URL, never the network. For the decode threads.
+static int soDoDisco(const char *url, char *dst, size_t tam) {
+  if (!dirCache[0]) return 0;
+  nomeDeCache(url, dst, tam);
+  if (acertoDisco(dst, NULL)) { ricVisto(url, dst); return 1; }
+  cachearte_nativo_indice_remover(dst);
+  return 0;
+}
+#endif
 
 static int garantirLocal(const char *url, char *dst, size_t tam, int *foiRede,
                          TexFetchTrace *trace) {
@@ -2947,6 +2975,21 @@ static SDL_Surface *decodeArteArquivo(const char *caminho, int limite,
   return s;
 }
 
+#ifndef __EMSCRIPTEN__
+// Casa (2026-12-28): the saved file is gone (pruned, or the cache was emptied): the item goes to the network threads.
+// This used to download right here, and with the network silent both decode threads stopped for 15 s: one downloading,
+// the other waiting for the memory the first had reserved. Called with the mutex held.
+static void voltarRede(int idx) {
+  int prox = (filaFim + 1) % MAX_FILA;
+  itens[idx].naFilaDec = 0;
+  itens[idx].filaDecEm = 0;
+  if (pedidoObsoleto(&itens[idx]) || prox == filaIni) { desistir(idx); return; }
+  fila[filaFim] = idx; filaFim = prox;
+  itens[idx].filaRedeEm = SDL_GetTicks();
+  acordarRede();
+}
+#endif
+
 static int threadDecode(void *arg) {
   (void)arg;
   // LOW PRIORITY, and this is not a detail.
@@ -3045,8 +3088,20 @@ static int threadDecode(void *arg) {
     { char local[600], certo[NV_TEX_URL_MAX];
       const char *fonte = caminho;
       if (limTam > 0 && arte_tamanho_url(caminho, limTam, certo, sizeof certo)) fonte = certo;
+#ifndef __EMSCRIPTEN__
+      if (!caminhoLocal(fonte) && !soDoDisco(fonte, local, sizeof local)) {
+        SDL_LockMutex(mtx);
+        decodeReservado -= reserva;
+        if (itens[idx].estado == PENDENTE && !strcmp(itens[idx].caminho, urlOrig)) voltarRede(idx);
+        SDL_CondSignal(condDec);
+        SDL_UnlockMutex(mtx);
+        continue;
+      }
+      if (!caminhoLocal(fonte)) snprintf(caminho, sizeof caminho, "%s", local);
+#else
       if (garantirLocal(fonte, local, sizeof local, NULL, NULL))
         snprintf(caminho, sizeof caminho, "%s", local);
+#endif
     }
     // The file's MAGIC (Item.magica): whoever came straight from disk (discoDireto) did
     // not go through the network thread, which is what read it.
@@ -3935,19 +3990,23 @@ int tex_disco_direto = 0;
 // Here the drawing thread asks the disk cache INDEX (names in RAM, no I/O) whether
 // the file of the right variant exists. If it exists, the item goes straight to the
 // DECODE queue, which already reads from the file (garantirLocal only translates the
-// URL). A file that pruning deleted along the way falls through to garantirLocal in
-// decode, which downloads as before. If the decode queue is full or the index is not
+// URL). A file that pruning deleted along the way goes back to the network queue
+// (voltarRede). If the decode queue is full or the index is not
 // built yet: network queue, as it always was.
+#ifndef __EMSCRIPTEN__
+static int noIndice(const char *caminho, int lim, int *usar) {
+  char certo[NV_TEX_URL_MAX], dst[600];
+  if (!dirCache[0] || !caminho[0]) return 0;
+  *usar = arte_tamanho_url(caminho, lim, certo, sizeof certo);
+  nomeDeCache(*usar ? certo : caminho, dst, sizeof dst);
+  return cachearte_nativo_indice_tem(dst);
+}
+#endif
 static int discoDireto(int idx) {
 #ifndef __EMSCRIPTEN__
-  char certo[NV_TEX_URL_MAX], dst[600];
-  int usar;
-  if (!dirCache[0] || !itens[idx].caminho[0]) return 0;
-  { int lim = limiteDaVariante(&itens[idx]);
-    usar = arte_tamanho_url(itens[idx].caminho, lim, certo, sizeof certo);
-    nomeDeCache(usar ? certo : itens[idx].caminho, dst, sizeof dst);
-    if (!cachearte_nativo_indice_tem(dst)) return 0;
-    itens[idx].limiteTamanho = usar ? lim : 0; }
+  int usar = 0, lim = limiteDaVariante(&itens[idx]);
+  if (!noIndice(itens[idx].caminho, lim, &usar)) return 0;
+  itens[idx].limiteTamanho = usar ? lim : 0;
   if (!enfileirarDecodeSemEspera(idx)) return 0;
   tex_disco_direto++;
   if (itens[idx].urgente == 2) logoOrigem(itens[idx].caminho, "disco-direto", 0);
@@ -4203,7 +4262,15 @@ static GLuint tex_obter_limite(const char *caminho, int limite, int urgente,
         voltaQuadro[v] = 0; voltaLogs++;
         break;
       }
-    int novo = slotLivre();
+    int novo = slotLivre(0);
+#ifndef __EMSCRIPTEN__
+    // Casa (2026-12-28): the ceiling is full of art waiting for the network, but this one is saved (see slotLivre).
+    if (novo < 0 && emVoo() >= tetoVoo() && !caminhoLocal(caminho)) {
+      int usar, lim = pedidoArquivo > limite ? pedidoArquivo : limite;
+      int prox = (decFim + 1) % MAX_FILA;
+      if (emDecode() < tetoVoo() && prox != decIni && noIndice(caminho, lim, &usar)) novo = slotLivre(1);
+    }
+#endif
     if (novo >= 0) {
       // A new slot inherits no bytes from anyone (see desistir): whatever is in `bruto`
       // belongs to another path, and decode would prefer it to the file.

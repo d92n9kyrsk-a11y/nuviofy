@@ -112,7 +112,7 @@ static void pnBotao(GfxRect r, const char *t, int sel, int ativo, float f, float
   const int c = sel ? plrui_linha_foco_tinta() : 255;
   gfx_cor(r, 0.5f, FN_COR_BRANCO, (ativo ? 0.27f : 0.10f) * a);
   if (sel) plrui_linha_foco(r, 34.0f, a);
-  fnTxtCabe(TXT_GF_36M, t, r.x + r.w * 0.5f, r.y + r.h * 0.5f, r.w - 36.0f, c, f * a, 1);
+  fnTxtCabe(TXT_R_PAINEL, t, r.x + r.w * 0.5f, r.y + r.h * 0.5f, r.w - 36.0f, c, f * a, 1);
 }
 static void pnOrdenar(float a, int ptr) {
   const GfxRect r = { 1588.0f, 40.0f, 300.0f, 68.0f };
@@ -121,7 +121,7 @@ static void pnOrdenar(float a, int ptr) {
   if (!fnIdiomaEm("de tr el")) fnMinuscola(nome);
   snprintf(t, sizeof t, i18n("Ordenar: %s"), nome);
   // "Sort by: largest first" does not fit here in every language: then the order says itself.
-  if (txt_largura_fixa(TXT_GF_36M, t) * 0.78f > r.w - 36.0f) snprintf(t, sizeof t, "%s", i18n(FN_ORD[nova.ord]));
+  if (txt_largura_fixa(TXT_R_PAINEL, t) * FN_CABE_MIN > r.w - 36.0f) snprintf(t, sizeof t, "%s", i18n(FN_ORD[nova.ord]));
   gfx_foco_grupo(GFX_FOCO_FN_ORDEM, 0, 0);
   pnBotao(r, t, nova.zona == FN_Z_ORDEM && fnTemOrdem(), 0, fnTemOrdem() ? 1.0f : 0.45f, a);
   gfx_foco_grupo_fim();
@@ -141,15 +141,16 @@ static void pnTestata(float a, int ptr, int ordem) {
 }
 // One of the cards on top. r = 0 the recommended one, 1 the one playing.
 static void pnFicha(int r, float x, float y, float w, float a) {
-  static const float YC[5] = { 32, 80, 130, 171, 214 };
+  static const float NORMAL[5] = { 32, 80, 130, 171, 214 }, DENSO[5] = { 26, 64, 105, 142, 180 };
+  const float *const YC = fnDenso ? DENSO : NORMAL;
   const FlVoz *v = &fnV[fnOrdem[r]];
   const int sel = nova.zona == FN_Z_LISTA && nova.row == r, c = sel ? plrui_linha_foco_tinta() : 255;
   const int uso = fnTocando && v->id == atual, rec = !r && fl_consigliata(v, fnTemPref);
   const char *q = i18n(FN_QUAL[v->qual]);
   const float tx = x + 24.0f, tw = w - 48.0f;
-  const TxtEstilo eq = txt_largura_fixa(TXT_FN_46B, q) <= tw ? TXT_FN_46B : txt_largura_fixa(TXT_FN_44B, q) <= tw ? TXT_FN_44B : TXT_FN_38B;
+  const TxtEstilo eq = fnDenso ? TXT_FN_38B : txt_largura_fixa(TXT_FN_46B, q) <= tw ? TXT_FN_46B : txt_largura_fixa(TXT_FN_44B, q) <= tw ? TXT_FN_44B : TXT_FN_38B;
   char t[160];
-  fnTxtCabe(TXT_FN_32, i18n(uso && rec ? "Recomendada, você está assistindo" : uso ? "Você está assistindo a esta" : rec ? "Recomendada" : "A melhor que há"),
+  fnTxtCabe(fnDenso ? TXT_FN_28 : TXT_FN_32, i18n(uso && rec ? "Recomendada, você está assistindo" : uso ? (fnFichas == 2 ? "Reproduzindo agora" : "Você está assistindo a esta") : rec ? "Recomendada" : "A melhor que há"),
             tx, y + YC[0], tw, c, (sel ? 1.0f : 0.8f) * a, 0);
   fnTxtCabe(eq, q, tx, y + YC[1], tw, c, a, 0);
   fnTextoLingCol(v->linguas, TXT_R_PAINEL, tw, t, sizeof t);
@@ -157,22 +158,24 @@ static void pnFicha(int r, float x, float y, float w, float a) {
   fnTextoCentro(v, t, sizeof t);
   fnTxtCabe(TXT_R_PAINEL, t, tx, y + YC[3], tw, c, a, 0);
   fnTextoGB(v->mb, t, sizeof t);
-  fnTxt(TXT_FN_37, t, tx, y + YC[4], tw, c, c, c, a, 0);
+  fnTxt(fnDenso ? TXT_FN_32 : TXT_FN_37, t, tx, y + YC[4], tw, c, c, c, a, 0);
 }
 static GfxRect pnFichaRect(int r, float y) {
-  return (GfxRect){ fnFichas == 2 && !r ? PN_CX + PN_CW - PN_FICHA_W : PN_CX, y, fnFichas == 2 ? PN_FICHA_W : PN_CW, 256.0f };
+  return (GfxRect){ fnFichas == 2 && !r ? PN_CX + PN_CW - PN_FICHA_W : PN_CX, y, fnFichas == 2 ? PN_FICHA_W : PN_CW, PN_FICHA_H };
 }
 static void pnLinha(int r, float y, float a) {
   const int k = fnOrdem[r], sel = nova.zona == FN_Z_LISTA && nova.row == r, c = sel ? plrui_linha_foco_tinta() : 255;
   const FlVoz *v = &fnV[k];
   const float f = sel || !v->contra ? 1.0f : 0.64f, tw = PN_TD - PN_TX;
+  const TxtEstilo e0 = fnDenso ? TXT_FN_33B : TXT_FN_40B;
+  const float y1 = y + (fnDenso ? 23.0f : 36.0f), y2 = y + (fnDenso ? 54.0f : 78.0f);
   char b0[160], b1[200], dif[96], t[160];
   float w;
   fnTextoGB(v->mb, t, sizeof t);
-  w = fnTxt(TXT_FN_37, t, PN_TD, y + 36.0f, 240.0f, c, c, c, f * a, 2);
+  w = fnTxt(fnDenso ? TXT_FN_32 : TXT_FN_37, t, PN_TD, y1, 240.0f, c, c, c, f * a, 2);
   w = tw - (w > 0.0f ? w + 24.0f : 0.0f);
   fnTextoCentro(v, b1, sizeof b1);
-  if (fnMostraCentro(fnGrupo[r])) fnTextoLingCol(v->linguas, TXT_FN_40B, w, b0, sizeof b0);   // its quality is the title of the group
+  if (fnMostraCentro(fnGrupo[r])) fnTextoLingCol(v->linguas, e0, w, b0, sizeof b0);   // its quality is the title of the group
   else {
     snprintf(b0, sizeof b0, "%s", i18n(FN_QUAL[v->qual]));
     fnTextoLingCol(v->linguas, TXT_R_PAINEL, tw - 24.0f - (b1[0] ? (float)txt_largura(TXT_R_PAINEL, b1) : 0.0f), t, sizeof t);
@@ -183,10 +186,11 @@ static void pnLinha(int r, float y, float a) {
   if (dif[0]) {
     const size_t q = strlen(b1);
     snprintf(b1 + q, sizeof b1 - q, "%s%s", q ? ", " : "", dif);
-    if (txt_largura(TXT_R_PAINEL, b1) * 0.78f > tw) snprintf(b1, sizeof b1, "%s", dif);
+    if (txt_largura(TXT_R_PAINEL, b1) * FN_CABE_MIN > tw) snprintf(b1, sizeof b1, "%s", dif);
   }
-  fnTxtCabe(TXT_FN_40B, b0, PN_TX, y + 36.0f, w, c, f * a, 0);
-  fnTxtCabe(TXT_R_PAINEL, b1, PN_TX, y + 78.0f, tw, c, (sel ? 1.0f : 0.78f) * f * a, 0);
+  fnMaisDetalhes(k, fnDif[r], b1, sizeof b1, tw);
+  fnTxtCabe(e0, b0, PN_TX, y1, w, c, f * a, 0);
+  fnTxtCabe(TXT_R_PAINEL, b1, PN_TX, y2, tw, c, (sel ? 1.0f : 0.78f) * f * a, 0);
 }
 // The rows die away in the last 24 px before the explanation, and in the first 34 when the list went under the header.
 // There is a picture behind them, so no veil can do it: the row that is there is drawn again in four strips, each fainter.
@@ -204,12 +208,12 @@ static void pnTiras(int ini, int fim, int tit, float base, float y0, float h, in
     gfx_recorte_dentro((GfxRect){ PN_X, y0, PN_W, h }, antes);
     for (int r = ini; r < fim; r++) {
       const float y = base + fnY[r];
-      if (y < y0 + h && y + PN_LINHA_H > y0) {
-        gfx_cor((GfxRect){ PN_CX, y, PN_CW, PN_LINHA_H }, 28.0f / PN_LINHA_H, FN_COR_BRANCO, 0.08f * sa);
-        if (y + 100.0f > y0 && y + 12.0f < y0 + h) pnLinha(r, y, sa);
+      if (y < y0 + h && y + PN_L_H > y0) {
+        gfx_cor((GfxRect){ PN_CX, y, PN_CW, PN_L_H }, FN_L_RAIO / PN_L_H, FN_COR_BRANCO, 0.08f * sa);
+        if (y + PN_L_H - (fnDenso ? 4.0f : 12.0f) > y0 && y + 12.0f < y0 + h) pnLinha(r, y, sa);
       } else if (fnTemTit(r) && r != tit && y - FN_TIT_Y - 26.0f < y0 + h && y - FN_TIT_Y + 26.0f > y0) {
         fnTextoGrupo(fnGrupo[r], fnV[fnOrdem[r]].linguas, t, sizeof t);
-        fnTxt(TXT_FN_38B, t, PN_TX, y - FN_TIT_Y, PN_TD - PN_TX, 255, 255, 255, sa, 0);
+        fnTxt(FN_L_TIT, t, PN_TX, y - FN_TIT_Y, PN_TD - PN_TX, 255, 255, 255, sa, 0);
       }
     }
     gfx_recorte_volta(antes);
@@ -231,13 +235,13 @@ static void pnDesenharLista(float a, int ptr) {
   }
   if (tit >= 0 && topo == PN_TOPO) topo = 172.0f;
   topo = roundf(topo);
-  while (ini < fnLin && base + fnY[ini] + PN_LINHA_H < topo + 1.0f) ini++;
+  while (ini < fnLin && base + fnY[ini] + PN_L_H < topo + 1.0f) ini++;
   for (fim = ini; fim < fnLin && base + fnY[fim] - 60.0f < PN_FIM; fim++) ;
   if (ini < fnLin) some = topo - (base + fnY[ini]);        // how much of the first row is under the header
-  if (some > PN_LINHA_H - some) some = PN_LINHA_H - some;  // and how much of it is still out: the next one stays whole
+  if (some > PN_L_H - some) some = PN_L_H - some;  // and how much of it is still out: the next one stays whole
   some = some < 0.0f ? 0.0f : some > PN_SUMIR_TOPO ? PN_SUMIR_TOPO : roundf(some);
-  if (base + 256.0f > PN_TOPO) {
-    const float av = (base + 256.0f - PN_TOPO) / 200.0f, fa = a * (av < 1.0f ? av : 1.0f);   // the cards go away while they slide under it
+  if (base + PN_FICHA_H > PN_TOPO) {
+    const float av = (base + PN_FICHA_H - PN_TOPO) / (fnDenso ? 155.0f : 200.0f), fa = a * (av < 1.0f ? av : 1.0f);   // the cards go away while they slide under it
     gfx_recorte_dentro((GfxRect){ PN_X, PN_TOPO, PN_W, PN_FIM - PN_TOPO }, antes);
     gfx_foco_grupo(GFX_FOCO_FN_MELHOR, 0, base);
     for (int r = 0; r < f; r++) {
@@ -256,9 +260,9 @@ static void pnDesenharLista(float a, int ptr) {
   gfx_recorte_dentro((GfxRect){ PN_X, topo + some, PN_W, chao - topo - some }, antes);
   gfx_foco_grupo(GFX_FOCO_FN_LISTA, 0, base);
   for (int r = ini; r < fim; r++) {
-    const GfxRect lr = { PN_CX, base + fnY[r], PN_CW, PN_LINHA_H };
-    gfx_cor(lr, 28.0f / lr.h, FN_COR_BRANCO, 0.08f * a);
-    if (nova.zona == FN_Z_LISTA && nova.row == r) plrui_linha_foco(lr, 28.0f, a);
+    const GfxRect lr = { PN_CX, base + fnY[r], PN_CW, PN_L_H };
+    gfx_cor(lr, FN_L_RAIO / lr.h, FN_COR_BRANCO, 0.08f * a);
+    if (nova.zona == FN_Z_LISTA && nova.row == r) plrui_linha_foco(lr, FN_L_RAIO, a);
     if (ptr) ponteiro_alvo_faixa(lr.x, lr.y, lr.w, lr.h, topo, PN_FIM, fnPontLinha, NULL, r, 0);
   }
   gfx_foco_grupo_fim();
@@ -267,7 +271,7 @@ static void pnDesenharLista(float a, int ptr) {
     if (y < chao) pnLinha(r, y, a);
     if (fnTemTit(r) && r != tit) {
       fnTextoGrupo(fnGrupo[r], fnV[fnOrdem[r]].linguas, t, sizeof t);
-      fnTxt(TXT_FN_38B, t, PN_TX, y - FN_TIT_Y, PN_TD - PN_TX, 255, 255, 255, a, 0);
+      fnTxt(FN_L_TIT, t, PN_TX, y - FN_TIT_Y, PN_TD - PN_TX, 255, 255, 255, a, 0);
     }
   }
   gfx_recorte_volta(antes);
@@ -276,7 +280,7 @@ static void pnDesenharLista(float a, int ptr) {
   if (tit >= 0) {
     gfx_recorte_dentro((GfxRect){ PN_X, PN_TOPO, PN_W, PN_FIM - PN_TOPO }, antes);
     fnTextoGrupo(fnGrupo[tit], fnV[fnOrdem[tit]].linguas, t, sizeof t);
-    fnTxt(TXT_FN_38B, t, PN_TX, ty, PN_TD - PN_TX, 255, 255, 255, a * fnVisivel(ty, PN_TOPO + 12.0f), 0);
+    fnTxt(FN_L_TIT, t, PN_TX, ty, PN_TD - PN_TX, 255, 255, 255, a * fnVisivel(ty, PN_TOPO + 12.0f), 0);
     gfx_recorte_volta(antes);
   }
 }
@@ -333,26 +337,24 @@ static void pnQuadro(float a) {
   res = fnResolucao(v);
   fnTextoTitulo(v, t, sizeof t);
   fnTxtCabe(TXT_FN_44B, t, PN_TX, 768.0f, PN_TD - PN_TX, 255, a, 0);
-  fnSinal(1192.0f, 824.0f, q.sinal[0], a);
-  fnTxtCabe(TXT_FN_39B, i18n(FN_REDE[v->rede]), 1246.0f, 824.0f, PN_TD - 1246.0f, 255, a, 0);
-  fnBarraRede(v, (GfxRect){ PN_TX, 856, PN_TD - PN_TX, 20 }, a);
-  fnSinal(1192.0f, 924.0f, q.sinal[1], a);
-  if (q.tv == FL_TV_FORMATO || q.tv == FL_TV_DV5) fnTxtCabe(TXT_FN_39B, i18n(FN_TV[q.tv]), 1246.0f, 924.0f, PN_TD - 1246.0f, 255, a, 0);
-  else fnEtiquetas(res, &q, EX, EW, 896.0f, a);
-  fnTextoQuadroLing(v, &q, t, sizeof t);
-  fnSinal(1192.0f, 996.0f, q.sinal[2], a);
-  fnTxtCabe(TXT_FN_39B, t, 1246.0f, 996.0f, 262.0f, 255, a, 0);
-  fnSinal(1520.0f, 996.0f, q.sinal[3], a);
-  fnTxtCabe(TXT_FN_39B, i18n(FN_INICIO[q.inicio]), 1574.0f, 996.0f, PN_TD - 1574.0f, 255, a, 0);
+  fnSinal(1192.0f, 828.0f, q.sinal[1], a);
+  if (q.tv == FL_TV_FORMATO || q.tv == FL_TV_DV5) fnTxtCabe(TXT_FN_33B, i18n(FN_TV[q.tv]), 1256.0f, 828.0f, PN_TD - 1256.0f, 255, a, 0);
+  else fnEtiquetas(res, &q, EX, EW, 800.0f, a);
+  fnTextoQuadroLing(v, &q, PN_TD - 1256.0f, t, sizeof t);
+  fnSinal(1192.0f, 892.0f, q.sinal[2], a);
+  fnTxtCurto(t, 1256.0f, 892.0f, PN_TD - 1256.0f, a);
+  fnSinal(1192.0f, 942.0f, q.sinal[3], a);
+  fnTxtCabe(TXT_FN_33B, i18n(FN_INICIO[q.inicio]), 1256.0f, 942.0f, PN_TD - 1256.0f, 255, a, 0);
+  fnFraseRede(v, q.sinal[0], 1192.0f, 994.0f, PN_TD - 1256.0f, a);
 }
 static void pnBusca(float a) {
   const int grupos = nova.ord != FL_ORD_GRANDES && nova.ord != FL_ORD_LEVES;
   int antes[5];
-  fnSagoma(PN_CX, 128.0f, PN_FICHA_W, 256.0f, 36.0f, a);
-  fnSagoma(PN_CX + PN_CW - PN_FICHA_W, 128.0f, PN_FICHA_W, 256.0f, 36.0f, a);
-  if (grupos) fnSagoma(PN_TX, 408.0f, 190.0f, 34.0f, 12.0f, a);
+  fnSagoma(PN_CX, 128.0f, PN_FICHA_W, PN_FICHA_H, 36.0f, a);
+  fnSagoma(PN_CX + PN_CW - PN_FICHA_W, 128.0f, PN_FICHA_W, PN_FICHA_H, 36.0f, a);
+  if (grupos) fnSagoma(PN_TX, 128.0f + PN_FICHA_H + (fnDenso ? 18.0f : 24.0f), 190.0f, 34.0f, 12.0f, a);
   gfx_recorte_dentro((GfxRect){ PN_X, PN_TOPO, PN_W, PN_FIM - PN_SUMIR - PN_TOPO }, antes);
-  for (float y = grupos ? 456.0f : 396.0f; y < PN_FIM - PN_SUMIR; y += PN_PASSO) fnSagoma(PN_CX, y, PN_CW, PN_LINHA_H, 28.0f, a);
+  for (float y = 128.0f + PN_FICHA_H + (!grupos ? 12.0f : fnDenso ? 60.0f : 72.0f); y < PN_FIM - PN_SUMIR; y += PN_L_PASSO) fnSagoma(PN_CX, y, PN_CW, PN_L_H, FN_L_RAIO, a);
   gfx_recorte_volta(antes);
   fnSagoma(PN_CX, PN_Q_Y, PN_CW, PN_Q_H, 34.0f, a);
 }

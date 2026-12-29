@@ -1,0 +1,177 @@
+{
+"streams": [
+{
+"addon": "Torrentio RD",
+"name": "[RD+] Torrentio\n1080p",
+"title": "Kiss.Kiss.Bang.Bang.2005.1080p.BluRay.REMUX.VC-1.EAC3.5.1-EPSiLON\n👤 12 💾 13.1 GB ⚙️ TorrentGalaxy\n🇬🇧 / 🇪🇸",
+"url": "https://torrentiord.example/0/file.mkv",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.1080p.BluRay.DDP5.1.x264-EPSiLON.mkv"
+}
+},
+{
+"addon": "Torrentio RD",
+"name": "[RD+] Torrentio\n4k HDR",
+"title": "Kiss.Kiss.Bang.Bang.2005.2160p.MA.WEB-DL.DTS-HD.MA.5.1.HDR.HEVC-FLUX\n👤 41 💾 18.4 GB ⚙️ 1337x",
+"url": "https://torrentiord.example/1/file.mkv",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.2160p.MA.WEB-DL.DTS-HD.MA.5.1.HDR.H.265-FLUX.mkv"
+}
+},
+{
+"addon": "Torrentio RD",
+"name": "[RD+] Torrentio\n1080p",
+"title": "Kiss Kiss Bang Bang (2005) 1080p BluRay x265 HEVC 10bit AAC 5.1 Tigole\n👤 88 💾 5.4 GB ⚙️ RARBG",
+"url": "https://torrentiord.example/2/file.mkv",
+"behaviorHints": {
+"filename": "Kiss Kiss Bang Bang (2005) (1080p BluRay x265 HEVC 10bit AAC 5.1 Tigole).mkv"
+}
+},
+{
+"addon": "Torrentio RD",
+"name": "[RD+] Torrentio\n1080p",
+"title": "Kiss.Kiss.Bang.Bang.2005.MULTi.1080p.BluRay.x264-UKDHD\n👤 5 💾 9.8 GB ⚙️ ThePirateBay\nMulti Audio / 🇬🇧 / 🇮🇹 / 🇫🇷",
+"url": "https://torrentiord.example/3/file.mkv",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.MULTi.1080p.BluRay.x264-UKDHD.mkv"
+}
+},
+{
+"addon": "Torrentio RD",
+"name": "[RD+] Torrentio\nDVDRip",
+"title": "Kiss Kiss Bang Bang [2005] DvDrip [Eng]-aXXo\n👤 9 💾 700.21 MB ⚙️ ThePirateBay",
+"url": "https://torrentiord.example/4/file.mkv",
+"behaviorHints": {
+"filename": "Kiss Kiss Bang Bang[2005]DvDrip[Eng]-aXXo.avi"
+}
+},
+{
+"addon": "Torrentio RD",
+"name": "[RD download] Torrentio\n1080p",
+"title": "Kiss.Kiss.Bang.Bang.2005.iTA-ENG.Bluray.1080p.x264-CYBER.mkv\n👤 3 💾 12.75 GB ⚙️ ilCorSaRoNeRo\n🇬🇧 / 🇮🇹",
+"url": "https://torrentiord.example/5/file.mkv",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.iTA-ENG.Bluray.1080p.x264-CYBER.mkv"
+}
+},
+{
+"addon": "Comet",
+"name": "[TB⚡] Comet 2160p",
+"description": "📄 Kiss.Kiss.Bang.Bang.2005.2160p.UHD.BluRay.Remux.DV.HDR.HEVC.DTS-HD.MA.5.1-PmP\n📹 HEVC • DV|HDR | 🔊 DTS Lossless\n⭐ BluRay REMUX\n💾 58.3 GB 🔎 Zilean\n🌎 🇬🇧",
+"url": "https://comet.example/6/file.mkv",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.2160p.UHD.BluRay.Remux.DV.HDR.HEVC.DTS-HD.MA.5.1-PmP.mkv",
+"videoSize": 62600000000
+}
+},
+{
+"addon": "Comet",
+"name": "[TB⬇️] Comet 1080p",
+"description": "📄 Kiss.Kiss.Bang.Bang.2005.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb\n💾 8.13 GB 🔎 Knaben\n🌎 🇬🇧",
+"url": "https://comet.example/7/file.mkv",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb.mkv",
+"videoSize": 8730000000
+}
+},
+{
+"addon": "MediaFusion",
+"name": "MediaFusion TRB 1080p ⚡️",
+"description": "📂 Kiss.Kiss.Bang.Bang.2005.1080p.BluRay.DTS.x264-HDMaNiAcS\n💾 7.9 GB 👤 14\n🌐 English\n🔗 Prowlarr",
+"url": "https://mediafusion.example/8/file.mkv",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.1080p.BluRay.DTS.x264-HDMaNiAcS.mkv",
+"videoSize": 8482560410
+}
+},
+{
+"addon": "MediaFusion",
+"name": "MediaFusion TRB 720p ⏳",
+"description": "📂 Kiss.Kiss.Bang.Bang.2005.720p.BluRay.x264.AAC-[YTS.MX]\n💾 949.8 MB 👤 77\n🌐 English\n🔗 YTS",
+"url": "https://mediafusion.example/9/file.mkv",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.720p.BluRay.x264.AAC-[YTS.MX].mp4"
+}
+},
+{
+"addon": "InfiniTerra",
+"name": "[TB+] InfiniTerra 720p\n10bit",
+"description": "Kiss.Kiss.Bang.Bang.2005.720p.10bit.BluRay.2CH.x265.HEVC-PSA.mkv\n💾638.12 MiB 👤36 ⚙️TorBox",
+"url": "https://infiniterra.example/10/file.mkv"
+},
+{
+"addon": "InfiniTerra",
+"name": "[TB download] InfiniTerra 1080p\n10bit",
+"description": "Kiss.Kiss.Bang.Bang.2005.1080p.10bit.BluRay.6CH.x265.HEVC-PSA\n💾1.35 GiB 📅381d ⚙️bt4g",
+"url": "https://infiniterra.example/11/file.mkv"
+},
+{
+"addon": "AIOStreams",
+"name": "⚡ TB | 4K",
+"description": "🎬 Kiss Kiss Bang Bang (2005)\n🎥 BluRay REMUX 📺 HDR10+ | DV 🎞️ HEVC\n🎧 Atmos | TrueHD 🔊 7.1 🗣️ English | Italian\n📦 71,8GB 🔍 Comet",
+"url": "https://aiostreams.example/12/file.mkv",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.2160p.UHD.BluRay.REMUX.DV.HDR10Plus.TrueHD.7.1.Atmos.HEVC-FraMeSToR.mkv"
+}
+},
+{
+"addon": "AIOStreams",
+"name": "FHD | WEB-DL | SDR",
+"description": "🗣️ Portuguese (Brazil) | English\n📦 6.4GB / 📦 6.4GB\n🏷️ C76",
+"url": "https://aiostreams.example/13/file.mkv",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.1080p.WEB-DL.DUAL.5.1-C76.mkv"
+}
+},
+{
+"addon": "🐧 PenguPlay",
+"name": "🐧 PenguPlay 🧊 1080p • 4KHDHub · PixelDrain",
+"description": "🍿 Kiss Kiss Bang Bang (2005)\n🎞️ 1080p • MKV • BluRay • HEVC • ~6.7 Mbps\n🗣️ Hindi, English\n🛰️ Source: 4KHDHub",
+"url": "https://🐧penguplay.example/14/file.mkv",
+"behaviorHints": {
+"filename": "Kiss Kiss Bang Bang (2005) 1080p 10bit BluRay HEVC x265 [Hindi DD 2.0 + English DD 5.1] ESub-4kHdHub.mkv|^|1080pMKV",
+"videoSize": 5180000000
+}
+},
+{
+"addon": "WebStreamr",
+"name": "WebStreamr 1080p",
+"description": "🇪🇸 🇲🇽\n🔗 SuperVideo from Cuevana",
+"url": "https://webstreamr.example/15/file.mkv"
+},
+{
+"addon": "WebStreamr",
+"name": "WebStreamr 🇮🇹 1080p",
+"description": "💾 1.93 GB 🇮🇹\n🔗 VixSrc from VixSrc",
+"url": "https://webstreamr.example/16/file.mkv"
+},
+{
+"addon": "Easynews+",
+"name": "Easynews+\n4K/UHD",
+"title": "Kiss.Kiss.Bang.Bang.2005.2160p.WEB.H265.DV.P5.ATMOS-TBD.mkv\n🕛 1h42m0s\n📦 15.6 GB\n🌐 eng",
+"url": "https://easynews.example/17/file.mkv",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.DV.P5.2160p.WEB.H265.DDP5.1.Atmos-TBD.mkv"
+}
+},
+{
+"addon": "StremThru Torz",
+"name": "⚡️ [TB] StremThru Torz\n1080p",
+"description": "✏️ Kiss Kiss Bang Bang 2005\n💿 WEB-DL 🎞️ AVC 🎧 AAC 2.0\n📦 3.8 GB 🌐 🇩🇪 🇬🇧\n📄 Kiss.Kiss.Bang.Bang.2005.German.DL.1080p.WEB.H264-SHOWEHD.mkv",
+"url": "https://stremthrutorz.example/18/file.mkv",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.German.DL.1080p.WEB.H264-SHOWEHD.mkv",
+"videoSize": 4080218931
+}
+},
+{
+"addon": "Torrentio",
+"name": "Torrentio\n4k DV | HDR",
+"title": "Kiss.Kiss.Bang.Bang.2005.2160p.WEB-DL.DV.P8.HDR10.DDP5.1.H265-FLUX\n👤 2 💾 21.3 GB ⚙️ TorrentGalaxy",
+"infoHash": "0000000000000000000000000000000000000014",
+"behaviorHints": {
+"filename": "Kiss.Kiss.Bang.Bang.2005.2160p.WEB-DL.DV.P8.HDR10.DDP5.1.H265-FLUX.mkv"
+}
+}
+]
+}

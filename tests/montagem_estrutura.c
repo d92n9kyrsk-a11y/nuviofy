@@ -232,6 +232,7 @@ int   ajustes_hero_fonte(void)             { return 0; }
 int   ajustes_cw_fonte(void)               { return 0; }
 int   ajustes_tmdb_ligado(void)            { return 0; }
 int   ajustes_tmdb_basico(void)            { return 0; }
+int   ajustes_titulo_original(void)        { return 0; }   // Casa (2026-12-29)
 int   ajustes_meta_externo(void)           { return 0; }
 int   ajustes_fundo_addon(void)            { return 0; }
 int   ajustes_logo_addon(void)             { return 0; }

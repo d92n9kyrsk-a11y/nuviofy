@@ -137,6 +137,8 @@ void ponteiro_alvo_segurar(PonteiroFn focar);
 // 1 only during the RETURN pair that confirms a held finger. The screens
 // decide by the long OK path; keyboard and mouse keep their own clock.
 int  ponteiro_ok_longo(void);
+// Casa (2026-12-29): 1 while the RETURN being delivered comes from a click or a tap, and not from a key of the remote.
+int  ponteiro_ok(void);
 // 1 while focus/ativar are running because of a FINGER (and not of the Magic
 // Remote). The player uses it for touch = show controls and drag = seek.
 int  ponteiro_toque(void);

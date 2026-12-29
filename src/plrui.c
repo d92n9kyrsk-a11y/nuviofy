@@ -473,8 +473,30 @@ float plrui_seg(const char *const *rotulos, const int *contagem, int n, float se
 float plrui_seg_g(const char *const *rotulos, const int *contagem, int n, float sel, float ed,
                   float x, float y, float a) { return seg(rotulos, contagem, n, sel, ed, x, y, a, 1); }
 
+// Casa (2026-12-29): the bar of the Newflix style, the same in the player, on the pause sheet, over a trailer and on a channel:
+// a thin red line on a translucent grey one, a round red knob that grows a little with the focus. One height, always.
+static void barraNewflix(float x, float y, float w, float frac, float buf, int foco, const float *caps, int nCaps, float a) {
+  static float f;
+  static Uint32 ant;
+  const Uint32 agora = SDL_GetTicks();
+  const float h = 6.0f, cy = y + h * 0.5f;
+  float d;
+  int i;
+  if (a <= 0.002f) return;
+  if (agora - ant > 300u || ajustes_animacoes_reduzidas()) f = foco ? 1.0f : 0.0f;   // just shown: already as it has to be
+  else f = anim_mola(f, foco ? 1.0f : 0.0f, (float)(agora - ant) * 0.001f, 18.0f);
+  ant = agora;
+  frac = anim_clamp(frac, 0.0f, 1.0f); buf = anim_clamp(buf, 0.0f, 1.0f);
+  gfx_cor((GfxRect){ x, y, w, h }, 0.5f, 0.75f, 0.75f, 0.75f, 0.34f * a);
+  if (buf > frac + 0.002f) gfx_cor((GfxRect){ x, y, w * buf, h }, 0.5f, 0.85f, 0.85f, 0.85f, 0.30f * a);
+  for (i = 0; i < nCaps; i++) gfx_cor((GfxRect){ x + w * caps[i] - 1.5f, y, 3.0f, h }, 0.0f, 1, 1, 1, 0.75f * a);
+  if (w * frac > h) gfx_cor((GfxRect){ x, y, w * frac, h }, 0.5f, 229.0f / 255.0f, 9.0f / 255.0f, 20.0f / 255.0f, a);
+  d = 22.0f + 10.0f * f;
+  gfx_cor((GfxRect){ x + w * frac - d * 0.5f, cy - d * 0.5f, d, d }, 0.5f, 229.0f / 255.0f, 9.0f / 255.0f, 20.0f / 255.0f, a);
+}
 void plrui_barra(float x, float y, float w, float frac, float buf, int foco,
                  const float *caps, int nCaps, float a) {
+  if (ajustes_home_newflix()) { barraNewflix(x, y, w, frac, buf, foco, caps, nCaps, a); return; }
   float ar, ag, ab, h = foco ? 10.0f : 6.0f, yy = foco ? y - 2.0f : y;
   int i, liquido = plrui_vidro_liquido_ok();
   // Casa (2026-12-22): the invisible warm-up of the controls (player.c aquecerOsd) also builds the slider's shader.

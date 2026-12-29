@@ -165,6 +165,7 @@ int  sync_perfil_pronto(void);
 // Addons, collections and order of this profile can already feed discovery; progress and pushes can
 // carry on without holding up the Home.
 int  sync_home_fontes_prontas(void);
+int  sync_continuar_pronto(void);   // main thread: the account's progress and watched titles of this session are applied
 
 // The person changed a setting ON THIS TV. It does two things, both on purpose:
 //

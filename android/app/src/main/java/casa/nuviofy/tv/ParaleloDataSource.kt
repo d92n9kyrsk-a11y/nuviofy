@@ -81,8 +81,15 @@ internal object FreioHost {
         return ms.coerceIn(ESPERA_MIN_MS, ESPERA_MAX_MS)
     }
 
+    // Casa (2026-12-29): B86. Cloudflare R2, where HDHub keeps its films, answers 429 "unable to allocate sufficient
+    // bandwidth" when the bucket is busy: 19 of 36 openings on 29/12, even one at a time. It is a coin toss, not a quota
+    // of ours: asking again soon got in after 4 s on average (Nuvio does that), waiting its Retry-After of 5 s each time
+    // took 10 s and up to 27, past the 15 s in which the core gives the source up. So one connection from the start
+    // (every extra one is another toss) and the short pause.
+    fun vazaoCurta(u: URL): Boolean = chave(u).endsWith(".r2.cloudflarestorage.com")
+
     fun registrar(u: URL, retryAfter: String?): Long {
-        val ms = esperaDe(retryAfter)
+        val ms = if (vazaoCurta(u)) ESPERA_MIN_MS else esperaDe(retryAfter)
         val e = estado(u)
         val t = agora()
         val novo = e.unicoAte <= t
@@ -93,8 +100,15 @@ internal object FreioHost {
         return ms
     }
 
+    // Casa (2026-12-29): B86. The host refused the parallel pieces but served one continuous request: one connection at a
+    // time for MODO_UNICO_MS, with no pause (it did not ask for one).
+    fun soUma(u: URL) {
+        estado(u).unicoAte = agora() + MODO_UNICO_MS
+        try { avisarNativo(MODO_UNICO_MS) } catch (_: Throwable) {}
+    }
+
     fun esperaMs(u: URL): Long { val e = hosts[chave(u)] ?: return 0L; return (e.pausaAte - agora()).coerceAtLeast(0L) }
-    fun freado(u: URL): Boolean { val e = hosts[chave(u)] ?: return false; return e.unicoAte > agora() }
+    fun freado(u: URL): Boolean { if (vazaoCurta(u)) return true; val e = hosts[chave(u)] ?: return false; return e.unicoAte > agora() }
     fun vaga(u: URL): java.util.concurrent.Semaphore = estado(u).vaga
     internal fun zerar() = hosts.clear()
 }
@@ -551,12 +565,13 @@ class ParaleloDataSource(
     // The initial opening after an earlier seek had no retry at all. A ConnectException escaped from here
     // and ended the source, even though the later pieces appeared to have ATTEMPTS. It keeps the retry in
     // the Loader (not in the player thread) and short enough not to hide a dead route.
-    internal fun conectarComRetry(u: URL, ini: Long, ultimo: Long, atrasoPrimeiraMs: Long = -1L): HttpURLConnection {
+    internal fun conectarComRetry(u: URL, ini: Long, ultimo: Long, atrasoPrimeiraMs: Long = -1L,
+                                  ultimoFreado: Long = ultimo): HttpURLConnection {
         var erro: IOException? = null
         var tentativa = 0
         var limitado = 0
         while (tentativa < TENTATIVAS) {
-            try { return conectar(u, ini, ultimo) }
+            try { return conectar(u, ini, if (limitado > 0) ultimoFreado else ultimo) }
             catch (e: IOException) {
                 erro = e
                 // SocketTimeoutException also inherits InterruptedIOException: only our sentinel (or a real close or
@@ -580,7 +595,7 @@ class ParaleloDataSource(
 
     // Opening through the already known destination of the addon link; refusal or a drop goes back to the
     // addon link with the normal retry, and the new destination is saved.
-    private fun abrirSonda(original: URL, ini: Long, ultimo: Long): HttpURLConnection {
+    private fun abrirSonda(original: URL, ini: Long, ultimo: Long, ultimoFreado: Long): HttpURLConnection {
         val chave = original.toString()
         val guardado = destinos?.buscar(chave)
         if (guardado != null) {
@@ -602,7 +617,7 @@ class ParaleloDataSource(
             }
             destinos?.esquecer(chave)
         }
-        val c = conectarComRetry(original, ini, ultimo, 0L)
+        val c = conectarComRetry(original, ini, ultimo, 0L, ultimoFreado)
         if (c.responseCode in 200..299) destinos?.lembrar(chave, c.url, totalDe(c))
         return c
     }
@@ -619,6 +634,7 @@ class ParaleloDataSource(
     // silence after the index). They tell apart "the reader waited for a piece" from "Media3 did not ask", and show how
     // much was really ready ahead. System.nanoTime so the JVM tests can run this path too.
     private var abertoNs = 0L
+    private var pedacoServido = false   // Casa (2026-12-29): B86, this opening already got a piece from the pool
     private var memFimAvisado = false
     private var ultimoEstadoNs = 0L
 
@@ -685,7 +701,12 @@ class ParaleloDataSource(
         // First piece through the original URL: follows the debrid's redirects only once; the following pieces go
         // straight to the final address. A later opening of the same session already starts at the destination
         // (DestinosAddon).
-        val c = abrirSonda(URL(dataSpec.uri.toString()), pos, primeiroUltimo)
+        // Casa (2026-12-29): B86. On a braked host the opening is ONE request for the whole window, as in Nuvio. The probe
+        // plus the reopening were two in a row, and HDHub's storage (Cloudflare R2) answered 429 to the second one.
+        val inteiro = if (pedido == C.LENGTH_UNSET.toLong()) -1L else pos + pedido - 1
+        val original = URL(dataSpec.uri.toString())
+        val jaFreado = FreioHost.freado(original) || destinos?.buscar(original.toString())?.let { FreioHost.freado(it) } == true
+        val c = abrirSonda(original, pos, if (jaFreado) inteiro else primeiroUltimo, inteiro)
         val code = c.responseCode
         // Casa (2026-12-24): the big tail request may have finished while this probe waited for its answer.
         cd?.pronta(dataSpec.uri.toString(), pos, pedido)?.let { d ->
@@ -705,8 +726,10 @@ class ParaleloDataSource(
             else -> C.LENGTH_UNSET.toLong()
         }
         // Casa (2026-12-17): a host that answered 429 in the last minutes gets one connection (FreioHost).
-        val freado = FreioHost.freado(c.url) || FreioHost.freado(URL(dataSpec.uri.toString()))
-        if (freado) Log.i(TAG, "host freado por HTTP 429: conexao unica (${c.url.host})")
+        val freado = jaFreado || FreioHost.freado(c.url) || FreioHost.freado(original)
+        if (freado) Log.i(TAG, "host freado: conexao unica (${c.url.host})")
+        // Casa (2026-12-29): B86, the subtitle reader (native) opens the same file: it has to hold back there too.
+        if (FreioHost.vazaoCurta(c.url)) FreioHost.soUma(c.url)
         // Casa (2026-12-23): a head opening starts the request for the end of the file (CaudaAntecipada), never on a
         // host already braked by a 429.
         if (!freado && code == 206 && pos < VoltaDoIndice.CABECA && total > 0) cauda?.iniciar(dataSpec.uri.toString(), c.url, total)
@@ -726,7 +749,10 @@ class ParaleloDataSource(
                 // A window that fits in the probe continues.
                 // Casa (2026-12-13): the same when the rest of the file fits in it (the index of an MKV, 65 KB): the
                 // second connection cost 1.5 s for bytes that were already on their way.
-                if (code == 206 && !(total > 0 && janela <= PRIMEIRO) &&
+                // Casa (2026-12-29): B86, nor when this answer already goes to the end of the window (braked host).
+                val ate = (c.getHeaderField("Content-Range") ?: "").substringAfter('-', "").substringBefore('/').trim().toLongOrNull() ?: -1L
+                val cobre = total > 0 && ate >= minOf(total, pos + janela) - 1
+                if (code == 206 && !cobre && !(total > 0 && janela <= PRIMEIRO) &&
                     (pedido == C.LENGTH_UNSET.toLong() || pedido > PRIMEIRO)) {
                     // A sonda acabou de resolver o destino: reabre nele.
                     val alvo = c.url
@@ -773,6 +799,7 @@ class ParaleloDataSource(
         sondaToda = sondaFim == respondeu
         proximoPedido = sondaFim
         pedidosFeitos = if (finestraFinal) -1 else 0
+        pedacoServido = false
         if (finestraFinal) {
             val outras = (conexoes - 1).coerceAtLeast(1)
             val resto = fim - sondaFim
@@ -1023,12 +1050,19 @@ class ParaleloDataSource(
             val prazo = if (urlFinal?.let { FreioHost.freado(it) } == true) 180L else 60L
             val esperaNs = System.nanoTime()
             val pronto = f.isDone
+            // Casa (2026-12-29): B86, a piece that failed for good hands over to one continuous connection.
+            var falha: Throwable? = null
             b = try { f.get(prazo, TimeUnit.SECONDS) }
-                catch (e: java.util.concurrent.ExecutionException) { throw (e.cause as? IOException) ?: IOException(e.cause) }
-                catch (e: java.util.concurrent.TimeoutException) { throw IOException("pedaco $pos demorou mais de $prazo s") }
+                catch (e: java.util.concurrent.ExecutionException) { falha = e.cause ?: e; null }
+                catch (e: java.util.concurrent.TimeoutException) { falha = IOException("pedaco $pos demorou mais de $prazo s"); null }
                 catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw cancelado(e) }
                 catch (e: java.util.concurrent.CancellationException) { throw cancelado(e) }
             conferirCancelamento()
+            falha?.let { e ->
+                if (passarAUnica(e)) return read(buffer, offset, length)
+                throw (e as? IOException) ?: IOException(e)
+            }
+            pedacoServido = true
             val agoraNs = System.nanoTime()
             val esperouMs = (agoraNs - esperaNs) / 1_000_000
             if (!pronto && esperouMs >= 200) Log.i(TAG, "leitura esperou $esperouMs ms pelo pedaco em $pos (${estadoAdiante()})")
@@ -1046,6 +1080,60 @@ class ParaleloDataSource(
         pos += n
         bytesTransferred(n)
         return n
+    }
+
+    // Casa (2026-12-29): B86 (Reddit: links of 111477 and other addons play in Nuvio and fail here). Nuvio reads a file
+    // over one connection; here a host that allows only one, or that refuses short ranges, answered the first request
+    // and then 403/503/509 (or a reset) to the pieces, and the film ended with an error although its link was good.
+    // Same end when the pieces did not fit in the heap of a small box. Now the pool is dropped and the rest of the
+    // window comes over one connection from the current byte. A link that is gone (404/410, B13) keeps its own path,
+    // and so does a 429 (FreioHost). False = not possible: the caller reports the piece's own error.
+    private fun passarAUnica(motivo: Throwable): Boolean {
+        val u = urlFinal ?: return false
+        if (motivo is Limitado429) return false
+        val status = generateSequence(motivo) { it.cause }.take(8).mapNotNull { (it as? RespostaHttp)?.status }.firstOrNull()
+        if (status == 404 || status == 410) return false
+        val semMemoria = motivo is OutOfMemoryError
+        // A drop after pieces already came is the network, not the host: the core reopens in parallel, as before.
+        if (status == null && !semMemoria && pedacoServido) return false
+        exec?.shutdownNow()
+        exec = null
+        for (f in pedidos.values) f.cancel(true)
+        pedidos.clear()
+        for (v in vagas.values) ReservaNativa.soltar(v)
+        vagas.clear()
+        comReserva = false
+        for (c in ativas.toList()) desconectar(c)
+        medidor?.inicio(token)
+        try {
+            // Three tries only for a refusal: the server may need a moment to see the other connections closed. After a
+            // drop one is enough, the network itself may be down and the core has its own reconnection.
+            for (t in 0 until if (status != null) TENTATIVAS else 1) {
+                esperarTentativa(t)
+                val c = try { conectar(u, pos, fim - 1) }
+                    catch (e: IOException) {
+                        if (foiCancelado(e)) throw cancelado(e)
+                        if (e is Limitado429) throw e
+                        continue
+                    }
+                // An answer cut short would look like the end of the film.
+                val cr = c.getHeaderField("Content-Range") ?: ""
+                val ate = cr.substringAfter('-', "").substringBefore('/').trim().toLongOrNull() ?: -1L
+                if (c.responseCode == 206 && cr.startsWith("bytes $pos-") && ate >= fim - 1) {
+                    unicaIn = try { c.inputStream } catch (e: IOException) { desconectar(c); if (foiCancelado(e)) throw cancelado(e); continue }
+                    unicaCon = c
+                    unicaOrigem = PassivoMedidor.origemDe(c.url)
+                    Estat.conexoes.incrementAndGet()
+                    // Remembered only for a refusal or a full heap: a drop may just be the Wi-Fi.
+                    if (status != null || semMemoria) FreioHost.soUma(u)
+                    Log.w(TAG, "pedacos falharam (${if (status != null) "HTTP $status" else motivo.javaClass.simpleName}); " +
+                        "conexao unica a partir de $pos em ${u.host}")
+                    return true
+                }
+                desconectar(c)
+            }
+        } finally { medidor?.fim(token) }
+        return false
     }
 
     private fun soltarAtual() {

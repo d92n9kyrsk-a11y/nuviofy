@@ -2,6 +2,7 @@
 // It includes the module: the probe's limits are checked by moving the clock, not by waiting.
 #define REDEVEL_ESPERA_MS 200u
 #define REDEVEL_CALMA_MS 100u
+#define REDEVEL_CALMA_FOLHA_MS 40u
 #define REDEVEL_JANELA_MS 1200u
 #define REDEVEL_TETO (3L * 1000L * 1000L)
 #include "../src/redevel.c"
@@ -11,9 +12,11 @@ static int falhas;
 #define OK(c, ...) do { if (!(c)) { falhas++; printf("FAIL %d: ", __LINE__); printf(__VA_ARGS__); puts(""); } } while (0)
 
 // ---- pretend app
-static char disco[4096]; static int gravou;
-int dados_gravar_leve(const char *n, const char *c) { (void)n; snprintf(disco, sizeof disco, "%s", c); gravou++; return 1; }
+static char disco[4096];
+static pthread_mutex_t discoTrava = PTHREAD_MUTEX_INITIALIZER;   // the probe's thread writes too
+int dados_gravar_leve(const char *n, const char *c) { (void)n; pthread_mutex_lock(&discoTrava); snprintf(disco, sizeof disco, "%s", c); pthread_mutex_unlock(&discoTrava); return 1; }
 char *dados_ler(const char *n) { (void)n; return disco[0] ? strdup(disco) : NULL; }
+static int noDisco(const char *q) { int r; pthread_mutex_lock(&discoTrava); r = strstr(disco, q) != NULL; pthread_mutex_unlock(&discoTrava); return r; }
 static _Atomic uint64_t marca; uint64_t redemarca_atual(void) { return marca; }
 static uint64_t relogio = 1800000000000ull; uint64_t streamfit_agora_ms(void) { return relogio; }
 static void (*ouve)(uint64_t, int, uint64_t);
@@ -55,14 +58,14 @@ int main(void) {
   rede(4, 0xA, 0); anda(1000, 0); OK(!pedidos, "it ran while busy");
   anda(60, 1); anda(20, 0); anda(80, 1); OK(!pedidos, "it did not wait for a quiet stretch");
   anda(300, 1); OK(atomic_load(&rodando), "it did not start when quiet");
-  OK(strstr(disco, "a 0 0 0 0 0 1800000000000") == disco, "the attempt is not on disk before the end: %s", disco);
+  OK(noDisco("a 0 0 0 0 0 1800000000000 1\n"), "the attempt is not on disk before the end");
   espera();
   OK(pedidos == 4 && faixaOk, "connections %d", pedidos);
   OK(redevel_agora(&v) && v.origem == REDEVEL_PROVA && !v.minimo, "no probe result");
   OK(v.kbps > 8000 && v.kbps < 17000 && v.uteis == (int)(v.kbps * 0.60), "probe %d useful %d", v.kbps, v.uteis);
   OK(servidos <= REDEVEL_TETO + 4 * bloco, "read %ld bytes", (long)servidos);
 
-  // Once in 7 days, whatever happened.
+  // A result is good for 7 days.
   pedidos = 0; relogio += 6ull * 86400000; anda(1000, 1); espera(); OK(!pedidos, "again within the week");
   // The real measure wins over the probe, a slower server does not lower it, another network does not see it.
   ouve(4, 8000, relogio - 10); OK(redevel_agora(&v) && v.origem == REDEVEL_PROVA && !v.minimo, "one slow server spoke for the whole line");
@@ -85,20 +88,38 @@ int main(void) {
   // A slower real one after an expired one takes its place.
   redes[0].provaMs = 0; ouve(6, 30000, relogio); redevel_agora(&v); OK(v.origem == REDEVEL_REAL && v.kbps == 30000, "an expired speed stayed");
 
-  // Cancelled when something starts: no number, and no second try this week.
+  // Cancelled when something starts: no number, and it comes back at a quiet moment a little later.
   rede(8, 0xC, 0); pedidos = 0; bloco = 20000; pausaUs = 20000;
   anda(300, 1); OK(atomic_load(&rodando), "did not start on the third network");
   anda(20, 0); espera(); OK(!redevel_agora(&v), "a cancelled probe left a number");
-  pedidos = 0; anda(1000, 1); espera(); OK(!pedidos, "tried again after a cancellation");
+  pedidos = 0; anda(1000, 1); espera(); OK(!pedidos, "tried again right after a cancellation");
+  relogio += 61000; anda(400, 1); OK(!atomic_load(&rodando), "back too soon after giving way"); relogio += 240000; anda(400, 1); espera(); OK(pedidos == 4 && redevel_agora(&v), "it never came back after a cancellation");
+  pedidos = 0; relogio += 86400000; anda(400, 1); espera(); OK(!pedidos, "again after it had succeeded");
   // The network changes in the middle: nothing is written on the wrong one.
   rede(9, 0xD, 0); anda(300, 1); usleep(200000); rede(10, 0xE, 1); espera();
-  OK(!redevel_agora(&v) && !strstr(disco, "\ne "), "it wrote on the network that came after");
+  OK(!redevel_agora(&v) && !noDisco("\ne "), "it wrote on the network that came after");
   // A file that ends too soon says nothing.
-  rede(11, 0xF, 0); corta = 40000; anda(300, 1); espera(); OK(!redevel_agora(&v), "a crumb became a speed"); corta = 0;
+  rede(11, 0xF, 0); corta = 40000; anda(300, 1); espera(); OK(!redevel_agora(&v), "a crumb became a speed");
+  // One that fails comes back, each time later: 10 minutes, 1 hour, 6 hours, a day.
+  { static const unsigned MIN[] = { 10, 60, 360, 1440, 1440 };
+    for (int k = 0; k < 5; k++) {
+      pedidos = 0; relogio += MIN[k] * 60000ull - 1000; anda(400, 1); espera(); OK(!pedidos, "failure %d: too soon", k + 1);
+      relogio += 1000; anda(400, 1); espera(); OK(pedidos == 4, "failure %d: it did not come back", k + 1); }
+    corta = 0; relogio += 1440 * 60000ull; anda(400, 1); espera(); OK(redevel_agora(&v) && noDisco(" 0\n"), "a good one after the failures"); }
+  // The sheet is open: it starts a short quiet stretch after the add-ons, and leaves when Play is pressed. Never on a metered
+  // network, and not in a hurry where something that played already told the speed.
+  rede(13, 0x1F, 0); pedidos = 0;
+  anda(200, REDEVEL_OCUPADO); OK(!pedidos, "it ran while the add-ons were answering");
+  anda(100, REDEVEL_FOLHA); OK(atomic_load(&rodando), "it did not start under the sheet");
+  espera(); anda(40, REDEVEL_FOLHA); OK(redevel_agora(&v), "no number under the sheet");
+  rede(14, 0x2F, 0); anda(100, REDEVEL_FOLHA); OK(atomic_load(&rodando), "no second network");
+  anda(20, REDEVEL_OCUPADO); espera(); OK(!redevel_agora(&v), "a number after Play");
+  rede(15, 0x3F, 1); { const int n0 = pedidos; anda(200, REDEVEL_FOLHA); espera(); OK(pedidos == n0, "measuring on a metered network"); }
+  rede(17, 0x4F, 0); ouve(17, 50000, relogio); { const int n0 = pedidos; anda(200, REDEVEL_FOLHA); espera(); OK(pedidos == n0, "a probe for a speed already known"); }
 
   // A broken file on disk.
   snprintf(disco, sizeof disco, "zz\n0 1 1 1 1 1 1\n5 -4 1 1 1 1 1\n5 70000 %llu 0 0 0 0\nrubbish", (unsigned long long)relogio);
-  memset(redes, 0, sizeof redes); iniciado = 0; redevel_iniciar(); rede(12, 5, 1);
+  memset(redes, 0, sizeof redes); iniciado = 0; redevel_iniciar(); rede(18, 5, 1);
   OK(redevel_agora(&v) && v.kbps == 70000, "a good line next to broken ones was lost");
   // Eight networks at the most, the oldest leaves.
   for (int k = 0; k < 12; k++) { relogio += 1000; rede(20 + (uint64_t)k, 100 + (uint64_t)k, 1); ouve(20 + (uint64_t)k, 1000 + k, relogio); }

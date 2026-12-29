@@ -582,12 +582,110 @@ int dados_gravar_leve(const char *nome, const char *conteudo) {
   return ok;
 }
 
+// Casa (2026-12-29): LEAVING A HEAVY FILM TOOK SECONDS (Reddit, Ninodu59, Android 11, 3 GB). Back made the drawing thread
+// write progresso.txt twice and the saved source once before the player was stopped, and on this flash a rename that
+// replaces a file waits for the filesystem to commit (0.6-1.0 s measured on the Mi Box, see catalogo.c), more while the
+// film's read-ahead is writing. Meanwhile the film stayed on screen, with sound, and no key was answered.
+// One worker writes them in order. A name waits at most once: only its newest content matters.
+#if defined(NV_ANDROID) || defined(NV_DADOS_FUNDO_TESTE)
+#define FUNDO_MAX 8
+typedef struct { char nome[96]; char *txt; } FundoItem;
+static pthread_mutex_t fundoTrava = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t fundoMudou = PTHREAD_COND_INITIALIZER;
+static FundoItem fundoFila[FUNDO_MAX], fundoAgora;   // fundoAgora.txt != NULL: being written, outside the lock
+static int fundoN, fundoFio;
+
+static int fundoAchar(const char *nome) {
+  int i;
+  for (i = 0; i < fundoN; i++) if (!strcmp(fundoFila[i].nome, nome)) return i;
+  return -1;
+}
+static void fundoTirar(int i) {
+  fundoN--;
+  memmove(fundoFila + i, fundoFila + i + 1, sizeof fundoFila[0] * (size_t)(fundoN - i));
+}
+
+static void *fioFundo(void *u) {
+  (void)u;
+  pthread_mutex_lock(&fundoTrava);
+  for (;;) {
+    int ok;
+    while (!fundoN) pthread_cond_wait(&fundoMudou, &fundoTrava);
+    fundoAgora = fundoFila[0];
+    fundoTirar(0);
+    pthread_mutex_unlock(&fundoTrava);
+    ok = gravarInterno(fundoAgora.nome, fundoAgora.txt, 0);
+    if (!ok) { printf("[dados] background write failed: %s\n", fundoAgora.nome); fflush(stdout); }
+    pthread_mutex_lock(&fundoTrava);
+    free(fundoAgora.txt);
+    fundoAgora.txt = NULL;
+    pthread_cond_broadcast(&fundoMudou);
+  }
+  return NULL;
+}
+
+int dados_gravar_fundo(const char *nome, const char *conteudo) {
+  char *txt;
+  int i;
+  pthread_t t;
+  if (!dir[0] || !nome || !*nome) return 0;
+  if (strlen(nome) >= sizeof fundoFila[0].nome || !(txt = strdup(conteudo ? conteudo : "")))
+    return dados_gravar(nome, conteudo);
+  pthread_mutex_lock(&fundoTrava);
+  if (!fundoFio && pthread_create(&t, NULL, fioFundo, NULL) == 0) { fundoFio = 1; pthread_detach(t); }
+  i = fundoAchar(nome);
+  if (i >= 0) { free(fundoFila[i].txt); fundoFila[i].txt = txt; }
+  else if (fundoFio && fundoN < FUNDO_MAX) {
+    snprintf(fundoFila[fundoN].nome, sizeof fundoFila[0].nome, "%s", nome);
+    fundoFila[fundoN++].txt = txt;
+    pthread_cond_broadcast(&fundoMudou);
+  } else {
+    // No worker or no room: write here, after any older content of this file.
+    while (fundoAgora.txt && !strcmp(fundoAgora.nome, nome)) pthread_cond_wait(&fundoMudou, &fundoTrava);
+    pthread_mutex_unlock(&fundoTrava);
+    free(txt);
+    return dados_gravar(nome, conteudo);
+  }
+  pthread_mutex_unlock(&fundoTrava);
+  return 1;
+}
+
+void dados_esperar_fundo(void) {
+  pthread_mutex_lock(&fundoTrava);
+  while (fundoN || fundoAgora.txt) pthread_cond_wait(&fundoMudou, &fundoTrava);
+  pthread_mutex_unlock(&fundoTrava);
+}
+
+// The newest content of `nome` not on disk yet, as a copy; NULL = the disk is right.
+static char *fundoLer(const char *nome) {
+  char *r = NULL;
+  int i;
+  pthread_mutex_lock(&fundoTrava);
+  if ((i = fundoAchar(nome)) >= 0) r = strdup(fundoFila[i].txt);
+  else if (fundoAgora.txt && !strcmp(fundoAgora.nome, nome)) r = strdup(fundoAgora.txt);
+  pthread_mutex_unlock(&fundoTrava);
+  return r;
+}
+// Deleting: what was waiting is dropped, what is being written ends first (or it would bring the file back).
+static void fundoEsquecer(const char *nome) {
+  int i;
+  pthread_mutex_lock(&fundoTrava);
+  if ((i = fundoAchar(nome)) >= 0) { free(fundoFila[i].txt); fundoTirar(i); }
+  while (fundoAgora.txt && !strcmp(fundoAgora.nome, nome)) pthread_cond_wait(&fundoMudou, &fundoTrava);
+  pthread_mutex_unlock(&fundoTrava);
+}
+#else
+static char *fundoLer(const char *nome) { (void)nome; return NULL; }
+static void fundoEsquecer(const char *nome) { (void)nome; }
+#endif
+
 char *dados_ler(const char *nome) {
   char caminho[600];
   FILE *f;
   long n;
   char *buf;
   if (!dados_caminho(caminho, sizeof caminho, nome)) return NULL;
+  if ((buf = fundoLer(nome))) return buf;
   NV_FS_TRAVAR();
   f = fopen(caminho, "rb");
   if (!f) { NV_FS_LIBERAR(); return NULL; }
@@ -610,6 +708,7 @@ char *dados_ler(const char *nome) {
 int dados_apagar(const char *nome) {
   char caminho[600];
   if (!dados_caminho(caminho, sizeof caminho, nome)) return 0;
+  fundoEsquecer(nome);
   NV_FS_TRAVAR();
   if (remove(caminho) != 0) { NV_FS_LIBERAR(); return 0; }
   NV_FS_LIBERAR();

@@ -208,7 +208,7 @@ void iptv_contas_esquecer_todas(void) {
     struct dirent *e;
     while ((e = readdir(dir))) {
       const char *n = e->d_name;
-      if (!strncmp(n,"livetv-contas-p",14) || !strncmp(n,"xtream-p",8) ||
+      if (!strncmp(n,"livetv-contas-p",14) || !strncmp(n,"xtream-p",8) || !strncmp(n,"xtream-vod-p",12) ||
           !strncmp(n,"stalker-p",9) || !strncmp(n,"m3u-p",5) ||
           !strncmp(n,"m3u-arq-",8) ||   // Casa (2026-12-26): lists sent as a file
           !strncmp(n,"m3u-cache-p",11) || !strncmp(n,"epg-conta-",10) ||

@@ -619,13 +619,13 @@ static int marcaDtsAtual(void) {
     default: return FMT_DTS;   // convertendo, a faixa vem do FFmpeg como "dts"
   }
 }
-// CODEC E CANAIS DA FAIXA TOCANDO ("E-AC-3 5.1 Atmos", "DTS-HD MA 5.1", #293),
+// CODEC E CANAIS DA FAIXA TOCANDO ("Dolby Digital Plus 5.1 Atmos", "DTS-HD MA 5.1", #293),
 // ou "" quando o codec e desconhecido (some em vez de chutar). Calculado na
 // TROCA de faixa (indice, codec, canais, estado do receptor), nunca por quadro.
 // Com o audio indo em bitstream para o receptor (Android), acrescenta o
 // "receptor", discreto.
 static const char *textoAudioAtual(void) {
-  static char txt[56], chave[96];
+  static char txt[96], chave[160];
   const VideoFaixa *f = video_audio(video_audio_atual());
   int pt = cacheboost_ganho_estado() == CB_GANHO_PASSTHROUGH;
   char k[sizeof chave];
@@ -643,10 +643,10 @@ static const char *textoAudioAtual(void) {
 }
 // IDIOMA E CANAIS DA FAIXA TOCANDO, o texto da fileira de formato ("Inglês
 // 5.1"), com o CODEC no meio quando o dono quer (Ajustes > Mostrar o codec do
-// audio, ligado de fabrica): "Inglês · E-AC-3 5.1 Atmos". O idioma vem da
+// audio, ligado de fabrica): "Inglês · Dolby Digital Plus 5.1 Atmos". O idioma vem da
 // etiqueta do arquivo ("und" e vazio ficam de fora); "" sem nenhum dos dois.
 static const char *rotuloAudioOsd(void) {
-  static char txt[112], chave[160];
+  static char txt[160], chave[224];
   const VideoFaixa *f = video_audio(video_audio_atual());
   int pt = cacheboost_ganho_estado() == CB_GANHO_PASSTHROUGH;
   const char *cod = ajustes_plr_codec() ? textoAudioAtual() : "";   // ja traz canais, Atmos e "receptor"
@@ -1428,8 +1428,14 @@ static int    prefsLidas;
 // portugues, entao traduzir aqui e o que mantem a tela coerente.
 static const char *ASP_ROTULO[PLR_ASP_N] = {
   "Original", "Recortar", "Esticar", "Zoom leve",
-  "Zoom cinema", "Zoom ultra", "Ajustar altura", "Ajustar largura"
+  "Zoom cinema", "Zoom ultra", "Ajustar altura", "Ajustar largura", "Zoom 10%"
 };
+// Casa (2026-12-29): the order of the "Proporção" button and of the notice's dots: the zooms together, the lightest first.
+static const unsigned char ASP_ORDEM[] = {
+  PLR_ASP_ORIGINAL, PLR_ASP_CROP, PLR_ASP_ESTICAR, PLR_ASP_ZOOM_10, PLR_ASP_ZOOM_LEVE,
+  PLR_ASP_ZOOM_CINEMA, PLR_ASP_ZOOM_ULTRA, PLR_ASP_FIT_ALTURA, PLR_ASP_FIT_LARGURA
+};
+_Static_assert(sizeof ASP_ORDEM == PLR_ASP_N, "every mode once in ASP_ORDEM");
 
 const char *player_aspecto_rotulo(int modo) {
   if (modo < 0 || modo >= PLR_ASP_N) modo = PLR_ASP_ORIGINAL;
@@ -1476,6 +1482,9 @@ static VideoLegendaEstilo legEstilo = { 120, 0, 0, 3, 1, 0, 0, TXT_FAMILIA_INTER
 // arquivo ASS pede. Persistido junto com o resto — a preferencia nao pode
 // valer so ate desligar a TV.
 static int legTocado = PLR_LEG_NADA;
+#ifdef NV_ANDROID
+static void legendaFonteAss(void);
+#endif
 
 #ifdef NV_NUVIOFY
 // Casa (2026-12-13): a subtitle delay found while watching belongs to that title's file. It
@@ -1713,6 +1722,7 @@ static PlrRect aspectoRect(int modo) {
     case PLR_ASP_ZOOM_LEVE:   sx = sy = PLR_ZOOM_LEVE;   break;
     case PLR_ASP_ZOOM_CINEMA: sx = sy = PLR_ZOOM_CINEMA; break;
     case PLR_ASP_ZOOM_ULTRA:  sx = sy = PLR_ZOOM_ULTRA;  break;
+    case PLR_ASP_ZOOM_10:     sx = sy = PLR_ZOOM_10;     break;
     case PLR_ASP_FIT_ALTURA:  break;   // Casa (2026-12-23): step 1 already fits the height (see Crop)
     case PLR_ASP_FIT_LARGURA: if (q < tela) sx = sy = tela / q; break;
     default: break;   // ORIGINAL: contain e nada mais
@@ -2050,11 +2060,13 @@ void player_toast(const char *texto, unsigned ms) { player_toast_ex(texto, ms, N
 
 void player_aspecto_ciclar(void) {
   durFonteAcaoAte = 0;
-  int m = aspecto, i;
+  int m = aspecto, i, k = 0;
+  while (k < PLR_ASP_N - 1 && ASP_ORDEM[k] != aspecto) k++;
   // No maximo uma volta: se nada mais estiver disponivel, fica onde esta em vez
   // de girar para sempre.
   for (i = 0; i < PLR_ASP_N; i++) {
-    m = (m + 1) % PLR_ASP_N;
+    k = (k + 1) % PLR_ASP_N;
+    m = ASP_ORDEM[k];
     if (modoDisponivel(m)) break;
   }
   player_aspecto_definir(m);
@@ -2112,6 +2124,9 @@ static void origTardiaVerificar(Uint32 agora) {
 #endif
 
 void player_abrir(int indiceCatalogo, const char *url) {
+#ifdef NV_ANDROID
+  extplayer_uma_vez(0);   // Casa (2026-12-28): a held pick that never reached its source does not pass to another title
+#endif
 #ifdef NV_TOUCH_UI
   avToqueCanal[0] = 0;
 #endif
@@ -2234,6 +2249,9 @@ void player_abrir(int indiceCatalogo, const char *url) {
   if (legAlvoTem && temFixo && !strcmp(legAlvo, itemFixo.imdb)) legEstilo.atrasoMs = legAlvoMs;
   else legAlvoTem = 0;
   video_legenda_estilo(&legEstilo);   // Kotlin keeps the delay of the last title otherwise
+#endif
+#ifdef NV_ANDROID
+  legendaFonteAss();   // before the file opens: libass has the font from the first line
 #endif
   // #202: Proporcao padrao (Ajustes > Reproducao). So em memoria: o arquivo
   // guarda o ultimo modo escolhido na mao, que continua valendo para "Ultimo usado".
@@ -3395,6 +3413,7 @@ void player_ciclo_evento(Uint32 tipo) {
       gravarProgressoParcial(1, "background");
     }
     player_descartar_retido(); retomamorna_cancelar();
+    if (tipo != SDL_APP_LOWMEMORY) dados_esperar_fundo();   // Casa (2026-12-29): the process may be killed from here on
   }
 }
 
@@ -5445,6 +5464,13 @@ void player_atualizar(float dt, Uint32 agora) {
   janelaPasso(agora);
   if (!aberto) return;
 
+  // Casa (2026-12-29): the film goes silent and still on the frame of the Back key. The session is only closed after the
+  // fade below, so until now a film left with "Resume now" off (the factory value) kept playing under it.
+  // prepararRetencao has already paused, and its confirmation must not be asked twice.
+  { static int calado;
+    if (!saindo) calado = 0;
+    else if (!calado) { calado = 1; if (comVideo && !ehCanal() && !prepararRetencao) video_pausar(1); } }
+
   entrada = anim_mola(entrada, saindo ? 0.0f : 1.0f, dt, NV_MOLA_TELA);
   // ZAPPING: o prazo do debounce vence aqui. O banner segura o OSD longe enquanto
   // ha troca pendente; o deslocamento vira o pedido que o app executa.
@@ -6615,7 +6641,32 @@ static int legendaTeste(char *dst, size_t tam) {
   return 1;
 }
 
+#ifdef NV_ANDROID
+// Casa (2026-12-29): ASS tracks inside an MKV are drawn by libass in Kotlin, so the font chosen here never reached
+// them and they stayed on Android's default (Reddit, 7ax4). Sent only when the choice changes; a person who never
+// chose a font sends empty names and sees what they saw before. LG and Droid are the system Roboto on Android: nothing.
+static void legendaFonteAss(void) {
+  static const char *const familias[TXT_FAMILIA_N] = {
+    "Inter Display", NULL, NULL, "Montserrat", "Roboto", "Atkinson Hyperlegible Next",
+    "JetBrains Sans", "IBM Plex Sans Arabic"
+  };
+  static unsigned revVista; static int famVista = -1;
+  unsigned rev = legfontes_revisao();
+  int fam = (legTocado & PLR_LEG_FONTE) || legEstilo.familia != TXT_FAMILIA_INTER ? legEstilo.familia : TXT_FAMILIA_N;
+  if (rev == revVista && fam == famVista) return;
+  const char *arq = legfontes_caminho(0), *nome = "", *neg = "";
+  if (arq) nome = legfontes_nome_ass(0);
+  else if (fam >= 0 && fam < TXT_FAMILIA_N && familias[fam]) {
+    nome = familias[fam]; arq = txt_familia_arquivo(fam, 0); neg = txt_familia_arquivo(fam, 1);
+  }
+  if (video_legenda_fonte(nome, arq ? arq : "", neg)) { revVista = rev; famVista = fam; }
+}
+#endif
+
 static void desenharLegendaPrincipal(float *topoPilha){
+#ifdef NV_ANDROID
+  legendaFonteAss();
+#endif
   // Gate collector output, preserving native callback rendering below.
   int overlay = faixas_legenda_overlay();
   PlrRect bitmapArea = areaVideoLegenda();
@@ -6654,7 +6705,7 @@ static void desenharLegendaPrincipal(float *topoPilha){
       static const char *const families[] = {
         "Inter Display", "LG Display", "Droid Sans",
         "Montserrat", "Roboto", "Atkinson Hyperlegible Next",
-        "JetBrains Sans"
+        "JetBrains Sans", "IBM Plex Sans Arabic"
       };
       PlainAssStyle style = {0};
       int pct = legEstilo.tamanho, fam = legEstilo.familia;
@@ -8018,7 +8069,7 @@ void player_desenhar(Uint32 agora) {
       }
     } else {
       int m, n = 0, k = 0;
-      for (m = 0; m < PLR_ASP_N; m++) if (modoDisponivel(m)) { if (m == aspecto) k = n; n++; }
+      for (m = 0; m < PLR_ASP_N; m++) if (modoDisponivel(ASP_ORDEM[m])) { if (ASP_ORDEM[m] == aspecto) k = n; n++; }
       pd.texto = i18n(player_aspecto_rotulo(aspecto));
       pd.icone = "pl_ratio";
       pd.pontos = n > 1 ? n : 0; pd.ponto = k;
@@ -8711,6 +8762,10 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
   float cx = bx;
   float cw = bw;
   int transporteCurto = transporteCompacto();
+  // Casa (2026-12-29): in the Newflix style what is left stands at the right end of the bar, always in the same place.
+  const int nfx = ajustes_home_newflix() && !ehCanal() && !transporteToque() && !transporteCurto;
+  const float nfxW = nfx ? plrui_tempo_fixo(TXT_ILHA_NOME, "0:00:00", 0, 0, 243, 242, 239, 0.0f) : 0.0f;
+  if (nfx) bw -= nfxW + 36.0f;
   float cyTempo = transporteCurto ? yRowTopo - 16.0f : cyBotoes;
   // Casa (2026-12-27): G609, see duracaoTela and duracaoBusca.
   const float durBarra = scrubbing ? duracaoBusca() : duracaoTela();
@@ -9063,7 +9118,20 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
       const float aDur = durNaoSei ? 0.0f : 1.0f - osdSagoma;
       if (durNaoSei) snprintf(d, sizeof d, "0:00:00");   // only for the width of its place
       else plrui_tempo(d, sizeof d, durTela);
-      if (cheio > 0.01f) {
+      if (nfx) {
+        const float resta = durTela - (posVisSolto ? posVis : posSeg);
+        const float hTot = (float)txt_linha(TXT_ILHA_NOME, "0", 243, 242, 239, 255).h;
+        char r[24];
+        plrui_tempo(r, sizeof r, resta > 0.0f ? resta : 0.0f);
+        plrui_tempo_fixo(TXT_ILHA_NOME, r, cx + cw - plrui_tempo_fixo(TXT_ILHA_NOME, r, 0, 0, 243, 242, 239, 0.0f),
+                         yBarra + 3.0f - hTot * 0.5f, 243, 242, 239, a * aDur);
+#ifdef NV_TPK
+        if (vooAtivo && !scrubbing) plrui_anel(cx + cw - 12.0f, yBarra + 48.0f, 24.0f, 0, agora, a);
+#endif
+        if (osdSagoma > 0.0f)
+          gfx_esqueleto((GfxRect){ cx + cw - nfxW, yBarra - 9.0f, nfxW, 24.0f }, 0.5f, 0.30f, 0.30f, 0.33f, 0.50f * a * osdSagoma);
+      }
+      if (!nfx && cheio > 0.01f) {
         TxtEstilo estilo = transporteCurto ? TXT_G22M : TXT_ILHA_NOME;
         const float wTot = plrui_total_fixo(estilo, d, 0, 0, 0.0f), hTot = (float)txt_linha(estilo, "/", 243, 242, 239, 255).h;
         // Casa (2026-12-14): the running time in fixed cells, it trembled at every second.
@@ -9077,7 +9145,7 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
         if (vooAtivo && !scrubbing) plrui_anel(xr - 8.0f - w1 - 24.0f, cyTempo, 24.0f, 0, agora, a * cheio);
 #endif
       }
-      if (cheio < 0.99f) {
+      if (!nfx && cheio < 0.99f) {
         char r[32];
         float w2;
         if (comMiniaturas() || durNaoSei) snprintf(r, sizeof r, "%s", d);

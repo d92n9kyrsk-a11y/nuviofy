@@ -121,7 +121,7 @@ int  ctx_pediu_lista(void);
 int  ctx_tem_pedido(void);   // Casa (2026-12-27): 1 = something chosen in the menu waits for app.c
 // Casa (2026-12-15): "Ver detalhes" or "Ver o trailer em tela cheia" chosen in the title's menu: the catalogue
 // index, once (-1 = nothing asked). `trailer` 1 = the page must start the trailer full screen; 2 = the page must open
-// its source sheet (Casa 2026-12-22, R50, only from the Continue watching row).
+// its source sheet (Casa 2026-12-22, R50, only from the Continue watching row); 3 = it must play (Casa 2026-12-29).
 int  ctx_pediu_titulo(int *trailer);
 // 1 ONCE when the menu pinned/unpinned or turned on/off the Home, so that the
 // list grid rebuilds (the Pinned tab loses the list that left).

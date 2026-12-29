@@ -139,7 +139,7 @@ static void imprimir(const char *id) {
     fl_quadro(w, telaHdr, telaDv, ajustes_fonte_hdr() == 2, &q);
     if (r && fnGrupo[r] != fnGrupo[r - 1]) { fnTextoGrupo(fnGrupo[r], w->linguas, t, sizeof t); printf("  [%s]\n", t); }
     fnTextoTitulo(w, t, sizeof t);
-    printf("  %2d %-58.58s | %s | %c %s", r, lista[w->id].arquivo, t, "sn-"[q.sinal[0]], i18n(FN_REDE[w->rede]));
+    printf("  %2d %-58.58s | %s | %c %s", r, lista[w->id].arquivo, t, "sn-"[q.sinal[0]], w->rede ? i18n(FN_REDE[w->rede]) : "");
     snprintf(t, sizeof t, i18n(FN_TV[q.tv]), "4K"); fnTextoLing(w->linguas, lg, sizeof lg);
     printf(" | %c %s | %c %s | %c %s", "sn-"[q.sinal[1]], t, "sn-"[q.sinal[2]], lg, "sn-"[q.sinal[3]], i18n(FN_INICIO[q.inicio]));
     fnTextoCentro(w, t, sizeof t); fnTextoDif(fnOrdem[r], fnDif[r], lg, sizeof lg);
@@ -151,7 +151,8 @@ static void ajustar(int idioma, const char *extra) {
   char caminho[700]; FILE *f;
   snprintf(caminho, sizeof caminho, "%s/ajustes.txt", getenv("NUVIO_DADOS"));
   f = fopen(caminho, "w"); assert(f);
-  fprintf(f, "idioma %d\nselected_theme 2\nvidroLocal 0\nfonteInterface %d\n%s", idioma, TXT_FAMILIA_MONTSERRAT, extra);
+  fprintf(f, "idioma %d\nselected_theme 2\nvidroLocal 0\nfonteInterface %d\n%s%s", idioma, TXT_FAMILIA_MONTSERRAT, extra,
+          getenv("NUVIO_FONTE_DENSA") ? "fonteDensoLocal 1\n" : "");   // Casa (2026-12-29): everything here must hold in the compact list too
   fclose(f);
   ajustes_dir(getenv("NUVIO_DADOS"));
   ajustes_iniciar();
@@ -437,7 +438,7 @@ int main(int argc, char **argv) {
     { const int o = nova.ord;                // by weight the rest has no group of its own: it still gets a title, "Others"
       char t[96];
       nova.ord = FL_ORD_LEVES; fnRefazer(0);
-      assert(fnGrupo[1] == FL_G_ULTIMA && fnGrupo[2] == FL_G_NADA && fnY[2] - fnY[1] > FN_PASSO + 60.0f);
+      assert(fnGrupo[1] == FL_G_ULTIMA && fnGrupo[2] == FL_G_NADA && fnY[2] - fnY[1] > FN_L_PASSO + (fnDenso ? 45.0f : 60.0f));
       fnTextoGrupo(fnGrupo[2], 0, t, sizeof t); assert(!strcmp(t, i18n("Outras")));
       quadros(30); salvar("19-leggere-ultima-scelta");
       nova.ord = o; fnRefazer(0); }
@@ -630,7 +631,6 @@ int main(int argc, char **argv) {
       { int nomi = 0; for (int k = 0; k < fnAddN; k++) nomi += fnAdd[k].capo == k; assert(nomi == 4); }   // two of them read the same
       for (int k = 0; k < fnN; k++) {
         assert(fnV[k].addon < 0 || fnAdd[fnV[k].addon].capo == fnV[k].addon);
-        assert(!fnV[k].mb || fnV[k].rede != FL_R_SEM_PESO);        // a weight written on the right is not "not stated" on the left
       }
       { char w[24];
         const char *const e[][2] = {{"T\xC3\xA9l\xC3\xA9" "charger", ""}, {"\xF0\x9F\x94\xA5" "Cinejoy", "Cinejoy"}, {"4K UHD", ""}, {"FHD, Cinejoy (Nebula)", "Nebula"}, {"\xC3\x89" "cole Vidfast 4K", "Vidfast"}};

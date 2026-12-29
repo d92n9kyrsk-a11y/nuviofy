@@ -462,7 +462,7 @@ int main(void) {
   assert(strstr(cam, "nuvio-detail-fermo"));   // never the real data folder
   for (int l = 0; l < 2; l++) {
     f = fopen(cam, "w"); assert(f);
-    fprintf(f, "idioma %d\nhomeLayoutLocal %d\nnotasSecaoLocal 1\n", l ? 4 : 1, l ? 5 : 1);   // a second language too
+    fprintf(f, "idioma %d\nhomeLayoutLocal %d\nnotasSecaoLocal 1\ndetNumerosLocal %d\n", l ? 4 : 1, l ? 5 : 1, l);   // a second language too
     fclose(f); ajustes_dir(dados_dir());
     anim_politica_reduzida = getenv("NV_FERMO_FOTO") ? 0 : 1;   // what moves here was moved by the data, not by a spring
     for (int serie = 0; serie < 2; serie++) for (int baixo = 0; baixo < 2; baixo++)

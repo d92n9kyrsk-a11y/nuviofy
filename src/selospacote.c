@@ -450,68 +450,87 @@ static void compilaPacote(Pacote *p) {
 }
 
 // ---- disco -------------------------------------------------------------------
-static void jsEsc(FILE *f, const char *s) {
-  fputc('"', f);
+// Casa (2026-12-28): Reddit B81 (Ninodu59, "my JSON had disappeared after restarting"). The text used to go through
+// tmpfile(), which up to Android 11 always fails for an app (bionic only tries /data/local/tmp and ignores TMPDIR):
+// nothing was written and nobody said so. It now grows in memory, with no temporary file.
+typedef struct { char *b; size_t n, cap; int erro; } Txt;
+static void txPor(Txt *t, const char *s, size_t n) {
+  if (t->erro) return;
+  if (n >= t->cap - t->n) {               // always leaves room for the final 0
+    size_t cap = t->cap ? t->cap * 2 : 4096;
+    char *b;
+    while (cap - t->n <= n) cap *= 2;
+    if (!(b = realloc(t->b, cap))) { t->erro = 1; return; }
+    t->b = b; t->cap = cap;
+  }
+  memcpy(t->b + t->n, s, n);
+  t->n += n; t->b[t->n] = 0;
+}
+static void txS(Txt *t, const char *s) { txPor(t, s, strlen(s)); }
+static void jsEsc(Txt *t, const char *s) {
+  txS(t, "\"");
   for (; s && *s; s++) {
     unsigned char c = (unsigned char)*s;
-    if (c == '"' || c == '\\') { fputc('\\', f); fputc(c, f); }
-    else if (c < 32) fprintf(f, "\\u%04x", c);
-    else fputc(c, f);
+    if (c == '"' || c == '\\') { txPor(t, "\\", 1); txPor(t, s, 1); }
+    else if (c < 32) { char u[8]; snprintf(u, sizeof u, "\\u%04x", c); txS(t, u); }
+    else txPor(t, s, 1);
   }
-  fputc('"', f);
+  txS(t, "\"");
 }
-static void serPacote(FILE *f, const PacoteRaw *p) {
+static void serPacote(Txt *f, const PacoteRaw *p) {
   int i;
-  fputs("{\"sourceUrl\":", f); jsEsc(f, p->url);
-  fprintf(f, ",\"isActive\":%s,\"groups\":[", p->ativo ? "true" : "false");
+  txS(f, "{\"sourceUrl\":"); jsEsc(f, p->url);
+  txS(f, p->ativo ? ",\"isActive\":true,\"groups\":[" : ",\"isActive\":false,\"groups\":[");
   for (i = 0; i < p->ng; i++) {
-    if (i) fputc(',', f);
-    fputs("{\"id\":", f); jsEsc(f, p->g[i].id); fputs(",\"name\":", f); jsEsc(f, p->g[i].nome);
-    fputs(",\"color\":", f); jsEsc(f, p->g[i].cor); fputc('}', f);
+    if (i) txS(f, ",");
+    txS(f, "{\"id\":"); jsEsc(f, p->g[i].id); txS(f, ",\"name\":"); jsEsc(f, p->g[i].nome);
+    txS(f, ",\"color\":"); jsEsc(f, p->g[i].cor); txS(f, "}");
   }
-  fputs("],\"filters\":[", f);
+  txS(f, "],\"filters\":[");
   for (i = 0; i < p->nf; i++) {
     const FiltroRaw *x = &p->f[i];
-    if (i) fputc(',', f);
-    fputs("{\"id\":", f); jsEsc(f, x->id); fputs(",\"groupId\":", f); jsEsc(f, x->grupo);
-    fputs(",\"name\":", f); jsEsc(f, x->nome); fputs(",\"pattern\":", f); jsEsc(f, x->padrao);
-    fputs(",\"imageURL\":", f); jsEsc(f, x->imagem);
-    fprintf(f, ",\"isEnabled\":%s,\"tagColor\":", x->ativo ? "true" : "false"); jsEsc(f, x->tag);
-    fputs(",\"tagStyle\":", f); jsEsc(f, x->estilo); fputs(",\"textColor\":", f); jsEsc(f, x->texto);
-    fputs(",\"borderColor\":", f); jsEsc(f, x->borda); fputc('}', f);
+    if (i) txS(f, ",");
+    txS(f, "{\"id\":"); jsEsc(f, x->id); txS(f, ",\"groupId\":"); jsEsc(f, x->grupo);
+    txS(f, ",\"name\":"); jsEsc(f, x->nome); txS(f, ",\"pattern\":"); jsEsc(f, x->padrao);
+    txS(f, ",\"imageURL\":"); jsEsc(f, x->imagem);
+    txS(f, x->ativo ? ",\"isEnabled\":true,\"tagColor\":" : ",\"isEnabled\":false,\"tagColor\":"); jsEsc(f, x->tag);
+    txS(f, ",\"tagStyle\":"); jsEsc(f, x->estilo); txS(f, ",\"textColor\":"); jsEsc(f, x->texto);
+    txS(f, ",\"borderColor\":"); jsEsc(f, x->borda); txS(f, "}");
   }
-  fputs("]}", f);
+  txS(f, "]}");
 }
-// Serializes into a new buffer (open_memstream does not exist on every target: it
-// uses tmpfile).
+// Serializes into a new buffer, freed by the caller. NULL only without memory.
 static char *serializa(const Lote *l, int comoImports) {
-  FILE *f = tmpfile();
-  long n; char *b;
+  Txt t = { 0 };
   int i;
-  if (!f) return NULL;
-  if (comoImports) fputs("{\"imports\":[", f);
-  for (i = 0; i < l->n; i++) { if (i) fputc(',', f); serPacote(f, &l->p[i]); }
-  if (comoImports) fputs("]}", f);
-  n = ftell(f);
-  b = malloc((size_t)n + 1);
-  if (b) { rewind(f); if (fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); b = NULL; } else b[n] = 0; }
-  fclose(f);
-  return b;
+  txS(&t, comoImports ? "{\"imports\":[" : "");
+  for (i = 0; i < l->n; i++) { if (i) txS(&t, ","); serPacote(&t, &l->p[i]); }
+  if (comoImports) txS(&t, "]}");
+  if (t.erro) { free(t.b); return NULL; }
+  return t.b;
+}
+// Casa (2026-12-28): B81, a pack that did not reach the disk is said, in the log and to who added it.
+static int gravarPacotes(const char *nome, const Lote *l, int comoImports) {
+  char *s = serializa(l, comoImports);
+  int ok = s && dados_gravar(nome, s);
+  free(s);
+  if (!ok) { printf("[selos] %s: NOT saved\n", nome); fflush(stdout); }
+  return ok;
 }
 static void nomeArq(char *d, size_t n, const char *fmt, int a, int b) { snprintf(d, n, fmt, a, b); }
 
-static void gravarTv(int perfil) {
-  char nome[48]; int k;
+static int gravarTv(int perfil) {
+  char nome[48]; int k, ok = 1;
   for (k = 0; k < SELOS_MAX_PACOTES; k++) {
     nomeArq(nome, sizeof nome, "selos-p%d-%d.json", perfil, k);
     if (k < tv.n) {
-      Lote um; char *s;
+      Lote um;
       memset(&um, 0, sizeof um);
       um.n = 1; um.p[0] = tv.p[k];
-      s = serializa(&um, 0);
-      if (s) { dados_gravar(nome, s); free(s); }
-    } else dados_apagar(nome);
+      ok &= gravarPacotes(nome, &um, 0);
+    } else if (ok) dados_apagar(nome);   // after a failed write the old file may hold the only copy of a pack
   }
+  return ok;
 }
 static void gravarEscolha(int perfil) {
   char nome[48];
@@ -520,11 +539,10 @@ static void gravarEscolha(int perfil) {
   dados_gravar(nome, escolhaUrl[0] ? escolhaUrl : "-");
 }
 static void gravarConta(int perfil) {
-  char nome[48]; char *s;
+  char nome[48];
   nomeArq(nome, sizeof nome, "selos-acct-p%d.json", perfil, 0);
   if (!conta.n) { dados_apagar(nome); return; }
-  s = serializa(&conta, 1);
-  if (s) { dados_gravar(nome, s); free(s); }
+  gravarPacotes(nome, &conta, 1);
 }
 
 static void reconstruir(void) {
@@ -649,7 +667,7 @@ void selospacote_escolher(int i) { travar(); selospacote_escolher_i(i); marcarLo
 static int selospacote_adicionar_i(const char *json, const char *origem) {
   J *raiz;
   Lote novo;
-  int i, k, entrou = 0, limite = 0, dup = 0;
+  int i, k, entrou = 0, limite = 0, dup = 0, salvou;
   char primeiro[512] = "";
   if (!json) return SELOS_ERR_JSON;
   selospacote_iniciar();
@@ -677,14 +695,24 @@ static int selospacote_adicionar_i(const char *json, const char *origem) {
   }
   loteLiberar(&novo);
   if (!entrou) return limite ? SELOS_ERR_LIMITE : (dup ? SELOS_ERR_DUPLICADO : SELOS_ERR_VAZIO);
-  gravarTv(perfilLido);
+  salvou = gravarTv(perfilLido);
   escolhaExplicita = 1;
   snprintf(escolhaUrl, sizeof escolhaUrl, "%s", primeiro);
   gravarEscolha(perfilLido);
   reconstruir();
-  return SELOS_OK;
+  return salvou ? SELOS_OK : SELOS_ERR_DISCO;
 }
-int selospacote_adicionar(const char *json, const char *origem) { int r; travar(); r = selospacote_adicionar_i(json, origem); if (r == SELOS_OK) marcarLocal(); soltar(); if (r == SELOS_OK) sync_proteger_ajustes_locais(); return r; }
+// Casa (2026-12-29): B81, a pack that is in use is protected from the account restore even if one write failed.
+int selospacote_adicionar(const char *json, const char *origem) {
+  int r, entrou;
+  travar();
+  r = selospacote_adicionar_i(json, origem);
+  entrou = r == SELOS_OK || r == SELOS_ERR_DISCO;
+  if (entrou) marcarLocal();
+  soltar();
+  if (entrou) sync_proteger_ajustes_locais();
+  return r;
+}
 
 static int selospacote_remover_i(int i) {
   int k, era;

@@ -212,6 +212,8 @@ const char *extras_trailer_nome(int i);      // "Official Trailer"
 const char *extras_trailer_miniatura(int i);
 // Opens the trailer in the native app (browser/YouTube). No return.
 void        extras_trailer_abrir(int i);
+// Casa (2026-12-29): GitHub #40, Android: trailer `i` in the YouTube app the TV has. `imdb`: the title to come back to. 1 = an app opened it.
+int         extras_trailer_fora(int i, const char *imdb);
 
 // Fetches only TMDB's `videos` for the hero trailer. This queue is separate from the detail page's extras: changing
 // the highlight does not clear credits, the sheet or trailers that another screen is still drawing. The request is

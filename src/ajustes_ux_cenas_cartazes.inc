@@ -113,8 +113,7 @@ static void czDetalhe(float vid, float trailerBtn) {
     ajc_ret(186, 270, 36, 36, 18, 1, 1, 1, 0.07f);
   }
 }
-static void czSom(int op) {
-  float k = ajcLig(op);
+static void czSomK(float k) {
   int i;
   ajc_vidro(560, 24, 52, 52, 26, 1);
   ajc_icone(k > 0.5f ? "aj_audio-lines" : "aj_x", 586, 50, 24, 0.95f);
@@ -123,6 +122,7 @@ static void czSom(int op) {
     gfx_anel_fora(ajc_r(586 - 12, 50 - 12, 24, 24), 0.5f, ajc_px(10 + ph * 34), ajc_px(2), 1, 1, 1, (1 - ph) * 0.4f * k);
   }
 }
+static void czSom(int op) { czSomK(ajcLig(op)); }
 // Fileira de fontes (selos) em colunas: a atual no acento.
 static void czLista(const char **nomes, int n, int atual, float x, float y, float passo, float px) {
   int i;
@@ -466,9 +466,19 @@ static int ajcNovaCartazes(int sec, int op) {
       return 1;
     }
     case AJ_HERO_TRAILER_SOM: {
+      // Casa (2026-12-29): three choices, so no switch in the corner. Full screen only: muted in the card, then the card takes the screen with its sound.
+      if (uxValorAtual(op) == 2) {
+        const float f = ajc_reduzido() ? 1.0f : ajc_fase(5.0f), k = f < 0.45f ? 0.0f : anim_suave(f > 0.60f ? 1.0f : (f - 0.45f) / 0.15f);
+        int i;
+        ajc_cartaz(30, 120, 100, 150, 0, 1);
+        for (i = 2; i < 4; i++) ajc_cartaz(334 + (i - 2) * 118, 120, 100, 150, i, 1);
+        ajc_video(148 * (1 - k), 120 * (1 - k), 168 + 472 * k, 150 + 210 * k, 9 * (1 - k), 1);
+        ajc_foco(148, 120, 168, 150, 9, 1 - k);
+        czSomK(k);
+        return 1;
+      }
       czHero(1);
       czSom(op);
-      ajcChaveCanto(ajcLig(op));
       return 1;
     }
     case AJ_DET_TRAILER_SOM: {

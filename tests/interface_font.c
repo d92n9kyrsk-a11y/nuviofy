@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
   importar(dir, argv[2]); ajustes_fontes_atualizar();
   assert(txt_fonte_interface() == TXT_FAMILIA_IMPORTADA_UI);
   assert(legfontes_selecionada(0) == -1 && legfontes_selecionada(1) == -1);
-  assert(ajFonteAtual(AJ_FONTE_UI) == TXT_FAMILIA_N);
+  assert(ajFonteAtual(AJ_FONTE_UI) == TXT_FAMILIA_UI_N);
   assert(!strcmp(textoValor(AJ_FONTE_UI), legfontes_nome(0)));
   verificar(TXT_BODY, "iiiiWWWW0123"); verificar(TXT_TITULO1, "Settings");
   verificar(TXT_DET_SIN, "A longer title synopsis that wraps across lines");
@@ -94,7 +94,7 @@ int main(int argc, char **argv) {
   assert(txt_fonte_interface() == TXT_FAMILIA_MONTSERRAT);
   assert(legfontes_selecionada(LEGFONTE_INTERFACE) == -1);
   assert(legfontes_selecionada(0) == 0 && legfontes_selecionada(1) == 0);
-  assert(definirValorDireto(AJ_FONTE_UI, TXT_FAMILIA_N));
+  assert(definirValorDireto(AJ_FONTE_UI, TXT_FAMILIA_UI_N));
   // Simulate restart: no transient imported index may be stored in ajustes.
   legfontes_dir(NULL); legfontes_dir(dir); ajustes_dir(dir);
   assert(valor[AJ_FONTE_UI] == TXT_FAMILIA_MONTSERRAT);

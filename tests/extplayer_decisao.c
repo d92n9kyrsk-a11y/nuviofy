@@ -13,7 +13,8 @@ static unsigned relogio;
 static IlhaModal *modalVisto;
 static void interno(const char *url) { (void)url; chamouInterno++; }
 static void sair(void) { chamouSair++; }
-int ajustes_player_externo(int anime) { return anime ? -1 : EXTPLAYER_PERGUNTAR; }
+static int modoGeral = EXTPLAYER_PERGUNTAR;
+int ajustes_player_externo(int anime) { return anime ? -1 : modoGeral; }
 const char *ajustes_player_pacote(int anime) { (void)anime; return ""; }
 char *android_listar_players(void) { return NULL; }
 const char *video_cabecalhos(void) { return ""; }
@@ -74,6 +75,15 @@ int main(void) {
   // Button 2 = "Externo": with no external app in the stub, it falls back to the internal one and exits.
   extplayer_tentar("u", "t", 0, interno, sair);
   extplayer_acao("extplayer:onde", 2); assert(chamouInterno == 2 && chamouSair == 1);
+  // Casa (2026-12-28): held OK on one source asks with the setting on Internal, once; the next opening does not.
+  modoGeral = EXTPLAYER_INTERNO;
+  assert(extplayer_tentar("u", "t", 0, interno, sair) == 0 && !extplayer_perguntando());
+  extplayer_uma_vez(1);
+  assert(extplayer_tentar("u", "t", 0, interno, sair) == 1 && extplayer_perguntando());
+  extplayer_acao("extplayer:onde", 2); assert(chamouSair == 2 && !extplayer_perguntando());
+  assert(extplayer_tentar("u", "t", 0, interno, sair) == 0);
+  extplayer_uma_vez(1); extplayer_uma_vez(0);
+  assert(extplayer_tentar("u", "t", 0, interno, sair) == 0);
 #endif
   puts("extplayer_decisao: ok");
   return 0;

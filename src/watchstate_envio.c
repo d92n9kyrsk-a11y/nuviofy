@@ -21,7 +21,7 @@ static int     iniciado;
 // Com a trava. Diario pequeno (<= WS_FILA_MAX linhas): regravar inteiro basta.
 static void gravar(void) {
   char *s = fila->n ? ws_fila_serializar(fila) : NULL;
-  if (s) { dados_gravar(ARQ_FILA, s); free(s); }
+  if (s) { dados_gravar_fundo(ARQ_FILA, s); free(s); }
   else if (!fila->n) dados_apagar(ARQ_FILA);
 }
 
@@ -147,7 +147,7 @@ static void podarDisco(int (*ainda)(const char *addon, void *u), void *u) {
   if (txt) { ws_fila_carregar(&f, txt); free(txt); }
   ws_fila_podar(&f, ainda, u);
   { char *s = f.n ? ws_fila_serializar(&f) : NULL;
-    if (s) { dados_gravar(ARQ_FILA, s); free(s); }
+    if (s) { dados_gravar_fundo(ARQ_FILA, s); free(s); }
     else dados_apagar(ARQ_FILA); }
   ws_fila_limpar(&f);
 }

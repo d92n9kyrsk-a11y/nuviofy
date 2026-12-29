@@ -134,7 +134,7 @@ static void gravar(void) {
     buf[k++] = '\n';
   }
   buf[k] = 0;
-  dados_gravar(arquivo(), buf);
+  dados_gravar_fundo(arquivo(), buf);
 }
 
 // Com o mutex TOMADO.

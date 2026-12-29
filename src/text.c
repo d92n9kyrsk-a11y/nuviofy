@@ -57,21 +57,21 @@ static unsigned long usoCam[TXT_NCAM];
 static unsigned long relogioCam;
 #define escCam (escCamSlot[camada])
 #define ESC_T (camada ? escalaTxt * escCam : escalaTxt)
-static TTF_Font *fontesCam[TXT_NCAM][TXT_FAMILIA_N][TXT_NFONTES];
+static TTF_Font *fontesCam[TXT_NCAM][TXT_FAMILIA_TODAS][TXT_NFONTES];
 #define fontes (fontesCam[camada])
 static TxtFamilia fonteInterface = TXT_FAMILIA_INTER;
 static TxtFamilia fonteInterfaceFallback = TXT_FAMILIA_INTER;
 
 // The TTF files of the three weights, READ ONCE and kept alive while the app runs: the FreeType faces read from them on demand, so freeing them here would be reading freed memory at the first new glyph. They are ~900 KB in total.
 // `donoPeso` marks which pointers are owned: weights that point to the same file share the buffer and only one of them frees it.
-static unsigned char *bytesPeso[TXT_FAMILIA_N][3];
-static size_t         tamPeso[TXT_FAMILIA_N][3];
-static int            donoPeso[TXT_FAMILIA_N][3];
-static int            familiaCarregada[TXT_FAMILIA_N];
-static int            familiaTentada[TXT_FAMILIA_N];
-static char           caminhoPeso[TXT_FAMILIA_N][3][512];
+static unsigned char *bytesPeso[TXT_FAMILIA_TODAS][3];
+static size_t         tamPeso[TXT_FAMILIA_TODAS][3];
+static int            donoPeso[TXT_FAMILIA_TODAS][3];
+static int            familiaCarregada[TXT_FAMILIA_TODAS];
+static int            familiaTentada[TXT_FAMILIA_TODAS];
+static char           caminhoPeso[TXT_FAMILIA_TODAS][3][512];
 // The RWops of each style. Kept because we open with freesrc=0 (the buffer is shared, the font must not close it), and someone has to close it in txt_encerrar.
-static SDL_RWops     *rwFonteCam[TXT_NCAM][TXT_FAMILIA_N][TXT_NFONTES];
+static SDL_RWops     *rwFonteCam[TXT_NCAM][TXT_FAMILIA_TODAS][TXT_NFONTES];
 #define rwFonte (rwFonteCam[camada])
 // The registry's JetBrains Mono (PESO_MONO_R/B): two files read once, on the first family that opens a TXT_MONO* style, and alive until txt_encerrar.
 // THE THIRD is the thin numeral of the screensaver clock (PESO_FINO, fonts/Montserrat-ExtraLight-Relogio.ttf, digits and ':' only), by the same path: one file, in every family.
@@ -102,12 +102,12 @@ static unsigned char *lerTudo(const char *caminho, size_t *tam) {
 #define TXT_LEG_N (TXT_LEG_300 - TXT_LEG_50 + 1)
 static TTF_Font *fontesLegendaLGCam[TXT_NCAM][TXT_LEG_N];
 #define fontesLegendaLG (fontesLegendaLGCam[camada])
-static int avisoFallback[TXT_FAMILIA_N];
+static int avisoFallback[TXT_FAMILIA_TODAS];
 static unsigned char tentouLegendaLGCam[TXT_NCAM][TXT_LEG_N];
 #define tentouLegendaLG (tentouLegendaLGCam[camada])
-const char *const TXT_FAMILIAS_PT[TXT_FAMILIA_N] = {
+const char *const TXT_FAMILIAS_PT[TXT_FAMILIA_TODAS] = {
   "Inter", "LG Display", "Droid Sans", "Montserrat", "Roboto",
-  "Atkinson Hyperlegible Next", "JetBrains Sans"
+  "Atkinson Hyperlegible Next", "JetBrains Sans", "IBM Plex Sans Arabic", "Wix Madefor Text"
 };
 
 static Entrada cache[MAX_LINHAS];
@@ -171,7 +171,7 @@ static void limparCacheTexto(void) {
 }
 
 void txt_definir_fonte_interface(TxtFamilia familia) {
-  if (familia < TXT_FAMILIA_INTER || (familia >= TXT_FAMILIA_N && familia != TXT_FAMILIA_IMPORTADA_UI) ||
+  if (familia < TXT_FAMILIA_INTER || (familia >= TXT_FAMILIA_TODAS && familia != TXT_FAMILIA_IMPORTADA_UI) ||
       familia == fonteInterface) return;
   fonteInterface = familia;
   limparCacheTexto();
@@ -458,6 +458,9 @@ static const struct { int corpo, peso; } ESTILOS[TXT_NFONTES] = {
   { NV_FT_FN_NOME, PESO_BOLD }, { NV_FT_FN_TIT, PESO_BOLD },  // TXT_FN_28 .. TXT_FN_42B
   { NV_FT_FN_32, PESO_MEDIUM }, { NV_FT_FN_33, PESO_BOLD }, { NV_FT_FN_39, PESO_BOLD }, { NV_FT_FN_44, PESO_BOLD },
   { NV_FT_FN_46, PESO_BOLD }, { NV_FT_FN_50, PESO_BOLD }, { NV_FT_FN_52, PESO_BOLD }, { NV_FT_FN_62, PESO_BOLD },   // TXT_FN_32 .. TXT_FN_62B
+  // Casa (2026-12-29): the Newflix style, in the order of the enum.
+  { 25, PESO_REGULAR }, { 25, PESO_MEDIUM }, { 28, PESO_REGULAR }, { 28, PESO_MEDIUM }, { 28, PESO_BOLD },
+  { 32, PESO_MEDIUM }, { 32, PESO_BOLD }, { 36, PESO_BOLD }, { 44, PESO_BOLD }, { 60, PESO_BOLD },   // TXT_NF_25 .. TXT_NF_60B
 };
 
 // BODY AND WEIGHT of a style, for testing and diagnostics (drawing does not use it: it goes straight to the per-style cache).
@@ -733,13 +736,28 @@ static TTF_Font *importadaDe(TxtFamilia familia, TxtEstilo estilo) {
   }
   return importadas[camada][slot].face;
 }
+// Casa (2026-12-28): 7ax4 (Reddit). Is `f` one of the fonts the user added? See arabeBoldFace.
+static int faceImportada(TTF_Font *f) {
+  if (!f) return 0;
+  for (int slot = 0; slot < 2; slot++) if (importadas[camada][slot].face == f) return 1;
+  for (int i = 0; i < TXT_NFONTES; i++) if (interfaceImportada[camada][i].face == f) return 1;
+  return 0;
+}
+// Casa (2026-12-28): can `f` draw JOINED Arabic? This SDL_ttf has no HarfBuzz: bidi.c joins the letters by swapping
+// them for the presentation forms, so a font without those code points (several modern ones join only through GSUB)
+// would show loose letters. Same three probes as the "[bidi] arabic" log line.
+static int arabeJunta(TTF_Font *f) {
+  return TTF_GlyphIsProvided(f, 0xFEFB) && TTF_GlyphIsProvided(f, 0xFEE1) && TTF_GlyphIsProvided(f, 0xFEB3);
+}
 static TTF_Font *fonteDe(TxtFamilia familia, TxtEstilo estilo, const char *s) {
   TTF_Font *principal = NULL, *r;
   if (familiaImportada(familia)) {
     principal = importadaDe(familia, estilo);
+    // Casa (2026-12-28): an added font that cannot join Arabic leaves the line to the bundled one, readable.
+    if (principal && bidi_tem_arabe(s) && !arabeJunta(principal) && (r = reservaDe(ESC_ARABE, estilo, s))) return r;
     if (principal) return fonteDeLento(familia, estilo, s, principal);
   }
-  if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N)
+  if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_TODAS)
     familia = TXT_FAMILIA_INTER;
   if (!fontes[familia][estilo] && !familiaTentada[familia])
     carregarFamilia(familia);
@@ -945,9 +963,9 @@ const char *txt_fonte_da_linha(TxtFamilia familia, TxtEstilo estilo, const char 
   camadaAtualizar();
   TTF_Font *f = (s && estilo >= 0 && estilo < TXT_NFONTES) ? fonteDe(familia, estilo, s) : NULL;
   if (!f) return NULL;
-  for (int fam = 0; fam < TXT_FAMILIA_N; fam++)
+  for (int fam = 0; fam < TXT_FAMILIA_TODAS; fam++)
     if (fontes[fam][estilo] == f)
-      return fam == (int)familia || familia < 0 || familia >= TXT_FAMILIA_N ? "principal" : "inter";
+      return fam == (int)familia || familia < 0 || familia >= TXT_FAMILIA_TODAS ? "principal" : "inter";
   for (int e = 0; e < ESC_N; e++)
     for (int c = 0; c < RES_CAND; c++)
       if (reservas[e][c][estilo] == f) {
@@ -955,6 +973,11 @@ const char *txt_fonte_da_linha(TxtFamilia familia, TxtEstilo estilo, const char 
         return buf;
       }
   return "principal";
+}
+
+const char *txt_familia_arquivo(TxtFamilia familia, int negrito) {
+  if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N) return "";
+  return caminhoPeso[familia][negrito ? 2 : 0];
 }
 
 static TTF_Font *fonteLegendaDe(TxtEstilo estilo, const char *s,
@@ -981,9 +1004,9 @@ static TTF_Font *fonteLegendaDe(TxtEstilo estilo, const char *s,
 }
 
 // SUBTITLE BOLD WITH THE REAL BOLD FACE. The subtitle sheet turns bold on with TTF_STYLE_BOLD over the Regular face. Neither the SDL_ttf of the C9 (2.0.14, /usr/lib: no FT_*Embolden among the symbols it loads) nor the 2.24 of the Mac embolden the outline: the synthetic bold comes out of the already rasterized BITMAP, the glyph thickens ONLY horizontally and the antialias ramp disappears (tests/legenda_negrito_shot.c). Measured in Montserrat 36 px ("Nao depois do que aconteceu no vale."): 789 px wide against 718 for Montserrat-Bold (+9.9%, the "stretched subtitle"), an edge ramp of 1.20 px against 1.55, and 26% intermediate edge pixels against 35% (the "pixelated subtitle"). Where the family ships the Bold file, the bold line uses THAT face, opened on demand over the bytes already read and at the same size. LG Display, Droid and the fallbacks (CJK, Arabic) do not have the file and stay on the synthetic one.
-static TTF_Font  *fontesNegCam[TXT_NCAM][TXT_FAMILIA_N][TXT_LEG_N];
-static SDL_RWops *rwNegCam[TXT_NCAM][TXT_FAMILIA_N][TXT_LEG_N];
-static unsigned char tentouNegCam[TXT_NCAM][TXT_FAMILIA_N][TXT_LEG_N];
+static TTF_Font  *fontesNegCam[TXT_NCAM][TXT_FAMILIA_TODAS][TXT_LEG_N];
+static SDL_RWops *rwNegCam[TXT_NCAM][TXT_FAMILIA_TODAS][TXT_LEG_N];
+static unsigned char tentouNegCam[TXT_NCAM][TXT_FAMILIA_TODAS][TXT_LEG_N];
 
 static void fecharNegrito(int c, int f) {
   for (int i = 0; i < TXT_LEG_N; i++) {
@@ -1008,7 +1031,7 @@ static int corpoNegrito(TTF_Font *regular, TTF_Font *bold, int corpo, Uint16 gli
 // The Bold face that replaces the TTF_STYLE_BOLD of `fonte`, or NULL (the synthetic one stays). Only when `fonte` is the family's main face in that style.
 static TTF_Font *fonteNegritoReal(TxtFamilia familia, TxtEstilo estilo, TTF_Font *fonte) {
   int i = estilo - TXT_LEG_50;
-  if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N ||
+  if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_TODAS ||
       familia == TXT_FAMILIA_LG || familia == TXT_FAMILIA_DROID) return NULL;
   if (estilo < TXT_LEG_50 || estilo > TXT_LEG_300 || ESTILOS[estilo].peso == PESO_BOLD) return NULL;
   if (!fonte || fonte != fontes[familia][estilo]) return NULL;
@@ -1080,7 +1103,7 @@ static void liberarFamilia(TxtFamilia familia) {
 
 // Each family reads only its three files, and only when a line starts using that family. The dozens of TTF_Font per size are opened over the same in-memory buffers; the TV does not reread each file for each style.
 static int carregarFamilia(TxtFamilia familia) {
-  if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N) return 0;
+  if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_TODAS) return 0;
   if (familiaCarregada[familia]) return 1;
   if (familiaTentada[familia]) return 0;
   familiaTentada[familia] = 1;
@@ -1169,14 +1192,14 @@ static void fecharCamadaAmpliada(int k) {
   size_t np;
   if (k <= 0 || k >= TXT_NCAM) return;
   importadasFechar(k);
-  for (int f = 0; f < TXT_FAMILIA_N; f++)
+  for (int f = 0; f < TXT_FAMILIA_TODAS; f++)
     for (int i = 0; i < TXT_NFONTES; i++) {
       if (fontesCam[k][f][i]) TTF_CloseFont(fontesCam[k][f][i]);
       fontesCam[k][f][i] = NULL;
       if (rwFonteCam[k][f][i]) SDL_FreeRW(rwFonteCam[k][f][i]);
       rwFonteCam[k][f][i] = NULL;
     }
-  for (int f = 0; f < TXT_FAMILIA_N; f++) fecharNegrito(k, f);
+  for (int f = 0; f < TXT_FAMILIA_TODAS; f++) fecharNegrito(k, f);
   for (int i = 0; i < TXT_LEG_N; i++) {
     if (fontesLegendaLGCam[k][i]) TTF_CloseFont(fontesLegendaLGCam[k][i]);
     fontesLegendaLGCam[k][i] = NULL;
@@ -1245,6 +1268,14 @@ int txt_iniciar(const char *dirRecursos, float escala) {
   snprintf(caminhoPeso[TXT_FAMILIA_JETBRAINS][0], 512, "%sfonts/JetBrainsSans-Regular.ttf", base);
   snprintf(caminhoPeso[TXT_FAMILIA_JETBRAINS][1], 512, "%sfonts/JetBrainsSans-SemiBold.ttf", base);
   snprintf(caminhoPeso[TXT_FAMILIA_JETBRAINS][2], 512, "%sfonts/JetBrainsSans-Bold.ttf", base);
+  // Casa (2026-12-29): the Newflix home style. Free font (OFL), the closest one to Netflix's own, which is theirs alone.
+  snprintf(caminhoPeso[TXT_FAMILIA_NEWFLIX][0], 512, "%sfonts/WixMadeforText-Regular.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_NEWFLIX][1], 512, "%sfonts/WixMadeforText-Medium.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_NEWFLIX][2], 512, "%sfonts/WixMadeforText-Bold.ttf", base);
+  // Casa (2026-12-28): the subtitles only use Regular and Bold, so the middle weight shares the Regular bytes.
+  snprintf(caminhoPeso[TXT_FAMILIA_PLEX_ARABE][0], 512, "%sfonts/IBMPlexSansArabic-Regular.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_PLEX_ARABE][1], 512, "%sfonts/IBMPlexSansArabic-Regular.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_PLEX_ARABE][2], 512, "%sfonts/IBMPlexSansArabic-Bold.ttf", base);
   snprintf(caminhoMono[0], 512, "%sfonts/JetBrainsMonoNL-Regular.ttf", base);
   snprintf(caminhoMono[1], 512, "%sfonts/JetBrainsMonoNL-SemiBold.ttf", base);
   snprintf(caminhoMono[2], 512, "%sfonts/Montserrat-ExtraLight-Relogio.ttf", base);
@@ -1351,7 +1382,7 @@ int txt_iniciar(const char *dirRecursos, float escala) {
   for (int i = 0; i < (int)(sizeof fallback / sizeof fallback[0]); i++)
     if (carregarFamilia(fallback[i])) {
       fonteInterfaceFallback = fallback[i];
-      if (!familiaImportada(fonteInterface) && (fonteInterface < TXT_FAMILIA_INTER || fonteInterface >= TXT_FAMILIA_N))
+      if (!familiaImportada(fonteInterface) && (fonteInterface < TXT_FAMILIA_INTER || fonteInterface >= TXT_FAMILIA_TODAS))
         fonteInterface = fallback[i];
       marco("fontes: prontas");
       return 1;
@@ -1369,7 +1400,7 @@ void txt_encerrar(void) {
   gfx_mini_liberar(&bordaMini);
   limparCacheTexto();
   // ORDER: the font first, the RWops after, the buffer last. The FreeType face still references the stream, and the stream the bytes.
-  for (int f = 0; f < TXT_FAMILIA_N; f++) liberarFamilia((TxtFamilia)f);
+  for (int f = 0; f < TXT_FAMILIA_TODAS; f++) liberarFamilia((TxtFamilia)f);
   for (int i = 0; i < TXT_LEG_N; i++) {
     if (fontesLegendaLG[i]) TTF_CloseFont(fontesLegendaLG[i]);
     fontesLegendaLG[i] = NULL;
@@ -1398,7 +1429,7 @@ typedef struct { int ini, fim; TTF_Font *f; } Corrida;
 static void altDe(TxtFamilia familia, TxtEstilo estilo, TTF_Font *f,
                   TTF_Font **a, TTF_Font **b) {
   *a = *b = NULL;
-  if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N) familia = TXT_FAMILIA_INTER;
+  if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_TODAS) familia = TXT_FAMILIA_INTER;
   if (!f || estilo < 0 || estilo >= TXT_NFONTES) return;
   if (f == fontes[familia][estilo] || f == fontes[TXT_FAMILIA_INTER][estilo]) return;
   if (estilo >= TXT_LEG_50 && estilo <= TXT_LEG_300 && f == fontesLegendaLG[estilo - TXT_LEG_50]) return;
@@ -1445,7 +1476,12 @@ static struct { int corpo; TTF_Font *regular, *f; } arabeBoldCache[TXT_NCAM][ARA
 static TTF_Font *arabeBoldFace(TTF_Font *regular) {
   int i;
   if (!regular || !arabeBoldCaminho[0] || arabeCorpo < 4) return NULL;
+  // Casa (2026-12-28): 7ax4 added IBM Plex Sans Arabic and "it doesn't work": every Arabic line, bold or not, was
+  // drawn with the bundled Noto Bold, so an added font never showed. The user's own font stays as it is.
+  if (faceImportada(regular)) return NULL;
   const char *family = TTF_FontFaceFamilyName(regular);
+  // The bundled Plex has its own real Bold (fonteNegritoReal): Noto must not take its place.
+  if (family && !strcmp(family, TXT_FAMILIAS_PT[TXT_FAMILIA_PLEX_ARABE])) return NULL;
   const char *path = family && !strcmp(family, "Noto Sans Arabic") ? arabeBoldCaminho : naskhBoldCaminho;
   for (i = 0; i < ARABE_BOLD_N; i++) {
     if (arabeBoldCache[camada][i].corpo == arabeCorpo &&
@@ -1566,7 +1602,7 @@ int txt_visual_da_linha(TxtFamilia familia, TxtEstilo estilo, const char *s,
   if (nCorridas) *nCorridas = 0;
   camadaAtualizar();
   importadasAtualizar();
-  if (!familiaImportada(familia) && (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N)) familia = TXT_FAMILIA_INTER;
+  if (!familiaImportada(familia) && (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_TODAS)) familia = TXT_FAMILIA_INTER;
   if (!s || estilo < 0 || estilo >= TXT_NFONTES || !(fl = fonteDe(familia, estilo, s))) return -1;
   altDe(familia, estilo, fl, &a1, &a2);
   s = semDecorativoSemGlifo(fl, a1, a2, s, limpo, sizeof limpo);
@@ -1604,7 +1640,7 @@ static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
   if (larg) *larg = 0.0f;
   camadaAtualizar();
   importadasAtualizar();
-  if (!familiaImportada(familia) && (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N))
+  if (!familiaImportada(familia) && (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_TODAS))
     familia = TXT_FAMILIA_INTER;
   if (!s || !*s || estilo < 0 || estilo >= TXT_NFONTES ||
       !fonteDe(familia, estilo, s)) return vazia;
@@ -1835,7 +1871,7 @@ static int larguraLinha(TxtEstilo estilo, const char *s, TxtFamilia familia,
   int w;
   camadaAtualizar();
   importadasAtualizar();
-  if (!familiaImportada(familia) && (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N))
+  if (!familiaImportada(familia) && (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_TODAS))
     familia = TXT_FAMILIA_INTER;
   if (!s || !*s || estilo < 0 || estilo >= TXT_NFONTES) return 0;
   { const unsigned char *p = (const unsigned char *)s;

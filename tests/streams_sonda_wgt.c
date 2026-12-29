@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Casa (2026-12-28): resolverUrl reads the clock for its 503 deadline; this test links without SDL.
+unsigned int SDL_GetTicks(void) { return 0; }
+
 static int statusSonda;
 static char cabEnviado[512];
 int rede_url_final_tipo(const char *u, int seg, const char *const *cab,

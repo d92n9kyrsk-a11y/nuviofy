@@ -43,7 +43,9 @@ int fonteauto_fila(int modo, int total, int preferida, const long *pontos,
 // the same way), -1 = never goes in. Within each group the mode's rule applies,
 // same as always. NULL = all in group 0 (fonteauto_fila). The remembered one stays
 // in front of everything: it is the person's choice for this title.
-#define FONTEAUTO_GRUPOS 16   // 2 x (FR_FALTAS_MAX + 1)
+#define FONTEAUTO_GRUPOS 17   // 2 x (FR_FALTAS_MAX + 1), plus the spare ones
+// Casa (2026-12-28): the last group, after every other one: the spare sources (Stream.reserva), whatever their quality.
+#define FONTEAUTO_GRUPO_RESERVA 16
 int fonteauto_fila_g(int modo, int total, int preferida, const long *pontos,
                      const unsigned char *acimaTeto, const unsigned char *excluida,
                      const signed char *grupo, int max, int *fila);

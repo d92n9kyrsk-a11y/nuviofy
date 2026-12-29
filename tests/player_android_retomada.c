@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <assert.h>
 int video_quadro_visto(void) { return video_pronto(); }
+void extplayer_uma_vez(int ask) { (void)ask; }   // Casa (2026-12-28)
 int extplayer_tentar(const char *url, const char *title, int anime, void (*internal)(const char *), void (*exit_player)(void)) {
   (void)url; (void)title; (void)anime; (void)internal; (void)exit_player; return 0;
 }

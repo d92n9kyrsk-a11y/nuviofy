@@ -165,6 +165,18 @@ int main(int argc, char **argv) {
   for (int i = 3; i < 9; i++) assert(!v[i].notWebReady);
   assert(!strcmp(v[8].url, "https://example.invalid/media.mp4"));
   free(v);
+  // Casa (2026-12-29): the weight as add-ons really write it; a speed or a year is not a weight.
+  { static const struct { const char *t; long mb; } P[] = {
+      { "💾 13.1 GB ⚙️ TorrentGalaxy", 13414 }, { "Size: 1.35 GiB", 1382 }, { "638.12 MiB", 638 }, { "📦 71,8GB", 73523 },
+      { "6.4GB / 45 GB pack", 6553 }, { "1080p.DDP5.1.4.5GB", 4608 }, { "Kiss.2005.4GB", 4096 }, { "1,234 MB", 1234 },
+      { "700mb", 700 }, { "2.1\xC2\xA0GB", 2150 }, { "80 Mbps", 0 }, { "10 Mb", 0 }, { "200 MB/s", 0 }, { "GB", 0 },
+      { "100 Gbps", 0 }, { "512 MB of 3 GB", 3072 }, { "Rugby 20", 0 }, { "0.4 MB", 0 } };
+    for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) {
+      snprintf(json, sizeof json, "{\"streams\":[{\"url\":\"https://example.invalid/a\",\"name\":\"X\",\"description\":\"%s\"}]}", P[i].t);
+      assert(stream_extrair(json, "fixture", &v) == 1);
+      if (v[0].tamanhoMB != P[i].mb) { fprintf(stderr, "weight of \"%s\": %ld, expected %ld\n", P[i].t, v[0].tamanhoMB, P[i].mb); assert(0); }
+      free(v);
+    } }
   // #205: the stream searches must not scan the whole response. With the
   // loose strstr calls, 3000 mixed sources cost ~750 ms here (quadratic);
   // limited to the object itself they drop to ~100 ms. The 500 ms ceiling passes with

@@ -218,7 +218,8 @@ void stream_definir_lista(const Stream *l, int n) { (void)l; (void)n; }
 void stream_preparar_dica_p2p(const Stream *l, int n) { (void)l; (void)n; }
 void stream_definir_lista_idade(const Stream *l, int n, Uint32 idade) {
   (void)idade; stream_definir_lista(l, n); }
-void stream_lista_acrescentar(const Stream *l, int n, int o) { (void)l; (void)n; (void)o; }
+static int parcialFontes;
+void stream_lista_acrescentar(const Stream *l, int n, int o) { (void)l; (void)o; parcialFontes += n; }
 void stream_invalidar(const char *p) { (void)p; }
 int stream_n(void) { return 0; }
 int stream_lista_do_alvo(const char *id) { (void)id; return 0; }
@@ -299,6 +300,16 @@ static int pluginProvider(const char *id, const char *tipo, int (*cancelado)(voi
   Stream **streams = saida;
   *streams = pluginSources ? calloc(1, sizeof **streams) : NULL;
   return pluginSources;
+}
+
+// The spare origin (Xtream films): still working until the test lets it go.
+static _Atomic int spareGo;
+static int spareProvider(const char *id, const char *tipo, int (*cancelado)(void *),
+                         void *ctx, OrigemAviso aviso, void *avisoU, void *saida) {
+  (void)id; (void)tipo; (void)aviso; (void)avisoU;
+  for (int i = 0; i < 5000 && !spareGo && !cancelado(ctx); i++) usleep(1000);
+  *(Stream **)saida = calloc(1, sizeof(Stream));
+  return 1;
 }
 
 int main(void) {
@@ -716,6 +727,18 @@ int main(void) {
   pluginSources = 1;
   conferirTexto("plugin sources failed to open", buscarMotivo("tt2050002"), "(sem causa)");
   conferir("plugin list has sources", addons_estado(), ADD_PRONTO);
+  // A quiet origin (Plex) is on the sheet while the spare one is still working, and nobody waits for the spare one.
+  addons_definir_origem_extra(spareProvider, pluginsActive);
+  addons_origem_extra_de_reserva(spareProvider);
+  parcialFontes = 0;
+  addons_buscar("tt2050005", "movie");
+  for (int i = 0; i < 3000 && !addons_so_falta_reserva(); i++) usleep(1000);
+  addons_drenar();
+  conferir("only the spare origin is missing", addons_so_falta_reserva(), 1);
+  conferir("the quiet origin is already on the sheet", parcialFontes, 1);
+  spareGo = 1;
+  while (addons_estado() == ADD_BUSCANDO) usleep(1000);
+  conferir("search over: nothing is missing", addons_so_falta_reserva(), 0);
   addons_adicionar("Disabled source", "https://desligado.test/manifest.json");
   addons_alternar(0);
   pluginSources = 0;

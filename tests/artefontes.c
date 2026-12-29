@@ -76,6 +76,21 @@ int main(int argc, char **argv) {
     OK(!af_tmdb_logo("{\"logos\":[{\"file_path\":\"/lko.png\",\"iso_639_1\":\"ko\"}]}", "ar", o, sizeof o, iso, sizeof iso),
        "idioma: so ko = nenhum logo"); }
 
+  // Casa (2026-12-29): GitHub #38, the country. Severance (95396) and Silo (125988) as TMDB lists them.
+  { const char *sev = "{\"logos\":[{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"PT\",\"file_path\":\"/pt1.png\"},{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"PT\",\"file_path\":\"/pt2.png\"},"
+                      "{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"BR\",\"file_path\":\"/br1.png\"},{\"iso_639_1\":\"en\",\"iso_3166_1\":\"US\",\"file_path\":\"/en.png\"}]}";
+    const char *silo = "{\"logos\":[{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"PT\",\"file_path\":\"/pt.png\"},{\"iso_639_1\":\"en\",\"iso_3166_1\":\"US\",\"file_path\":\"/en.png\"}]}";
+    const char *es = "{\"logos\":[{\"iso_639_1\":\"es\",\"iso_3166_1\":\"ES\",\"file_path\":\"/es.png\"},{\"iso_639_1\":\"es\",\"iso_3166_1\":\"MX\",\"file_path\":\"/mx.png\"}]}";
+    const char *f = "{\"backdrop_path\":\"/pt.jpg\",\"backdrops\":[{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"PT\",\"file_path\":\"/pt.jpg\"},{\"iso_639_1\":null,\"file_path\":\"/n.jpg\"}]}";
+    char o[160], iso[8];
+    OK(af_tmdb_logo(sev, "pt-BR", o, sizeof o, iso, sizeof iso) && !strcmp(o, "/br1.png") && !strcmp(iso, "pt"), "country: pt-BR takes the Brazilian logo");
+    OK(af_tmdb_logo(sev, "pt-PT", o, sizeof o, iso, sizeof iso) && !strcmp(o, "/pt1.png"), "country: pt-PT takes the one from Portugal");
+    OK(af_tmdb_logo(silo, "pt-BR", o, sizeof o, iso, sizeof iso) && !strcmp(o, "/en.png") && !strcmp(iso, "en"), "country: only Portugal has one: English in pt-BR");
+    OK(af_tmdb_logo(es, "es-MX", o, sizeof o, iso, sizeof iso) && !strcmp(o, "/mx.png"), "country: es-MX takes the Mexican one");
+    OK(af_tmdb_logo(es, "es-AR", o, sizeof o, iso, sizeof iso) && !strcmp(o, "/es.png"), "country: Spanish of another country is still Spanish");
+    OK(af_tmdb_fundo_padrao(f, "pt-BR", "/pt.jpg", o, sizeof o) && !strcmp(o, "/n.jpg"), "country: a background lettered for Portugal is not taken in pt-BR");
+    OK(af_tmdb_fundo_padrao(f, "pt-PT", "/pt.jpg", o, sizeof o) && !strcmp(o, "/pt.jpg"), "country: it is in pt-PT"); }
+
   // fanart.tv: sem idioma ("" ou "00") antes do com texto; mais likes.
   j = ler(dir, "fanart_movie_278.json");
   OK(af_fanart_fundo(j, 0, u, sizeof u) && strstr(u, "limpo-muitos.jpg"), "fanart filme: sem texto, mais likes");

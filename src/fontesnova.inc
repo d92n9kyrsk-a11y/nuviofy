@@ -18,11 +18,25 @@ enum { FN_AC_VALOR, FN_AC_ONDE, FN_AC_BUSCAR, FN_AC_FONTE, FN_AC_SDR };
 #define FN_POP_VIS 9         // rows of a window before it scrolls
 #define FN_X 776.0f          // the list
 #define FN_W 1048.0f
-#define FN_LISTA_Y 532.0f     // where the rows scroll: from here down
-#define FN_PASSO 96.0f
+// Casa (2026-12-29): Reddit JuniorEmergency7687, "see the screen fill up with more sources". Compact (Settings, Source list): the
+// same page and the same panel with lower rows and smaller words, and every row says more of the file. Read when the list opens
+// (stream_folha_abrir), never while it is on the screen. Only the rows of the sources: the windows and the other lists stay.
+static int fnDenso;
+#define FN_LISTA_Y (fnDenso ? 450.0f : 532.0f)     // where the rows scroll: from here down
+#define FN_PASSO 96.0f        // the rows of the other lists
 #define FN_LINHA_H 88.0f
-#define PN_PASSO 120.0f        // the same two inside the panel beside the film (fontespainel.inc)
+#define FN_L_PASSO (fnDenso ? 62.0f : FN_PASSO)    // the rows of the sources
+#define FN_L_H (fnDenso ? 56.0f : FN_LINHA_H)
+#define FN_L_RAIO (fnDenso ? 20.0f : 28.0f)
+#define FN_L_TIT (fnDenso ? TXT_FN_33B : TXT_FN_38B)
+#define FN_MELHOR_H (fnDenso ? 112.0f : 172.0f)
+#define FN_CONTA_Y (fnDenso ? 412.0f : 490.0f)     // the middle of "28 other versions" and of the order
+#define FN_ORDEM_H (fnDenso ? 56.0f : 68.0f)
+#define PN_PASSO 120.0f        // the same inside the panel beside the film (fontespainel.inc)
 #define PN_LINHA_H 112.0f
+#define PN_L_PASSO (fnDenso ? 84.0f : PN_PASSO)
+#define PN_L_H (fnDenso ? 76.0f : PN_LINHA_H)
+#define PN_FICHA_H (fnDenso ? 208.0f : 256.0f)
 // The colours of the approved images, one name each.
 #define FN_COR_FUNDO 0.027f, 0.039f, 0.071f      // 070A12
 #define FN_COR_TINTA 0.0145f, 0.0215f, 0.043f    // over the blurred art
@@ -43,7 +57,7 @@ static struct {
   int pronta;               // the rows have been shown: from here on none of them moves (see fnDecidir)
   float espera, recarga;    // seconds since the first source; "Search again" still has to start
   int f[FL_F_N];
-  float rol, velRol, popRol, popVel, barra;
+  float rol, velRol, popRol, popVel, redeA;   // redeA: how much the sentence of the connection is there
   unsigned versao;
   int ondeN, modo;
   int ondeAdd, ondeRow;     // where "Where to watch" was opened from: Back returns there
@@ -93,11 +107,13 @@ static const char *const FN_TIT[FL_T_N] = {
   "Menos detalhes, arquivo maior", "Menos detalhes", "Mais detalhes, idioma não informado", "Mais detalhes, mais leve",
   "Mais detalhes, arquivo maior", "Mais detalhes", "Mais leve", "Mais pesada", "Outra versão" };
 // The four places on the left, one text for each case of fl_quadro.
-static const char *const FN_REDE[4] = { "Conexão a medir", "Tamanho não informado", "Boa para a sua conexão", "Pesada demais para a sua rede" };
-static const char *const FN_TV[FL_TV_N] = { "A TV não lê este formato", "Cores erradas nesta TV", "A sua TV não tem HDR",
-  "Dolby Vision, como a sua TV", "A sua TV mostra em HDR", "Em Dolby Vision", "Qualidade não informada", "Em %s HDR, como a sua TV",
-  "Em %s HDR", "Em %s, sem HDR", "Sem HDR, como você escolheu" };
-static const char *const FN_INICIO[5] = { "Não abriu", "Precisa baixar", "Início lento", "Começa na hora", "Início incerto" };
+// Casa (2026-12-29, the owner: "what does that line of the connection mean?", "as understandable as possible"): what will
+// happen, not how much of the line it takes. No bar, no share, no Mbps. Nothing known = nothing written.
+static const char *const FN_REDE[4] = { NULL, "Roda sem travar", "Pode travar de vez em quando", "Pesada demais para a sua conexão" };
+static const char *const FN_TV[FL_TV_N] = { "Não funciona nesta TV", "Cores erradas nesta TV", "A sua TV não tem HDR",
+  "Você vê em Dolby Vision", "A sua TV mostra em HDR", "Em Dolby Vision", "Qualidade não informada", "Você vê em %s HDR",
+  "Em %s HDR", "Você vê em %s", "Você vê em %s" };
+static const char *const FN_INICIO[5] = { "Não abriu", "Precisa baixar", "Início lento", "Começa na hora", "Talvez precise baixar" };
 
 // Name of a language inside a sentence: the Romance languages write it with a small letter.
 // Casa (2026-12-27): first letter to lower case, for the alphabets of the 30 tables (Latin with accents, Cyrillic).
@@ -137,12 +153,23 @@ static void fnTextoLing(uint32_t l, char *out, size_t tam) {
   if (k == 3) { fnNomeLing(fnLing[b[2]], 1, n2, sizeof n2); snprintf(out, tam, i18n("%s e %s"), dois, n2); }
   else snprintf(out, tam, i18n("%s e mais %d"), dois, k - 2);
 }
+// Casa (2026-12-29): one size for the lines side by side. A text is "whole" at its size, or a hair under it; past FN_CABE_MIN
+// it would lose its end.
+#define FN_CABE_MIN 0.72f
+static int fnInteira(TxtEstilo e, const char *s, float maxW) { return txt_largura(e, s) * 0.92f <= maxW; }
 // The same for a column: three languages and more shorten to "Italian and 3 more" when the names do not fit.
 static void fnTextoLingCol(uint32_t l, TxtEstilo e, float maxW, char *out, size_t tam) {
   int b[3];
   const int k = fnBits(l, b, 3);
   char n0[48];
   fnTextoLing(l, out, tam);
+  if (k == 2 && txt_largura_fixa(e, out) > maxW) {              // "English, Spanish": both names, before giving up on one
+    char n1[48];
+    fnNomeLing(fnLing[b[0]], 0, n0, sizeof n0); fnNomeLing(fnLing[b[1]], 1, n1, sizeof n1);
+    snprintf(out, tam, "%s, %s", n0, n1);
+    if (!fnInteira(e, out, maxW)) snprintf(out, tam, "%s +1", n0);
+    return;
+  }
   if (k < 3 || txt_largura_fixa(e, out) <= maxW) return;
   fnNomeLing(fnLing[b[0]], 0, n0, sizeof n0);
   snprintf(out, tam, i18n("%s e mais %d"), n0, k - 1);
@@ -335,6 +362,22 @@ static int fnOpcao(const FonteFiltroDados *d, int cat) {
 static int fnPodeEsperar(const Stream *s) {
   return s->infoHash[0] || s->hashTorrent[0] || s->urlP2P || s->emCache || s->foraCache || s->cacheNegado || s->prontaDita || s->temSemeadores;
 }
+// Casa (2026-12-29): HOW IT WILL PLAY. Most add-ons write the weight in the text and give no exact bytes: with the line
+// measured, 11 rows of 19 still said "not measured yet". For a sentence the written weight is enough (the add-ons round it to
+// 1 %); streamfit and the automatic choice go on asking for the exact bytes. The measure of that very server comes first.
+static void fnPesoNaRede(int i, FlVoz *v) {
+  const Stream *s = &lista[i];
+  const int meu = !strcmp(alvoLista, fitFotoAlvo);
+  const double seg = !meu ? 0.0 : fitFotoSeg >= 1 ? fitFotoSeg : fitFotoAprox;
+  const double bytes = s->tamanhoBytes ? (double)s->tamanhoBytes : (double)v->mb * 1048576.0;
+  v->rede = FL_R_NADA;
+  if (i < fitN && fitClasses && fitResultados) {
+    const StreamfitResultado *f = &fitResultados[i];
+    if (fitPesada(i)) { v->rede = FL_R_PESADA; return; }
+    if (f->razao == SF_BITRATE_ESTIMADO) { v->rede = (unsigned char)fl_rede(f->necessarioKbps, f->otimoKbps, 0, 0); return; }
+  }
+  v->rede = (unsigned char)fl_rede(fl_pede(bytes, seg, v->qual), fitLinha.uteis, fitLinha.minimo, fitFotoSeg < 1);
+}
 static void fnVoz(int i, FlVoz *v, char rel[32]) {
   const Stream *s = &lista[i];
   const int r = grupoRes(s), res = r / 2, hdr = ehHdr(s), sus = suspeitaDe(i);
@@ -369,21 +412,9 @@ static void fnVoz(int i, FlVoz *v, char rel[32]) {
   v->hdr10p = badges_fonte_hdr_marca(s->badges) == FMT_HDR10P;
   v->origem = (signed char)fnOpcao(&d, FONTEFILTRO_QUALIDADE);
   v->codec = (signed char)fnOpcao(&d, FONTEFILTRO_ENCODE);
+  if (v->qual == FL_Q_NADA && (d.tela[FONTEFILTRO_QUALIDADE] & fontefiltro_bit(FONTEFILTRO_QUALIDADE, 6))) v->qual = FL_Q_SD;   // a DVD has no other
   { size_t t = strnlen(d.grupoTela, 31); while (t && ((unsigned char)d.grupoTela[t] & 0xC0) == 0x80) t--; memcpy(rel, d.grupoTela, t); rel[t] = 0; }
-  if (i < fitN && fitClasses && fitResultados) {
-    const StreamfitResultado *f = &fitResultados[i];
-    const double parte = f->otimoKbps > 0 ? 100.0 * f->necessarioKbps / f->otimoKbps : 0.0;
-    if (fitPesada(i)) { v->rede = FL_R_PESADA; v->carga = 100; }
-    else if (f->razao == SF_BITRATE_ESTIMADO) { v->rede = FL_R_CABE; v->carga = (unsigned char)(parte > 99.0 ? 99.0 : parte); }
-    else v->rede = (f->razao == SF_SEM_TAMANHO || f->razao == SF_SEM_DURACAO) && !v->mb ? FL_R_SEM_PESO : FL_R_MEDIR;
-    // This server was never measured, the line was: that answers too, and it stays in the sheet (the automatic choice does
-    // not read it). A probe that stopped at its cap only proves the good news.
-    if (v->rede == FL_R_MEDIR && fitLinha.uteis > 0 && s->tamanhoBytes && fitFotoSeg >= 1 && !strcmp(alvoLista, fitFotoAlvo)) {
-      const double pede = (double)s->tamanhoBytes * 8.0 / fitFotoSeg / 1000.0, l = 100.0 * pede / fitLinha.uteis;
-      if (l <= 100.0) { v->rede = FL_R_CABE; v->carga = (unsigned char)(l > 99.0 ? 99.0 : l); }
-      else if (!fitLinha.minimo) { v->rede = FL_R_PESADA; v->carga = 100; }
-    }
-  } else v->rede = v->mb > 0 ? FL_R_MEDIR : FL_R_SEM_PESO;
+  fnPesoNaRede(i, v);
 
   if (stream_vod_falhou_ha(i) >= 0 && morta != FM_FORA_CACHE) c |= FL_BIT(FL_C_FALHOU);
   if (excedeDecoder(s)) c |= FL_BIT(FL_C_FORMATO);
@@ -521,12 +552,12 @@ static int fnTemTit(int r) { return r >= fnFichas && fnGrupo[r] != (r == fnFicha
 // the header. A scroll already past its stop by a few px (the spring) does not go for the next one.
 static float pnAlvo(void) {
   const int nl = fnLinhas(), r = nova.row, lst = nova.modo == FN_M_LISTA, f = lst ? fnFichas : 0;
-  const float cabe = lst ? 448.0f : 396.0f;  // the last y of a whole row
+  const float cabe = lst ? 560.0f - PN_L_H : 396.0f;  // the last y of a whole row
   float top, fim, para = 0.0f;
   int tit = 0;
   if (nl <= 0 || r < f) return 0.0f;
 #define PN_ROL(q) (lst ? fnY[q] : (q) * PN_PASSO)
-  if (lst && PN_ROL(r) + PN_LINHA_H <= 560.0f && nova.rol < 138.0f) return 0.0f;
+  if (lst && PN_ROL(r) + PN_L_H <= 560.0f && nova.rol < (fnDenso ? 114.0f : 138.0f)) return 0.0f;
   top = nova.rol - 40.0f; fim = PN_ROL(nl - 1) - cabe;
   if (top > fim) top = fim;
   if (top < PN_ROL(r) - cabe) top = PN_ROL(r) - cabe;
@@ -540,30 +571,30 @@ static float pnAlvo(void) {
 }
 static float fnAlvo(void) {
   const int nl = fnLinhas(), lst = nova.modo == FN_M_LISTA;
-  const float H = lst ? 450.0f : 657.0f;     // above the fade at the bottom
+  const float H = lst ? 982.0f - FN_LISTA_Y : 657.0f;     // above the fade at the bottom
   float fim, nx, pv, top = nova.rol;
   if (fnPainel) return pnAlvo();
   if (nl <= 0 || nova.row <= (lst ? 1 : 0)) return 0.0f;
-  fim = fnLinhaY(nl - 1) + FN_LINHA_H;
+  fim = fnLinhaY(nl - 1) + (lst ? FN_L_H : FN_LINHA_H);
   nx = nova.row < nl - 1 ? fnLinhaY(nova.row + 1) + 40.0f : fim;
   if (nx - top > H) top = nx - H;
-  pv = fnLinhaY(nova.row) - 66.0f;           // with the title of its group
+  pv = fnLinhaY(nova.row) - (lst && fnDenso ? 50.0f : 66.0f);           // with the title of its group
   if (pv < top) top = pv;
   if (top > fim - H) top = fim - H;
   return top < 0.0f ? 0.0f : top;
 }
-#define FN_TIT_Y 31.0f       // middle of a group title, above its first row
+#define FN_TIT_Y (fnDenso ? 25.0f : 31.0f)       // middle of a group title, above its first row
 static void fnMedir(void) {
   float y = 0.0f;
   for (int r = 0; r < fnLin; r++) {
     const int tit = fnTemTit(r);
     if (r < fnFichas) { fnY[r] = 0.0f; continue; }
     if (fnPainel) {
-      y = r == fnFichas ? (tit ? 328.0f : 268.0f) : y + PN_PASSO + (tit ? 64.0f : 0.0f);
+      y = r == fnFichas ? PN_FICHA_H + (tit ? 72.0f : 12.0f) - (fnDenso ? 12.0f * tit : 0.0f) : y + PN_L_PASSO + (tit ? fnDenso ? 54.0f : 64.0f : 0.0f);
       fnY[r] = y;
       continue;
     }
-    y += r == 1 ? (tit ? 66.0f : 12.0f) : FN_PASSO + (tit ? 68.0f : 0.0f);
+    y += r == 1 ? (tit ? fnDenso ? 50.0f : 66.0f : 12.0f) : FN_L_PASSO + (tit ? fnDenso ? 50.0f : 68.0f : 0.0f);
     fnY[r] = y;
   }
 }
@@ -572,7 +603,7 @@ static void fnMedir(void) {
 static int fnParado(void) {
   const float alvo = fnAlvo(), rol = nova.rol > alvo ? nova.rol : alvo;
   for (int r = fnFichas; r < fnLin; r++)
-    if (fnY[r] - (fnTemTit(r) ? 54.0f : 0.0f) - rol >= (fnPainel ? 584.0f : NV_LAYOUT_REAL_H - FN_LISTA_Y)) return r;
+    if (fnY[r] - (fnTemTit(r) ? fnDenso ? 44.0f : 54.0f : 0.0f) - rol >= (fnPainel ? 584.0f : NV_LAYOUT_REAL_H - FN_LISTA_Y)) return r;
   return fnLin;
 }
 // ROWS THAT READ THE SAME. Two of them with the same words and weight are no choice at all, so each says one thing more, the
@@ -889,6 +920,7 @@ static void novaTecla(const SDL_Event *e) {   // every key passes here first
   if (e->type == SDL_KEYDOWN && !e->key.repeat) nova.perdeu = 0;
   novaEmDia();
 }
+static int novaTrocouAgora(void) { return nova.trocou && SDL_GetTicks() - nova.trocou < FN_TROCOU_MS; }
 static int novaSel(void) {
   novaEmDia();
   if (nova.perdeu) return -1;
@@ -963,7 +995,7 @@ static void fnConfirmarPop(const SDL_Event *e) {
 static void fnOkLista(const SDL_Event *e) {
   switch (nova.modo) {
     case FN_M_LISTA:
-      if (nova.trocou && SDL_GetTicks() - nova.trocou < FN_TROCOU_MS) return;
+      if (novaTrocouAgora()) return;
       okNaLinha(); return;
     case FN_M_TIRA: fnTirar(fnTiraFiltro(nova.row)); return;
     case FN_M_ONDE: {
@@ -1054,6 +1086,7 @@ static void novaAbrir(void) {
   nova.pop = -1; nova.zona = FN_Z_LISTA;
   fnLin = 0; fnLingN = 0; fnAddN = 0; fnMelhorImp = 0;
   fnFichas = 1; fnFora = 0; fnUsoImp = 0;
+  fnDenso = ajustes_fonte_compacta();   // Casa (2026-12-29)
   fnPainel = painelQuer && player_aberto(); painelQuer = 0;   // Casa (2026-12-28): see stream_folha_quer_painel
   fnPagina();
   fnLerOrdem();
@@ -1078,15 +1111,16 @@ static void novaAtualizar(float dt) {
     if (nova.modo == FN_M_LISTA) { nova.row = nova.ficha = fnFichas == 2; nova.rol = nova.velRol = 0.0f; }
   }
   fnDecidir(dt);
+  // Casa (2026-12-29): the line was measured with the sheet open: the sentence appears, everything else stays where it is.
+  if ((!fitLinha.uteis || fitLinha.minimo) && fitLinhaFonte) {
+    RedeVel l;
+    if (fitLinhaFonte(&l) && l.uteis > 0 && (!fitLinha.uteis || !l.minimo)) { fitLinha = l; if (fnN) fnRefazer(1); }
+  }
   if (fnPainel && nova.zona == FN_Z_FILTROS && !nova.pag && !pnTemFiltros()) nova.zona = FN_Z_LISTA;
   if (nova.zona == FN_Z_ORDEM && !fnTemOrdem()) { nova.zona = FN_Z_LISTA; if (nova.pop == FN_POP_ORDEM) nova.pop = -1; }
-  // The bar goes to the value of the row in 200 ms at the most: long enough to be seen moving, too short to be waited for.
-  alvo = 0.0f;
-  if (nova.modo == FN_M_LISTA) {
-    const FlVoz *v = &fnV[fnOrdem[nova.row < fnLin ? nova.row : 0]];
-    if (v->rede == FL_R_CABE || v->rede == FL_R_PESADA) alvo = v->carga / 100.0f;
-  }
-  nova.barra = red ? alvo : anim_mola(nova.barra, alvo, dt, 24.0f);
+  // The sentence of the connection comes and goes softly in a place of its own, the last one: nothing moves for it.
+  alvo = nova.modo == FN_M_LISTA && fnV[fnOrdem[nova.row < fnLin ? nova.row : 0]].rede != FL_R_NADA ? 1.0f : 0.0f;
+  nova.redeA = red ? alvo : anim_mola(nova.redeA, alvo, dt, 24.0f);
   alvo = fnAlvo();
   nova.rol = red ? alvo : anim_mola2(&nova.velRol, nova.rol, alvo, dt, NV_MOLA2_SCROLL);
   if (nova.pop >= 0) {
@@ -1112,8 +1146,11 @@ static float fnTxt(TxtEstilo e, const char *s, float x, float yc, float maxW, in
   txt_desenhar_alpha(l, al == 2 ? x - l.w : al ? x - l.w * 0.5f : x, floorf(yc - l.h * 0.5f), a);
   return (float)l.w;
 }
-// The same, for the boxes that cannot grow: a long word shrinks (down to 78 %) before losing its end. c: a grey, or the ink
-// of the green labels.
+// The same, for the boxes that cannot grow. c: a grey, or the ink of the green labels.
+// Casa (2026-12-29): Reddit rustyjame5, "the scaling and the size of the fonts look super weird". A long text shrank down
+// to 78 % and lost its end as well, so every line had a size of its own next to one of the full size. The sizes are now
+// the ones in which the common texts fit whole; a rare one shrinks as long as it stays whole, or keeps its size and
+// loses its end: never both.
 #define FN_TINTA_SIM -1         // 06240F
 static void fnTxtCabe(TxtEstilo e, const char *s, float x, float yc, float maxW, int c, float a, int centro) {
   TxtLinha l;
@@ -1123,10 +1160,38 @@ static void fnTxtCabe(TxtEstilo e, const char *s, float x, float yc, float maxW,
   l = txt_linha(e, s, cr, cg, cb, 255);
   if (l.w > maxW) {
     f = maxW / (float)l.w;
-    if (f < 0.78f) { f = 0.78f; l = txt_linha_corta(e, s, cr, cg, cb, 255, maxW / f); }
+    if (f < FN_CABE_MIN) { f = 1.0f; l = txt_linha_corta(e, s, cr, cg, cb, 255, maxW); }
     l.w = (int)(l.w * f); l.h = (int)(l.h * f); l.pw = (int)(l.pw * f); l.ph = (int)(l.ph * f);
   } }
   txt_desenhar_alpha(l, centro ? x - l.w * 0.5f : x, floorf(yc - l.h * 0.5f), a);
+}
+// Casa (2026-12-29): A SHORT PLACE THAT NEVER CUTS A WORD ("Starts right…", "Language…"): what does not fit in one line goes
+// on two, around the same middle. Split where the longer half is the shortest. 1 = it comes out whole.
+static int fnDuasLinhas(const char *s, float maxW, char *l1, size_t tam, const char **l2) {
+  float melhor = 1e9f;
+  *l2 = NULL;
+  for (const char *p = s + 1; *p && *s; p++) {
+    const int cjk = !strncmp(p, "\xEF\xBC\x88", 3);               // a wide "(": there are no spaces around it
+    float w, w2;
+    if ((*p != ' ' && !cjk) || (size_t)(p - s) >= tam) continue;
+    memcpy(l1, s, (size_t)(p - s)); l1[p - s] = 0;
+    w = (float)txt_largura(TXT_FN_33B, l1); w2 = (float)txt_largura(TXT_FN_33B, p + !cjk);
+    if (w2 > w) w = w2;
+    if (w < melhor) { melhor = w; *l2 = p + !cjk; }
+  }
+  if (!*l2) return 0;
+  { const size_t n1 = (size_t)(*l2 - s); memcpy(l1, s, n1); l1[n1] = 0; if (n1 && l1[n1 - 1] == ' ') l1[n1 - 1] = 0; }
+  return fnInteira(TXT_FN_33B, l1, maxW) && fnInteira(TXT_FN_33B, *l2, maxW);
+}
+static int fnCabeCurto(const char *s, float maxW) {
+  char l1[160]; const char *l2;
+  return fnInteira(TXT_FN_33B, s, maxW) || fnDuasLinhas(s, maxW, l1, sizeof l1, &l2);
+}
+static void fnTxtCurto(const char *s, float x, float yc, float maxW, float a) {
+  char l1[160]; const char *l2;
+  if (fnInteira(TXT_FN_33B, s, maxW) || (fnDuasLinhas(s, maxW, l1, sizeof l1, &l2), !l2)) { fnTxtCabe(TXT_FN_33B, s, x, yc, maxW, 255, a, 0); return; }
+  fnTxtCabe(TXT_FN_33B, l1, x, yc - 18.0f, maxW, 255, a, 0);
+  fnTxtCabe(TXT_FN_33B, l2, x, yc + 18.0f, maxW, 255, a, 0);
 }
 static void fnFundo(float a) {   // Casa (2026-12-28): the panel has a ground of its own (pnFundo)
   const GfxRect tela = { 0, 0, NV_LAYOUT_REAL_W, NV_LAYOUT_REAL_H };
@@ -1157,6 +1222,9 @@ static void fnBarra(float a, int ptr) {
   static const char *const NOME[FL_F_N] = { "Vídeo", "Idioma", "Áudio", "Peso do arquivo", "Fontes", "Outros" };
   const int tinta = plrui_linha_foco_tinta(), tem = fnTemFiltros();
   char t[96];
+  // A value too long for the larger size takes the whole bar to the smaller one: six windows, one size.
+  TxtEstilo ev = TXT_FN_35B;
+  for (int k = 0; k < FL_F_N; k++) { fnTextoFiltro(k, nova.f[k], 1, t, sizeof t); if (txt_largura_fixa(TXT_FN_35B, t) > 216.0f) ev = TXT_FN_28B; }
   gfx_foco_grupo(GFX_FOCO_FN_FILTROS, 0, 0);
   for (int k = 0; k < FN_BARS; k++) {
     const GfxRect r = { 96.0f + k * 270.0f, 124.0f, k < FL_F_N ? 256.0f : 108.0f, 104.0f };
@@ -1169,8 +1237,7 @@ static void fnBarra(float a, int ptr) {
     if (k < FL_F_N) {
       fnTextoFiltro(k, nova.f[k], 1, t, sizeof t);
       fnTxt(TXT_FN_28, i18n(NOME[k]), r.x + 26.0f, r.y + 32.0f, r.w - 44.0f, c, c, c, (sel ? 0.92f : 0.76f) * f * a, 0);
-      // A long value takes the smaller size instead of losing its end.
-      fnTxtCabe(txt_largura_fixa(TXT_FN_35B, t) > r.w - 40.0f ? TXT_FN_28B : TXT_FN_35B, t, r.x + 26.0f, r.y + 70.0f, r.w - 40.0f,
+      fnTxtCabe(ev, t, r.x + 26.0f, r.y + 70.0f, r.w - 40.0f,
                 c, (sel || ativo ? 1.0f : 0.88f) * f * a, 0);
     } else fnTxtCabe(TXT_FN_28B, i18n("Zerar"), r.x + r.w * 0.5f, r.y + r.h * 0.5f, r.w - 24.0f, c, (tem ? 1.0f : 0.45f) * a, 1);
     if (ptr) ponteiro_alvo(r.x, r.y, r.w, r.h, fnPontBar, NULL, k, 0);
@@ -1183,10 +1250,10 @@ static void fnConta(float a) {
   else if (fnLin < 2) snprintf(t, sizeof t, "%s", i18n("Nenhuma outra versão"));
   else if (fnLin == 2) snprintf(t, sizeof t, "%s", i18n("Outra versão"));
   else snprintf(t, sizeof t, i18n("Outras %d versões"), fnLin - 1);
-  fnTxt(TXT_GF_36M, t, FN_X + 34.0f, 490.0f, 520.0f, FN_COR_CONTA, a, 0);
+  fnTxt(fnDenso ? TXT_FN_33B : TXT_GF_36M, t, FN_X + 34.0f, FN_CONTA_Y, 520.0f, FN_COR_CONTA, a, 0);
 }
 static void fnOrdenar(float a, int ptr) {
-  const GfxRect r = { 1354.0f, 456.0f, 470.0f, 68.0f };
+  const GfxRect r = { 1354.0f, FN_CONTA_Y - FN_ORDEM_H * 0.5f, 470.0f, FN_ORDEM_H };
   const int sel = nova.zona == FN_Z_ORDEM && fnTemOrdem(), c = sel ? plrui_linha_foco_tinta() : 255;
   char t[128], nome[64];
   const float f = fnTemOrdem() ? 1.0f : 0.45f;    // always in its place, dim when there is nothing to put in order
@@ -1195,9 +1262,9 @@ static void fnOrdenar(float a, int ptr) {
   snprintf(t, sizeof t, i18n("Ordenar: %s"), nome);
   gfx_foco_grupo(GFX_FOCO_FN_ORDEM, 0, 0);
   gfx_cor(r, 0.5f, FN_COR_BRANCO, 0.10f * a);
-  if (sel) plrui_linha_foco(r, 34.0f, a);
+  if (sel) plrui_linha_foco(r, r.h * 0.5f, a);
   gfx_foco_grupo_fim();
-  fnTxtCabe(TXT_GF_36M, t, r.x + r.w * 0.5f, r.y + r.h * 0.5f, r.w - 44.0f, c, f * a, 1);
+  fnTxtCabe(fnDenso ? TXT_FN_33B : TXT_GF_36M, t, r.x + r.w * 0.5f, r.y + r.h * 0.5f, r.w - 44.0f, c, f * a, 1);
   if (ptr) ponteiro_alvo(r.x, r.y, r.w, r.h, fnPontOrdem, NULL, 0, 0);
 }
 // What a row says more than its twins (fnDistinguir).
@@ -1211,50 +1278,70 @@ static void fnTextoDif(int k, int d, char *out, size_t tam) {
   else if (d == FN_D_EDICAO) snprintf(out, tam, "%s", v->pro & FL_BIT(FL_P_ESTENDIDA) ? i18n("Versão estendida") : "IMAX");
   else if (d == FN_D_PALAVRA) { char w[24]; fnPalavra(k, w); snprintf(out, tam, "%s", w); }
 }
+// Compact: what else is known of the file, after what the row says already, as long as it fits whole. The file first, where it
+// comes from last.
+static void fnMaisDetalhes(int k, int dif, char *b, size_t tam, float w) {
+  static const int QUAIS[4] = { FN_D_ORIGEM, FN_D_EDICAO, FN_D_GRUPO, FN_D_FONTE };
+  char t[96];
+  if (!fnDenso) return;
+  for (int i = 0; i < 4; i++) {
+    const size_t q = strlen(b);
+    if (QUAIS[i] == dif || !fnDiz(k, QUAIS[i])) continue;
+    fnTextoDif(k, QUAIS[i], t, sizeof t);
+    if (!t[0] || strstr(b, t) || q + strlen(t) + 3 > tam) continue;
+    snprintf(b + q, tam - q, "%s%s", q ? ", " : "", t);
+    if ((float)txt_largura(TXT_R_PAINEL, b) > w) b[q] = 0;
+  }
+}
 static void fnLinhaTexto(int r, int sel, float yc, float a) {
   const int k = fnOrdem[r], c = sel ? plrui_linha_foco_tinta() : 255;
   const FlVoz *v = &fnV[k];
   const float f = sel || !v->contra ? 1.0f : 0.64f;
-  char b0[160], b1[160], dif[96], gb[24];
+  const TxtEstilo e0 = fnDenso ? TXT_FN_33B : TXT_FN_40B;
+  const float col = fnDenso ? 380.0f : 446.0f;
+  char b0[160], b1[200], dif[96], gb[24];
   float w1;
   fnTextoGB(v->mb, gb, sizeof gb);
-  w1 = fnTxt(TXT_FN_37, gb, FN_X + FN_W - 34.0f, yc, 240.0f, c, c, c, f * a, 2);
-  w1 = FN_W - 34.0f - 446.0f - 34.0f - (w1 > 150.0f ? w1 : 150.0f) - 16.0f;
+  w1 = fnTxt(fnDenso ? TXT_FN_32 : TXT_FN_37, gb, FN_X + FN_W - 34.0f, yc, 240.0f, c, c, c, f * a, 2);
+  w1 = FN_W - 34.0f - col - 34.0f - (w1 > (fnDenso ? 124.0f : 150.0f) ? w1 : fnDenso ? 124.0f : 150.0f) - 16.0f;
   // Under a quality title the quality is already written: the row says language and audio. Everywhere else, quality first.
   if (fnMostraCentro(fnGrupo[r])) {
-    fnTextoLingCol(v->linguas, TXT_FN_40B, 430.0f, b0, sizeof b0);
+    fnTextoLingCol(v->linguas, e0, col - 32.0f, b0, sizeof b0);
     fnTextoCentro(v, b1, sizeof b1);
   } else {
     snprintf(b0, sizeof b0, "%s", i18n(FN_QUAL[v->qual]));
-    fnTextoLingCol(v->linguas, TXT_FN_37, w1, b1, sizeof b1);
+    fnTextoLingCol(v->linguas, TXT_R_PAINEL, w1, b1, sizeof b1);
   }
   fnTextoDif(k, fnDif[r], dif, sizeof dif);
   if (dif[0]) {
     const size_t q = strlen(b1);
     snprintf(b1 + q, sizeof b1 - q, "%s%s", q ? ", " : "", dif);
-    if (txt_largura(TXT_FN_37, b1) * 0.78f > w1) snprintf(b1, sizeof b1, "%s", dif);   // the part that sets it apart is the one to keep
+    if (txt_largura(TXT_R_PAINEL, b1) * FN_CABE_MIN > w1) snprintf(b1, sizeof b1, "%s", dif);   // the part that sets it apart is the one to keep
   }
-  fnTxtCabe(TXT_FN_40B, b0, FN_X + 34.0f, yc, 430.0f, c, f * a, 0);
-  fnTxtCabe(TXT_FN_37, b1, FN_X + 34.0f + 446.0f, yc, w1, c, (sel ? 1.0f : 0.76f) * f * a, 0);
+  fnMaisDetalhes(k, fnDif[r], b1, sizeof b1, w1);
+  fnTxtCabe(e0, b0, FN_X + 34.0f, yc, col - 32.0f, c, f * a, 0);
+  fnTxtCabe(TXT_R_PAINEL, b1, FN_X + 34.0f + col, yc, w1, c, (sel ? 1.0f : 0.76f) * f * a, 0);
 }
 // The best one, apart from the others: the quality large, the language with the audio under it.
 static void fnDesenharMelhor(float a, int ptr) {
-  const GfxRect r = { FN_X, 260.0f, FN_W, 172.0f };
+  const GfxRect r = { FN_X, 260.0f, FN_W, FN_MELHOR_H };
   const FlVoz *v = &fnV[fnOrdem[0]];
   const int sel = nova.zona == FN_Z_LISTA && nova.row == 0, c = sel ? plrui_linha_foco_tinta() : 255;
   const char *q = i18n(FN_QUAL[v->qual]);
-  char t[160], u[96], gb[24];
+  const float col = fnDenso ? 380.0f : 446.0f, meio = r.h * 0.5f;
+  char t[200], u[96], gb[24];
   float w;
   gfx_foco_grupo(GFX_FOCO_FN_MELHOR, 0, 0);
-  gfx_cor(r, 36.0f / r.h, FN_COR_BRANCO, 0.17f * a);
-  if (sel) plrui_linha_foco(r, 36.0f, a);
+  gfx_cor(r, (fnDenso ? 30.0f : 36.0f) / r.h, FN_COR_BRANCO, 0.17f * a);
+  if (sel) plrui_linha_foco(r, fnDenso ? 30.0f : 36.0f, a);
   gfx_foco_grupo_fim();
-  fnTxt(TXT_FN_32, i18n(fl_consigliata(v, fnTemPref) ? "Recomendada" : "A melhor que há"), r.x + 34.0f, r.y + 48.0f, 430.0f,
+  fnTxt(fnDenso ? TXT_FN_28 : TXT_FN_32, i18n(fl_consigliata(v, fnTemPref) ? "Recomendada" : "A melhor que há"), r.x + 34.0f, r.y + (fnDenso ? 32.0f : 48.0f), col - 16.0f,
         c, c, c, (sel ? 1.0f : 0.8f) * a, 0);
-  fnTxtCabe(txt_largura(TXT_FN_62B, q) > 430 ? TXT_FN_50B : TXT_FN_62B, q, r.x + 34.0f, r.y + 106.0f, 430.0f, c, a, 0);
+  fnTxtCabe(fnDenso ? txt_largura(TXT_FN_46B, q) > col - 16.0f ? TXT_FN_38B : TXT_FN_46B : txt_largura(TXT_FN_62B, q) > 430 ? TXT_FN_50B : TXT_FN_62B,
+            q, r.x + 34.0f, r.y + (fnDenso ? 74.0f : 106.0f), col - 16.0f, c, a, 0);
   fnTextoGB(v->mb, gb, sizeof gb);
-  w = fnTxt(TXT_FN_46B, gb, r.x + r.w - 34.0f, r.y + 86.0f, 260.0f, c, c, c, a, 2);
-  w = r.w - 34.0f - 446.0f - 34.0f - (w > 0.0f ? w + 24.0f : 0.0f);
+  w = fnTxt(fnDenso ? TXT_FN_37 : TXT_FN_40B, gb, r.x + r.w - 34.0f, r.y + meio, 260.0f, c, c, c, a, 2);
+  w = r.w - 34.0f - col - 34.0f - (w > 0.0f ? w + 24.0f : 0.0f);
   t[0] = 0;
   if (v->audio != FL_A_NADA || v->origem >= 0 || v->codec >= 0) fnTextoCentro(v, t, sizeof t);
   if (v->pro & (FL_BIT(FL_P_ESTENDIDA) | FL_BIT(FL_P_IMAX))) {
@@ -1263,9 +1350,19 @@ static void fnDesenharMelhor(float a, int ptr) {
     if (k && v->pro & FL_BIT(FL_P_ESTENDIDA) && !fnIdiomaEm("de")) fnMinuscola(u);
     snprintf(t + k, sizeof t - k, "%s%s", k ? ", " : "", u);
   }
-  fnTextoLingCol(v->linguas, TXT_FN_38B, w, u, sizeof u);
-  fnTxtCabe(TXT_FN_38B, u, r.x + 34.0f + 446.0f, r.y + (t[0] ? 63.0f : 86.0f), w, c, a, 0);
-  fnTxtCabe(TXT_R_PAINEL, t, r.x + 34.0f + 446.0f, r.y + 111.0f, w, c, (sel ? 1.0f : 0.8f) * a, 0);
+  fnMaisDetalhes(fnOrdem[0], FN_D_EDICAO, t, sizeof t, w);
+  fnTextoLing(v->linguas, u, sizeof u);
+  { char l1[96]; const char *l2 = NULL;                          // the names in two lines, before giving up with "and 2 more"
+    const int duas = !fnDenso && txt_largura(TXT_FN_35B, u) > w && fnDuasLinhas(u, w, l1, sizeof l1, &l2);
+    const float x = r.x + 34.0f + col, y = r.y + (t[0] ? fnDenso ? 35.0f : 63.0f : meio);
+    if (duas) {
+      fnTxtCabe(TXT_FN_33B, l1, x, y - 18.0f, w, c, a, 0);
+      fnTxtCabe(TXT_FN_33B, l2, x, y + 18.0f, w, c, a, 0);
+    } else {
+      fnTextoLingCol(v->linguas, fnDenso ? TXT_FN_33B : TXT_FN_35B, w, u, sizeof u);
+      fnTxtCabe(fnDenso ? TXT_FN_33B : TXT_FN_35B, u, x, y, w, c, a, 0);
+    }
+    fnTxtCabe(TXT_R_PAINEL, t, x, r.y + (fnDenso ? 76.0f : duas ? 124.0f : 111.0f), w, c, (sel ? 1.0f : 0.8f) * a, 0); }
   if (ptr) ponteiro_alvo(r.x, r.y, r.w, r.h, fnPontLinha, NULL, 0, 0);
 }
 static float fnVisivel(float y, float topo) {   // fades in the 12 px under the top edge, whole below
@@ -1276,7 +1373,7 @@ static void fnDesenharLista(float a, int ptr) {
   const float topo = FN_LISTA_Y, base = topo - nova.rol;
   int antes[5], ini = 1, fim;
   char t[128];
-  while (ini < fnLin && base + fnY[ini] + FN_LINHA_H < topo) ini++;
+  while (ini < fnLin && base + fnY[ini] + FN_L_H < topo) ini++;
   for (fim = ini; fim < fnLin && base + fnY[fim] - 60.0f < NV_LAYOUT_REAL_H; fim++) ;
   // Casa (2026-12-27): not scrolled, the selection may be coming down from the order or the best one: it is not cut at
   // the list's top edge on its way (nothing of the list is above it then).
@@ -1284,10 +1381,10 @@ static void fnDesenharLista(float a, int ptr) {
   gfx_recorte_dentro((GfxRect){ FN_X - 24.0f, topo, FN_W + 48.0f, NV_LAYOUT_REAL_H - topo }, antes);
   if (nova.rol >= 0.5f) gfx_foco_grupo(GFX_FOCO_FN_LISTA, 0, base);
   for (int r = ini; r < fim; r++) {
-    const GfxRect lr = { FN_X, base + fnY[r], FN_W, FN_LINHA_H };
-    const float ra = a * fnVisivel(lr.y + FN_LINHA_H * 0.5f, topo);
-    gfx_cor(lr, 28.0f / lr.h, FN_COR_BRANCO, 0.08f * ra);
-    if (nova.zona == FN_Z_LISTA && nova.row == r) plrui_linha_foco(lr, 28.0f, a);
+    const GfxRect lr = { FN_X, base + fnY[r], FN_W, FN_L_H };
+    const float ra = a * fnVisivel(lr.y + FN_L_H * 0.5f, topo);
+    gfx_cor(lr, FN_L_RAIO / lr.h, FN_COR_BRANCO, 0.08f * ra);
+    if (nova.zona == FN_Z_LISTA && nova.row == r) plrui_linha_foco(lr, FN_L_RAIO, a);
     if (ptr) ponteiro_alvo_faixa(lr.x, lr.y, lr.w, lr.h, topo, NV_LAYOUT_REAL_H, fnPontLinha, NULL, r, 0);
   }
   gfx_foco_grupo_fim();
@@ -1296,10 +1393,10 @@ static void fnDesenharLista(float a, int ptr) {
     const FlVoz *v = &fnV[fnOrdem[r]];
     if (fnTemTit(r)) {
       fnTextoGrupo(fnGrupo[r], v->linguas, t, sizeof t);
-      fnTxt(TXT_FN_38B, t, FN_X + 34.0f, y - FN_TIT_Y, FN_W - 68.0f, 255, 255, 255, a * fnVisivel(y - FN_TIT_Y, topo), 0);
+      fnTxt(FN_L_TIT, t, FN_X + 34.0f, y - FN_TIT_Y, FN_W - 68.0f, 255, 255, 255, a * fnVisivel(y - FN_TIT_Y, topo), 0);
     }
-    fnLinhaTexto(r, nova.zona == FN_Z_LISTA && nova.row == r, y + FN_LINHA_H * 0.5f,
-                 a * fnVisivel(y + FN_LINHA_H * 0.5f, topo));
+    fnLinhaTexto(r, nova.zona == FN_Z_LISTA && nova.row == r, y + FN_L_H * 0.5f,
+                 a * fnVisivel(y + FN_L_H * 0.5f, topo));
   }
   gfx_recorte_volta(antes);
 }
@@ -1383,12 +1480,12 @@ static void fnSagoma(float x, float y, float w, float h, float raio, float a) {
 static void fnDesenharBusca(float a) {
   const int grupos = nova.ord != FL_ORD_GRANDES && nova.ord != FL_ORD_LEVES;
   fnSagoma(96.0f, 584.0f, 620.0f, 134.0f, 34.0f, a);
-  fnSagoma(96.0f, 732.0f, 620.0f, 172.0f, 34.0f, a);
-  fnSagoma(122.0f, 932.0f, 250.0f, 38.0f, 12.0f, a);
-  fnSagoma(432.0f, 932.0f, 250.0f, 38.0f, 12.0f, a);
-  fnSagoma(FN_X, 260.0f, FN_W, 172.0f, 36.0f, a);
-  if (grupos) fnSagoma(FN_X + 34.0f, 550.0f, 190.0f, 34.0f, 12.0f, a);
-  for (float y = grupos ? 598.0f : 544.0f; y < NV_LAYOUT_REAL_H; y += FN_PASSO) fnSagoma(FN_X, y, FN_W, FN_LINHA_H, 28.0f, a);
+  fnSagoma(96.0f, 732.0f, 620.0f, 150.0f, 34.0f, a);
+  fnSagoma(122.0f, 896.0f, 380.0f, 38.0f, 12.0f, a);
+  fnSagoma(186.0f, 941.0f, 300.0f, 32.0f, 12.0f, a);
+  fnSagoma(FN_X, 260.0f, FN_W, FN_MELHOR_H, fnDenso ? 30.0f : 36.0f, a);
+  if (grupos) fnSagoma(FN_X + 34.0f, FN_LISTA_Y + (fnDenso ? 10.0f : 18.0f), 190.0f, fnDenso ? 30.0f : 34.0f, 12.0f, a);
+  for (float y = FN_LISTA_Y + (!grupos ? 12.0f : fnDenso ? 50.0f : 66.0f); y < NV_LAYOUT_REAL_H; y += FN_L_PASSO) fnSagoma(FN_X, y, FN_W, FN_L_H, FN_L_RAIO, a);
 }
 
 // ---------------------------------------------------------------- the left side
@@ -1456,63 +1553,119 @@ static void fnTitulo(const char *t, float a) {
 static const char *fnResolucao(const FlVoz *v) {
   return v->qual <= FL_Q_4K ? "4K" : v->qual == FL_Q_1080 ? "1080p" : v->qual == FL_Q_720 ? "720p" : v->qual == FL_Q_SD ? "SD" : "–";
 }
-static void fnBarraRede(const FlVoz *v, GfxRect r, float a) {
-  gfx_cor(r, 0.5f, FN_COR_BRANCO, 0.18f * a);
-  if (nova.barra > 0.004f) {
-    const float w = r.w * (nova.barra > 1.0f ? 1.0f : nova.barra);
-    const GfxRect br = { r.x, r.y, w < r.h ? r.h : w, r.h };
-    if (v->rede == FL_R_PESADA) gfx_cor(br, 0.5f, FN_COR_NAO, a); else gfx_cor(br, 0.5f, FN_COR_SIM, a);
-  }
+// Lines of the explanation, each with its sign.
+static void fnFraseRede(const FlVoz *v, int sinal, float xs, float yc, float w, float a) {
+  if (v->rede == FL_R_NADA) return;
+  fnSinal(xs, yc, sinal, nova.redeA * a);
+  fnTxtCurto(i18n(FN_REDE[v->rede]), xs + 64.0f, yc, w, nova.redeA * a);
 }
 static void fnEtiquetas(const char *res, const FlQuadro *q, const float EX[3], const float EW[3], float y, float a) {
   const char *etq[3] = { res, "HDR", "Dolby Vision" };
   for (int k = 0; k < 3; k++) {
     const GfxRect r = { EX[k], y, EW[k], 56 };
     const int s = q->etq[k];
-    if (s == FL_E_SO_TV) gfx_anel(r, 18.0f / 56.0f, 2.5f, FN_COR_BRANCO, 0.62f * a);
-    else if (s == FL_E_SIM) gfx_cor(r, 18.0f / 56.0f, FN_COR_SIM, a);
-    else gfx_cor(r, 18.0f / 56.0f, FN_COR_BRANCO, (s == FL_E_NAO ? 0.07f : 0.17f) * a);
-    fnTxtCabe(TXT_FN_33B, etq[k], r.x + r.w * 0.5f, r.y + 28.0f, r.w - 20.0f, s == FL_E_SIM ? FN_TINTA_SIM : 255, (s == FL_E_NAO ? 0.6f : 1.0f) * a, 1);
+    if (s == FL_E_SIM) gfx_cor(r, 18.0f / 56.0f, FN_COR_SIM, a);
+    else gfx_cor(r, 18.0f / 56.0f, FN_COR_BRANCO, (s == FL_E_TALVEZ ? 0.17f : 0.07f) * a);
+    fnTxtCabe(TXT_FN_33B, etq[k], r.x + r.w * 0.5f, r.y + 28.0f, r.w - 20.0f, s == FL_E_SIM ? FN_TINTA_SIM : 255, (s == FL_E_SEM ? 0.45f : s == FL_E_NAO ? 0.7f : 1.0f) * a, 1);
     if (s == FL_E_NAO) {
       const float w = txt_largura(TXT_FN_33B, etq[k]) + 8.0f;
       gfx_cor((GfxRect){ r.x + (r.w - w) * 0.5f, r.y + 27.0f, w, 2.5f }, 0.5f, FN_COR_BRANCO, 0.6f * a);
     }
   }
 }
-static void fnTextoQuadroLing(const FlVoz *v, const FlQuadro *q, char *t, size_t tam) {
-  char nome[64];
-  int b[3];
-  if (q->lingua == FL_L_NADA) snprintf(t, tam, "%s", i18n("Idioma desconhecido"));
-  else if (q->lingua == FL_L_OUTRAS || (q->lingua != FL_L_PREF && fnBits(v->linguas, b, 3) < 1)) snprintf(t, tam, "%s", i18n("Outros idiomas"));
-  else {
-    fnNomeLing(q->lingua == FL_L_PREF ? fnPref : fnLing[b[0]], 1, nome, sizeof nome);
-    snprintf(t, tam, i18n("Áudio em %s"), nome);
+// ALL the languages of the version, the preferred one first ("Italian and 2 more" did not say which): "In Italian, English and
+// French". Without the preferred one: "Only in English and Spanish". What does not fit in two lines ends in "and 3 more".
+static void fnTextoQuadroLing(const FlVoz *v, const FlQuadro *q, float maxW, char *t, size_t tam) {
+  int b[FL_LINGUAS];
+  const int k = fnBits(v->linguas, b, FL_LINGUAS);
+  const char *frase = i18n(q->lingua == FL_L_OUTRA ? "Só em %s" : "Áudio em %s");
+  if (q->lingua == FL_L_NADA) { snprintf(t, tam, "%s", i18n("Idioma não informado")); return; }
+  if (q->lingua == FL_L_OUTRAS || k < 1) { snprintf(t, tam, "%s", i18n("Outros idiomas")); return; }
+  for (int m = k < 8 ? k : 8; m > 0; m--) {
+    char l[320] = "", nome[64], d[400];
+    for (int i = 0; i < m; i++) {
+      fnNomeLing(fnLing[b[i]], 1, nome, sizeof nome);
+      if (i && i == m - 1 && m == k) { snprintf(d, sizeof d, i18n("%s e %s"), l, nome); snprintf(l, sizeof l, "%s", d); }
+      else { const size_t n0 = strlen(l); snprintf(l + n0, sizeof l - n0, "%s%s", i ? ", " : "", nome); }
+    }
+    if (m < k) { snprintf(d, sizeof d, i18n("%s e mais %d"), l, k - m); snprintf(l, sizeof l, "%s", d); }
+    snprintf(t, tam, frase, l);
+    if (fnCabeCurto(t, maxW)) return;
   }
 }
-// The four places: connection, TV, language, start. Always there, always in the same spot.
+// What the audio is, and the subtitles.
+static void fnTextoQuadroAudio(const FlVoz *v, char *t, size_t tam) {
+  char leg[96];
+  t[0] = 0;
+  if (v->audio != FL_A_NADA) fnTextoAudio(v, t, tam);
+  if (!(v->pro & FL_BIT(FL_P_LEG))) { if (!t[0]) snprintf(t, tam, "%s", i18n("Tipo de áudio não informado")); return; }
+  snprintf(leg, sizeof leg, "%s", i18n("Com legendas"));
+  if (!t[0]) { snprintf(t, tam, "%s", leg); return; }
+  if (!fnIdiomaEm("de")) fnMinuscola(leg);
+  { const size_t k = strlen(t); snprintf(t + k, tam - k, ", %s", leg); }
+}
+// WHAT ONE GETS WITH THIS VERSION: the languages, the picture, then what happens when it is chosen. Always in the same spot.
 static void fnQuadros(const FlVoz *v, float a) {
   const char *res = fnResolucao(v);
   static const float EX[3] = { 126, 268, 392 }, EW[3] = { 132, 114, 248 };
   FlQuadro q;
-  char t[200], nome[64];
+  char t[420], nome[64];
   fl_quadro(v, telaHdr, telaDv, ajustes_fonte_hdr() == 2, &q);
   gfx_cor((GfxRect){ 96, 584, 620, 134 }, 34.0f / 134.0f, FN_COR_BRANCO, 0.09f * a);
-  gfx_cor((GfxRect){ 96, 732, 620, 172 }, 34.0f / 172.0f, FN_COR_BRANCO, 0.09f * a);
-  fnSinal(122.0f, 629.0f, q.sinal[0], a);
-  fnTxtCabe(TXT_FN_39B, i18n(FN_REDE[v->rede]), 186.0f, 629.0f, 504.0f, 255, a, 0);
-  fnBarraRede(v, (GfxRect){ 126, 672, 560, 20 }, a);
-  fnSinal(122.0f, 775.0f, q.sinal[1], a);
+  gfx_cor((GfxRect){ 96, 732, 620, 150 }, 34.0f / 150.0f, FN_COR_BRANCO, 0.09f * a);
+  fnTextoQuadroLing(v, &q, 516.0f, t, sizeof t);
+  { const int duas = !fnInteira(TXT_FN_33B, t, 516.0f);          // two lines of languages: a little higher, to leave room below
+    fnSinal(122.0f, 624.0f, q.sinal[2], a);
+    fnTxtCurto(t, 186.0f, duas ? 629.0f : 626.0f, 516.0f, a);
+    fnTextoQuadroAudio(v, t, sizeof t);
+    fnTxtCabe(TXT_FN_32, t, 186.0f, duas ? 686.0f : 676.0f, 516.0f, 200, a, 0); }
+  fnSinal(122.0f, 766.0f, q.sinal[1], a);
   snprintf(t, sizeof t, i18n(FN_TV[q.tv]), res);
-  fnTxtCabe(TXT_FN_39B, t, 186.0f, 775.0f, 504.0f, 255, a, 0);
-  fnEtiquetas(res, &q, EX, EW, 816.0f, a);
-  fnTextoQuadroLing(v, &q, t, sizeof t);
-  fnSinal(122.0f, 951.0f, q.sinal[2], a);
-  fnTxtCabe(TXT_FN_39B, t, 186.0f, 951.0f, 236.0f, 255, a, 0);
-  fnSinal(432.0f, 951.0f, q.sinal[3], a);
-  fnTxtCabe(TXT_FN_39B, i18n(FN_INICIO[q.inicio]), 496.0f, 951.0f, 220.0f, 255, a, 0);
+  fnTxtCabe(TXT_FN_33B, t, 186.0f, 768.0f, 516.0f, 255, a, 0);
+  fnEtiquetas(res, &q, EX, EW, 804.0f, a);
+  fnSinal(122.0f, 913.0f, q.sinal[3], a);
+  fnTxtCabe(TXT_FN_33B, i18n(FN_INICIO[q.inicio]), 186.0f, 915.0f, 530.0f, 255, a, 0);
   nv_limpar_texto(lista[v->id].provedor, nome, sizeof nome, NV_LIMPA_UMA_LINHA);
-  if (nome[0]) { snprintf(t, sizeof t, i18n("Encontrada por %s"), nome); fnTxtCabe(TXT_FN_32, t, 96, 1018, v->pro & FL_BIT(FL_P_LEG) ? 384 : 620, 200, a, 0); }
-  if (v->pro & FL_BIT(FL_P_LEG)) fnTxtCabe(TXT_FN_32, i18n("Com legendas"), 496, 1018, 220, 200, a, 0);
+  if (nome[0]) { snprintf(t, sizeof t, i18n("Fonte: %s"), nome); fnTxtCabe(TXT_FN_32, t, 186.0f, 955.0f, 530.0f, 200, a, 0); }
+  fnFraseRede(v, q.sinal[0], 122.0f, 1019.0f, 530.0f, a);
+}
+// Casa (2026-12-29): the badges of the user's own pack (B81, B83), on the picture of the version one is on. The rows
+// have no room for them without losing the audio, so this is the one place of the list that shows them. Only with a
+// pack of the user: everybody else keeps the picture clean. They come as the pack made them, white logos included, so
+// they stand on a dark plate that keeps them readable on a bright picture. At most two rows: the title below takes the
+// last 108 px and never touches them. Nothing shows until every image has come (or failed), so the plate never grows.
+#define FN_SELO_H 40.0f
+#define FN_SELO_W 560.0f
+static void fnSelos(const FlVoz *v, float a) {
+  Stream *s = &lista[v->id];
+  int k, l = 0, tot, corte = 0, linhas, falta = 0;
+  float w[2] = { 0, 0 };
+  GfxRect p;
+  if (selospacote_ativo() < 0 || !selosPacoteVisiveis(s)) return;
+  tot = (int)s->nSelosPacote;
+  // Every badge is measured once, and asked for even when another one is still missing: they download together.
+  // The first row takes what fits, the second one the rest.
+  for (k = 0; k < tot; k++) {
+    const SeloFiltro *f = selospacote_filtro(s->selosPacote[k]);
+    const int img = f && f->imagem[0] && tex_obter_larg(f->imagem, 128);
+    float m;
+    if (!f) continue;
+    if (!img && f->imagem[0] && !seloSemImagem(f->imagem)) { falta = 1; continue; }
+    m = selosDesenhar(s->selosPacote + k, 1, 0, 0, FN_SELO_W, FN_SELO_H, 0, 1, 0, 1);
+    if (!img && m < 19.0f && f->nome[0]) { falta = 1; continue; }     // a name whose letters are not drawn yet: only its margins
+    if (!l && w[0] > 0.0f && w[0] + 8.0f + m > FN_SELO_W) { l = 1; corte = k; }
+    if (l && w[1] > 0.0f && w[1] + 8.0f + m > FN_SELO_W) { tot = k; break; }
+    w[l] += (w[l] > 0.0f ? 8.0f : 0.0f) + m;
+  }
+  if (falta) return;
+  if (!l) corte = tot;
+  linhas = w[1] > 0.0f ? 2 : 1;
+  if (w[0] <= 0.0f) return;
+  p = (GfxRect){ 112, 276, (w[0] > w[1] ? w[0] : w[1]) + 28.0f, linhas * FN_SELO_H + (linhas - 1) * 12.0f + 20.0f };
+  gfx_cor(p, 16.0f / p.h, 0.06f, 0.07f, 0.08f, 0.82f * a);
+  for (l = 0; l < linhas; l++)
+    selosDesenhar(s->selosPacote + (l ? corte : 0), l ? tot - corte : corte, p.x + 14.0f, p.y + 10.0f + l * (FN_SELO_H + 12.0f),
+                  FN_SELO_W + 1.0f, FN_SELO_H, a, 1.0f, 0, 0);
 }
 static void fnEsquerda(float a) {
   const GfxRect img = { 96, 260, 620, 308 };
@@ -1549,6 +1702,7 @@ static void fnEsquerda(float a) {
   { const FlVoz *v = &fnV[fnOrdem[nova.row < fnLin ? nova.row : 0]];
     fnTextoTitulo(v, t, sizeof t);
     fnTitulo(t, a);
+    fnSelos(v, a);
     fnQuadros(v, a); }
 }
 
@@ -1556,7 +1710,7 @@ static void fnDesenharPop(float a, int ptr) {
   const int ord = nova.popDes == FN_POP_ORDEM, nl = nova.popN, vis = nl < fnPopVis() ? nl : fnPopVis();
   const float w = fnPainel ? 536.0f : 520.0f, h = 32.0f + vis * 82.0f;
   float x = ord ? 1304.0f : 96.0f + nova.popDes * 270.0f, ini, pa = 0.0f;
-  float y = ord ? 536.0f : 244.0f, ox = ord ? 1589.0f : 96.0f + nova.popDes * 270.0f + 128.0f, oy = ord ? 524.0f : 228.0f;
+  float y = ord ? FN_CONTA_Y + FN_ORDEM_H * 0.5f + 12.0f : 244.0f, ox = ord ? 1589.0f : 96.0f + nova.popDes * 270.0f + 128.0f, oy = ord ? FN_CONTA_Y + FN_ORDEM_H * 0.5f : 228.0f;
   int antes[5], tinta = plrui_linha_foco_tinta();
   char t[16];
   if (x > 1304.0f) x = 1304.0f;

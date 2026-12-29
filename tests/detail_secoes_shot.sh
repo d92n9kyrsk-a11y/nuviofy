@@ -41,7 +41,16 @@ for source in src/*.c src/dts/*.c; do
   sources+=("$source")
 done
 
-cc "${sources[@]}" tests/detail_secoes_shot.c -Isrc -o ${TMPDIR:-/tmp}/nuvio-detsec-shot \
+# Casa (2026-12-29): one object per source, NUVIO_OBJ=<folder> keeps them between runs.
+obj="${NUVIO_OBJ:-$NUVIO_DADOS/obj}"; mkdir -p "$obj"
+objs=()
+for source in "${sources[@]}"; do
+  o="$obj/$(basename "$source" .c).o"; objs+=("$o")
+  [ "$o" -nt "$source" ] || cc -c "$source" -Isrc -O1 -g "${plat[@]}" -w -o "$o" &
+  while [ "$(jobs -rp | wc -l)" -ge 3 ]; do wait -n; done
+done
+wait
+cc tests/detail_secoes_shot.c "${objs[@]}" -Isrc -o ${TMPDIR:-/tmp}/nuvio-detsec-shot \
   -O1 -g "${plat[@]}" "${libs[@]}" \
   -Wall -Wextra -Wno-deprecated-declarations
 ${run[@]+"${run[@]}"} ${TMPDIR:-/tmp}/nuvio-detsec-shot "$@"

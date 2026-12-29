@@ -129,6 +129,8 @@ int   ajustes_meta_so_cinemeta(void)        { return fakeSoCinemeta; }
 int   ajustes_fundo_addon(void)            { return 0; }
 int   ajustes_logo_addon(void)             { return 0; }
 int   ajustes_tmdb_basico(void)            { return fakeTmdbBasico; }
+static int fakeOriginal;   // Casa (2026-12-29): "Original title"
+int   ajustes_titulo_original(void)        { return fakeOriginal; }
 static int fakeTmdbArte;
 int   ajustes_tmdb_arte(void)              { return fakeTmdbArte; }
 static int fakeTmdbElenco;

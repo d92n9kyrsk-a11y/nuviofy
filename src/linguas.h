@@ -59,6 +59,8 @@ int ling_variante(const char *cod);
 int ling_variante_nota(const char *cod, const char *pref);
 // Does the language written in the NAME of a track win over its tag? Another language, or the same with the variant.
 int ling_nome_vence(const char *peloNome, const char *etiqueta);
+// Casa (2026-12-29): the language of a track from its tag and its name, by that rule. "" when neither says it.
+void ling_da_faixa(const char *etiqueta, const char *nome, char *out, unsigned tam);
 void ling_normalizar(const char *raw, char *out, unsigned tam);
 const char *ling_selo(const char *cod);
 int ling_afinidade(const char *cod, const char *pref);

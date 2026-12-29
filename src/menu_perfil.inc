@@ -76,7 +76,7 @@ static void pfmFocoCru(GfxRect r, float raioPx, float f, float a) {
 }
 
 static void pfmDesenhar(void) {
-  const float ant = gfx_escala(), hReal = TOPO_CHROME_H, topoReal = NV_CHROME_TOP + NV_CHROME_H * 0.5f + hReal * 0.5f + PFM_VAO;
+  const float ant = gfx_escala(), hReal = TOPO_CHROME_H, topoReal = menu_topo_centro() + hReal * 0.5f + PFM_VAO;
   const int n = pfmN(), linhas = n + 1;
   const float base = 2.0f * PFM_PAD + (float)linhas * PFM_LINHA + (n ? PFM_SEP : 0.0f);
   const ContaPerfil *at;
@@ -97,10 +97,11 @@ static void pfmDesenhar(void) {
   if (m.w < PM(PFM_W)) m.w = PM(PFM_W);
   if (m.w > PM(PFM_W_MAX)) m.w = PM(PFM_W_MAX);
   m.h = PM(base);
-  m.x = (NV_LAYOUT_REAL_W - NV_CHROME_EDGE) / s - m.w;
+  // Casa (2026-12-29): in Newflix the profile is at the left end of the bar.
+  m.x = ajustes_home_newflix() ? TOPO_NFX_X / s : (NV_LAYOUT_REAL_W - NV_CHROME_EDGE) / s - m.w;
   m.y = topoReal / s;
   // It opens out of the circle: from the middle of the circle's lower edge.
-  ini = gfx_submenu_ini(&pfmJan, (NV_LAYOUT_REAL_W - NV_CHROME_EDGE - hReal * 0.5f) / s, m.y - PFM_VAO / s, pfmAberto, &a);
+  ini = gfx_submenu_ini(&pfmJan, (ajustes_home_newflix() ? TOPO_NFX_X + TOPO_NFX_AV * 0.5f : NV_LAYOUT_REAL_W - NV_CHROME_EDGE - hReal * 0.5f) / s, m.y - PFM_VAO / s, pfmAberto, &a);
   if (ini <= 0.0f || a <= 0.002f) { if (ini > 0.0f) gfx_janela_fim(ini); gfx_escala_sair(ant); return; }
   if (pfmAberto && ponteiro_ativo()) {
     ponteiro_alvo(0.0f, 0.0f, NV_LAYOUT_REAL_W / s, NV_LAYOUT_REAL_H / s, NULL, pfmPontFora, 0, 0);

@@ -60,6 +60,12 @@ int metaprov_busca_valida(const char *corpo);
 char *metaprov_meta_com(const char *tipo, const char *id, int seg_cine,
                         MetaprovGet get, void *ctx, int *prov);
 char *metaprov_meta(const char *tipo, const char *id, int seg_cine, int *prov);
+// Casa (2026-12-29): GitHub #38. In Portuguese the Nuvio catalogue sends the first logo TMDB has in the language without looking at the
+// country: "Separação" (Portugal) beside the Brazilian title "Ruptura". Its answers do not say which country the logo is from, so
+// here the key becomes "Logo", which nobody reads: a title without a logo already gets its own from TMDB, chosen by country
+// (tmdbReserva in artehero.c, af_tmdb_logo). `base` is the address that answered; another add-on, or another language, stays as it
+// came. Returns `corpo`.
+char *metaprov_logo_sem_pais(char *corpo, const char *base);
 // Casa (2026-12-18): 1 when metaprov_meta would ask the Nuvio catalogue first for `id` (not paused). The season
 // tabs then ask Cinemeta on their own first, so a slow Nuvio does not hold them back (descoberta.c).
 int metaprov_nuvio_primeiro(const char *id);

@@ -251,12 +251,14 @@ static int ehSerieDeEnsaio(void) {
   const CatItem *ci = cat_item(idx);
   return ci && !strcmp(ci->imdb, IMDB_SERIE);
 }
-int fx_n_temporadas(void) { return ehSerieDeEnsaio() ? 2 : 0; }
+static int numTemps;   // NV_NUMEROS_ONLY: that many seasons of ten episodes instead of the two below
+int fx_n_temporadas(void) { return !ehSerieDeEnsaio() ? 0 : numTemps ? numTemps : 2; }
 // Seasons 1 and 2; the page opens on 2, which is where the cache is.
 int fx_temporada_numero(int t) { return t + 1; }
-int fx_n_eps(int t) { return ehSerieDeEnsaio() ? (t == 1 ? N_T2 : 8) : 0; }
+int fx_n_eps(int t) { if (numTemps && ehSerieDeEnsaio()) return numTemps > 9 ? 24 : 10; return ehSerieDeEnsaio() ? (t == 1 ? N_T2 : 8) : 0; }
 int fx_ep_numero(int t, int i) { (void)t; return i + 1; }
 int fx_ep_nota(int t, int i) {
+  if (numTemps) return 62 + (t * 11 + i * 7) % 33;
   if (t != 1 || i < 0 || i >= N_T2) return 70 + (i % 9);
   return SERIE_T2[i].nota;
 }
@@ -544,7 +546,7 @@ int main(int argc, char **argv) {
   gfx_tamanho_alvo(1920, 1080);
   assert(gfx_iniciar());
   // Icons (the rating star in the collection list): ABSOLUTE path, as the app does.
-  { char ic[1024];
+  { char ic[4096];
     if (realpath("deploy/app/art", ic)) gfx_icones_dir(ic); }
   assert(txt_iniciar("deploy/app", 1));
   tex_iniciar(16);
@@ -663,6 +665,48 @@ int main(int argc, char **argv) {
       (void)k;
     }
     puts("PASS: Notas order (movie first, series after episodes)");
+    SDL_GL_DeleteContext(gl); SDL_DestroyWindow(janela); SDL_Quit(); return 0;
+  }
+
+  // Casa (2026-12-29): "Temporada em números" in Settings (tests/detail_numeros.sh): everything, only the ratings, off.
+  if (getenv("NV_NUMEROS_ONLY")) {
+    static const int TEMPS[] = { 1, 3, 5, 9, 22 };
+    char caminho[600]; FILE *f;
+    extrasCardsLigados = 1;
+    for (int v = 0; v < 3; v++) for (int k = 0; k < 5; k++) {
+      const char *lg = getenv("NUVIO_SHOT_IDIOMA");
+      float h, y;
+      numTemps = TEMPS[k];
+      CatItem *ci = (CatItem *)cat_item(0);   // the catalogue keeps its own copy of itens[]
+      ci->nTemporadas = numTemps;
+      for (int t = 0; t < numTemps; t++) ci->temporadas[t] = t + 1;
+      snprintf(caminho, sizeof caminho, "%s/ajustes.txt", dd);
+      f = fopen(caminho, "w"); assert(f);
+      fprintf(f, "idioma %d\ndetNumerosLocal %d\n", lg ? atoi(lg) : 0, v); fclose(f); ajustes_dir(dd);
+      assert(ajustes_det_numeros() == v);
+      abrir(0, SEC_AUD_ARCO, 0);
+      fprintf(stderr, "choice %d, %d seasons: row %d, %d columns, season %d, audTemp %d\n", v, numTemps, foco.fileira, secaoN(SEC_AUD_ARCO), temporada, audTemp());
+      if (v == 2) {   // no row, no room, and the focus never stops there
+        assert(!secaoOcupa(SEC_AUD_ARCO) && secaoN(SEC_AUD_ARCO) == 0 );
+        foco.fileira = SEC_NOTAS; foco.coluna = 0; quadros(2);
+        SDL_Event ev = {0}; ev.type = SDL_KEYDOWN; ev.key.keysym.sym = SDLK_DOWN;
+        detail_evento(&ev); quadros(60);
+        assert(foco.fileira != SEC_NOTAS && foco.fileira != SEC_AUD_ARCO);
+        assert(secaoN(SEC_NOTAS) > 0);   // the ratings section above is another setting
+        assert(!audAberta);
+      } else {
+        assert(foco.fileira == SEC_AUD_ARCO && secaoN(SEC_AUD_ARCO) == fx_n_eps(0));
+        h = alturaSecao(SEC_AUD_ARCO); y = conteudoSec[SEC_AUD_ARCO];
+        if (v == 0) assert(h == serieaud_bloco_altura());
+        else { assert(h == notasui_mapa_altura(numTemps) && h <= 800.0f); assert(!audAberta); }   // the per-episode numbers are never asked for
+        assert(conteudoSec[SEC_ABAS_INFO] >= y + h || conteudoSec[SEC_ABAS_INFO] < y);
+        foco.coluna = 4; quadros(60);
+        assert(alturaSecao(SEC_AUD_ARCO) == h && conteudoSec[SEC_AUD_ARCO] == y);
+        assert(y - scrollY >= 0.0f && y - scrollY + h <= NV_TELA_H);   // the whole block is on screen
+      }
+      if (v == 1 || k == 1) { snprintf(nome, sizeof nome, "%s-%d-%02d.png", saida, v, numTemps); gravar(nome); }
+    }
+    puts("PASS: the season numbers: everything, only the ratings, off");
     SDL_GL_DeleteContext(gl); SDL_DestroyWindow(janela); SDL_Quit(); return 0;
   }
 

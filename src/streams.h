@@ -27,6 +27,7 @@ typedef struct Stream {
   // Real origin of the addon instance, without URL/token or inference from the name.
   char addonChave[FONTEFALHA_CHAVE];
   int addonOrdem;
+  unsigned char reserva;   // Casa (2026-12-28): a spare source (Xtream films): in the list, but automatic only as a last resort
   // 0 = addon URL; native service + 1 when resolved by the failover.
   int debridServico;
   int urlP2P; // provenance of the manual resolution; it is not a debrid service
@@ -220,6 +221,7 @@ void stream_definir_alvo(const char *id);
 // (fontetitulo.h). `id` may carry season and episode; only the part before ':' counts. A few titles
 // are kept at once, so the player's title and the page being browsed do not erase each other.
 void stream_titulos_acrescentar(const char *id, const char *titulo);
+int  stream_titulos(const char *id, char t[][160]);   // Casa (2026-12-28): copies the known titles (up to 8), returns how many
 int  stream_lista_do_alvo(const char *id);
 // Discards the list because it is from another target. `porque` only goes into the log.
 void stream_invalidar(const char *porque);
@@ -340,6 +342,9 @@ void stream_preferir(int indice);
 void stream_preferir_pessoa(int indice);   // Casa (2026-12-24): the person's hand pick, not held to the Balanced ceiling
 void stream_preferir_de(int indice, int pessoa);        // Casa (2026-12-24): pessoa = hand pick (Balanced ceiling off)
 void stream_preferir_auto_de(int indice, int pessoa);   // Casa (2026-12-24): stream_preferir_auto, pessoa = hand pick
+// Casa (2026-12-29): for the title page (Settings, "File name on the title page").
+void stream_nome_arquivo(const Stream *s, char *out, size_t tam);   // the file of a source, or the first line of its label
+int  stream_auto_prevista(void);                                    // the source Play would take from the list now, -1 = none
 int  stream_lembrada_sem_idioma(int i);   // Casa (2026-12-27): it does not name the preferred audio, wait for the others
 void stream_preferir_auto(int indice);   // Casa (2026-12-18): automatic memory, language first (streams.c)
 int  stream_preferida(void);
@@ -371,6 +376,9 @@ int  stream_url_serve(const char *url, const char *cabecalhos);
 // this is called with the original and the final address, so the .tpk hands the CDN link to the player without
 // asking again. NULL outside the .tpk (tpk.c sets it) and in the tests.
 extern void (*stream_cdn_lembrar)(const char *orig, const char *final, const char *cabecalhos, uint64_t sessao);
+// Casa (2026-12-29): called when the check saw that a link is an HLS playlist, so the player opens it as one at the first
+// try. PenguPlay hides half of its sources behind /play/<id>, with no extension. NULL outside Android and in the tests.
+extern void (*stream_hls_lembrar)(const char *url);
 
 // 1 when the source's text says "fora de cache" (see Stream.foraCache). Published for the parser and the test;
 // the list already comes with the field filled in.
@@ -455,6 +463,9 @@ void stream_fit_duracao(const char *alvo, double segundos, StreamfitDuracao orig
 // must answer 0 unless it can prove the runtime belongs to that id.
 // Casa (2026-12-27): where the sheet asks how fast the line is (redevel_agora). NULL = nobody knows.
 void stream_fit_fonte_linha(int (*fonte)(RedeVel *));
+// Casa (2026-12-29): how long an episode without a runtime of its own is likely to be (the others of its season). Only the
+// new sheet uses it, to say how it will play: the measures and the automatic choice never see it.
+void stream_fit_fonte_aproximada(double (*fonte)(const char *alvo));
 void stream_fit_fonte_metadados(double (*fonte)(const char *alvo));
 // Frozen classification of an existing source while the sheet is open.
 // Returns unknown without evidence. For UI, demand is an estimate, not a
@@ -492,6 +503,8 @@ void stream_folha_atualizar(float dt, Uint32 agora);
 void stream_folha_desenhar(Uint32 agora);
 // Returns 1 once when the user chose, with the index in *escolhido.
 int  stream_folha_escolheu(int *escolhido);
+// Casa (2026-12-28): 1 = that pick was made by holding OK (Android): ask internal or external player for it alone.
+int  stream_folha_escolha_externa(void);
 
 // Captured at dispatch, so a delayed worker cannot adopt another profile's list.
 int stream_canal_primeira_viva_sessao(int tentativas, uint64_t sessao);

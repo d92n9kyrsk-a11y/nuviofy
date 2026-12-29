@@ -49,7 +49,7 @@ int  estatvivo_kbps(int *estimada);
 #ifdef ESTATVIVO_TESTE
 // Captures: the state and the card's lines, without player or video.
 typedef struct {
-  char titulo[160], sub[160], addon[64], resolucao[32], codecHdr[64], taxa[24], audio[96], legenda[64];
+  char titulo[160], sub[160], addon[64], resolucao[32], codecHdr[64], taxa[24], audio[128], legenda[96];
   int plataforma;   // PtvPlataforma
 } EvTelaTeste;
 void estatvivo_teste(const EvEstado *e, const EvTelaTeste *t);

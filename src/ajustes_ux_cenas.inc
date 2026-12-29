@@ -261,7 +261,7 @@ static void ajcCenaLayouts(void) {
     i = ajOrdemValor(AJ_HOME_LAYOUT, pos);   // Casa (2026-12-18): Nuviofy and Opera first, as in the list
     float x = 20 + pos * 101, y = 100, w = 94, h = 53.0f;   // Casa (2026-12-18): six now, narrower so they fit in 640
     AjcHome o = ajcHomePadrao();
-    o.layout = i == HOME_LAYOUT_CINEMA || i == HOME_LAYOUT_NUVIOFY || i == HOME_LAYOUT_OPERA ? HOME_LAYOUT_MODERNA : i;   // Casa (2026-12-18): + Opera
+    o.layout = i == HOME_LAYOUT_CINEMA || i == HOME_LAYOUT_NUVIOFY || i == HOME_LAYOUT_OPERA || i == HOME_LAYOUT_NEWFLIX ? HOME_LAYOUT_MODERNA : i;   // Casa (2026-12-18): + Opera
     o.hero = 1; o.rail = 1;
     o.focoAnda = i == atual ? o.focoAnda : -1;
     ajc_tv(x, y, w, h, 1);
@@ -292,18 +292,19 @@ static void ajcCenaHome(int op) {
       o.layout = 0; o.hero = 1; o.info = 1; ajcInfoOp = op; break;
     // Row options without a scene of their own: the rows, ringed.
     case AJ_ABAS_ESTILO: case AJ_AMIGOS_ESTILO: case AJ_CURADORIA_URL: case AJ_TITULO_FIL:
-    case AJ_PALCO_FUNDO: case AJ_COLECAO_EXIBICAO: case AJ_GRADE_DENSA:
+    case AJ_PALCO_FUNDO: case AJ_COLECAO_EXIBICAO: case AJ_CATALOGO_TAM:
       o.hero = 0.0f; o.marca = AJC_M_FILEIRAS; break;
     case AJ_CW_PROXIMO: o.hero = 0; o.cw = 1; o.marca = AJC_M_CW; break;
     case AJ_LANDSCAPE: o.paisagem = ajcLig(op); break;
     case AJ_FIL_ORDEM: case AJ_FIL_LIMITE: case AJ_ITENS_FILEIRA: case AJ_OCULTAR_NLANC:
-    case AJ_OCULTAR_FILMES_VISTOS: case AJ_BIB_HOME: case AJ_CANAIS_HOME: case AJ_CANAL_TV: case AJ_POPULARES:   // Casa (2026-12-22): + the last three
+    case AJ_OCULTAR_FILMES_VISTOS: case AJ_BIB_HOME: case AJ_CANAIS_HOME: case AJ_CANAIS_FORMA: case AJ_CANAL_TV: case AJ_POPULARES:   // Casa (2026-12-22): + the last three
       o.hero = 0.0f; o.marca = AJC_M_FILEIRAS; break;
     case AJ_ROTULOS: case AJ_NOME_ADDON: case AJ_SUFIXO_TIPO: o.hero = 0; o.marca = AJC_M_TITULOS; break;
     case AJ_SELO_VISTO: o.hero = 0; break;
     case AJ_MENU_TOPO: case AJ_RAIL_MODERNA: case AJ_RAIL: case AJ_MENU_EXPLORAR: case AJ_MENU_GUIA: case AJ_MENU_AGENDA:
     case AJ_MENU_PERFIL: case AJ_RAIL_BLUR: case AJ_DESCOBRIR:
     case AJ_BARRA_TOPO:   // Casa (2026-12-20)
+    case AJ_BARRA_ESSENCIAL:   // Casa (2026-12-29)
     case AJ_MENU_SPORT:   // Casa (2026-12-22): R38
     case AJ_MENU_FILMES: case AJ_MENU_SERIES: case AJ_MENU_BIBLIOTECA:   // Casa (2026-12-24)
       o.marca = AJC_M_RAIL; break;
@@ -1399,10 +1400,10 @@ static void ajcCenaOpcao(int sec, int op) {
     case AJ_LOGO_APP: case AJ_ABERTURA: case AJ_ICONE_APP: ajcCenaMarca(op); return;
     case AJ_FONTE_UI: case AJ_TAMANHO_UI: case AJ_TAMANHO_AJUSTES: ajcCenaTexto(op); return;
     case AJ_LAYOUT_AJUSTES: ajcCenaLayoutAjustes(op); return;
-    case AJ_ANIM: case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_RELOGIO_DATA: case AJ_RELOGIO_PLAYER: case AJ_AVISOS_RELOGIO: case AJ_ESMAECER: case AJ_DESCANSO_ESTILO: case AJ_DESCANSO_FONTE:
+    case AJ_ANIM: case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_RELOGIO_DATA: case AJ_RELOGIO_PLAYER: case AJ_AVISOS_RELOGIO: case AJ_RELOGIO_TAM: case AJ_RELOGIO_OPAC: case AJ_ESMAECER: case AJ_DESCANSO_ESTILO: case AJ_DESCANSO_FONTE:
       ajcCenaMovimento(op); return;
     case AJ_QUALIDADE: case AJ_DV: case AJ_ATMOS: case AJ_FONTE_HDR: ajcCenaQualidade(op); return;
-    case AJ_ADDONS: case AJ_PLUGINS: case AJ_ADDONS_PRINCIPAL: case AJ_BUSCA_CINEMETA: case AJ_BUSCA_NUVIO: case AJ_BUSCA_ORIGEM: case AJ_BUSCA_ESTILO: ajcCenaAddons(op); return;
+    case AJ_ADDONS: case AJ_PLUGINS: case AJ_ADDONS_PRINCIPAL: case AJ_BUSCA_CINEMETA: case AJ_BUSCA_NUVIO: case AJ_BUSCA_ORIGEM: case AJ_BUSCA_ESTILO: case AJ_BUSCA_ESTILO_NFX: ajcCenaAddons(op); return;
     case AJ_IDIOMA: case AJ_TMDB_IDIOMA: ajcCenaIdioma(op); return;
     case AJ_DEBRID_RD: case AJ_DEBRID_TB: case AJ_DEBRID_PM: case AJ_DEBRID_AD: case AJ_DEBRID_AD_TESTAR:
     case AJ_DEBRID_RD_TESTAR: case AJ_DEBRID_TB_TESTAR: case AJ_DEBRID_PM_TESTAR:

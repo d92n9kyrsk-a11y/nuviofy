@@ -104,6 +104,7 @@ void  SDL_Delay(Uint32 ms)                 { usleep(ms * 1000); }
 int   ajustes_cw_fonte(void)               { return 0; }
 int   ajustes_tmdb_ligado(void)            { return 1; }
 int   ajustes_tmdb_basico(void)            { return 0; }
+int   ajustes_titulo_original(void)        { return 0; }   // Casa (2026-12-29)
 int   ajustes_nota_episodio(int fonte)     { (void)fonte; return 1; }
 int   ajustes_meta_externo(void)           { return 0; }
 int   ajustes_meta_so_cinemeta(void)        { return 0; }

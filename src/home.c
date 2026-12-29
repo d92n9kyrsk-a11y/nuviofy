@@ -48,6 +48,7 @@ static void heroTempoInicio(int indice) {
 #include "sinopse.h"
 #include "tex_cache.h"
 #include "focus.h"
+#include "passaggio.h"   // Casa (2026-12-28)
 #include "anim.h"
 #include "pressdip.h"
 #include "revela.h"
@@ -58,6 +59,7 @@ static void heroTempoInicio(int indice) {
 #include "cwordem.h"
 #include "catalogo.h"
 #include "artehero.h"
+#include "artelimpa.h"
 #include "logotitulo.h"
 #include "colecoes.h"
 #include "colfileiras.h"
@@ -569,6 +571,7 @@ static int heroBotoesLista(const CatItem *ci, int out[4]) {
   int n = 0;
   // Casa (2026-12-18): Opera, as Debrid Stream: one white "Details" pill. While a trailer plays an
   // "Audio" button (fixed width, see HB_TRAILER) joins it, so the sound can still be turned on or off.
+  if (ajustes_home_newflix()) { out[n++] = HB_RETOMAR; out[n++] = HB_DETALHES; out[n++] = HB_TRAILER; return n; }   // Casa (2026-12-29): Play always first
   if (ajustes_home_opera() && !hcAtiva()) {
     out[n++] = HB_DETALHES;
     // Casa (2026-12-18): only while the trailer really plays (not while it opens or buffers at the start).
@@ -720,7 +723,11 @@ static float  expAbre = 0.0f;   // 0 fechado, 1 aberto
 // landscape art. Now the old one closes on the same spring the new one opens with, and nobody
 // waits: until the landscape art is decoded the portrait fills the widening frame, cropped
 // (cover), and the landscape dissolves over it when it arrives.
-#define NV_MOLA2_EXP      10.5f   // 95% in about 450 ms, starting from rest
+// Casa (2026-12-29): the longest step one frame may take in the movements of this page with a clock of their own (highlight, rows,
+// collections). A long frame still stretches them instead of making them jump, but it was 1/30 of a second: a box that draws 20 frames a
+// second saw every one of them half as long again, and slow is what it already was. 50 ms, as anim_mola2.
+#define HOME_PASSO_MAX    0.05f
+#define NV_MOLA2_EXP      15.0f   // 95% in about 315 ms, starting from rest (Casa, 2026-12-29: it was 10.5, 450 ms)
 #define EXP_FECHA_N       4
 #define EXP_RAPIDO_MS     260u    // keys closer than this are a run through the row...
 #define EXP_RAPIDO_ESPERA 170u    // ...and a run only opens the card it stops on
@@ -868,8 +875,16 @@ static int palcoFundoDestino(void) {
 //                  highlight and the automatic carousel say one; the hero that
 //                  follows the row's poster leaves 0 and swaps as it always did.
 // Exit cubic (anim_saida), no spring: there is no bounce to settle.
-#define NV_HERO_DESLIZA_MS 520.0f
+#define NV_HERO_DESLIZA_MS 380.0f   // Casa (2026-12-29): it was 520
 static float heroDesliza = 1.0f;
+static Passaggio movHero;   // Casa (2026-12-28): one trace line per slide of the highlight
+// Casa (2026-12-28): ONE STEP PER FRAME for everything that moves together here (highlight, rows, collections),
+// under anim_passo's rule: with a cap each, the rows and the title of one key press would come apart. A movement
+// that starts from rest puts homePassi back to 0 (tight cap on its first two frames); one that starts on top of
+// another does not, or holding the key would slow the whole home down again.
+static int homePassi;
+static float homePasso;
+static float homeFretta(float d) { return fminf(d * 2.0f, 0.100f); }   // another title already asked: hurry, never leap
 static int   heroDeslizaDir = 0, heroDirDesejado = 0;
 // Casa (2026-12-15): THE ROW CHANGE SLIDES VERTICALLY on the carousel card (owner: going down, the old title
 // leaves upwards and the new one comes from below; going up, the opposite; no fade). `heroDirVDesejado` is
@@ -1285,6 +1300,7 @@ static float homeConteudoX(void) {
   if (homeRetratoTelefone())
     return ajustes_rail_largura_fixa() > 0.0f ? fmaxf(48.0f, ajustes_conteudo_x()) : 48.0f;
   if (hcAtiva()) return ANC(HC_X);   // Casa (2026-12-27)
+  if (ajustes_home_newflix()) return ANC(68.0f);   // Casa (2026-12-29)
   if (ajustes_home_opera()) return ANC(NV_OPERA_X);   // Casa (2026-12-18): Opera, rows aligned with the hero card
   return ANC(ajustes_conteudo_x());
 }
@@ -1447,11 +1463,12 @@ static float colDeitadaK(void) {
   return homeNuv() ? k[ajustes_cartaz_tamanho()] : 1.0f;
 }
 // THE THREE FORMS OF THE FOLDER, with the measurements of the web (components.css, .home-collection-card): LANDSCAPE is the compact landscape that the native app always drew; SQUARE has the side of the poster height (`flex-basis: var(--home-poster-height)`); POSTER is the upright poster of the catalogue rows. The poster is always 2:3, even with "posteres deitados": the folder asked for a poster.
+// Casa (2026-12-29): GitHub #41. The poster of the catalogue rows is asked to them (larguraDe/alturaDe): on the Nuviofy, Opera and
+// coherent homes it follows "Poster size", and a folder computed here from the 212x322 poster stood out beside the rows around it.
+static float larguraDe(TipoFileira t);
+static float alturaDe(TipoFileira t);
 static void medidaColecao(int forma, float *w, float *h) {
-  float pw = cartazPadrao() ? escalaCartazPadrao() * (NV_PAD_CARTAZ_W * gfx_poster_k())
-                            : escalaDoAjuste() * escalaPosterTelefone() * (NV_CARD_W * gfx_poster_k());
-  float ph = cartazPadrao() ? escalaCartazPadrao() * (NV_PAD_CARTAZ_H * gfx_poster_k())
-                            : escalaDoAjuste() * escalaPosterTelefone() * (NV_CARD_H * gfx_poster_k());
+  float pw = larguraDe(FILEIRA_POSTER), ph = alturaDe(FILEIRA_POSTER);
   switch (forma) {
     case COL_FORMA_QUADRADO: *w = ph;  *h = ph;  break;
     case COL_FORMA_POSTER:   *w = pw;  *h = ph;  break;
@@ -1536,6 +1553,8 @@ static float larguraDe(TipoFileira t) {
     case FILEIRA_REDONDA:  return (NV_REDONDA_D * gfx_poster_k());
     case FILEIRA_HEROI:    return homeLarguraUtil();   // the card IS the row
     case FILEIRA_CANAIS:   // Casa (2026-12-22): R52
+      if (ajustes_canais_compactos()) return CANAISFIL_PIL_W * gfx_poster_k();   // Casa (2026-12-29)
+      // fall through
     case FILEIRA_LARGA:    return NV_DIN_LARGA_W * gfx_poster_k();
     // Additional option from the reference: larger and almost square, at 4:3.
     case FILEIRA_DESTAQUE_QUADRADO: return NV_DESTAQUE_QUADRADO_W * gfx_poster_k();
@@ -1716,8 +1735,8 @@ static void heroFiltrarArte(const char *tipo) {
   // the set at the next rebuild after the hero has moved on.
   // Review fix: the title on screen first claims its slot, so the cut to `lim` can never drop it.
   // Casa (2026-12-19): one entry per TITLE, not per catalogue index. Every row keeps its own copy of a title, so a
-  // show present in several rows (an Italian TV row, Scout) entered the set several times;
-  // early on, when it was among the few with art, the carousel slid from the same show to the same show (Mi Box).
+  // show present in several rows (Le Iene: Continue watching, an Italian TV row, Scout) entered the set several times;
+  // early on, when it was among the few with art, the carousel slid from Le Iene to Le Iene (owner, Mi Box).
   { int temAtual = 0;
     const CatItem *atual = NULL;
     for (i = 0; i < heroSetN; i++) if (heroSet[i] == heroAtual) { temAtual = 1; break; }
@@ -1868,11 +1887,11 @@ static int nuvVizinho(int passo) {
   { int c = nuvCtxCol + passo;
     return c < 0 || c >= fileiras[nuvCtxFil].n ? -1 : fileiraItemIndice(&fileiras[nuvCtxFil], c); }
 }
-static void nuvContextoPasso(float dt, int reduzido) {
+static void nuvContextoPasso(int reduzido) {
   const int cw = nuvFilaContinua(), parado = heroDesejado < 0 && heroPendente == heroAtual;
   const int cartao = !focoHero && !cw && foco.fileira >= 0 && foco.fileira < nFileiras;
   int fil = nuvCtxFil, col = nuvCtxCol, quer = 1;
-  float k = (dt > 1.0f / 30.0f ? 1.0f / 30.0f : dt) * 1000.0f;
+  float k = homePasso * 1000.0f;
   if (focoHero || cw) fil = -1;
   else if (cartao && (fileiras[foco.fileira].tipo == FILEIRA_CATALOGOS || fileiras[foco.fileira].tipo == FILEIRA_CANAIS)) quer = 0;   // the collection's cards take over
   else if (cartao && foco.coluna < fileiras[foco.fileira].n) { fil = foco.fileira; col = foco.coluna; }
@@ -2055,6 +2074,25 @@ static void desenhaCarregando(GfxRect r, float raio, const CatItem *item, const 
   (void)item;
 }
 
+// The landscape art of a title: a photo, with no poster provider over it. `trocada` = 1 when metahub stands in for a portrait
+// picture (that answer is final). Continue watching draws this one as it is: the card writes the logo, the episode and the
+// progress itself, and a provider that also renders 16:9 (Pictorium, a template with {shape}) printed the rank, the genre and
+// a second logo under them (Reddit, plsgivefreexboxlive, 28/12/2026).
+static const char *arte_deitada(const CatItem *item, int *trocada) {
+  const char *b;
+  if (trocada) *trocada = 0;
+  if (!item) return NULL;
+  b = artehero_url_card_fonte(item, ajustes_hero_fonte(), ajustes_hero_arte_diferente());
+  // STANDING ART ON A LANDSCAPE CARD: some add-ons (the "AI for you" on the C9, 29/09)
+  // send the poster in place of the background, and it came out as a narrow strip in the
+  // middle of the dark card. Measured on the already decoded file: taller than wide =
+  // poster; metahub builds the background from IMDb.
+  if (b) { float ap = tex_aspecto(b);
+    if (ap > 0.0f && ap < 1.0f) { const char *m = artehero_url_metahub_fundo(item);
+      if (m) { if (trocada) *trocada = 1; return m; } } }
+  return b ? b : item->poster[0] ? item->poster : NULL;
+}
+
 // Format choice for cards. The helper arteDoItem above reports whether it had to use
 // the poster as a fallback; here the card's visual order stays explicit.
 // CARD ART. The url the catalog stores has already been sized for it: going up to the
@@ -2075,17 +2113,10 @@ static const char *arte_por_formato(const CatItem *item, int deitado) {
   // never reached it. It is read every frame, so changing the setting changes the card
   // when you return to home, without a restart.
   if (deitado) {
-    const char *b = artehero_url_card_fonte(item, ajustes_hero_fonte(),
-                                            ajustes_hero_arte_diferente());
-    // STANDING ART ON A LANDSCAPE CARD: some add-ons (the "AI for you" on the C9, 29/09)
-    // send the poster in place of the background, and it came out as a narrow strip in the
-    // middle of the dark card. Measured on the already decoded file: taller than wide =
-    // poster; metahub builds the background from IMDb.
-    if (b) { float ap = tex_aspecto(b);
-      if (ap > 0.0f && ap < 1.0f) { const char *m = artehero_url_metahub_fundo(item);
-        if (m) return m; } }
-    return posterprov_card_formato(item->origem, item->imdb, item->tmdb, item->tipo,
-                                   b ? b : (item->poster[0] ? item->poster : NULL), 1);
+    int trocada;
+    const char *b = arte_deitada(item, &trocada);
+    if (trocada) return b;
+    return posterprov_card_formato(item->origem, item->imdb, item->tmdb, item->tipo, b, 1);
   }
   // CUSTOM POSTER (posterprov.h): only the portrait poster of a card. Off (default), or
   // without an id that the provider understands, it returns item->poster as it came.
@@ -2185,10 +2216,9 @@ static const char *arte_card_retomada(const CatItem *item) {
       }
     }
     ep = artehero_url_episodio(&copia);
-    if (ep && !tex_falhou(ep))
-      return posterprov_card_formato(item->origem, item->imdb, item->tmdb, item->tipo, ep, 1);
+    if (ep && !tex_falhou(ep)) return ep;
   }
-  return arte_por_formato(item, 1);
+  return arte_deitada(item, NULL);
 }
 // Casa (2026-12-24): R40: which landscape art the cards of a row ask for: 3 = Continue watching (the episode's still),
 // 1 = the background, where the card writes its own title over the picture, 4 = the addon's 16:9 poster, title
@@ -2323,6 +2353,8 @@ static float alturaDe(TipoFileira t) {
     case FILEIRA_REDONDA:  return (NV_REDONDA_D * gfx_poster_k());
     case FILEIRA_HEROI:    return homeLarguraUtil() * NV_HEROI_ASPECT;
     case FILEIRA_CANAIS:
+      if (ajustes_canais_compactos()) return CANAISFIL_PIL_H * gfx_poster_k();   // Casa (2026-12-29)
+      // fall through
     case FILEIRA_LARGA:    return NV_DIN_LARGA_H * gfx_poster_k();
     case FILEIRA_DESTAQUE_QUADRADO: return NV_DESTAQUE_QUADRADO_H * gfx_poster_k();
     case FILEIRA_COLECAO: return 270.0f * gfx_poster_k();
@@ -2636,8 +2668,8 @@ static float escalaEscolhida(int r) {
   float e = (r >= 0 && r < MAX_FIL) ? fileiras[r].escala : 0.0f;
   return e > 0.05f ? e : 1.0f;
 }
-static int rotuloGrande(int r);
 static float rotuloAltura(int r);
+static float rotuloAlturaDe(TipoFileira t, float e);
 // Casa (2026-12-15): Y of the FOCUSED row's header in the Nuviofy home: the shelf, minus the rise of the
 // full-screen style (the compact styles never move their rows).
 static float topoFocoNuv(void) {
@@ -2653,6 +2685,10 @@ static float topoFocoNuv(void) {
 static float limitaRotulo(int r, float e) {
   TipoFileira t = fileiras[r].tipo;
   float h0, hMax;
+  // Casa (2026-12-29): GitHub #41. A row of standing (or square) folders is as tall as the poster rows, so it has their ceiling too:
+  // without it Large stayed 420 here while the posters above and below came down to 373.
+  if (t == FILEIRA_CATALOGOS && (fileiras[r].estiloCol == FILEIRA_POSTER ||
+      (fileiras[r].estiloCol == FILEIRA_CATALOGOS && fileiras[r].forma != COL_FORMA_PAISAGEM))) t = FILEIRA_POSTER;
   if (!homeNuv() || layoutHome() == HOME_LAYOUT_DINAMICA || homeRetratoTelefone()) return e;
   // Casa (2026-12-18): Opera's Continue row has no name under the posters but the same kind of block (resume
   // line + two lines of plot) under the focused card, so it gets the same ceiling with that block's height.
@@ -2662,7 +2698,7 @@ static float limitaRotulo(int r, float e) {
   h0 = alturaDe(t);
   if (h0 <= 1.0f) return e;
   hMax = NV_TELA_H - (topoFocoNuv() + NV_LEGACY_ROW_HEAD_H) -
-         (operaCw(t) ? NV_OPERA_CW_INFO_H : rotuloAltura(r)) - NV_43_FOLGA_BASE;
+         (operaCw(t) ? NV_OPERA_CW_INFO_H : rotuloAlturaDe(t, escalaEscolhida(r))) - NV_43_FOLGA_BASE;
   // The focus grows the card around its centre (half of it downward), and the ring stays outside.
   hMax = hMax / (1.0f + 0.5f * escalaDe(t))
        - (ajustes_borda_foco() ? NV_ANEL_FOCO : 0.0f);
@@ -2737,14 +2773,17 @@ static float extraTipo(TipoFileira t) {
 // Casa (2026-12-15): the name under a poster takes the larger body when the row's card is big (the
 // "Grande" size, the larger poster setting, the Padrao layout's poster). Depends only on the row's card
 // width, constant while the row exists: the reserved block never changes with focus or content.
+static int rotuloGrandeDe(TipoFileira t, float e) { return larguraDe(t) * e >= NV_POSTER_COPY_W_G * gfx_poster_k(); }
 static int rotuloGrande(int r) {
   if (r < 0 || r >= MAX_FIL) return 0;
-  return larguraDe(fileiras[r].tipo) * escalaEscolhida(r) >= NV_POSTER_COPY_W_G * gfx_poster_k();
+  return rotuloGrandeDe(fileiras[r].tipo, escalaEscolhida(r));
+}
+static float rotuloAlturaDe(TipoFileira t, float e) {
+  if (nuvTitulosPosteres(t)) return ajustes_titulos_cartaz() ? NV_NUV_TIT_H : 0.0f;   // Casa (2026-12-18): one line or none
+  return rotuloGrandeDe(t, e) ? NV_POSTER_COPY_H_G : NV_POSTER_COPY_H;
 }
 static float rotuloAltura(int r) {
-  if (r >= 0 && r < MAX_FIL && nuvTitulosPosteres(fileiras[r].tipo))   // Casa (2026-12-18): one line or none
-    return ajustes_titulos_cartaz() ? NV_NUV_TIT_H : 0.0f;
-  return rotuloGrande(r) ? NV_POSTER_COPY_H_G : NV_POSTER_COPY_H;
+  return r >= 0 && r < MAX_FIL ? rotuloAlturaDe(fileiras[r].tipo, escalaEscolhida(r)) : NV_POSTER_COPY_H;
 }
 static float alturaTotalFil(int r) {
   return alturaFil(r) + (temRotulo(fileiras[r].tipo) && fileiras[r].tipo != FILEIRA_HEROI_DIVIDIDO
@@ -3606,6 +3645,14 @@ static void home_evento_(const SDL_Event *e) {
     //   2. Already in the corner, the first Back only ASKS, for 3 s. Only the second one within the window exits.
     // Casa (2026-12-17): asked on Reddit. Deep inside a row, the first Back goes to the start of the SAME row;
     // only the next one goes to the top. Jumping straight to the highlight lost the place in a long row.
+    // Casa (2026-12-29): Newflix, as on Netflix: from anywhere in the page straight to the bar.
+    if (!focoHero && ajustes_home_newflix()) {
+      const int primeira = primeiraFileiraNavegavel();
+      foco.fileira = primeira >= 0 ? primeira : 0; foco.coluna = foco.colunaLembrada[foco.fileira];
+      focoHero = ajustes_hero_ligado() && cat_n() > 0;
+      pedidoMenu = 1; sairPerguntadoEm = 0;
+      return;
+    }
     if (!focoHero && foco.coluna > 0 && foco.fileira >= 0 && foco.fileira < nFileiras) {
       foco.coluna = 0;
       if (foco.fileira < FOCUS_MAX_FILEIRAS) foco.colunaLembrada[foco.fileira] = 0;
@@ -3736,6 +3783,7 @@ static void home_evento_(const SDL_Event *e) {
   // first. The carousel stays reachable through the right and through the automatic swap.
   // That is why left never hits the edge: column 0 is the door to the menu.
     // Casa (07/12/2026): 2 = asked with LEFT (Nuviofy opens the side panel, app.c).
+    if (foco.coluna == 0 && ajustes_home_newflix()) return;   // Casa (2026-12-29): the menu is up there, on the bar
     if (foco.coluna == 0) { pedidoMenu = 2; return; }
     if (!focus_mover(&foco, -1, 0) && foco.fileira < MAX_FIL)
       anim_borda_bater(&bordaFil[foco.fileira], -NV_BORDA_AMP);
@@ -3774,6 +3822,7 @@ static int assinaturaPrefs(void) {
        | (ajustes_titulos_cartaz() << 18)   // Casa (2026-12-18): as posterLabels above, in the Nuviofy home
        | (ajustes_canais_home() ? 1 << 22 : 0)   // Casa (2026-12-22): the Live TV row
        | (nv_idade_ativa() ? 1 << 23 : 0)   // Casa (2026-12-27): R81
+       | (ajustes_home_newflix() ? 1 << 24 : 0)   // Casa (2026-12-29)
        | (ajustes_cw_opera() ? 1 << 21 : 0);   // Casa (2026-12-19): Continue watching as Opera's changes that row's shape
 }
 
@@ -4759,6 +4808,7 @@ static void home_atualizar_(float dt, Uint32 agora) {
 #ifdef NV_TOUCH_UI
   if (!telefoneui_ativo()) { toqueHomeLimpar(); toqueHeroCancelar(); }
 #endif
+  homePasso = anim_passo(dt, homePassi); if (homePassi < 100) homePassi++;   // Casa (2026-12-28)
   planoTentar(agora);   // Casa (2026-12-27)
   sincronizarFileiras();
   // THE FRIENDS ROW has as many columns as faces (+ "Adicionar"), and this changes without the catalog changing (a new friend
@@ -5150,25 +5200,25 @@ static void home_atualizar_(float dt, Uint32 agora) {
   } else {
     heroEntra = 1.0f;
   }
-  nuvContextoPasso(dt, motionReduzido);
+  nuvContextoPasso(motionReduzido);
   colecaoPasso(dt, agora);
   if (heroDesliza < 1.0f && hcAtiva()) {
     // Casa (2026-12-27): the coherent home: one clock for the highlight and the rows (HC_MS), whichever way the focus went.
-    float d = dt > 1.0f / 30.0f ? 1.0f / 30.0f : dt;
-    if (heroDesejado >= 0) d *= 2.0f;
+    float d = homePasso;
+    if (heroDesejado >= 0) d = homeFretta(d);
     nuvOff = nuvVel = 0.0f;
     heroDesliza = motionReduzido ? 1.0f : heroDesliza + d * (1000.0f / HC_MS);
     if (heroDesliza >= 1.0f) { heroDesliza = 1.0f; heroVertDir = 0; heroAntesAnt = -1; }
   } else if (heroDesliza < 1.0f && heroVertDir != 0) {
     // Casa (2026-12-15): the vertical row change is timed; a long frame only stretches it (capped step), and
     // another title already asked hurries it, like the compact slide below.
-    float d = dt > 1.0f / 30.0f ? 1.0f / 30.0f : dt;
-    if (heroDesejado >= 0) d *= 2.0f;
+    float d = homePasso;
+    if (heroDesejado >= 0) d = homeFretta(d);
     nuvOff = nuvVel = 0.0f;
     heroDesliza = motionReduzido ? 1.0f : heroDesliza + d * (1000.0f / NV_NUV2_VERT_MS);
     if (heroDesliza >= 1.0f || !nuvCartao()) { heroDesliza = 1.0f; heroVertDir = 0; }
   } else if (heroDesliza < 1.0f && nuvCartao() && !homeRetratoTelefone()) {
-    float d = dt > 1.0f / 30.0f ? 1.0f / 30.0f : dt, c = nuvVel + nuvW * nuvOff, e = expf(-nuvW * d);
+    float d = homePasso, c = nuvVel + nuvW * nuvOff, e = expf(-nuvW * d);
     nuvOff = (nuvOff + c * d) * e;
     nuvVel = (nuvVel - nuvW * c * d) * e;
     if (motionReduzido || (fabsf(nuvOff) < 0.0005f && fabsf(nuvVel) < 0.01f)) { nuvOff = nuvVel = 0.0f; heroDesliza = 1.0f; heroAntesAnt = -1; }
@@ -5178,10 +5228,11 @@ static void home_atualizar_(float dt, Uint32 agora) {
     // Casa (2026-12-14): compact styles: a long frame (a texture upload) no longer makes the cards jump,
     // it only makes the slide last a little longer; with another title already asked it hurries up.
     float ms = nuvCompacto() ? NV_NUV2_DESLIZA_MS : NV_HERO_DESLIZA_MS, d = dt;
-    if (nuvCompacto()) { if (d > 1.0f / 30.0f) d = 1.0f / 30.0f; if (heroDesejado >= 0) d *= 2.0f; }
+    if (nuvCompacto()) { d = homePasso; if (heroDesejado >= 0) d = homeFretta(d); }
     heroDesliza = motionReduzido ? 1.0f : heroDesliza + d * (1000.0f / ms);
     if (heroDesliza > 1.0f) heroDesliza = 1.0f;
   }
+  passaggio_quadro(&movHero, agora, heroDesliza >= 1.0f);   // Casa (2026-12-28)
 
   // The automatic focus walk was only there to see the prototype moving with nobody at the controls. With the app navigable it gets in the
   // way: it steals the focus in the middle of any test.
@@ -5228,7 +5279,7 @@ static void home_atualizar_(float dt, Uint32 agora) {
       // quickly never leaves the row trailing several cards behind the focus.
       if (fileiras[r].tipo != FILEIRA_PALCO)
         scrollX[r] = anim_mola2_reduzida(&velX[r], scrollX[r], alvo, dt,
-                                       ajustes_navegacao_horizontal_rapida() ? NV_MOLA2_SCROLL * 2.5f
+                                       ajustes_navegacao_horizontal_rapida() ? 28.75f   // (2.5 times the 11.5 of then)
                                                                               : NV_MOLA2_SCROLL,
                                        motionReduzido);
     }
@@ -5265,7 +5316,7 @@ static void home_atualizar_(float dt, Uint32 agora) {
     if (nuvSubida < 0.0f) nuvSubida = 0.0f;
   }
   if (!hcAtiva()) hcPronto = 0;
-  if (hcAtiva()) { hcPasso(dt, motionReduzido); if (ajustes_home_opera()) operaPasso(dt, motionReduzido, nFileiras); }
+  if (hcAtiva()) { hcPasso(dt, agora, motionReduzido); if (ajustes_home_opera()) operaPasso(dt, motionReduzido, nFileiras); }
   else
   { // Casa (2026-12-18): the tall carousel card pushes the rows down by nuvDesce. The spring keeps its own
     // coordinate (the offset comes off before it runs and goes back after), and the drawing, which reads
@@ -6949,7 +7000,7 @@ static void colecaoAquecer(int r, int c) {
   }
 }
 static void colecaoPasso(float dt, Uint32 agora) {
-  const float k = ajustes_animacoes_reduzidas() ? 1.0f : (dt > 1.0f / 30.0f ? 1.0f / 30.0f : dt) * (1000.0f / NV_NUV2_FADE_MS);
+  const float k = ajustes_animacoes_reduzidas() ? 1.0f : homePasso * (1000.0f / NV_NUV2_FADE_MS);
   const int fr = foco.fileira, cartas = nuvCartao() && !homeRetratoTelefone();
   int quer = -1, sai;
   if (!homeNuv() || layoutHome() != HOME_LAYOUT_MODERNA) {
@@ -6984,6 +7035,7 @@ static void colecaoPasso(float dt, Uint32 agora) {
         const int dir = fr != colFil ? (fr > colFil ? 1 : -1) : foco.coluna >= colCol ? 1 : -1;
         const int perto = colSel >= 0 && fr == colFil && abs(foco.coluna - colCol) == 1;
         if (colSel >= 0 && !ajustes_animacoes_reduzidas()) {
+          if (colOff == 0.0f) { homePassi = 1; homePasso = anim_passo(dt, 0); }   // Casa (2026-12-28): from rest
           colAnt = colSel; colOff += (float)dir; colPasso = dir;
           if (!perto) { colSalto = 1; colVizA = 0.0f; }
         } else if (colA <= 0.0f) {
@@ -6996,7 +7048,7 @@ static void colecaoPasso(float dt, Uint32 agora) {
     }
   }
   if (cartas && colOff != 0.0f) {
-    float d = dt > 1.0f / 30.0f ? 1.0f / 30.0f : dt, c = colVel + NV_NUV2_MOLA_TECLA * colOff, e = expf(-NV_NUV2_MOLA_TECLA * d);
+    float d = homePasso, c = colVel + NV_NUV2_MOLA_TECLA * colOff, e = expf(-NV_NUV2_MOLA_TECLA * d);
     colOff = (colOff + c * d) * e;
     colVel = (colVel - NV_NUV2_MOLA_TECLA * c * d) * e;
     if (fabsf(colOff) < 0.0005f && fabsf(colVel) < 0.01f) { colOff = colVel = 0.0f; colAnt = -1; colSalto = 0; }
@@ -7075,7 +7127,7 @@ static const char *palcoArteOutra(const CatItem *item, const char *centro, const
   for (int i = 0; i < 3; i++) {
     if (!v[i][0] || artehero_mesma_foto(v[i], centro) || (evita && artehero_mesma_foto(v[i], evita)) ||
         artehero_mesma_foto(v[i], item->poster) || artehero_mesma_foto(v[i], arte_por_formato(item, 0)) ||
-        tex_falhou(v[i])) continue;
+        tex_falhou(v[i]) || arte_estampada(v[i])) continue;
     return v[i];
   }
   return NULL;
@@ -7475,6 +7527,7 @@ static void desenhaHero(Uint32 agora, float saida) {
         nuvCtxFil = nuvDesFil; nuvCtxCol = nuvDesCol;
         if (vert) { nuvSaltoA = 1.0f; nuvVizA = 0.0f; heroAntesAnt = -1; nuvAntesD = 0.0f; }
       }
+      if (heroDesliza >= 1.0f && !(hcAtiva() && hcT < 1.0f)) homePassi = 0;   // Casa (2026-12-28): from rest
       heroAnterior = heroAtual;
       heroAtual = heroDesejado;
       heroDesejado = -1;
@@ -7501,6 +7554,9 @@ static void desenhaHero(Uint32 agora, float saida) {
         heroSai = (motionReduzido || !arteD) ? 0.0f : 1.0f;
         heroEntra = (motionReduzido || !arteD) ? 1.0f : 0.0f;
       }
+      if (heroDesliza < 1.0f)   // Casa (2026-12-28)
+        passaggio_comeca(&movHero, "home-evidenza", hcAtiva() ? HC_MS : vert ? NV_NUV2_VERT_MS : nuvCard ? 10200.0f / nuvW :
+                         nuvCompacto() ? NV_NUV2_DESLIZA_MS : NV_HERO_DESLIZA_MS, SDL_GetTicks());
       heroDirDesejado = heroDirVDesejado = 0;
       heroTrocaEm = SDL_GetTicks() + heroIntervaloMs();
     }
@@ -8098,12 +8154,13 @@ static const char *arteColecao(int r, int c) {
 // Casa (2026-12-22): the Live TV row (R52): same growth and white ring as the collections; canaisfil draws the card.
 static void desenhaCanais(int r, float y, Uint32 agora) {
   const float w = larguraFil(r), h = alturaFil(r);
+  const int pilula = ajustes_canais_compactos();   // Casa (2026-12-29)
   for (int c = 0; c < fileiras[r].n; c++) {
     const float x0 = homeFileiraX(r, c);
     if (x0 + w < 0 || x0 > NV_TELA_W) continue;
     const float f = animFoco[r][c], esc = 1.0f + escalaDe(FILEIRA_CANAIS) * f;
     const GfxRect card = { x0 - w * (esc - 1.0f) * 0.5f, y - h * (esc - 1.0f) * 0.5f, w * esc, h * esc };
-    const float raio = raioDe(card.w, card.h), menor = card.w < card.h ? card.w : card.h;
+    const float raio = pilula ? 0.5f : raioDe(card.w, card.h), menor = card.w < card.h ? card.w : card.h;
     alvoCard(card.x, card.y, card.w, card.h, r, c);
     if (f > 0.01f && ajustes_borda_foco()) {
       float ar = 1.0f, ag = 1.0f, ab = 1.0f;
@@ -8111,7 +8168,8 @@ static void desenhaCanais(int r, float y, Uint32 agora) {
       gfx_cor((GfxRect){ card.x - NV_ANEL_FOCO, card.y - NV_ANEL_FOCO, card.w + 2 * NV_ANEL_FOCO, card.h + 2 * NV_ANEL_FOCO },
               (raio * menor + NV_ANEL_FOCO) / (menor + 2 * NV_ANEL_FOCO), ar, ag, ab, f);
     }
-    canaisfil_cartao(c, card, raio, agora);
+    if (pilula) canaisfil_pilula(c, card, agora);
+    else canaisfil_cartao(c, card, raio, agora);
   }
 }
 static void desenhaAtalhos(int r, float y) {
@@ -8460,6 +8518,7 @@ static int filaAceitaTrailer(int r) {
 // video); once the highlight has left the screen there is only the card.
 static int trailerNoCartao(int posterSetting) {
   if (focoHero || !posterSetting) return 0;
+  if (ajustes_home_newflix()) return 1;   // Casa (2026-12-29): the billboard is off the screen by then
   if (!hcAtiva()) return posterSetting == AJ_TRAILER_CARTAZ_CARD;
   if (hcSoRighe()) return 1;
   return posterSetting == AJ_TRAILER_CARTAZ_CARD && hcFoco() == AJ_FOCO_LARGA && filaAceitaTrailer(foco.fileira);
@@ -10522,11 +10581,14 @@ static void operaCwInfo(const CatItem *ci, float x, float y, float wMax, float a
 }
 
 // Register cached horizontal slices before draw can admit new requests.
+static void nfxResidencia(int r);
+static int nfxAtiva(void);
 static void homeResidencia(void) {
   tex_residencia_inicio(foco.fileira);
   for (int r = 0; r < nFileiras; r++) {
     TipoFileira tipo = fileiras[r].tipo;
     if (tipo == FILEIRA_SOCIAL || fileiraEhCanal(&fileiras[r])) continue;
+    if (nfxAtiva()) { nfxResidencia(r); continue; }   // Casa (2026-12-29)
     float lw = larguraFil(r);
     int deitado = editorial(tipo) || tipo == FILEIRA_LARGA || tipo == FILEIRA_HEROI ||
       (tipo != FILEIRA_TOP10_NUM && tipo != FILEIRA_TOP10 && tipo != FILEIRA_CONTINUE &&
@@ -10617,7 +10679,10 @@ static void desenhaAnelPressao(GfxRect q, float raioPx, float corte) {
 static float homeUnidade(void);
 #include "home_ctx.inc"
 
+#include "home_newflix.inc"   // Casa (2026-12-29)
+
 static void home_desenhar_(Uint32 agora) {
+  if (nfxAtiva()) { nfxDesenhar(agora); return; }   // Casa (2026-12-29)
   homeResidencia();
   // Do not keep pointers to the catalogue of another frame/profile when no title screen publishes an item (folder, social or empty state).
   temItemFoco = 0;
@@ -11680,14 +11745,17 @@ void home_abrir_sessao(void) {
 
 // TEXT AND COMPONENT SCALE (escala.h): the home measures and draws in the real virtual screen / text; only the posters return to real size (gfx_poster_k). The public entries turn the layer on. The focus rectangles are always in pixels of the real screen (home.h), including while another layer is being drawn.
 static float homeUnidade(void) { return gfx_escala_txt(); }
-// Casa (2026-12-17): A HELD ARROW MOVES ONE STEP EVERY 200 MS, ALWAYS. The remote repeats a held key every
+// Casa (2026-12-17): A HELD ARROW MOVES AT A STEADY PACE, ALWAYS. The remote repeats a held key every
 // ~50 ms on the Mi Box, faster than the row's spring and the hero can follow: the focus ran several cards
-// ahead of what was on screen and stopped somewhere unexpected. With a steady 200 ms step the eye can track
+// ahead of what was on screen and stopped somewhere unexpected. With a steady step the eye can track
 // each card. Only repeats are paced (the same arrow again with no key-up in between, or SDL's repeat flag):
 // separate presses go through at any speed. "Fast navigation" (AJ_NAV_RAPIDA) is a choice made for remotes
 // that repeat slowly, so with it on nothing is paced. Behaviour learned from Debrid Stream (studied with the
 // author's permission), code our own.
-#define HOME_REPETE_MS 200u
+// Casa (2026-12-29): 130 ms, it was 200. The row trails a steady run by 2 / (w * step) cards: with the spring of now (17)
+// that is 0.90 of a card at 130 ms, the same as the 0.87 of before (11.5 at 200 ms). So the eye follows as well as it did, in
+// two thirds of the time.
+#define HOME_REPETE_MS 130u
 static int homeRepeticaoCedo(const SDL_Event *e) {
   static SDL_Keycode tecla;
   static Uint32 ultima;
@@ -11701,10 +11769,10 @@ static int homeRepeticaoCedo(const SDL_Event *e) {
   {
     Uint32 agora = SDL_GetTicks();
     int segurada = e->key.repeat || (k == tecla && !solta);
-    // A key-up lost by the firmware costs at most one press inside the 200 ms window, never more.
+    // A key-up lost by the firmware costs at most one press inside that window, never more.
     if (segurada && agora - ultima < HOME_REPETE_MS) return 1;
     // The next step is counted from the planned instant, not from the event that let it through: the remote's
-    // ~50 ms grid would otherwise stretch each step to 200-250 ms and the pace would wobble.
+    // ~50 ms grid would otherwise stretch each step to 150 ms and the pace would wobble.
     ultima = segurada && agora - ultima < 2u * HOME_REPETE_MS ? ultima + HOME_REPETE_MS : agora;
     tecla = k; solta = 0;
   }
@@ -11714,7 +11782,12 @@ void home_evento(const SDL_Event *e) {
   if (homeRepeticaoCedo(e)) return;
   TXT_INI(); home_evento_(e); TXT_FIM();
 }
-void home_atualizar(float dt, Uint32 agora) { TXT_INI(); home_atualizar_(dt, agora); TXT_FIM(); }
+void home_atualizar(float dt, Uint32 agora) {
+  TXT_INI(); home_atualizar_(dt, agora);
+  if (nfxAtiva()) nfxAtualizar(dt, agora);   // Casa (2026-12-29)
+  else nfx.pronto = 0;
+  TXT_FIM();
+}
 // heroArteRect is layer px: the trailer step runs in the same layer (#205).
 void home_trailer_passo(int topo, float dt, Uint32 agora) { TXT_INI(); home_trailer_passo_(topo, dt, agora); TXT_FIM(); }
 void home_desenhar(Uint32 agora) { TXT_INI(); home_desenhar_(agora); TXT_FIM(); }

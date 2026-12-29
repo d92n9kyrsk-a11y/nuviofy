@@ -74,6 +74,8 @@ int  menu_escolheu(void);
 // 1 while the bar owns the D-pad. Becomes 0 at the moment of the choice, while the exit animation
 // is still running: that is the signal the content should use to respond to the keys again,
 // otherwise the D-pad stays dead during the retraction.
+// Casa (2026-12-29): on the top bar OK keeps it at 1, the selection stays on the entry just chosen; DOWN goes into the
+// page (Back too). Side panels, click and tap still close at the choice.
 int  menu_aberto(void);
 int  menu_lateral_aberto(void);   // Casa (2026-12-11)
 // 1 while there is still pixel to draw (includes the exit). Lets the loop decide whether to call
@@ -132,6 +134,7 @@ typedef struct {
   int n, cortado, busca[MENU_TOPO_MAX];
   float y, h, x[MENU_TOPO_MAX], w[MENU_TOPO_MAX], foco[MENU_TOPO_MAX];
   float trilha[4], avatar[4], sel[3], foc[3];
+  int lente;   // Casa (2026-12-29): the pill the glass lens is on or goes to, -1 = none
 } MenuTopoGeo;
 void menu_topo_geo(MenuTopoGeo *g);
 
@@ -171,6 +174,7 @@ int   menu_topo_direita(float *xd);   // Casa (2026-12-19): right edge of the to
 // left edge of the profile circle while the bar is on screen: the clock stands to its left, else in the corner.
 float menu_topo_altura(void);
 int   menu_topo_perfil(float *x);
+float menu_topo_centro(void);   // Casa (2026-12-29): centre line of the top bar, REAL px (62; 70 in Newflix)
 // 1 in the Dinamica layout: the pill says the section name, so the menu screens (Explorar, Busca,
 // Biblioteca, Agenda, Perfil, Ajustes) do NOT draw their own large title: it would be duplicated
 // behind it.

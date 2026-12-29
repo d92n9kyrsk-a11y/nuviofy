@@ -20,6 +20,10 @@
 #include "idiomacod.h"
 #include "linguas.h"
 #include "trailerbusca.h"
+#ifdef __ANDROID__
+#include "android.h"      // Casa (2026-12-29): GitHub #40
+#include "retornoapp.h"
+#endif
 extern void cat_historico_definir_id(const char *imdb, const char *tipo, int visto);
 #include <pthread.h>
 #include <stdint.h>
@@ -2382,7 +2386,7 @@ void extras_trailer_abrir(int i) {
   printf("[extras] youtube externo indisponivel no VIDAA\n");
   fflush(stdout);
 #elif defined(__EMSCRIPTEN__) || defined(NV_TPK) || defined(NV_ANDROID)
-  // SAMSUNG (and Android, for now; TODO Intent ACTION_VIEW): NOW OPENS NOTHING (#136). In the wgt, window.open replaced the app's own page with youtube.com/watch: the video played, but "Voltar" no longer had Nuvio to return to. The Samsung trailer plays inside the app (detail.c, SEC_TRAILERS); reaching this point is a defect of the caller, and it stays on record.
+  // SAMSUNG (and Android, which uses extras_trailer_fora): NOW OPENS NOTHING (#136). In the wgt, window.open replaced the app's own page with youtube.com/watch: the video played, but "Voltar" no longer had Nuvio to return to. The Samsung trailer plays inside the app (detail.c, SEC_TRAILERS); reaching this point is a defect of the caller, and it stays on record.
   printf("[trailer] extras_trailer_abrir na Samsung ignorado (%s)\n", url);
   fflush(stdout);
 #elif defined(NV_LINUX_DESKTOP)
@@ -2399,6 +2403,25 @@ void extras_trailer_abrir(int i) {
     "'{\"id\":\"com.webos.app.browser\",\"params\":{\"target\":\"%s\"}}'",
     url);
   system(cmd);
+#endif
+}
+
+int extras_trailer_fora(int i, const char *imdb) {
+#ifdef __ANDROID__
+  char url[128];
+  int k;
+  // The very one asked for: "removed" (trailerytb.c) also covers the videos YouTube only refuses to this app.
+  if (!extras_trailer_yt(i)[0]) return 0;
+  snprintf(url, sizeof url, "https://www.youtube.com/watch?v=%s", extras_trailer_yt(i));
+  retorno_marcar("YouTube", imdb);   // Android may kill Nuviofy meanwhile (retornoapp.h)
+  k = android_abrir_ligacao(url);
+  if (!k) retorno_voltou();
+  printf("[trailer] %s %s\n", url, k ? "handed to the TV's app" : "refused: no app opens it");
+  fflush(stdout);
+  return k;
+#else
+  (void)i; (void)imdb;
+  return 0;
 #endif
 }
 

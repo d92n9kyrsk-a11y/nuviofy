@@ -57,7 +57,7 @@
 #define EVU_K_NUM      9.0f
 
 typedef struct {
-  char titulo[160], sub[160], addon[64], resolucao[48], tvHz[40], codecHdr[64], taxa[24], audio[96], legenda[64];
+  char titulo[160], sub[160], addon[64], resolucao[48], tvHz[40], codecHdr[64], taxa[24], audio[128], legenda[96];
   char decoder[64];   // Casa (2026-12-21): R57, empty = the row is not drawn
   int plataforma;
 } EvTela;
@@ -404,7 +404,7 @@ static void montarTela(int taxaKbps) {
     const VideoFaixa *fl = video_legenda(video_legenda_atual());
     if (fa) {
       char cc[40] = "";
-      audioinfo_texto(fa->codec, fa->canais, strstr(fa->rotulo, "Atmos") != NULL, cc, sizeof cc);
+      audioinfo_texto_curto(fa->codec, fa->canais, strstr(fa->rotulo, "Atmos") != NULL, cc, sizeof cc);
       { const char *lg = fa->idioma[0] ? i18n(ling_nome(fa->idioma)) : "";
         snprintf(tela.audio, sizeof tela.audio, "%s%s%s", cc, cc[0] && lg[0] ? " · " : "", lg); }
     }

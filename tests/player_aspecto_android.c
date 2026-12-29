@@ -1,7 +1,7 @@
 // ASPECT ON ANDROID (TCL, #aspvolta): each mode has to reach the backend
 // with its own destination/crop. The regression of this round was not here,
 // it was Kotlin vetoing the recreation of the surface on DV, but the player is the layer that the whole
-// history (81d2152b2, 22f939517, ea7b6f1b1) broke most often, so its contract is measured here: eight modes, distinct rectangles, including with the statistics panel open and after
+// history (81d2152b2, 22f939517, ea7b6f1b1) broke most often, so its contract is measured here: nine modes, distinct rectangles, including with the statistics panel open and after
 // the surface is reborn (the Android backend's dedupe resets on every abrirSessao,
 // and the core has to resend without assuming the rectangle delivered before).
 //
@@ -17,11 +17,13 @@
 #include "estatvivoui.h"
 #include <assert.h>
 int video_quadro_visto(void) { return video_pronto(); }
+void extplayer_uma_vez(int ask) { (void)ask; }   // Casa (2026-12-28)
 int extplayer_tentar(const char *url, const char *title, int anime, void (*internal)(const char *), void (*exit_player)(void)) {
   (void)url; (void)title; (void)anime; (void)internal; (void)exit_player; return 0;
 }
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int ativo, pronto, tocando;
@@ -117,11 +119,12 @@ int main(void) {
     assinatura(sig);
     if (!igual(sig, ult)) { trocas++; memcpy(ult, sig, sizeof sig); }
   }
-  assert(trocas >= 5);   // oito modos, varios visivelmente distintos neste 2.39:1
+  assert(trocas >= 5);   // nove modos, varios visivelmente distintos neste 2.39:1
   puts("ok cada modo manda retangulo/crop proprio");
 
   // STATISTICS PANEL OPEN: the aspect change keeps reaching the backend (the panel is a drawing layer, not a window).
   estatvivo_abrir();
+  player_aspecto_definir(PLR_ASP_ORIGINAL); quadro(2);   // wherever the turn above stopped
   { int antes = fntN, a[8] = {0}, b[8] = {0};
     assinatura(a);
     player_aspecto_definir(PLR_ASP_CROP); quadro(2); assinatura(b);
@@ -140,6 +143,28 @@ int main(void) {
     player_aspecto_definir(PLR_ASP_ZOOM_CINEMA); quadro(2); assinatura(b);
     assert(igual(a, b)); }
   puts("ok modo reaplicado reenvia o mesmo retangulo (superficie nova)");
+
+  // ZOOM 10% (Reddit, Waste_Lobster2877): the whole picture one tenth larger, thin bars still there on a 2.39:1. It is not
+  // "Slight zoom", which first fills the screen. The number each mode is saved with stays the one people have on their TV.
+  assert(PLR_ASP_CROP == 1 && PLR_ASP_ESTICAR == 2 && PLR_ASP_ZOOM_LEVE == 3 && PLR_ASP_ZOOM_CINEMA == 4 &&
+         PLR_ASP_ZOOM_ULTRA == 5 && PLR_ASP_FIT_ALTURA == 6 && PLR_ASP_FIT_LARGURA == 7 && PLR_ASP_ZOOM_10 == 8);
+  assert(!strcmp(player_aspecto_rotulo(PLR_ASP_ZOOM_10), "Zoom 10%"));
+  { int a[8] = {0}, b[8] = {0};
+    player_aspecto_definir(PLR_ASP_ORIGINAL); quadro(2); assinatura(a);
+    player_aspecto_definir(PLR_ASP_ZOOM_10); quadro(2); assinatura(b);
+    assert(a[2] == 3840 && b[3] == 1606 && b[4] == 0 && b[6] == 1920);
+    assert(abs(b[7] * 10 - a[7] * 11) <= 20 && b[5] > 0);   // a tenth taller, still bars above and below
+    assert(abs(b[2] * 11 - 38400) <= 40 && abs(b[0] * 2 + b[2] - 3840) <= 4); }   // cut evenly on the two sides
+  puts("ok Zoom 10% amplia um decimo e deixa as faixas finas");
+  // In the player it comes before "Slight zoom", and one turn of the button still goes through every mode.
+  { int visto[PLR_ASP_N] = {0}, i;
+    player_aspecto_definir(PLR_ASP_ESTICAR);
+    player_aspecto_ciclar(); assert(player_aspecto() == PLR_ASP_ZOOM_10);
+    player_aspecto_ciclar(); assert(player_aspecto() == PLR_ASP_ZOOM_LEVE);
+    for (i = 0; i < PLR_ASP_N; i++) { player_aspecto_ciclar(); assert(!visto[player_aspecto()]++); }
+    assert(player_aspecto() == PLR_ASP_ZOOM_LEVE);
+    player_aspecto_definir(PLR_ASP_FIT_LARGURA); player_aspecto_ciclar(); assert(player_aspecto() == PLR_ASP_ORIGINAL); }
+  puts("ok o botao Proporcao passa por todos os modos");
 
   player_encerrar();
   puts("player_aspecto_android: modos distintos, painel aberto e reenvio ok");

@@ -11,6 +11,7 @@ int video_tocar_retomada(const char *u, double s, double p) { (void)u; (void)s; 
 int video_retomada_inicial_estado(void) { return -1; }
 int video_superficie_estavel(void) { return 1; }
 void video_retida(int on) { (void)on; }
+int video_legenda_fonte(const char *n, const char *r, const char *b) { (void)n; (void)r; (void)b; return 1; }
 void video_definir_duracao_prevista(double s) { (void)s; }
 int video_precarregar(const char *u, const char *h, double s, double p, int b, int m, unsigned t, const char *a, int k) {
   (void)u; (void)h; (void)s; (void)p; (void)b; (void)m; (void)t; (void)a; (void)k; return 0;
@@ -22,6 +23,7 @@ int video_precarregar_estado(unsigned t) { (void)t; return 0; }
 void video_precarregar_cancelar(unsigned t) { (void)t; }
 void video_precarregar_adotar(unsigned t) { (void)t; }
 int video_quadro_visto(void) { return 0; }
+void extplayer_uma_vez(int ask) { (void)ask; }   // Casa (2026-12-28)
 int extplayer_tentar(const char *u, const char *t, int a, void (*in)(const char *), void (*sai)(void)) {
   (void)u; (void)t; (void)a; (void)in; (void)sai; return 0;
 }

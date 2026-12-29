@@ -17,6 +17,7 @@ void detail_abrir(const HomeItem *item);
 // leaves the title's page.
 void detail_mostrar_pessoa(long tmdb, const char *nome, const char *foto);
 int  detail_aberto(void);
+int  detail_saindo(void);   // Casa (2026-12-29): Back was pressed and the page is still folding up: the keys are for what is under it
 const char *detail_transicao(void);   // "sobe", "desce" ou "-" ([quadro])
 // Ano solto do campo `meta` ("2025 · 1 h 54 min" -> "2025" e "1 h 54 min").
 void partirMeta(const char *meta, char *ano, size_t na, char *resto, size_t nr);
@@ -67,9 +68,15 @@ void detail_pedir_reproduzir(void);   // arma o pedido (OK no card de retomada)
 void detail_pedir_trailer(void);
 // Casa (2026-12-27): R82: the next opening keeps the trailer that Home is playing for that same title, full screen; Back then leaves the page.
 void detail_ampliar_trailer_ao_abrir(void);
+// Casa (2026-12-29): which file Play will open for `alvo` (the id of the streams, as cat_id_stream writes it), told by app.c.
+enum { DET_FONTE_NADA, DET_FONTE_BUSCA, DET_FONTE_NOME, DET_FONTE_SEM };   // nothing to say; still looking; its name; no source
+void detail_fonte_do_play(const char *alvo, int estado, const char *nome);
 void detail_ampliar_trailer_esquecer(void);   // the opening did not happen: the request must not reach the next one
 // Casa (2026-12-22): R50, opens the source sheet of this page for episode t/e (0/0 = the film, or the page's own episode).
 void detail_pedir_fontes(int t, int e);
+// Casa (2026-12-29): "Play" of the held-OK menu, asked right after opening. The page plays what its own Play button would,
+// as soon as it knows which episode that is; any key, closing the page or 15 s without episodes give it up.
+void detail_pedir_tocar(void);
 
 // Index of the title the screen asked to OPEN in place of the current one, or -1. It consumes the
 // request. It is born from two places: a credit in an actor's filmography and an item in the

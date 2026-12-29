@@ -20,8 +20,9 @@ enum { FL_C_FALHOU, FL_C_FORMATO, FL_C_OUTRO, FL_C_AMOSTRA, FL_C_PESADA, FL_C_CA
        FL_C_SEM_HDR, FL_C_DV5, FL_C_ESTEREO, FL_C_POUCOS, FL_C_N };
 // What it has more than the others, for the titles and the notes.
 enum { FL_P_ESTENDIDA, FL_P_IMAX, FL_P_LEG, FL_P_N };
-// Its weight on this connection: not measured, no size (or length of the film), it fits, too heavy.
-enum { FL_R_MEDIR, FL_R_SEM_PESO, FL_R_CABE, FL_R_PESADA };
+// How it will play on this connection: nothing is known (no measure, no weight, no length: then nothing is said), smoothly,
+// with a stop now and then, too heavy.
+enum { FL_R_NADA, FL_R_CABE, FL_R_JUSTA, FL_R_PESADA };
 // Its Dolby Vision: none, some (profile not said), profile 5 (nothing else inside), profile 8 (HDR10 inside).
 enum { FL_DV_NAO, FL_DV_SIM, FL_DV_5, FL_DV_8 };
 #define FL_BIT(b) (1u << (b))
@@ -43,7 +44,7 @@ typedef struct {
   unsigned char qual, audio; // FL_Q_*, FL_A_*
   unsigned char hdr, dv;     // any HDR or Dolby Vision, 1080p included; FL_DV_*
   unsigned char hdr10p;      // HDR10+
-  unsigned char rede, carga; // FL_R_*; share of what the connection holds, 0..100 (100 = too heavy from here on)
+  unsigned char rede;        // FL_R_*
   signed char origem, codec; // choice of fontefiltro.c (BluRay, WEB-DL...; AV1, HEVC...), -1 = not said
   unsigned char ja, mp4;     // starts at once; MP4 container
   unsigned char incerta;     // preferred language set, and this one neither has it nor surely lacks it
@@ -104,14 +105,21 @@ enum { FL_TV_FORMATO, FL_TV_DV5, FL_TV_SEM_HDR, FL_TV_DV, FL_TV_DV_EM_HDR, FL_TV
        FL_TV_HDR_TALVEZ, FL_TV_SDR, FL_TV_SDR_QUIS, FL_TV_N };
 enum { FL_L_PREF, FL_L_PRIMEIRA, FL_L_OUTRA, FL_L_OUTRAS, FL_L_NADA };          // the preferred one; the first declared...
 enum { FL_I_FALHOU, FL_I_BAIXAR, FL_I_POUCOS, FL_I_JA, FL_I_NADA };
-// The labels of the TV: the version has it and the TV shows it; the TV has it, the version does not; the TV does not
-// have it; not known.
-enum { FL_E_SIM, FL_E_SO_TV, FL_E_NAO, FL_E_TALVEZ };
+// The labels say what one will SEE with this version (Casa 2026-12-29: an outline for "the TV has it, the version does not"
+// looked switched on, and a line across for "the TV does not have it" on a version without it said nothing): it has it and
+// the TV shows it; it does not have it, whatever the TV; it has it and the TV cannot show it; not known.
+enum { FL_E_SIM, FL_E_SEM, FL_E_NAO, FL_E_TALVEZ };
 typedef struct {
   unsigned char sinal[4];              // FL_S_* of connection, TV, language, start
   unsigned char tv, lingua, inicio;    // FL_TV_*, FL_L_*, FL_I_*
   unsigned char etq[3];                // FL_E_* of resolution, HDR, Dolby Vision
 } FlQuadro;
+// Casa (2026-12-29): what a file of `bytes` that lasts `seg` seconds asks of the line, in kbps; 0 = more than any video of that quality
+// weighs (a whole season behind one episode).
+int fl_pede(double bytes, double seg, int qual);
+// How it plays: `pede` kbps on average against `uteis`, what the line surely holds (75 % of what was measured). `minimo`: the
+// line is at least that, so only the good news counts. `quase`: the length is an estimate, the limits are stricter.
+int fl_rede(double pede, double uteis, int minimo, int quase);
 // What the TV makes of it. telaHdr, telaDv: 1 yes, 0 surely not, -1 the TV did not say (an empty list is not a "no").
 // `semHdr`: the person asked for versions without HDR.
 int fl_tv(const FlVoz *v, int telaHdr, int telaDv, int semHdr);

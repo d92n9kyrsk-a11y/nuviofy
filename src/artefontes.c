@@ -93,11 +93,25 @@ static int linguaDe(const char *el, const char *fim, char *iso, size_t n) {
   return iso[0] != 0;
 }
 
-int af_tmdb_fundo_padrao(const char *corpo, const char *base, const char *raiz,
+int af_lingua_grau(const char *iso, const char *pais, const char *lingua) {
+  if (!iso || !lingua || !lingua[0] || strncmp(iso, lingua, 2) || strlen(iso) != 2) return -1;
+  if (lingua[2] != '-') return 0;
+  { int pt = !strcmp(iso, "pt");
+    if (!pais || !pais[0]) return pt ? 1 : 0;
+    if (!strcmp(pais, lingua + 3)) return 0;
+    return pt ? -1 : 2; }
+}
+static int grauDe(const char *el, const char *fim, const char *iso, const char *lingua) {
+  char pais[8] = "";
+  js_texto(el, fim, "iso_3166_1", pais, sizeof pais);
+  return af_lingua_grau(iso, pais, lingua);
+}
+
+int af_tmdb_fundo_padrao(const char *corpo, const char *lingua, const char *raiz,
                          char *out, size_t n) {
   const char *el;
-  char melhor[2][160] = { "", "" };
-  double nota[2] = { -1.0, -1.0 }, votos[2] = { -1.0, -1.0 };
+  char melhor[4][160] = { "", "", "", "" };   // the three grades of the language, then no language
+  double nota[4] = { -1.0, -1.0, -1.0, -1.0 }, votos[4] = { -1.0, -1.0, -1.0, -1.0 };
   int temLista = 0;
   if (!out || !n) return 0;
   out[0] = 0;
@@ -109,9 +123,8 @@ int af_tmdb_fundo_padrao(const char *corpo, const char *base, const char *raiz,
     double nt, vt;
     temLista = 1;
     if (!js_texto(el, fim, "file_path", caminho, sizeof caminho) || caminho[0] != '/') continue;
-    if (!linguaDe(el, fim, iso, sizeof iso)) k = 1;
-    else if (base && base[0] && !strncmp(iso, base, 2) && !iso[2]) k = 0;
-    else continue;
+    if (!linguaDe(el, fim, iso, sizeof iso)) k = 3;
+    else if ((k = grauDe(el, fim, iso, lingua)) < 0) continue;
     if (raiz && !strcmp(caminho, raiz)) { snprintf(out, n, "%s", raiz); return 1; }
     nt = js_num(el, fim, "vote_average", 0.0);
     vt = js_num(el, fim, "vote_count", 0.0);
@@ -122,15 +135,15 @@ int af_tmdb_fundo_padrao(const char *corpo, const char *base, const char *raiz,
   }
   // Without the list there is no way to judge: the root one stays.
   if (!temLista) { if (raiz && raiz[0] == '/') { snprintf(out, n, "%s", raiz); return 1; } return 0; }
-  if (melhor[0][0]) { snprintf(out, n, "%s", melhor[0]); return 1; }
-  if (melhor[1][0]) { snprintf(out, n, "%s", melhor[1]); return 1; }
+  { int k;
+    for (k = 0; k < 4; k++) if (melhor[k][0]) { snprintf(out, n, "%s", melhor[k]); return 1; } }
   return 0;
 }
 
-int af_tmdb_logo(const char *corpo, const char *base, char *fp, size_t n,
+int af_tmdb_logo(const char *corpo, const char *lingua, char *fp, size_t n,
                  char *iso, size_t ni) {
   const char *el;
-  char achado[3][160] = { "", "", "" };
+  char achado[5][160] = { "", "", "", "", "" };   // the three grades of the language, English, no language
   int k;
   if (fp && n) fp[0] = 0;
   if (iso && ni) iso[0] = 0;
@@ -142,17 +155,19 @@ int af_tmdb_logo(const char *corpo, const char *base, char *fp, size_t n,
     if (!js_texto(el, fim, "file_path", caminho, sizeof caminho) || caminho[0] != '/') continue;
     L = strlen(caminho);
     if (L > 4 && !strcmp(caminho + L - 4, ".svg")) continue;   // nao decodifica
-    if (!linguaDe(el, fim, l, sizeof l)) k = 2;
-    else if (base && base[0] && !strncmp(l, base, 2) && !l[2]) k = 0;
-    else if (!strcmp(l, "en")) k = 1;
-    else continue;
+    if (!linguaDe(el, fim, l, sizeof l)) k = 4;
+    else if ((k = grauDe(el, fim, l, lingua)) < 0) {
+      if (strcmp(l, "en")) continue;
+      k = 3;
+    }
     // The list comes from the most voted to the least: the first of each class stays.
     if (!achado[k][0]) snprintf(achado[k], sizeof achado[k], "%s", caminho);
   }
-  for (k = 0; k < 3; k++)
+  for (k = 0; k < 5; k++)
     if (achado[k][0]) {
       snprintf(fp, n, "%s", achado[k]);
-      if (iso && ni) snprintf(iso, ni, "%s", k == 0 ? base : k == 1 ? "en" : "und");
+      if (iso && ni) snprintf(iso, ni, "%.3s", k == 4 ? "und" : k == 3 ? "en" : lingua);
+      if (iso && ni > 2 && k < 3) iso[2] = 0;
       return 1;
     }
   return 0;

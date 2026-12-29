@@ -101,7 +101,7 @@ int syncprog_puxar_sessao(int perfil, uint64_t sessao) {
     const char *f = js_fim(p);
     ProgRegistro *d = &novo[k];
     double pos, dur;
-    char id[40];
+    char id[PROG_ID_TAM + 16];   // with ":season:episode"
     if (!js_texto(p, f, "content_id", id, sizeof id) || !id[0]) continue;
     // The web accepts position_ms/duration_ms and position/duration; the first ones win
     // when they exist, because in this RPC the seconds already come in milliseconds, and

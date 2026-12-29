@@ -51,7 +51,8 @@ typedef enum {
   SELOS_ERR_JSON,      // not JSON, or does not have the shape of a pack
   SELOS_ERR_VAZIO,     // pack JSON, but no valid filter
   SELOS_ERR_LIMITE,    // ja ha 3 pacotes
-  SELOS_ERR_DUPLICADO  // the account already has a pack with this URL
+  SELOS_ERR_DUPLICADO, // the account already has a pack with this URL
+  SELOS_ERR_DISCO      // Casa (2026-12-28): B81, it works until the app closes, but it could not be written
 } SelosResultado;
 
 // Reloads from disk if the profile changed. Called on its own by the functions below.

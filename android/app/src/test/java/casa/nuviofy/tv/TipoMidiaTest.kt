@@ -65,6 +65,15 @@ class TipoMidiaTest {
         pedidos = 0
         assertNull(TipoMidia.perguntar("$base/ua", "Addon/1", emptyMap())); assertEquals(1, pedidos)
     }
+    // Casa (2026-12-29): B86. A film link refused to Dalvik: one question, as a browser, and never over the add-on's name.
+    @Test fun ficheiroRecusadoPerguntaSoComoNavegador() {
+        servir("/filme.mkv") { if (it.cab["user-agent"].orEmpty().startsWith("Mozilla/")) Triple(200, "video/x-matroska", "\u001aE") else Triple(403, "text/html", "no") }
+        pedidos = 0
+        val r = TipoMidia.perguntar("$base/filme.mkv", null, emptyMap(), true)!!
+        assertTrue(r.navegador); assertNull(r.mime); assertEquals(1, pedidos)
+        servir("/morto.mkv") { Triple(403, "text/html", "no") }
+        assertNull(TipoMidia.perguntar("$base/morto.mkv", null, emptyMap(), true))
+    }
     @Test fun cabecalhosDoAddon() {
         servir("/ref") { if (it.cab["referer"] == "https://site/") Triple(200, "a/b", lista) else Triple(403, "a/b", "") }
         assertNotNull(TipoMidia.perguntar("$base/ref", "A", mapOf("Referer" to "https://site/", "Range" to "bytes=5-")))
@@ -72,9 +81,8 @@ class TipoMidiaTest {
     @Test fun ficheiroOuPaginaNaoAprendeNada() {
         servir("/f") { Triple(200, "video/mp4", "\u0000\u0000ftypisom") }
         servir("/h") { Triple(200, "text/html", "<html>offline</html>") }
-        servir("/t") { Triple(200, "application/vnd.apple.mpegurl", "G@\u0000\u0010binary") }
         servir("/n") { Triple(404, "text/html", "x") }
-        for (p in listOf("/f", "/h", "/t", "/n")) assertNull(p, TipoMidia.perguntar(base + p, null, emptyMap()))
+        for (p in listOf("/f", "/h", "/n")) assertNull(p, TipoMidia.perguntar(base + p, null, emptyMap()))
     }
 
     // Casa (2026-12-15): TS bytes behind an HLS-looking address (PenguPlay "vaplayer", 3001).

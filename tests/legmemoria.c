@@ -80,7 +80,8 @@ int xtream_url_limitada(const char *u) { (void)u; return 0; }
 const char *legenda_idioma(const char *idioma, const char *arquivo) { (void)arquivo; return idioma; }
 #endif
 const Legenda *addons_legenda(int i) { return i >= 0 && i < nAdds ? &adds[i] : NULL; }
-int addons_legendas_prontas(void) { return 1; }
+static int addProntas = 1;   // Casa (2026-12-29): tests/legenda_sola.c turns it off
+int addons_legendas_prontas(void) { return addProntas; }
 int addons_legendas_copiar(Legenda *v, int max, unsigned *a, int *b) {
   int i; (void)a; (void)b;
   for (i = 0; i < nAdds && i < max; i++) v[i] = adds[i];

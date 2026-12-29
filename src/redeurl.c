@@ -152,15 +152,26 @@ const char *rede_url_log(const char *url, char *dst, unsigned tam) {
   RL_POE(a, fimHost - a);
   chaveNoCaminho = rl_hostChaveNoCaminho(a, (unsigned)(fimHost - a));
   p = fimHost;
+  // Casa (2026-12-28): Xtream puts user and password in the path, right after the kind: /movie/USER/PASS/12.mkv. They are
+  // short words, so no other rule sees them. Only with the whole shape, or /movie/top.json of an add-on would go too.
+  int xt = 0, seg = 0;
+  { static const char *const TIPOS[] = { "/movie/", "/series/", "/live/", "/timeshift/", NULL };
+    for (int i = 0; TIPOS[i]; i++) if (!strncmp(p, TIPOS[i], strlen(TIPOS[i]))) {
+      const char *q = p; int barras = 0;
+      for (; *q && *q != '?' && *q != '#'; q++) barras += *q == '/';
+      xt = barras >= 4;
+    } }
   while (*p == '/') {
     const char *s = p + 1, *f = s;
     int ultimo, red;
+    seg++;
     while (*f && *f != '/' && *f != '?' && *f != '#') f++;
     ultimo = *f != '/';
     RL_POE("/", 1);
     if (f > s) {
       unsigned k = (unsigned)(f - s);
-      if (chaveNoCaminho) red = !(ultimo && rl_idTitulo(s, k));
+      if (xt && (seg == 2 || seg == 3)) red = 1;
+      else if (chaveNoCaminho) red = !(ultimo && rl_idTitulo(s, k));
       else if (ultimo && rl_arquivoMidia(s, k)) red = 0;
       else red = rede_segmento_suspeito(s, k);
       if (red) RL_POE(RL_RED, sizeof RL_RED - 1);

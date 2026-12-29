@@ -1,5 +1,5 @@
 // Live statistics fit: the panel with the C9 photo's data (long add-on, long
-// host, HEVC Dolby Vision, E-AC-3 5.1 Atmos) at one output size, language and
+// host, HEVC Dolby Vision, DD+ 5.1 Atmos) at one output size, language and
 // Interface size. Every text box stays inside its card, short values are never
 // cut, the panel stays on screen and the hint row shows whenever it has focus.
 //   estatvivo_cabe <width> <height> <language> <png prefix>   (NUVIO_TAMANHO_UI sets the scale)
@@ -140,7 +140,7 @@ int main(int argc, char **argv) {
   snprintf(t.resolucao, sizeof t.resolucao, "3840 × 1608");
   snprintf(t.codecHdr, sizeof t.codecHdr, "HEVC · Dolby Vision");
   snprintf(t.taxa, sizeof t.taxa, "26.3 Mbps");
-  snprintf(t.audio, sizeof t.audio, "E-AC-3 5.1 Atmos · English");
+  snprintf(t.audio, sizeof t.audio, "DD+ 5.1 Atmos · English");
   t.plataforma = PTV_LG;
   EvEstado e;
   ev_zerar(&e);

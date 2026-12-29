@@ -9,6 +9,7 @@
 // does not come (404 from the metahub).
 //
 // No window, network or TV: includes src/home.c, like tests/heroidentidade_home.c.
+#include "posterprov.h"
 #include <assert.h>
 void cachearte_marcar_grupo(int grupo, const char *url, int variante, int essencial, int emUso) {
   (void)grupo; (void)url; (void)variante; (void)essencial; (void)emUso; }
@@ -128,6 +129,32 @@ int main(void) {
     assert(formatoDeitado(FILEIRA_NORMAL) == 4 && formatoDeitado(FILEIRA_TOP10_NUM) == 4);
     assert(formatoDeitado(FILEIRA_LARGA) == 1 && formatoDeitado(FILEIRA_DESTAQUE) == 1);
     assert(formatoDeitado(FILEIRA_CONTINUE) == 3 && formatoDeitado(FILEIRA_RETORNO) == 3); }
+
+  // Casa (2026-12-29): a poster provider that also renders 16:9 (Pictorium: {shape}) prints the rank, the genre and the logo.
+  // The rows keep it; Continue watching writes its own logo and progress, so it gets the photo (Reddit, plsgivefreexboxlive).
+  { PosterProvCfg pp;
+    static CatItem p[2];
+    memset(&pp, 0, sizeof pp);
+    pp.prov = PP_PICTORIUM;
+    snprintf(pp.modelo, sizeof pp.modelo, "https://pictorium.example/api/poster/{type}/{tmdb_id|imdb_id}?live=1&shape={shape}");
+    memcpy(p, it, sizeof p);
+    snprintf(p[0].imdb, sizeof p[0].imdb, "tt0903747:1:3");
+    snprintf(p[1].imdb, sizeof p[1].imdb, "tt0111161");
+    cat_definir_tudo(p, 2, fs, 1);
+    posterprov_configurar(&pp);
+    assert(posterprov_ativo());
+    a = arte_por_identidade(1, 0);
+    assert(strstr(a, "pictorium.example") && strstr(a, "shape=poster"));
+    a = arte_por_identidade(1, 4);
+    assert(strstr(a, "pictorium.example") && strstr(a, "shape=landscape"));
+    a = arte_por_identidade(1, 3);
+    if (strstr(a, "pictorium.example")) { fprintf(stderr, "Continua a guardare: immagine stampata %s\n", a); return 1; }
+    assert(!strstr(arte_por_identidade(0, 3), "pictorium.example"));
+    ajustes_aplicar_blob("{\"useEpisodeThumbnailsInCw\":true}");
+    assert(strstr(arte_por_identidade(0, 3), "episodes.metahub.space/tt0903747/1/3/"));
+    pp.prov = PP_DESLIGADO;
+    posterprov_configurar(&pp); }
+  puts("ok  servizio di locandine 16:9: nelle righe si', mai su Continua a guardare");
   puts("cwthumb: tudo ok");
   return 0;
 }

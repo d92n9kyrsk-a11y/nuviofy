@@ -223,6 +223,9 @@ void fontevolta_guardar(const char *alvo, const char *conta, int perfil,
                         const Stream *s, Uint32 idadeLink, Uint32 agora) {
   int i;
   if (!alvo || !*alvo || !conta || !*conta || !s || !s->url[0]) return;
+  // Casa (2026-12-28): a spare source (Xtream films) is never kept: its address holds the account's user and password, and
+  // this list goes to disk. What was kept for this title goes away too: it is no longer what played last.
+  if (s->reserva) { fontevolta_esquecer_alvo(alvo, conta, perfil, "spare source"); return; }
   pthread_mutex_lock(&trava);
   if (!garantir()) { pthread_mutex_unlock(&trava); return; }
   carregarSemTrava();
@@ -252,8 +255,7 @@ int fontevolta_toca_guardada(int escolherManual, int canal, int playerAberto) {
   return 1;
 }
 
-int fontevolta_pegar(const char *alvo, const char *conta, int perfil,
-                     Uint32 agora, Stream *saida) {
+static int pegar(const char *alvo, const char *conta, int perfil, Uint32 agora, Stream *saida, int calado) {
   const char *por = NULL;
   unsigned idadeS;
   int i;
@@ -276,7 +278,7 @@ int fontevolta_pegar(const char *alvo, const char *conta, int perfil,
     if (strcmp(alvo, ent[0].alvo)) { pthread_mutex_unlock(&trava); return 0; }
     if (saida) *saida = ent[0].s;
     pthread_mutex_unlock(&trava);
-    printf("[voltafonte] usando a fonte guardada de %s (link com %u s)\n", alvo,
+    if (!calado) printf("[voltafonte] usando a fonte guardada de %s (link com %u s)\n", alvo,
            (unsigned)(idade / 1000u));
     fflush(stdout);
     return 1;
@@ -300,10 +302,13 @@ int fontevolta_pegar(const char *alvo, const char *conta, int perfil,
   }
   if (saida) *saida = ent[i].s;
   pthread_mutex_unlock(&trava);
-  printf("[voltafonte] usando a fonte guardada de %s (link com %u s)\n", alvo, idadeS);
+  if (!calado) printf("[voltafonte] usando a fonte guardada de %s (link com %u s)\n", alvo, idadeS);
   fflush(stdout);
   return 1;
 }
+int fontevolta_pegar(const char *alvo, const char *conta, int perfil,
+                     Uint32 agora, Stream *saida) { return pegar(alvo, conta, perfil, agora, saida, 0); }
+int fontevolta_ver(const char *alvo, const char *conta, int perfil, Uint32 agora, Stream *saida) { return pegar(alvo, conta, perfil, agora, saida, 1); }
 
 int fontevolta_tem_url(const char *url) {
   int r = 0, i;
@@ -400,7 +405,7 @@ int fontevolta_conferencia(void) {
 }
 
 unsigned fontevolta_prazo_ms(const FontevoltaSinais *g, unsigned normal) {
-  return g && g->prepara && normal < INICIO_ABRE_PREPARA_MS ? INICIO_ABRE_PREPARA_MS : normal;
+  return g && g->prepara && normal < INICIO_ABRE_PREPARA_LONGO_MS ? INICIO_ABRE_PREPARA_LONGO_MS : normal;
 }
 
 int fontevolta_decidir(const FontevoltaSinais *g, const char **motivo) {

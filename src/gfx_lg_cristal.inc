@@ -133,6 +133,14 @@ static const char LG_CR_FS[] =
   "  return mix(v.rgb, t, v.a);\n"
   "}\n"
   "void main() {\n"
+  // Casa (2026-12-28): MEIO 1 = the flat middle of a wide glass (lgCrMeio): further in than any of its edge effects
+  // reaches, where the lean, the lights, the dark line and the bent picture are all exactly 0. The same text without
+  // them, so it gives the same colours: on the Mi Box the title page's episode board (1.1 of its 2 million px) ran the
+  // whole edge program on every pixel of every frame, and the page stood at 39 frames a second instead of 55-60.
+  "#if MEIO\n"
+  "  vec2 f = vec2(vUv.x * uS.x, (1.0 - vUv.y) * uS.y), nx = vec2(0.0);\n"
+  "  float op = uA.x, sel = uA.z, t = 1.0;\n"
+  "#else\n"
   "  vec2 f = vec2(vUv.x * uS.x, (1.0 - vUv.y) * uS.y), n, n2;\n"
   "  float u = uQ.x, dS, dF, j, d = forma(f, n, dS, dF, j), body = 1.0 - smoothstep(-0.5, 0.5, d);\n"
   "  float cF = 1.0 - smoothstep(-0.5, 0.5, dF);\n"
@@ -161,6 +169,7 @@ static const char LG_CR_FS[] =
   "  vec2 nx = n * (1.0 - t);\n"
   "  float nz = sqrt(max(1.0 - dot(nx, nx), 0.0)), rd = dot(n, LUZ);\n"
   "  float key = pow(max(rd, 0.0), 1.6), back = pow(max(-rd, 0.0), 2.2);\n"
+  "#endif\n"
   "  vec2 scr = (f + uO.xy) * uO.zw;\n"
   "  float gx = vUv.x * 2.0, gy = 1.0 - vUv.y;\n"
   "  vec4 v = gx < 1.0 ? mix(mix(uV[0], uV[1], gx), mix(uV[3], uV[4], gx), gy)\n"
@@ -169,10 +178,17 @@ static const char LG_CR_FS[] =
   "  vec3 add;\n"                       // its lights
   "#if ST == 1\n"
   // CRYSTAL
+  "#if MEIO\n"
+  "  const float dk = 0.0;\n"
+  "#else\n"
   "  float dk = smoothstep(0.0, 2.5 * u, inw) * (1.0 - smoothstep(3.0 * u, (uP.y > 0.5 ? 14.0 : 13.0) * u, inw)) * uW.w;\n"
   "  vec3 env = uTin;\n"
+  "#endif\n"
   "  if (uP.y < 0.5) {\n"
   "    vec3 bb = sat(copia(scr, v)), b = bb;\n"
+  "#if MEIO\n"
+  "    float fr = uW.x;\n"
+  "#else\n"
   "    float x = 1.0 - clamp(inw / (C_FAIXA * u), 0.0, 1.0), fr = uW.x * (1.0 - 0.6 * x);\n"
   "    env = copia(scr + nx * 130.0 * u * uO.zw, v);\n"
   "    if (uEm.z > 0.0 && x > 0.0) {\n"
@@ -183,6 +199,7 @@ static const char LG_CR_FS[] =
   "      b = mix(bb, sat(mix(v.rgb, 0.25 * p, v.a)), m);\n"
   "      fr *= 1.0 - m;\n"
   "    }\n"
+  "#endif\n"
   // `fr` of the picture is the frame's own, left to show through (1 - alpha); how far it is held back is told by the copy.
   "    float ga = C_GANHO * uW.y, gs = C_GANHO_S * uEm.w, ka = 1.0 / (1.0 + max(lum(b * ga + C_BASE) - C_TETO, 0.0) * C_FREIO);\n"
   "    float ks = 1.0 / (1.0 + max(lum(b * gs + C_BASE_S) - C_TETO_S, 0.0) * C_FREIO_S);\n"
@@ -194,25 +211,33 @@ static const char LG_CR_FS[] =
   "    a = vec4(vec3(C_VIDEO.x) * ca, ca);\n"
   "    s = vec4(vec3(C_VIDEO_S.x) * cs * (1.0 - C_LINHA * dk), cs);\n"
   "  }\n"
+  "#if MEIO\n"
+  "  add = vec3(0.0);\n"
+  "#else\n"
   "  float el = max(env.r, max(env.g, env.b)), up = -2.0 * nz * nx.y, sx = abs(2.0 * nz * nx.x);\n"
   "  float ln = clamp(1.0 - inw / (mix(1.6, 2.1, sel) * u), 0.0, 1.0) * uW.w, l2 = clamp(1.0 - inw / (13.0 * u), 0.0, 1.0), l3 = clamp(1.0 - inw / (15.0 * u), 0.0, 1.0);\n"
   "  add = mix(vec3(1.0), env / max(el, 0.03), 0.45 * smoothstep(0.03, 0.2, el)) * mix(0.86, 1.25, smoothstep(0.02, 0.5, lum(env)))\n"
   "      * (ln * (key * mix(0.60, 1.0, sel) + back * mix(0.34, 0.72, sel) + 0.06) + pow(l2, 1.7) * key * mix(0.17, 0.44, sel)\n"
   "         + pow(l3, 1.8) * back * mix(0.22, 0.80, sel) + smoothstep(0.35, 1.0, up) * (1.0 - smoothstep(0.35, 0.95, sx)) * mix(0.035, 0.05, sel));\n"
+  "#endif\n"
   "#elif ST == 2\n"
   // SMOKED
   "  float g = clamp(0.5 - 0.5 * nx.y, 0.0, 1.0);\n"
   "  float ca = uP.y > 0.5 ? clamp(max(F_COBRE, uA.w) * uP.z, 0.2, 0.96) : max(F_COBRE, uA.w), cs = uP.y > 0.5 ? clamp(F_COBRE_S * uP.z, 0.2, 0.96) : F_COBRE_S;\n"
   "  a = vec4(F_COR * mix(0.75, 1.45, g) * ca, ca);\n"
   "  s = vec4(F_COR_S * mix(0.84, 1.14, g) * cs, cs);\n"
+  "#if MEIO\n"
+  "  add = vec3(0.0);\n"
+  "#else\n"
   "  float ln = clamp(1.0 - inw / (mix(1.3, 1.7, sel) * u), 0.0, 1.0) * uW.w;\n"
   "  add = vec3(ln * (key * mix(0.34, 0.86, sel) + back * mix(0.05, 0.16, sel)) + pow(clamp(1.0 - inw / (19.0 * u), 0.0, 1.0), 1.8) * key * mix(0.10, 0.36, sel)\n"
   "             + pow(clamp(1.0 - inw / (12.0 * u), 0.0, 1.0), 2.0) * back * mix(0.03, 0.16, sel));\n"
+  "#endif\n"
   "#else\n"
   // OPAL
   "  vec3 b = uP.y > 0.5 ? uTin : copia(scr, v);\n"
   "  vec3 h = mix(vec3(lum(uTin)), uTin, O_TINTA) / max(lum(uTin), 0.02) * mix(0.86, 1.22, smoothstep(0.0, 0.35, lum(b)));\n"
-  "  float in1 = 1.0 - (1.0 - t) * (1.0 - t), sf = pow(1.0 - t, 2.6), ln = clamp(1.0 - inw / (1.8 * u), 0.0, 1.0) * uW.w;\n"
+  "  float in1 = 1.0 - (1.0 - t) * (1.0 - t);\n"
   "  vec3 sc = h * O_LUZ;\n"
   "  sc *= min(1.0, 0.62 / max(sc.r, max(sc.g, sc.b))) * mix(1.14, 1.0, in1) * mix(0.86, 1.14, clamp(0.5 - 0.5 * nx.y, 0.0, 1.0));\n"
   "  if (uP.y < 0.5) { a = vec4((b * O_GANHO + O_BASE) * mix(1.12, 1.0, in1), 1.0); s = vec4(sc, 1.0); }\n"
@@ -220,7 +245,12 @@ static const char LG_CR_FS[] =
   "    float ca = clamp(max(O_VIDEO.y, uA.w) * uP.z, 0.2, 0.96), cs = clamp(O_COBRE_S * uP.z, 0.2, 0.96);\n"
   "    a = vec4(vec3(O_VIDEO.x) * ca, ca); s = vec4(sc * cs, cs);\n"
   "  }\n"
+  "#if MEIO\n"
+  "  add = vec3(0.0);\n"
+  "#else\n"
+  "  float sf = pow(1.0 - t, 2.6), ln = clamp(1.0 - inw / (1.8 * u), 0.0, 1.0) * uW.w;\n"
   "  add = mix(vec3(1.0), h * 0.8, 0.35) * (ln * (0.08 + 0.30 * key + 0.10 * back) * mix(0.8, 2.0, sel) + sf * (0.02 + 0.12 * key + 0.05 * back) * mix(1.0, 1.9, sel));\n"
+  "#endif\n"
   "#endif\n"
   "  a *= uW.z;\n"                     // a lens laid on a body that is already there brings its own glass alone
   "  vec4 c = mix(a, s, sel);\n"
@@ -231,7 +261,11 @@ static const char LG_CR_FS[] =
   "  add = min(add, vec3(1.0));\n"
   "  c.rgb += add * (1.0 - c.rgb);\n"
   "  c.a = 1.0 - (1.0 - c.a) * (1.0 - max(add.r, max(add.g, add.b)));\n"
+  "#if MEIO\n"
+  "  o = c * op;\n"
+  "#else\n"
   "  o = mix(ext, c, body) * op;\n"
+  "#endif\n"
   "}\n";
 typedef struct {
   float S[2], Bc[16], Br[16], Sc[4], Sr[4], Q[4], P[4], W[4], A[4], Tin[3], O[4], Ra[4], Rb[4], Rp[4], Em[4], V[24], Cl[4], Cf[4];
@@ -242,10 +276,11 @@ enum { LG_CU_S, LG_CU_N, LG_CU_BC, LG_CU_BR, LG_CU_SC, LG_CU_SR, LG_CU_Q, LG_CU_
        LG_CU_EM, LG_CU_V, LG_CU_CL, LG_CU_CF, LG_CU_EA, LG_CU_EB, LG_CU_EP, LG_CU_NU };
 static const char *const LG_CR_NOMES[LG_CU_NU] = { "uS", "uN", "uBc[0]", "uBr[0]", "uSc", "uSr", "uQ", "uP", "uW", "uA", "uTin", "uO", "uRa", "uRb", "uRp",
                                                    "uEm", "uV[0]", "uCl", "uCf", "uEa", "uEb", "uEp" };
-static struct { GLuint prog; GLint loc[LG_CU_NU]; int falhou; } lgCrProg[4][2];   // [glass][0 alone, 1 joined]
+static struct { GLuint prog; GLint loc[LG_CU_NU]; int falhou; } lgCrProg[4][3];   // [glass][0 alone, 1 joined, 2 the flat middle of a wide one (Casa, 2026-12-28)]
 // Built when first asked for: a glass that is not in use costs nothing.
 static int lgCrPronto(int st, int fu) {
-  static const char *const nome[4][2] = { { "", "" }, { "cristal", "cristal-fusao" }, { "fume", "fume-fusao" }, { "opala", "opala-fusao" } };
+  static const char *const nome[4][3] = { { "", "", "" }, { "cristal", "cristal-fusao", "cristal-meio" }, { "fume", "fume-fusao", "fume-meio" },
+                                          { "opala", "opala-fusao", "opala-meio" } };
   char *fs;
   size_t n;
   int i;
@@ -253,7 +288,7 @@ static int lgCrPronto(int st, int fu) {
   if (lgCrProg[st][fu].falhou || !lgPronto()) return 0;
   n = sizeof LG_CR_VALORES + sizeof LG_CR_FS + 96;
   if ((fs = malloc(n)) != NULL) {
-    snprintf(fs, n, "#version 300 es\n#define ST %d\n#define FU %d\n%s%s", st, fu, LG_CR_VALORES, LG_CR_FS);
+    snprintf(fs, n, "#version 300 es\n#define ST %d\n#define FU %d\n#define MEIO %d\n%s%s", st, fu == 1, fu == 2, LG_CR_VALORES, LG_CR_FS);
     lgCrProg[st][fu].prog = lgPrograma(nome[st][fu], LG_COMP_VS, fs);
     free(fs);
   }
@@ -266,6 +301,8 @@ static int lgCrPronto(int st, int fu) {
   glUseProgram(lgCrProg[st][fu].prog);
   glUniform1i(lgCrProg[st][fu].loc[LG_CU_EA], 1); glUniform1i(lgCrProg[st][fu].loc[LG_CU_EB], 2); glUniform1i(lgCrProg[st][fu].loc[LG_CU_EP], 3);
   progAtual = -1;
+  // Casa (2026-12-28): with the edge program, on the page that first shows this glass, and not on the frame a title opens.
+  if (!fu) (void)lgCrPronto(st, 2);
   return 1;
 }
 // Which glass the Bubble is made of on this frame: 0 = the Bubble of before, 1 Crystal, 2 Smoked, 3 Opal. The
@@ -411,6 +448,26 @@ static void lgCrRastro(LgCrPed *p) {
   for (i = 0; i < p->n; i++) { p->cr[i] = fmaxf(p->raio, 0.0f) + tondo[i]; p->g[i] = 1.0f; }
   p->raio = fmaxf(p->raio, 0.0f) + tondo[p->n];
 }
+// Casa (2026-12-28): the flat middle of a glass alone, in canvas px (left, top, right, bottom; y down): every px of it
+// is further from the edge than the dome (uQ.y) and the widest rim effect (C_FAIXA, 22 u) reach. In a corner of radius r
+// a box inset by m is only r - sqrt(2) * (r - m) from the arc, which gives m there. 0 = not wide enough to be worth it:
+// four bands and a second program for a button would cost more than they save.
+#define LG_CR_MEIO_PX 60000.0
+static int lgCrMeio(const LgCrU *U, int *m) {
+  const float lim = fmaxf(U->Q[1], 22.0f * U->Q[0]) + 1.0f, r = U->Sr[0], in = r > lim ? r - (r - lim) * 0.70710678f : lim;
+  m[0] = (int)ceilf(fmaxf(U->Sc[0] - U->Sc[2] + in, 0.0f)); m[1] = (int)ceilf(fmaxf(U->Sc[1] - U->Sc[3] + in, 0.0f));
+  m[2] = (int)floorf(fminf(U->Sc[0] + U->Sc[2] - in, U->S[0])); m[3] = (int)floorf(fminf(U->Sc[1] + U->Sc[3] - in, U->S[1]));
+  return m[2] - m[0] >= 64 && m[3] - m[1] >= 64 && (m[2] - m[0]) * (double)(m[3] - m[1]) >= LG_CR_MEIO_PX;
+}
+static void lgCrUniformes(const GLint *loc, const LgCrU *U, int fu) {
+  glUniform2fv(loc[LG_CU_S], 1, U->S);
+  if (fu) { glUniform1i(loc[LG_CU_N], U->N); glUniform4fv(loc[LG_CU_BC], 4, U->Bc); glUniform4fv(loc[LG_CU_BR], 4, U->Br); }
+  glUniform4fv(loc[LG_CU_SC], 1, U->Sc); glUniform4fv(loc[LG_CU_SR], 1, U->Sr); glUniform4fv(loc[LG_CU_Q], 1, U->Q);
+  glUniform4fv(loc[LG_CU_P], 1, U->P); glUniform4fv(loc[LG_CU_W], 1, U->W); glUniform4fv(loc[LG_CU_A], 1, U->A);
+  glUniform3fv(loc[LG_CU_TIN], 1, U->Tin); glUniform4fv(loc[LG_CU_O], 1, U->O);
+  glUniform4fv(loc[LG_CU_RA], 1, U->Ra); glUniform4fv(loc[LG_CU_RB], 1, U->Rb); glUniform4fv(loc[LG_CU_RP], 1, U->Rp); glUniform4fv(loc[LG_CU_EM], 1, U->Em);
+  glUniform4fv(loc[LG_CU_V], 6, U->V); glUniform4fv(loc[LG_CU_CL], 1, U->Cl); glUniform4fv(loc[LG_CU_CF], 1, U->Cf);
+}
 // 1 = drawn (or nothing of it on the screen), -1 = it could not.
 static int lgCrDesenha(const LgCrPed *p, float bomba) {
   const float dpx = (float)telaW / NV_TELA_W, dpy = (float)telaH / NV_TELA_H, u = telaH / 1080.0f * p->esc, om = p->ombra * u;
@@ -506,6 +563,7 @@ static int lgCrDesenha(const LgCrPed *p, float bomba) {
   {
     // The same care as lgBolhaDesenha: the app's quad buffer, blend, viewport, units and program are put back.
     GLint vp[4], vboAnt = 0;
+    int meio[4];
     loc = lgCrProg[st][fu].loc;
     glGetIntegerv(GL_VIEWPORT, vp);
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &vboAnt);
@@ -513,19 +571,41 @@ static int lgCrDesenha(const LgCrPed *p, float bomba) {
     glEnable(GL_BLEND);
     lgMisturaTela();
     glUseProgram(lgCrProg[st][fu].prog);
-    glUniform2fv(loc[LG_CU_S], 1, U.S);
-    if (fu) { glUniform1i(loc[LG_CU_N], U.N); glUniform4fv(loc[LG_CU_BC], 4, U.Bc); glUniform4fv(loc[LG_CU_BR], 4, U.Br); }
-    glUniform4fv(loc[LG_CU_SC], 1, U.Sc); glUniform4fv(loc[LG_CU_SR], 1, U.Sr); glUniform4fv(loc[LG_CU_Q], 1, U.Q);
-    glUniform4fv(loc[LG_CU_P], 1, U.P); glUniform4fv(loc[LG_CU_W], 1, U.W); glUniform4fv(loc[LG_CU_A], 1, U.A);
-    glUniform3fv(loc[LG_CU_TIN], 1, U.Tin); glUniform4fv(loc[LG_CU_O], 1, U.O);
-    glUniform4fv(loc[LG_CU_RA], 1, U.Ra); glUniform4fv(loc[LG_CU_RB], 1, U.Rb); glUniform4fv(loc[LG_CU_RP], 1, U.Rp); glUniform4fv(loc[LG_CU_EM], 1, U.Em);
-    glUniform4fv(loc[LG_CU_V], 6, U.V); glUniform4fv(loc[LG_CU_CL], 1, U.Cl); glUniform4fv(loc[LG_CU_CF], 1, U.Cf);
+    lgCrUniformes(loc, &U, fu);
     glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, nitida ? nitida : lgBlank);
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, U.Em[1] > 0.0f ? lgBA.tPara : lgBlank);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, U.Em[0] > 0.0f ? lgBA.tDe : lgBlank);
     glBindBuffer(GL_ARRAY_BUFFER, lgVbo);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, (const void *)0);
-    if (!(lgModo() & 2)) glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (lgModo() & 2) {
+    } else if (!fu && !(lgModo() & 4096) && lgCrMeio(&U, meio) && lgCrPronto(st, 2)) {
+      // Casa (2026-12-28): a wide glass in five pieces, cut on whole px and none over another: the edge program on the
+      // four bands round it, the short one in its flat middle. The same canvas for all, so the cut of the page's own
+      // scissor (a list, a window) is kept by meeting it with each piece.
+      const int W = devW, H = devH, base = telaH - y1;
+      const int peca[5][4] = { { 0, 0, W, meio[1] }, { 0, meio[3], W, H }, { 0, meio[1], meio[0], meio[3] },
+                               { meio[2], meio[1], W, meio[3] }, { meio[0], meio[1], meio[2], meio[3] } };
+      const GLboolean cortado = glIsEnabled(GL_SCISSOR_TEST);
+      GLint sc[4];
+      int k;
+      glGetIntegerv(GL_SCISSOR_BOX, sc);
+      glEnable(GL_SCISSOR_TEST);
+      for (k = 0; k < 5; k++) {
+        int a0 = x0 + peca[k][0], a1 = x0 + peca[k][2], b0 = base + H - peca[k][3], b1 = base + H - peca[k][1];
+        if (cortado) {
+          if (a0 < sc[0]) a0 = sc[0];
+          if (b0 < sc[1]) b0 = sc[1];
+          if (a1 > sc[0] + sc[2]) a1 = sc[0] + sc[2];
+          if (b1 > sc[1] + sc[3]) b1 = sc[1] + sc[3];
+        }
+        if (k == 4) { glUseProgram(lgCrProg[st][2].prog); lgCrUniformes(lgCrProg[st][2].loc, &U, 0); }
+        if (a1 <= a0 || b1 <= b0) continue;
+        glScissor(a0, b0, a1 - a0, b1 - b0);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+      }
+      glScissor(sc[0], sc[1], sc[2], sc[3]);
+      if (!cortado) glDisable(GL_SCISSOR_TEST);
+    } else glDrawArrays(GL_TRIANGLES, 0, 3);
     lgSujarLayout(x0 * (float)NV_TELA_W / telaW, y0 * (float)NV_TELA_H / telaH, devW * (float)NV_TELA_W / telaW, devH * (float)NV_TELA_H / telaH);
     lgAnotaVidro(x0, y0, devW, devH, lgJuntaV(2166136261u, &U, sizeof U), fmaxf(p->opac, p->opacS));
     glBindTexture(GL_TEXTURE_2D, 0);

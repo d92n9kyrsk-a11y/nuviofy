@@ -758,6 +758,12 @@ int main(int argc, char **argv) {
       else if (*t >= '0' && *t <= '9') quadros(atoi(t), NULL);
       else if (*t == 'c') relogio = (double)SDL_GetTicks();
       else if (*t == 'b') teclaCtx(SDLK_ESCAPE);
+      else if (*t == 'm') {   // Casa (2026-12-29): m = the menu opens, ml mr = its arrows (NV_MENU)
+        SDL_Event e;
+        memset(&e, 0, sizeof e);
+        e.type = SDL_KEYDOWN; e.key.keysym.sym = t[1] == 'l' ? SDLK_LEFT : SDLK_RIGHT;
+        if (t[1]) menu_evento(&e); else menu_abrir();
+      }
       else if (*t == 'h' || *t == 'k') {
         SDL_Event e;
         int q;

@@ -28,6 +28,7 @@
 #include "mapa.h"
 #include "posterprov.h"
 #include "artehero.h"
+#include "corviva.h"   // Casa (2026-12-28): nv_ambiente_forca (spArteTampa)
 #include "catalogo.h"
 #include "descoberta.h"
 #include "tex_cache.h"

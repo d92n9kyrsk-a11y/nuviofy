@@ -28,7 +28,7 @@ done
 python3 - <<'PY'
 from pathlib import Path
 s = Path('src/main.c').read_text()
-assert 'player_ui_frame(player_aberto(), gfx_n_rect, gfx_n_outros)' in s
+assert 'player_ui_frame(player_aberto(), gfx_n_rect - gfx_barras_rect, gfx_n_outros - gfx_barras_outros)' in s
 assert 'nv_ceder_quadro(playerUi)' in s
 assert 'SDL_GL_SetSwapInterval(playerUi ? 0 : 1)' in s
 assert 'player_frame_wait(playerUi,' in s

@@ -954,7 +954,9 @@ static const char *rotuloLegenda(int i, const char **marca) {
 // as de addon). E o OK da folha, e tambem o que a legenda automatica usa: os
 // dois tem de passar pelo mesmo caminho, senao uma faixa ASS escolhida sozinha
 // iria a TV sem o overlay e sem a linha de log que a folha deixa.
+static char autoPref[16];   // Casa (2026-12-29): language of the add-on subtitle the app chose by itself, "" for any other (legendaRecuo)
 static void escolherLegenda(int i) {
+  autoPref[0] = 0;
   {
     int emb = video_n_legenda();
     const VideoFaixa *fe = (i >= 0 && i < emb) ? video_legenda(i) : NULL;
@@ -1104,6 +1106,9 @@ static void aplicar(void) {
 // cada addon com 25 s de teto. Vencido o prazo, decide-se com o que ha.
 #define FX_AUTO_EMB_MS  10000u   // espera pelos idiomas das embutidas (era 30 s: a legenda do addon ja estava na mao)
 #define FX_AUTO_FIM_MS  30000u   // desiste de vez: legenda ligada no minuto 5 assusta
+// Casa (2026-12-29): the add-ons get the time their own search has: up to 12 s to measure the file's hash and 30 s for the answer
+// (addons.c). At 30 s this had given up, and what came at 35 was in the list but never on.
+#define FX_AUTO_ADD_MS  45000u
 // A mesma decisao de faixa exata antes e depois do sourceInfo.
 static int legendaExata(const LegMem *mt, int nEmb, int nAdd) {
   int nums[NV_FAIXA_MAX];
@@ -1136,6 +1141,33 @@ static void legendaPreDownload(void) {
     const Legenda *l = addons_legenda(r);
     if (l) legenda_pre_baixar(l->url);
   }
+}
+// Casa (2026-12-29): the subtitle the app turned on by itself did not download (an add-on with a daily limit, a dead link): the next
+// one of the same language takes its place, up to three. Before, the notice said so and the film went on without subtitles.
+static uint64_t autoFalhou[4];
+static int nAutoFalhou;
+static void legendaRecuo(void) {
+  Legenda *v;
+  int n, b = -1;
+  if (!autoPref[0]) return;
+  if (legExterna < 0 || !player_aberto()) { autoPref[0] = 0; return; }
+  if (!legsync_visao(0).falhaDownload) return;
+  if (nAutoFalhou < 3 && (v = malloc(sizeof *v * LEG_MAX)) != NULL) {
+    char pref[sizeof autoPref];
+    n = addons_legendas_copiar(v, LEG_MAX, NULL, NULL);
+    if (legExterna - video_n_legenda() >= 0 && legExterna - video_n_legenda() < n)
+      autoFalhou[nAutoFalhou++] = legsync_hash_url(v[legExterna - video_n_legenda()].url);
+    b = nAutoFalhou ? legauto_escolher(v, n, autoPref, legauto_midia(video_url_atual()), autoFalhou, nAutoFalhou, 0) : -1;
+    if (b >= 0) {
+      printf("[legenda] automatica: nao baixou, tentando outra em '%s' (%d)\n", autoPref, nAutoFalhou);
+      fflush(stdout);
+      snprintf(pref, sizeof pref, "%s", autoPref);
+      escolherLegenda(video_n_legenda() + b);
+      snprintf(autoPref, sizeof autoPref, "%s", pref);
+    }
+    free(v);
+  }
+  if (b < 0) autoPref[0] = 0;   // no more of them: the notice says it did not download
 }
 static void legendaAutomatica(Uint32 agora) {
   const char *emb[NV_FAIXA_MAX], *add[LEG_MAX], *audio, *pref;
@@ -1201,7 +1233,8 @@ static void legendaAutomatica(Uint32 agora) {
     // Casa (2026-12-27): R87: a server title and a TV without add-ons never ask, so there is no list to wait for.
     addFechado = addons_legendas_prontas() || jfid_e(ci->imdb) || !addons_n();
   }
-  if (passou >= FX_AUTO_FIM_MS) embFechado = addFechado = 1;
+  if (passou >= FX_AUTO_FIM_MS) embFechado = 1;
+  if (passou >= FX_AUTO_ADD_MS) addFechado = 1;
   // O MESMO TITULO: a faixa exata que a pessoa escolheu, se ainda existe. Ela
   // vale mais que "a primeira do idioma" (o arquivo pode ter pt e pt-BR, ou a
   // completa e a SDH). Ainda nao apareceu e a lista dela nao fechou: espera.
@@ -1291,6 +1324,7 @@ static void legendaAutomatica(Uint32 agora) {
            (unsigned)passou);
   fflush(stdout);
   escolherLegenda(r);
+  if (r >= nEmb) { snprintf(autoPref, sizeof autoPref, "%s", pref); nAutoFalhou = 0; }   // Casa (2026-12-29): legendaRecuo
 }
 
 // Os passos de ESQUERDA/DIREITA do volume, da velocidade e do atraso da barra
@@ -1493,6 +1527,7 @@ void faixas_atualizar(float dt, Uint32 agora) {
   legendaPreDownload();
   legendaAutomatica(agora);
   if (!legAuto) legenda_pre_descartar("automatica encerrada");
+  legendaRecuo();
   pilAtualizar(agora);
   // Recuo vencido: a MESMA faixa de novo. O overlay nao foi desligado — o que
   // ja estava colhido continua na tela, e o fio novo retoma do sidecar parcial.

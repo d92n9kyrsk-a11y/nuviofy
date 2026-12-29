@@ -27,12 +27,14 @@
 
 // Casa (18/12/2026): 480 was full on the owner's Mi Box (4 profiles, 240 account rows for one of them), so every
 // startup the account's rows evicted 51 others that came back on the next one. 1200 leaves room for all of them.
+// Casa (2026-12-29): room for the bare id, with the terminator: every copy that is COMPARED with contentId uses it.
+#define PROG_ID_TAM 48
 #define PROG_MAX 1200   // todas as linhas, todos os perfis
 
 typedef struct {
   int  perfil;
-  char chave[48];       // progress_key, same as the web: "tt123_s4e9" or "tt123"
-  char contentId[48];   // bare title, without ":temp:ep" ("tt...", "kitsu:41370", "tmdb:t1399")
+  char chave[PROG_ID_TAM];       // progress_key, same as the web: "tt123_s4e9" or "tt123"
+  char contentId[PROG_ID_TAM];   // bare title, without ":temp:ep" ("tt...", "kitsu:41370", "tmdb:t1399")
   char tipo[8];         // "movie" | "series"
   int  temporada, episodio;   // 0 quando filme
   double posSeg, durSeg;

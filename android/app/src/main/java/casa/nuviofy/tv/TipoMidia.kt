@@ -72,10 +72,11 @@ internal object TipoMidia {
         .containsMatchIn(url.substringBefore('#').substringBefore('?'))
 
     /** Network thread only. `ua` null = the add-on asked for none. Returns null when nothing new was learned. */
-    fun perguntar(url: String, ua: String?, props: Map<String, String>): Resultado? {
+    // Casa (2026-12-29): `recusado` = the player was just refused with Android's own name: ask only as a browser.
+    fun perguntar(url: String, ua: String?, props: Map<String, String>, recusado: Boolean = false): Resultado? {
         val conhecido = de(url)
         val prazo = System.nanoTime() + PRAZO_MS * 1_000_000L
-        for (navegador in if (ua == null && !querNavegador(url)) listOf(false, true) else listOf(false)) {
+        for (navegador in if (ua == null && !querNavegador(url)) (if (recusado) listOf(true) else listOf(false, true)) else listOf(false)) {
             val c = conectar(url, ua ?: if (navegador || querNavegador(url)) NAVEGADOR else null, props, prazo) ?: return null
             try {
                 if (c.responseCode in RECUSAS) continue

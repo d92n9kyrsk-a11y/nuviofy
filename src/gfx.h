@@ -366,6 +366,9 @@ extern float gfx_janela_atual[4];
 // The half resolution is deliberate: the snapshot appears dimmed and only at the edges, and nobody can tell, but the fill cost falls to a quarter.
 // Scissor clip: limits the drawing to a rectangle of the screen. It is used to paint only the part that shows: on the detail screen the card covers the centre and the home behind it is seen only through the frame, so painting the whole screen underneath it is wasted work.
 void gfx_recorte(float x, float y, float w, float h);
+// Casa (2026-12-29): a picture that fills `r` (cut in the middle where the shape differs), with round corners and at its full
+// light: a GFX_CARD at rest is at 80% of it, and with focus it has a reflection. `aspecto` = tex_aspecto of the picture.
+void gfx_arte_plena(GfxRect r, GLuint tex, float aspecto, float raio, float alfa);
 
 // --- ICONS ------------------------------------------------------------------
 //
@@ -626,6 +629,9 @@ extern int gfx_fundo_assado_desligado;
 // ONE-TIME DIAGNOSTIC (fundo.c): reads one pixel of the small frame `tex` or of the current target (u from the left, v from the top, 0..1), and writes the small frame (320x180) or the current target (half size) to BMP. Returns 0 if it did not work.
 int gfx_luz_canal_px(GLuint tex, float u, float v, unsigned char rgb[3]);
 int gfx_tela_px(float u, float v, unsigned char rgb[3]);
+// Casa (2026-12-28): 1 = what is drawn now lands on the screen where it was asked, whole: no page sliding, no scale,
+// no turn, no cut, no photo. Whoever draws something and reads it back must ask first.
+int gfx_tela_lisa(void);
 int gfx_luz_canal_bmp(GLuint tex, const char *caminho);
 int gfx_tela_bmp(const char *caminho);
 // Glass opacity factor: 1.0 = the 78% of always (ajustes_vidro_opacidade / 0.78).
@@ -733,6 +739,7 @@ float gfx_busca_ini(GfxJanela *j, GfxRect campo, int aberta, float *a);
 // on the target at once.
 typedef struct { float v, de, alvo; unsigned int t0; int on; } GfxTransita;
 float gfx_lg_transita(GfxTransita *g, float alvo, int revela);
+float gfx_escala_grupo(float cx, float cy, float s);   // Casa (2026-12-29): what follows at scale s about (cx, cy), until gfx_janela_fim(result)
 void  gfx_lg_transita_ja(GfxTransita *g, float alvo);
 // Casa (2026-12-22): GlassMenu (glass-menu.tsx over glass-popup.tsx `opening: 'grow'`, MENU in engine.ts): a menu its
 // control grows into. One glass: the control's outline is thrown towards where the menu lies, swells into it, lands a

@@ -65,6 +65,21 @@ int main(void) {
   poe(ITA1080, 1080, 8, ""); poe(ENG4K, 2160, 18, "");
   CHECK(vence(ENG4K), "no language chosen: the 4K wins as before");
 
+  // Casa (2026-12-28): a spare source (films of an Xtream account) is chosen only when there is nothing else, and having
+  // played once does not make it the one to start. The person's own pick stays, also for the next episode.
+  { const char *const L[] = { "", "it" };
+    for (int i = 0; i < 2; i++) {
+      ling_local_audio(L[i]);
+      poe(NUD1080, 1080, 4, ""); poe(ITA1080 " 2160p", 2160, 18, "")->reserva = 1;
+      CHECK(vence(NUD1080), "spare: never before another source");
+      stream_preferir_auto_de(1, 0); CHECK(preferida == -1, "spare: the automatic memory lets it go");
+      stream_preferir_auto_de(1, 1); CHECK(preferida == 1 && preferidaPessoa, "spare: the person's pick stays");
+      stream_preferir_auto_de(1, 2); CHECK(preferida == 1 && preferidaPessoa, "spare: also for the next episode");
+      stream_preferir_de(-1, 0);
+      poe(ITA1080, 1080, 4, "")->reserva = 1;
+      CHECK(vence(ITA1080), "spare: alone, it is the choice");
+    } }
+
   ling_local_audio("it");
   // The old file said Off for everybody: that Off is not a choice. Turned On with no language = the app's, as before.
   cfgTxt("fonteAutoLocal 0\nfontePrioridadeLocal 0\nfonteHdrLocal 0\nfonteIdiomaAudioLocal 1\n");

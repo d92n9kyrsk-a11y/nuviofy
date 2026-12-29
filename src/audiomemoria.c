@@ -53,7 +53,7 @@ static void idTitulo(const char *id, char *dst, size_t tam) {
 // Formato: "titulo\tquando\tidioma\tcodec\tcanais\tnumero\tbinge\trotulo"
 // (rotulo por ultimo: e o unico texto livre).
 static void gravarArquivo(void) {
-  size_t cap = (size_t)AUDIOMEM_MAX * 320u + 64u, k = 0;
+  size_t cap = (size_t)AUDIOMEM_MAX * 400u + 64u, k = 0;
   char *buf = (char *)malloc(cap), nome[48];
   int i;
   if (!buf) return;

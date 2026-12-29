@@ -58,6 +58,9 @@ static GfxJanela pilJan, cenJan;
 static GfxTransita trW, trH, trCw, trCh, trCenW, trCenH;
 static float trocaA = 1.0f;         // the body that took another's place with the panel open
 static int pilEspera;
+// Casa (2026-12-29): Reddit JuniorEmergency7687, the hour alone can be smaller and fainter (Settings, Player controls). Only the
+// hour: a panel, a notice or the meter has text to read, so the pill comes back whole for as long as one is there.
+static GfxTransita trTam, trOpac;
 // What the pill's line shows left of the hour: it fades with the change of what is asked, and stays while the pill leaves.
 static PlrIlhaPedido lin;
 static char linTexto[200], linDir[80], linIcone[32];
@@ -441,6 +444,7 @@ static void plrilha_desenharCorpo_(Uint32 agora) {
     dsA = seco ? (bh > 0.0f ? 1.0f : 0.0f)
         : anim_mola(dsA, bh > 0.0f && fabsf(H - alvoH) < 0.2f * alvoH ? 1.0f : 0.0f, dt, 12.0f);
   }
+  const int pedido = temPed;   // Casa (2026-12-29)
   temPed = 0; relA = 0.0f; escondida = 0;
   if (!quer && !pilJan.viva) {
     ultOk = 0; W = H = A = corpoA = 0.0f; corpoV.viva = 0; temUlt = 0;
@@ -452,6 +456,11 @@ static void plrilha_desenharCorpo_(Uint32 agora) {
   if (!trocando && !corpo && quer && fabsf(W - alvoW) < 0.18f * alvoW) linA = seco ? 1.0f : anim_mola(linA, 1.0f, dt, 10.0f);
 
   x = dir ? NV_TELA_W - X_ESQ : X_ESQ;
+  float grupo, opac;
+  { const int soHora = !corpo && !linTem && !pedido && dsP == DS_DESLIGADO;
+    const float t = soHora ? ajustes_relogio_player_escala() : 1.0f, o = soHora ? ajustes_relogio_player_opacidade() : 1.0f;
+    if (nasce) { gfx_lg_transita_ja(&trTam, t); gfx_lg_transita_ja(&trOpac, o); }
+    grupo = gfx_lg_transita(&trTam, quer ? t : trTam.alvo, 1); opac = gfx_lg_transita(&trOpac, quer ? o : trOpac.alvo, 1); }
   { float w = (W < H && H <= CAB_H) ? H : W, h = H < 8.0f ? 8.0f : H, k = 0.0f, cresce, raioPx = h * 0.5f;
     GfxRect r = { dir ? x - w : x, Y_TOPO, w, h }, R = r;
     cresce = anim_clamp((h - CAB_H) / 120.0f, 0.0f, 1.0f);
@@ -479,15 +488,17 @@ static void plrilha_desenharCorpo_(Uint32 agora) {
     if (fimA > 0.995f) fimA = 1.0f;
     montar(p, &L, fimA);
 
-    ultRect = R; ultOk = 1;
+    ultRect = (GfxRect){ dir ? x - (x - R.x) * grupo : x, Y_TOPO + (R.y - Y_TOPO) * grupo, R.w * grupo, R.h * grupo }; ultOk = 1;
+    const float g = gfx_escala_grupo(x, Y_TOPO, grupo);   // Casa (2026-12-29): about the corner it hangs from
     esc = gfx_aviso_ini(&pilJan, r, quer, &A);
-    if (esc <= 0.0f) { ultOk = 0; W = H = A = corpoA = 0.0f; corpoV.viva = 0; temUlt = 0; return; }
+    A *= opac;
+    if (esc <= 0.0f) { gfx_janela_fim(g); ultOk = 0; W = H = A = corpoA = 0.0f; corpoV.viva = 0; temUlt = 0; return; }
     // PONTEIRO (#99): a pilula que pediu clique (ponteiroOk), so assentada —
     // sem corpo, opaca e no tamanho final. Sem camada propria: o alvo cai na
     // camada de quem estiver por cima no player, como a pilula cai na tela.
     // O corpo de uma folha (faixas, fontes, episodios) registra os seus alvos
     // ele mesmo, na camada da folha, quando a ilha o chama abaixo.
-    if (p->ponteiroOk && quer && !V && A > 0.99f && fabsf(W - alvoW) < 1.0f && fabsf(H - alvoH) < 1.0f)
+    if (p->ponteiroOk && quer && !V && A > 0.99f * opac && fabsf(W - alvoW) < 1.0f && fabsf(H - alvoH) < 1.0f)
       ponteiro_alvo(R.x, R.y, R.w, R.h, p->ponteiroOk, NULL, 0, 0);
     if (V && ajustes_vidro()) {
       pausavidro_desenhar(R, raioPx / (R.h > 1.0f ? R.h : 1.0f), A);   // paused, the still frame blurred, as in the clock's pill
@@ -549,5 +560,5 @@ static void plrilha_desenharCorpo_(Uint32 agora) {
         gfx_menu_vidro_fora(V, d);
       }
     }
-    gfx_janela_fim(esc); }
+    gfx_janela_fim(esc); gfx_janela_fim(g); }
 }

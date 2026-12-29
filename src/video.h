@@ -360,7 +360,7 @@ void video_simular_estatisticas(const VideoStats *s);   // capturas; NULL zera
 #define NV_FAIXA_MAX 64
 
 typedef struct {
-  char rotulo[48];   // "Ingles · Atmos 5.1" ou "Legenda 3"
+  char rotulo[96];   // "Ingles · Atmos 5.1" ou "Legenda 3". Casa (2026-12-29): 96, "Dolby Digital Plus 5.1 Atmos" after a long language name lost the Atmos at 48
   char idioma[8];    // "en"; empty when the file has no label
   int  numero;       // indice que o selectTrack espera
   int  ordinalMkv;   // subtitle ordinal (AVPlay; in the .tpk, the file's one, faixasmkv.c); -1 if not reported
@@ -487,6 +487,11 @@ extern const char *const VIDEO_LEG_CORES_PT[VIDEO_LEG_NCORES];
 // Applies now, if there is a session. The style is STORED and reapplied on each load: the
 // pipeline is born again for each video and does not carry the previous setting.
 void video_legenda_estilo(const VideoLegendaEstilo *e);
+#ifdef NV_ANDROID
+// Casa (2026-12-29): font for the ASS/SSA tracks inside a file, which libass draws in Kotlin and never saw the
+// user's choice (Reddit, 7ax4). `nome` is the name libass finds it by; all empty = none chosen. 0 = not delivered.
+int video_legenda_fonte(const char *nome, const char *regular, const char *negrito);
+#endif
 
 // The truth about the stream, so the screen badges do not lie.
 int  video_tem_atmos(void);

@@ -493,6 +493,9 @@ static int chamarBool(const char *nome, const char *assin, const char *a, const 
 int android_abrir_app(const char *pacote) {
   return chamarBool("abrirApp", "(Ljava/lang/String;)Z", pacote, NULL);
 }
+int android_abrir_ligacao(const char *url) {
+  return chamarBool("abrirLigacao", "(Ljava/lang/String;)Z", url, NULL);
+}
 int android_abrir_titulo(const char *pacote, const char *url) {
   return chamarBool("abrirTitulo", "(Ljava/lang/String;Ljava/lang/String;)Z", pacote, url);
 }

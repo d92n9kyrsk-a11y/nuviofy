@@ -117,8 +117,13 @@ static void abertura(void) {
   g.proximaSemPerda = 1; g.prepara = 1; g.desdeMs = 32000; g.amostrasBytes = -1;
   CHECK(!inicio_abre_vencida(&g));
   g.dadoChegando = 1; CHECK(!inicio_abre_vencida(&g));
-  g.desdeMs = INICIO_ABRE_PREPARA_MS + 1; CHECK(inicio_abre_vencida(&g));
+  // Casa (2026-12-28): 503 at 29 s, a second wait of 29 s, then the first segments: still opening, heavy or not.
+  g.desdeMs = 29000 + 2000 + 29000 + 10000; CHECK(!inicio_abre_vencida(&g));
   g.pesado = 1; CHECK(!inicio_abre_vencida(&g));
+  g.desdeMs = INICIO_ABRE_PREPARA_LONGO_MS + 1; CHECK(inicio_abre_vencida(&g));
+  g.pesado = 0; CHECK(inicio_abre_vencida(&g));
+  CHECK(inicio_ainda_prepara(503, 29000));
+  CHECK(!inicio_ainda_prepara(503, 4000) && !inicio_ainda_prepara(502, 29000) && !inicio_ainda_prepara(0, 35000));
   CHECK(inicio_url_prepara("https://a/hls/t/index.m3u8?event=1") && inicio_url_prepara("http://a/x.m3u8"));
   CHECK(!inicio_url_prepara("https://a/film.mkv") && !inicio_url_prepara("https://a/film.mkv?from=x.m3u8"));
   CHECK(!inicio_url_prepara("") && !inicio_url_prepara(NULL));

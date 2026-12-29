@@ -48,7 +48,7 @@ int audioesc_eh_comentario(const char *texto);
 // source did not declare one: there is never an exact track) and `numero` the audio memory identity
 // at that source (video_audio_numero_memoria).
 typedef struct {
-  char idioma[16], codec[24], rotulo[48];
+  char idioma[16], codec[24], rotulo[96];   // as VideoFaixa
   int canais;
   int numero;
   char binge[128];

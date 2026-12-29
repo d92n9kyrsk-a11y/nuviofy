@@ -403,7 +403,7 @@
   1, /* Casa (2026-12-21): clock during playback, off (V_LIGA 1 = off) */
   0, /* Casa (2026-12-21): audio night mode, off (Casa 2026-12-22: levels, 0 = off) */
   1, /* Casa (2026-12-21): prefer IMAX, off (V_LIGA 1 = off) */
-  1, /* Casa (2026-12-21): denser See all grid, off (V_LIGA 1 = off) */
+  2, /* Casa (2026-12-29): poster size inside catalogues, large (was "more titles per row", off) */
   0, /* Casa (2026-12-21): R44 copy settings from another TV, an action (nothing stored) */
   0, /* Casa (2026-12-22): the sources guide, an action */
   0, /* Casa (2026-12-22): R27 Ratings section of the Title page, large (as before) */
@@ -440,3 +440,17 @@
   0,        // Casa (2026-12-27): ondePaisLocal: 0 = automatic
   1,        // Casa (2026-12-27): okTrailerLocal: 1 = off
   1,        // Casa (2026-12-27): relogioDataLocal: 1 = off
+  0,        // Casa (2026-12-29): fonteElencoLocal: 0 = guided
+  0,        // Casa (2026-12-29): detNumerosLocal: 0 = everything, as before
+  0, 1,     // Casa (2026-12-29): epListaLocal, epListaNewflixLocal: in a row, one under the other
+  0, 1,     // Casa (2026-12-29): detFormaLocal, detFormaNewflixLocal: as today, menu on the left
+  2,        // Casa (2026-12-29): buscaEstiloNewflixLocal: letters in a grid
+  1,        // Casa (2026-12-29): tituloOriginalLocal: 1 = off
+  1,        // Casa (2026-12-29): paginaDiretaLocal: 1 = off
+  1,        // Casa (2026-12-29): barraEssencialLocal: 1 = off
+  0,        // Casa (2026-12-29): relogioTamLocal
+  0,        // Casa (2026-12-29): relogioOpacLocal
+  0,        // Casa (2026-12-29): fonteDensoLocal
+  1,        // Casa (2026-12-29): fonteArquivoLocal
+  0,        // Casa (2026-12-29): canaisFormaLocal
+  0,        // Casa (2026-12-28): the films and series of the Xtream account: 0 = on (the real value is with the account)

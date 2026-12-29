@@ -194,6 +194,7 @@ static int ajCenaSecao(int op) {
     case AJ_MENU_TOPO: case AJ_RAIL_MODERNA: case AJ_RAIL: case AJ_MENU_EXPLORAR: case AJ_MENU_GUIA: case AJ_MENU_AGENDA:
     case AJ_MENU_PERFIL: case AJ_RAIL_BLUR: case AJ_DESCOBRIR: case AJ_MIC_BUSCA:
     case AJ_BARRA_TOPO:   // Casa (2026-12-20)
+    case AJ_BARRA_ESSENCIAL:   // Casa (2026-12-29)
     case AJ_MENU_SPORT:   // Casa (2026-12-22): R38
     case AJ_MENU_FILMES: case AJ_MENU_SERIES: case AJ_MENU_BIBLIOTECA:   // Casa (2026-12-24)
       return AJC_HOME_BARRA;
@@ -203,11 +204,13 @@ static int ajCenaSecao(int op) {
     case AJ_SELO_ICONES: return AJC_TIT_APARECE;   // Casa (2026-12-15)
     case AJ_RESUMO_FONTES: return AJC_TIT_APARECE; // Casa (2026-12-18)
     case AJ_DET_IMERSIVA: return AJC_TIT_APARECE;  // Casa (2026-12-22): R34
+    case AJ_EP_LISTA: case AJ_EP_LISTA_NFX: case AJ_DET_FORMA: case AJ_DET_FORMA_NFX: return AJC_TIT_APARECE;   // Casa (2026-12-29)
     case AJ_DET_FRASES: return AJC_TIT_APARECE;    // Casa (2026-12-23)
     case AJ_SELO_IDADE: return AJC_TIT_APARECE;    // Casa (2026-12-17)
+    case AJ_PAGINA_DIRETA: return AJC_HOME_ESTILO;   // Casa (2026-12-29)
     case AJ_HERO_SCORRI: return AJC_HOME_ESTILO;   // Casa (2026-12-27)
     case AJ_AVISOS_RELOGIO: return AJC_APA_MOVIMENTO;   // Casa (2026-12-22)
-    case AJ_CANAIS_HOME: case AJ_CANAL_TV: return AJC_HOME_FILEIRAS;   // Casa (2026-12-22)
+    case AJ_CANAIS_HOME: case AJ_CANAIS_FORMA: case AJ_CANAL_TV: return AJC_HOME_FILEIRAS;   // Casa (2026-12-22)
     case AJ_POPULARES: return AJC_HOME_FILEIRAS;   // Casa (2026-12-22)
     case AJ_HERO_PARADO: return AJC_HOME_ESTILO;   // Casa (2026-12-17)
     case AJ_CARTAZ_TAM: return AJC_HOME_ESTILO;    // Casa (2026-12-17)
@@ -217,14 +220,16 @@ static int ajCenaSecao(int op) {
     case AJ_MDB_LIGADO: case AJ_MDB_TRAKT: case AJ_MDB_IMDB: case AJ_MDB_TMDB: case AJ_MDB_LETTER:
     case AJ_MDB_TOMATES: case AJ_MDB_AUDIENCIA: case AJ_MDB_META: case AJ_MDB_MAL:
     case AJ_MDB_VISTO:   // Casa (2026-12-14)
+    case AJ_DET_NUMEROS: // Casa (2026-12-29)
     case AJ_NOTAS_SECAO: // Casa (2026-12-22): R27
     case AJ_MDB_CHAVE:   // a chave abre o bloco Notas: e ela que libera as notas do MDBList
       return AJC_TIT_NOTAS;
+    case AJ_TITULO_ORIGINAL:   // Casa (2026-12-29)
     case AJ_TMDB_LIGADO: case AJ_TMDB_CHAVE: case AJ_TMDB_ARTE: case AJ_TMDB_BASICO: case AJ_TMDB_FICHA: case AJ_TMDB_DATAS:
     case AJ_TMDB_ELENCO: case AJ_TMDB_PROD: case AJ_TMDB_REDES: case AJ_TMDB_EPS: case AJ_TMDB_TRAILERS:
     case AJ_TMDB_MAIS: case AJ_TMDB_COL: case AJ_TMDB_CW: case AJ_DET_META_EXT: case AJ_DET_SO_CINEMETA:
       return AJC_TIT_DADOS;
-    case AJ_BUSCA_CINEMETA: case AJ_BUSCA_NUVIO: case AJ_BUSCA_ORIGEM: case AJ_BUSCA_ESTILO: return AJC_TIT_BUSCA;
+    case AJ_BUSCA_CINEMETA: case AJ_BUSCA_NUVIO: case AJ_BUSCA_ORIGEM: case AJ_BUSCA_ESTILO: case AJ_BUSCA_ESTILO_NFX: return AJC_TIT_BUSCA;
     case AJ_EXPANDIR_ZOOM: // Casa (2026-12-19)
     case AJ_CARTAZ_FOCO:   // Casa (2026-12-27)
     case AJ_EXPANDIR: case AJ_EXPANDIR_ATRASO: case AJ_BORDA_FOCO: case AJ_GRAD_CLASSICO: case AJ_MENU_CARTAZ: return AJC_CAR_FOCO;
@@ -241,10 +246,11 @@ static int ajCenaSecao(int op) {
     case AJ_TRAILER_QUAL: case AJ_TRAILER_ASPECTO: case AJ_TRAILER_ZOOM_TPK: case AJ_LOGO_TRAILER:  case AJ_TRAILER_AUDIO:
       return AJC_TRL_SOM;
     case AJ_VIDRO: case AJ_VIDRO_CONTORNO: case AJ_FOCO_ACENTO: case AJ_VIDRO_OPAC: case AJ_VIDRO_FOSCO: case AJ_VIDRO_QUALIDADE: case AJ_VIDRO_ESTILO: case AJ_VIDRO_BOLHA: return AJC_APA_VIDRO;   // Casa (2026-12-24): + style
-    case AJ_ANIM: case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_RELOGIO_DATA: case AJ_RELOGIO_PLAYER: return AJC_APA_MOVIMENTO;   // Casa (2026-12-21): + clock during playback
+    case AJ_ANIM: case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_RELOGIO_DATA: case AJ_RELOGIO_PLAYER: case AJ_RELOGIO_TAM: case AJ_RELOGIO_OPAC: return AJC_APA_MOVIMENTO;   // Casa (2026-12-21): + clock during playback
     case AJ_FONTE_MANUAL: case AJ_FONTE_AUTO: case AJ_FONTE_REPOR: case AJ_FONTE_PRIORIDADE: case AJ_FONTE_TOCAR_CONFERINDO: case AJ_FONTE_AQUECER: case AJ_FONTE_CONFERIR_VARIAS: case AJ_FONTE_PREPARAR: case AJ_FONTE_PRECARREGAR:
     case AJ_FONTE_GRUPO: case AJ_FONTE_GRUPO_SESSOES:
     case AJ_LINK_REUSAR: case AJ_LINK_PRAZO:
+    case AJ_FONTE_ELENCO: case AJ_FONTE_DENSO: case AJ_FONTE_ARQUIVO:   // Casa (2026-12-29)
     case AJ_FONTE_GRUPO_IDIOMA:   // Casa (2026-12-18)
     case AJ_FONTE_PRAZO: case AJ_FONTE_TEXTO: case AJ_FONTE_ORDEM_ADDON: case AJ_TAM_MAX: case AJ_TAM_MIN: case AJ_SELOS_CORES: case AJ_SELOS_PACOTE: case AJ_SELOS_PACOTE_ADD:
     case AJ_FONTE_ESCOPO: case AJ_FONTE_ADDONS_PERM: case AJ_FONTE_PLUGINS_PERM: case AJ_FONTE_OUTROS:
@@ -267,7 +273,7 @@ static int ajCenaSecao(int op) {
       return AJC_IDI_LEGENDA2;
     case AJ_XTREAM_SERVIDOR: case AJ_XTREAM_USUARIO: case AJ_XTREAM_SENHA: case AJ_XTREAM_CONTA:
     case AJ_GUIA_FONTE: case AJ_GUIA_RECARREGAR: case AJ_M3U_URL: case AJ_M3U_EPG: case AJ_M3U_LIMPAR: case AJ_IPTV_ARQUIVO:
-    case AJ_XTREAM_CONEXOES: case AJ_XTREAM_LIMPAR: case AJ_STALKER_PORTAL: case AJ_STALKER_MAC: case AJ_STALKER_LIMPAR: case AJ_EPG_PAIS:
+    case AJ_XTREAM_CONEXOES: case AJ_XTREAM_VOD: case AJ_XTREAM_LIMPAR: case AJ_STALKER_PORTAL: case AJ_STALKER_MAC: case AJ_STALKER_LIMPAR: case AJ_EPG_PAIS:
     case AJ_URL_LISTA: case AJ_URL_M3U_ADD: case AJ_URL_XMLTV_ADD: case AJ_URL_REM:
       return AJC_TV_PROVEDOR;
     case AJ_LIVETV_DIAG: case AJ_LIVETV_RES: case AJ_LIVETV_ESPERA: case AJ_LIVETV_FORMATO: case AJ_LIVETV_MODO:

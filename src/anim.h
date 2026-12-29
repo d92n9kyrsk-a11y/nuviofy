@@ -34,6 +34,19 @@ static inline float anim_dt(unsigned *ultimo, unsigned agora) {
   *ultimo = agora;
   return d > 100u ? 1.0f / 60.0f : (float)d / 1000.0f;
 }
+// Casa (2026-12-28): THE STEP OF A MOVEMENT THAT MUST NOT JUMP. Capping every frame at 1/30 s kept the slow first
+// frame of an opening (143-300 ms on the Mi Box: the page builds, the 1920 art goes up) from landing the page
+// already big, but it also cut every later frame over 33 ms: at 50 ms a frame the opening took 500 ms instead of
+// 335 and read as a slow animation (the owner, on 2.1.8). The slow one is always at the start: `feitos` is how many
+// steps the movement has made, the key frame plus the slow one it causes keep the tight cap, the rest follow the
+// real time up to 70 ms. debug.nuvio.passo 1 (main.c) brings the old rule back, to measure both on the same APK.
+__attribute__((weak)) int anim_passo_antigo = 0;
+#define ANIM_PASSO_INICIO (1.0f / 30.0f)
+#define ANIM_PASSO_MEIO   0.070f
+static inline float anim_passo(float dt, int feitos) {
+  const float teto = feitos < 2 || anim_passo_antigo ? ANIM_PASSO_INICIO : ANIM_PASSO_MEIO;
+  return dt > teto ? teto : dt;
+}
 static inline float anim_clamp(float v, float lo, float hi) {
   return v < lo ? lo : (v > hi ? hi : v);
 }
@@ -154,7 +167,7 @@ static inline void anim_expande(float *largura, float *rotulo, float alvo,
 // policy there is no movement at all: a bump does not arm anything, and the step is zeroed.
 typedef struct { float x, v, alvo; } AnimBorda;
 #define ANIM_BORDA_IDA   32.0f   // rigidez da ida: ~90% em 70 ms
-#define ANIM_BORDA_VOLTA 11.5f   // the return's w, the same NV_MOLA2_SCROLL as the slide
+#define ANIM_BORDA_VOLTA 17.0f   // the return's w, the same NV_MOLA2_SCROLL as the slide
 static inline void anim_borda_bater(AnimBorda *b, float amplitude) {
   if (anim_politica_reduzida) return;
   b->alvo = amplitude;

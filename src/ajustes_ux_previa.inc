@@ -265,19 +265,19 @@ static AjMini ajMiniPadrao(void) {
 }
 static float ajPreviaLayout(float x, float y, float w) {
   AjMini m = ajMiniPadrao(), o[HOME_LAYOUT_N];
-  static const char *const N[HOME_LAYOUT_N] = { "Moderna", "Padrão", "Essencial", "Cinema", "Nuviofy", "Opera" };   // Casa (2026-12-18): + Opera; Dinamica shown as Essencial
-  static const char *const N2[HOME_LAYOUT_N] = { "Moderna", "Padrão", "Essencial", "Cinema", "Nuviofy", "Opera" };   // v2: o nome inteiro esta no titulo
+  static const char *const N[HOME_LAYOUT_N] = { "Moderna", "Padrão", "Essencial", "Cinema", "Nuviofy", "Opera", "Newflix" };   // Casa (2026-12-18): + Opera; Dinamica shown as Essencial
+  static const char *const N2[HOME_LAYOUT_N] = { "Moderna", "Padrão", "Essencial", "Cinema", "Nuviofy", "Opera", "Newflix" };   // v2: o nome inteiro esta no titulo
   int i, sel = valor[AJ_HOME_LAYOUT];
   if (ajEditandoLinha(AJ_HOME_LAYOUT)) sel = uxPendente;
   // Casa: a miniatura do Cinema usa a geometria da Moderna.
-  m.lay = sel == HOME_LAYOUT_CINEMA || sel == HOME_LAYOUT_NUVIOFY || sel == HOME_LAYOUT_OPERA ? HOME_LAYOUT_MODERNA : sel;
+  m.lay = sel == HOME_LAYOUT_CINEMA || sel == HOME_LAYOUT_NUVIOFY || sel == HOME_LAYOUT_OPERA || sel == HOME_LAYOUT_NEWFLIX ? HOME_LAYOUT_MODERNA : sel;
   ajMiniHome(m, x, y, w);
   // Casa (2026-12-18): the minis follow the list's screen order (ajOrdemValor: Nuviofy, Opera, then the others).
   const char *Nord[HOME_LAYOUT_N];
   const int nVis = nValores(AJ_HOME_LAYOUT);   // Casa (2026-12-18): the three listed layouts only
   for (int pos = 0; pos < nVis; pos++) {
     i = ajOrdemValor(AJ_HOME_LAYOUT, pos);
-    o[pos] = m; o[pos].lay = i == HOME_LAYOUT_CINEMA || i == HOME_LAYOUT_NUVIOFY || i == HOME_LAYOUT_OPERA ? HOME_LAYOUT_MODERNA : i;
+    o[pos] = m; o[pos].lay = i == HOME_LAYOUT_CINEMA || i == HOME_LAYOUT_NUVIOFY || i == HOME_LAYOUT_OPERA || i == HOME_LAYOUT_NEWFLIX ? HOME_LAYOUT_MODERNA : i;
     Nord[pos] = (ajMiniRotuloV2 ? N2 : N)[i];
   }
   return w * 9.0f / 16.0f + 16.0f + ajOpcoesMini(o, Nord, nVis, ajOrdemPos(AJ_HOME_LAYOUT, sel), x, y + w * 9.0f / 16.0f + 16.0f, w);
@@ -772,7 +772,7 @@ static float ajPreviaFonte(int op, float x, float y, float w) {
   float s = w / 640.0f, h = w * 9.0f / 16.0f, ar, ag, ab;
   int n = nValores(op), sel = valor[op], k;
   ajustes_acento(&ar, &ag, &ab);
-  if (sel < 0 || sel >= TXT_FAMILIA_N) sel = 0;
+  if (sel < 0 || sel >= TXT_FAMILIA_UI_N) sel = 0;
   TxtFamilia amostra = (TxtFamilia)sel;
   if (legfontes_selecionada(LEGFONTE_INTERFACE) >= 0) {
     amostra = TXT_FAMILIA_IMPORTADA_UI;
@@ -786,7 +786,7 @@ static float ajPreviaFonte(int op, float x, float y, float w) {
     txt_desenhar(l, x + 58 * s, y + 200 * s);
     l = txt_linha_corta_familia(ajEstiloPxS(14 * s, 0), ajMetaTitulo(9), 243, 242, 239, 255, 250 * s, amostra);
     txt_desenhar_alpha(l, x + 58 * s, y + 240 * s, 0.6f); }
-  if (n > TXT_FAMILIA_N) n = TXT_FAMILIA_N;
+  if (n > TXT_FAMILIA_UI_N) n = TXT_FAMILIA_UI_N;
   for (k = 0; k < n; k++) {
     char t[96];
     float ly = y + (52 + k * 44) * s;

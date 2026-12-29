@@ -1612,8 +1612,7 @@ static void pontosGravar(void) {
   if (!b) return;
   b[0] = 0;
   for (int i = 0; i < nPontos; i++) k += (size_t)snprintf(b + k, tam - k, "%s\n", pontos[i]);
-  if (nPontos) dados_gravar(PARTES_ARQUIVO, b);
-  else dados_gravar(PARTES_ARQUIVO, "");
+  dados_gravar_fundo(PARTES_ARQUIVO, b);
   free(b);
 }
 static int pontoAchar(const char *pre) {

@@ -141,7 +141,8 @@ int fl_contras(const FlVoz *v) {
   return c;
 }
 int fl_consigliata(const FlVoz *v, int temPref) {
-  return !fl_rota(v) && fl_contras(v) < 2 && (!temPref || (v->linguas & 1));
+  // Casa (2026-12-29): "The best for you" over "Too heavy for your connection" or "Wrong colours on this TV" contradicts itself.
+  return !fl_rota(v) && !(v->contra & (FL_BIT(FL_C_PESADA) | FL_BIT(FL_C_DV5))) && fl_contras(v) < 2 && (!temPref || (v->linguas & 1));
 }
 
 // Languages: the preferred one alone, with one other, with more; then the others alone, others together; none said.
@@ -270,6 +271,20 @@ int fl_manter(const FlVoz *v, int n, const int f[FL_F_N], int ord, int melhor, i
   return r;
 }
 
+int fl_pede(double bytes, double seg, int qual) {
+  static const int TETO[FL_Q_N] = { 130000, 130000, 130000, 55000, 30000, 20000, 130000 };   // the heaviest discs and a little more
+  const double k = seg >= 1.0 && bytes > 0.0 ? bytes * 8.0 / seg / 1000.0 : 0.0;
+  return k < 1.0 || k > TETO[qual >= 0 && qual < FL_Q_N ? qual : FL_Q_NADA] ? 0 : (int)k;
+}
+// The busy scenes of a film ask for about twice its average, and the reserve takes care of the short ones: "smoothly" is only
+// for who leaves that room (70 % of the sure part is half of the measured line). Above the whole measured line it cannot work.
+int fl_rede(double pede, double uteis, int minimo, int quase) {
+  const double l = uteis > 0 ? 100.0 * pede / uteis : 0.0;
+  if (pede <= 0.0 || uteis <= 0.0) return FL_R_NADA;
+  if (l <= (quase ? 60.0 : 70.0)) return FL_R_CABE;
+  if (minimo) return FL_R_NADA;
+  return l <= (quase ? 150.0 : 133.0) ? FL_R_JUSTA : FL_R_PESADA;
+}
 int fl_tv(const FlVoz *v, int telaHdr, int telaDv, int semHdr) {
   if (v->contra & FL_BIT(FL_C_FORMATO)) return FL_TV_FORMATO;
   if (v->dv && telaDv == 1) return FL_TV_DV;
@@ -290,12 +305,12 @@ void fl_quadro(const FlVoz *v, int telaHdr, int telaDv, int semHdr, FlQuadro *q)
   const int le = !(v->contra & FL_BIT(FL_C_FORMATO));   // a format the TV cannot read: nothing of it is a green label
   // Its HDR layer: a profile 5 has none unless the TV reads Dolby Vision, a profile nobody named may have one.
   const int temHdr = v->hdr && (!v->dv || telaDv == 1 || v->dv == FL_DV_8) ? 1 : v->dv && v->dv != FL_DV_5 ? -1 : 0;
-  q->sinal[0] = v->rede == FL_R_CABE ? FL_S_SIM : v->rede == FL_R_PESADA ? FL_S_NAO : FL_S_NADA;
+  q->sinal[0] = v->rede == FL_R_CABE ? FL_S_SIM : v->rede == FL_R_NADA ? FL_S_NADA : FL_S_NAO;
   q->tv = (unsigned char)fl_tv(v, telaHdr, telaDv, semHdr);
   q->sinal[1] = TV[q->tv];
   q->etq[0] = v->qual == FL_Q_NADA || !le ? FL_E_TALVEZ : FL_E_SIM;
-  q->etq[1] = telaHdr < 0 ? FL_E_TALVEZ : !telaHdr ? FL_E_NAO : temHdr < 0 || (temHdr && !le) ? FL_E_TALVEZ : temHdr ? FL_E_SIM : FL_E_SO_TV;
-  q->etq[2] = telaDv < 0 ? FL_E_TALVEZ : !telaDv ? FL_E_NAO : v->dv && !le ? FL_E_TALVEZ : v->dv ? FL_E_SIM : FL_E_SO_TV;
+  q->etq[1] = !temHdr ? FL_E_SEM : !telaHdr ? FL_E_NAO : telaHdr < 0 || temHdr < 0 || !le ? FL_E_TALVEZ : FL_E_SIM;
+  q->etq[2] = !v->dv ? FL_E_SEM : !telaDv ? FL_E_NAO : telaDv < 0 || !le ? FL_E_TALVEZ : FL_E_SIM;
   q->lingua = v->contra & FL_BIT(FL_C_IDIOMA) ? (v->linguas ? FL_L_OUTRA : FL_L_OUTRAS) : v->linguas & 1 ? FL_L_PREF :
               v->linguas && !v->incerta ? FL_L_PRIMEIRA : FL_L_NADA;
   q->sinal[2] = q->lingua == FL_L_OUTRA || q->lingua == FL_L_OUTRAS ? FL_S_NAO : q->lingua == FL_L_NADA ? FL_S_NADA : FL_S_SIM;

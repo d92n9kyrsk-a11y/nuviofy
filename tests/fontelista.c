@@ -134,34 +134,46 @@ int main(void) {
     quadro(&v, 1, 1, 0, "ssss", FL_TV_DV, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SIM, FL_E_SIM);
     quadro(&v, 1, 0, 0, "s-ss", FL_TV_DV_TALVEZ, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_TALVEZ, FL_E_NAO);        // which profile is not said
     v.dv = FL_DV_8; quadro(&v, 1, 0, 0, "ssss", FL_TV_DV_EM_HDR, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SIM, FL_E_NAO);
-    v.dv = FL_DV_5; quadro(&v, 1, 0, 0, "snss", FL_TV_DV5, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SO_TV, FL_E_NAO);
+    v.dv = FL_DV_5; quadro(&v, 1, 0, 0, "snss", FL_TV_DV5, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SEM, FL_E_NAO);
     quadro(&v, 1, 1, 0, "ssss", FL_TV_DV, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SIM, FL_E_SIM);
-    quadro(&v, 1, -1, 0, "s-ss", FL_TV_DV_TALVEZ, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SO_TV, FL_E_TALVEZ);     // the TV did not say
+    quadro(&v, 1, -1, 0, "s-ss", FL_TV_DV_TALVEZ, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SEM, FL_E_TALVEZ);     // the TV did not say
     v.dv = FL_DV_SIM; quadro(&v, 0, 0, 0, "snss", FL_TV_SEM_HDR, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_NAO, FL_E_NAO);
     v.dv = FL_DV_NAO; v.qual = FL_Q_4K_HDR;
-    quadro(&v, 1, 1, 0, "ssss", FL_TV_HDR, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SIM, FL_E_SO_TV);
-    quadro(&v, -1, -1, 0, "s-ss", FL_TV_HDR_TALVEZ, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_TALVEZ, FL_E_TALVEZ);
-    quadro(&v, 0, 0, 0, "snss", FL_TV_SEM_HDR, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_NAO, FL_E_NAO);
+    quadro(&v, 1, 1, 0, "ssss", FL_TV_HDR, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SIM, FL_E_SEM);
+    quadro(&v, -1, -1, 0, "s-ss", FL_TV_HDR_TALVEZ, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_TALVEZ, FL_E_SEM);
+    quadro(&v, 0, 0, 0, "snss", FL_TV_SEM_HDR, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_NAO, FL_E_SEM);
     v.hdr = 0; v.qual = FL_Q_4K;
-    quadro(&v, 1, 0, 0, "ssss", FL_TV_SDR, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SO_TV, FL_E_NAO);
-    quadro(&v, 1, 0, 1, "ssss", FL_TV_SDR_QUIS, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SO_TV, FL_E_NAO);          // the person asked for no HDR
-    v.qual = FL_Q_NADA; quadro(&v, 1, 0, 0, "s-ss", FL_TV_NADA, FL_L_PREF, FL_I_JA, FL_E_TALVEZ, FL_E_SO_TV, FL_E_NAO);
+    quadro(&v, 1, 0, 0, "ssss", FL_TV_SDR, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SEM, FL_E_SEM);
+    quadro(&v, 1, 0, 1, "ssss", FL_TV_SDR_QUIS, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SEM, FL_E_SEM);          // the person asked for no HDR
+    v.qual = FL_Q_NADA; quadro(&v, 1, 0, 0, "s-ss", FL_TV_NADA, FL_L_PREF, FL_I_JA, FL_E_TALVEZ, FL_E_SEM, FL_E_SEM);
     v.qual = FL_Q_4K_DV; v.hdr = 1; v.dv = FL_DV_SIM; v.contra = FL_BIT(FL_C_FORMATO);                         // nothing of it is green
     quadro(&v, 1, 1, 0, "snss", FL_TV_FORMATO, FL_L_PREF, FL_I_JA, FL_E_TALVEZ, FL_E_TALVEZ, FL_E_TALVEZ);
     assert(fl_tv_contra(FL_TV_FORMATO) == FL_BIT(FL_C_FORMATO) && fl_tv_contra(FL_TV_DV5) == FL_BIT(FL_C_DV5) &&
            fl_tv_contra(FL_TV_SEM_HDR) == FL_BIT(FL_C_SEM_HDR) && !fl_tv_contra(FL_TV_SDR) && !fl_tv_contra(FL_TV_DV_TALVEZ));
     // Connection, language and start, one at a time.
-    v = V[3]; v.hdr = 0; v.contra = 0; v.rede = FL_R_MEDIR;
-    quadro(&v, 1, 0, 0, "-sss", FL_TV_SDR, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SO_TV, FL_E_NAO);
-    v.rede = FL_R_SEM_PESO; v.ja = 0; v.linguas = 0; v.incerta = 1;
-    quadro(&v, 1, 0, 0, "-s--", FL_TV_SDR, FL_L_NADA, FL_I_NADA, FL_E_SIM, FL_E_SO_TV, FL_E_NAO);
-    v.incerta = 0; v.linguas = EN; quadro(&v, 1, 0, 0, "-ss-", FL_TV_SDR, FL_L_PRIMEIRA, FL_I_NADA, FL_E_SIM, FL_E_SO_TV, FL_E_NAO);
-    v.contra = FL_BIT(FL_C_IDIOMA); quadro(&v, 1, 0, 0, "-sn-", FL_TV_SDR, FL_L_OUTRA, FL_I_NADA, FL_E_SIM, FL_E_SO_TV, FL_E_NAO);
-    v.linguas = 0; quadro(&v, 1, 0, 0, "-sn-", FL_TV_SDR, FL_L_OUTRAS, FL_I_NADA, FL_E_SIM, FL_E_SO_TV, FL_E_NAO);
+    v = V[3]; v.hdr = 0; v.contra = 0; v.rede = FL_R_NADA;
+    quadro(&v, 1, 0, 0, "-sss", FL_TV_SDR, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SEM, FL_E_SEM);
+    v.rede = FL_R_JUSTA; quadro(&v, 1, 0, 0, "nsss", FL_TV_SDR, FL_L_PREF, FL_I_JA, FL_E_SIM, FL_E_SEM, FL_E_SEM);
+    v.rede = FL_R_NADA; v.ja = 0; v.linguas = 0; v.incerta = 1;
+    quadro(&v, 1, 0, 0, "-s--", FL_TV_SDR, FL_L_NADA, FL_I_NADA, FL_E_SIM, FL_E_SEM, FL_E_SEM);
+    v.incerta = 0; v.linguas = EN; quadro(&v, 1, 0, 0, "-ss-", FL_TV_SDR, FL_L_PRIMEIRA, FL_I_NADA, FL_E_SIM, FL_E_SEM, FL_E_SEM);
+    v.contra = FL_BIT(FL_C_IDIOMA); quadro(&v, 1, 0, 0, "-sn-", FL_TV_SDR, FL_L_OUTRA, FL_I_NADA, FL_E_SIM, FL_E_SEM, FL_E_SEM);
+    v.linguas = 0; quadro(&v, 1, 0, 0, "-sn-", FL_TV_SDR, FL_L_OUTRAS, FL_I_NADA, FL_E_SIM, FL_E_SEM, FL_E_SEM);
     v.linguas = IT; v.rede = FL_R_PESADA; v.contra = FL_BIT(FL_C_PESADA) | FL_BIT(FL_C_BAIXAR); v.ja = 1;
-    quadro(&v, 1, 0, 0, "nssn", FL_TV_SDR, FL_L_PREF, FL_I_BAIXAR, FL_E_SIM, FL_E_SO_TV, FL_E_NAO);
-    v.contra = FL_BIT(FL_C_POUCOS); quadro(&v, 1, 0, 0, "nssn", FL_TV_SDR, FL_L_PREF, FL_I_POUCOS, FL_E_SIM, FL_E_SO_TV, FL_E_NAO);
-    v.contra |= FL_BIT(FL_C_FALHOU); quadro(&v, 1, 0, 0, "nssn", FL_TV_SDR, FL_L_PREF, FL_I_FALHOU, FL_E_SIM, FL_E_SO_TV, FL_E_NAO); }
+    quadro(&v, 1, 0, 0, "nssn", FL_TV_SDR, FL_L_PREF, FL_I_BAIXAR, FL_E_SIM, FL_E_SEM, FL_E_SEM);
+    v.contra = FL_BIT(FL_C_POUCOS); quadro(&v, 1, 0, 0, "nssn", FL_TV_SDR, FL_L_PREF, FL_I_POUCOS, FL_E_SIM, FL_E_SEM, FL_E_SEM);
+    v.contra |= FL_BIT(FL_C_FALHOU); quadro(&v, 1, 0, 0, "nssn", FL_TV_SDR, FL_L_PREF, FL_I_FALHOU, FL_E_SIM, FL_E_SEM, FL_E_SEM); }
+
+  // Casa (2026-12-29): what a file asks of the line. A season behind one episode is not a weight of that episode.
+  assert(fl_pede(13.1 * 1073741824.0, 103 * 60, FL_Q_1080) / 10 == 1820 && fl_pede(66.0 * 1073741824.0, 103 * 60, FL_Q_4K_DV) / 10 == 9173);
+  assert(!fl_pede(20.0 * 1073741824.0, 45 * 60, FL_Q_1080) && !fl_pede(60.0 * 1073741824.0, 45 * 60, FL_Q_4K));
+  assert(!fl_pede(0, 6000, FL_Q_4K) && !fl_pede(1e9, 0, FL_Q_4K));
+
+  // How it will play, against the sure part of the line. "Smoothly" only with room for the busy scenes; a floor never says no.
+  assert(fl_rede(700, 1000, 0, 0) == FL_R_CABE && fl_rede(710, 1000, 0, 0) == FL_R_JUSTA && fl_rede(1330, 1000, 0, 0) == FL_R_JUSTA && fl_rede(1340, 1000, 0, 0) == FL_R_PESADA);
+  assert(fl_rede(700, 1000, 1, 0) == FL_R_CABE && fl_rede(710, 1000, 1, 0) == FL_R_NADA && fl_rede(9000, 1000, 1, 0) == FL_R_NADA);
+  assert(fl_rede(600, 1000, 0, 1) == FL_R_CABE && fl_rede(650, 1000, 0, 1) == FL_R_JUSTA && fl_rede(1450, 1000, 0, 1) == FL_R_JUSTA && fl_rede(1510, 1000, 0, 1) == FL_R_PESADA);
+  assert(!fl_rede(0, 1000, 0, 0) && !fl_rede(1000, 0, 0, 0));
 
   // 8. Extended editions, from the file name only.
   assert(fl_estendida("The.Lord.of.the.Rings.2001.Extended.2160p.mkv", "The Lord of the Rings"));

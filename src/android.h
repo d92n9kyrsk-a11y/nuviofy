@@ -54,6 +54,8 @@ int android_abrir_app(const char *pacote);
 int android_abrir_loja(const char *pacote, const char *nome);
 // Casa (2026-12-22): R35, `url` = the title's page, opened inside `pacote`. 1 = opened.
 int android_abrir_titulo(const char *pacote, const char *url);
+// Casa (2026-12-29): GitHub #40, an https address in the app the system picks for it. 1 = opened, 0 = nobody opens it.
+int android_abrir_ligacao(const char *url);
 // Casa (2026-12-22): the row on the home screen of Android TV (CanaisTv.kt); "" removes it. 1 = queued.
 int android_canal_tv(const char *texto);
 // #501: entrega a URL a outro player (ACTION_VIEW, video/*). `pacote` vazio =

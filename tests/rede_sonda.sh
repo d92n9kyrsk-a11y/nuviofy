@@ -11,8 +11,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args): pass
     def do_GET(self):
         caminho = self.path.split("?")[0]
-        if caminho in ("/redirect", "/ref-redirect", "/long"):
-            alvo = "/referer" if caminho == "/ref-redirect" else "/media"
+        if caminho in ("/redirect", "/ref-redirect", "/long", "/hls-redirect"):
+            alvo = {"/ref-redirect": "/referer", "/hls-redirect": "/hls-texto"}.get(caminho, "/media")
             if caminho == "/long": alvo += "?q=" + "x" * 2000
             self.send_response(302); self.send_header("Location", alvo)
             self.send_header("Content-Length", "512"); self.end_headers()
@@ -32,6 +32,9 @@ class H(http.server.BaseHTTPRequestHandler):
         if caminho == "/html": corpo = b"<html>" + b"x" * 300; tipo = "text/html; charset=UTF-8"
         elif caminho == "/json": corpo = b'{"e":1}'; tipo = "application/json"
         elif caminho == "/video": tipo = "video/mp4"
+        elif caminho == "/hls-texto": corpo = b"#EXTM3U\n" + b"#EXT-X-VERSION:3\n" * 20; tipo = "text/plain"
+        elif caminho == "/hls-bom": corpo = b"\xef\xbb\xbf#EXTM3U\n" + b"#EXT-X-VERSION:3\n" * 20
+        elif caminho == "/falso-hls": corpo = b"G" + b"x" * 300; tipo = "application/x-mpegurl"
         self.send_response(status)
         if tipo: self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", "1024" if caminho == "/truncated" else str(len(corpo)))
@@ -49,10 +52,13 @@ PY
 srv=$!
 for i in $(seq 50); do [ -s "$tmp/porta" ] && break; sleep 0.1; done
 flags=(-O1 -g -Wall -Isrc -I/opt/homebrew/include -I/opt/homebrew/include/SDL2
-       -ffunction-sections -fdata-sections -Wl,-dead_strip -Wno-deprecated-declarations -pthread)
+       -ffunction-sections -fdata-sections -Wno-deprecated-declarations -pthread)
+if [ "$(uname -s)" = Darwin ]; then flags+=(-Wl,-dead_strip); else flags+=(-Wl,--gc-sections -ldl); fi
 if [ "${SANITIZE:-0}" = 1 ]; then flags+=(-fsanitize=address,undefined -fno-omit-frame-pointer); fi
 cc "${flags[@]}" tests/rede_sonda.c src/rede.c src/redeurl.c src/streams.c src/naovideo.c -o "$tmp/teste"
 "$tmp/teste" "http://127.0.0.1:$(cat "$tmp/porta")"
+cc "${flags[@]}" -DNV_ANDROID tests/streams_sonda_navegador.c src/streams.c src/naovideo.c -o "$tmp/navegador"
+"$tmp/navegador"
 cc "${flags[@]}" -D__EMSCRIPTEN__ tests/streams_sonda_wgt.c src/streams.c src/naovideo.c -o "$tmp/wgt"
 "$tmp/wgt"
 node tests/rede_sonda_wgt.cjs

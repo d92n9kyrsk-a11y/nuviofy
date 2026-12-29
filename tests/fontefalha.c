@@ -412,6 +412,28 @@ static void language_first(void) {
   puts("preferred audio before services and add-ons, last place kept, heavy after light PASS");
 }
 
+// Casa (2026-12-28): spare sources (Stream.reserva), after everything else and only when the search is over.
+static void spare_last(void) {
+  FonteFalhaConfig cfg = config(1, 1);
+  FonteFalhaCandidata c[] = {
+    candidate(7, 0, C, 0, "http://panel/1"), candidate(1, 1, A, 1, "h1/0"), candidate(8, 0, C, 0, "http://panel/2"),
+    candidate(2, 0, B, 2, "http://b/1")};
+  c[0].reserva = c[2].reserva = 1; c[0].lingua = 3;
+  FonteFalhaSessao *s = session(&cfg, 1, -1);
+  attempt(s, c, 4, FONTEFALHA_LISTA_COMPLETA, 0, 1); attempt(s, c, 4, FONTEFALHA_LISTA_COMPLETA, -1, 2);
+  status(s, c, 4, 0, FONTEFALHA_ESPERAR);          // an add-on may still answer: the spare one waits
+  attempt(s, c, 4, FONTEFALHA_LISTA_COMPLETA, -1, 7); attempt(s, c, 4, FONTEFALHA_LISTA_COMPLETA, -1, 8);
+  status(s, c, 4, FONTEFALHA_LISTA_COMPLETA, FONTEFALHA_FIM); fontefalha_sessao_liberar(s);
+  // Chosen by hand: it opens first, even with the search still running; then the others as usual.
+  s = session(&cfg, 1, 8);
+  attempt(s, c, 4, 0, -1, 8); attempt(s, c, 4, FONTEFALHA_LISTA_COMPLETA, 0, 1); fontefalha_sessao_liberar(s);
+  // Nothing else in the list.
+  FonteFalhaCandidata r[] = { c[0], c[2] };
+  s = session(&cfg, 1, -1);
+  status(s, r, 2, 0, FONTEFALHA_ESPERAR); attempt(s, r, 2, FONTEFALHA_LISTA_COMPLETA, -1, 7); fontefalha_sessao_liberar(s);
+  puts("spare sources after all the others PASS");
+}
+
 int main(int argc, char **argv) {
   assert(argc == 2);
   fontefalha_addon_chave("https://aio.invalid/same-name/secret-config-a/manifest.json", A, sizeof A);
@@ -421,6 +443,6 @@ int main(int argc, char **argv) {
   fontefalha_addon_chave("https://aio.invalid/same-name/secret-config-a/manifest.json", repeated, sizeof repeated);
   assert(strlen(A) == 32 && !strcmp(A, repeated) && strcmp(A, B) && strcmp(A, C));
   persistence(argv[1]); provider_first(); exhausted_and_partial(); first_counts_and_next_links();
-  duplicate_routes_and_urls(); direct_and_legacy(); manual_success(); snapshot_and_cancel(); language_first();
+  duplicate_routes_and_urls(); direct_and_legacy(); manual_success(); snapshot_and_cancel(); language_first(); spare_last();
   puts("fontefalha: all policy and persistence regressions PASS"); return 0;
 }

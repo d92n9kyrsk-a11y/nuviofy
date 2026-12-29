@@ -1,6 +1,7 @@
 #include "artereserva.h"
 #include <pthread.h>
 #include "descoberta.h"
+#include "ajustes.h"
 #include "rede.h"
 #include "js.h"
 #include "trakt.h"
@@ -887,10 +888,11 @@ static int consultarTmdb(ArfPedido *p, int alt, char *valor, size_t n) {
   char *resp;
   char tipo = p->tipoTmdb;
   long id = p->tmdbId;
-  char base[3] = "";
+  char base[3] = "", lingua[8] = "";
   if (!chave[0]) return -2;
   // Only the language that is not English enters the list (English is already in it).
-  if (strncmp(desc_tmdb_idioma(), "en", 2)) snprintf(base, sizeof base, "%.2s", desc_tmdb_idioma());
+  if (strncmp(desc_tmdb_idioma(), "en", 2)) { snprintf(base, sizeof base, "%.2s", desc_tmdb_idioma()); snprintf(lingua, sizeof lingua, "%s", desc_tmdb_idioma()); }
+  if (alt == 2 && ajustes_titulo_original()) lingua[0] = 0;   // Casa (2026-12-29): GitHub #38, a translated logo would say another title
   snprintf(chaveMem, sizeof chaveMem, "tmdbid/%s", p->id);
   if (id <= 0 && arfLer(chaveMem, tid, sizeof tid) > 0 && (tid[0] == 'm' || tid[0] == 't')) {
     tipo = tid[0]; id = atol(tid + 1);
@@ -940,7 +942,7 @@ static int consultarTmdb(ArfPedido *p, int alt, char *valor, size_t n) {
   resp = rede_baixar(api, 8);
   if (!resp) return -2;
   if (alt == 2) {
-    int ok = af_tmdb_logo(resp, base, valor, n, NULL, 0);
+    int ok = af_tmdb_logo(resp, lingua, valor, n, NULL, 0);
     free(resp);
     return ok ? 1 : -1;
   }
@@ -952,7 +954,7 @@ static int consultarTmdb(ArfPedido *p, int alt, char *valor, size_t n) {
     // THE DEFAULT IN THE LANGUAGE (af_tmdb_fundo_padrao): the backdrop_path that TMDB
     // picks may have lettering in any language. If swapped, the "other" is
     // recalculated so the same photo is not repeated.
-    if (af_tmdb_fundo_padrao(resp, base, padrao, valido, sizeof valido)) {
+    if (af_tmdb_fundo_padrao(resp, lingua, padrao, valido, sizeof valido)) {
       if (strcmp(valido, padrao)) {
         char raiz[160];
         snprintf(padrao, sizeof padrao, "%s", valido);
@@ -1135,6 +1137,9 @@ static int montarFinal(const ArfPedido *p, const char *valor, char *saida, size_
 static void chavePedido(const ArfPedido *p, char *chave, size_t n) {
   if (!strcmp(p->fonte, "apple"))
     snprintf(chave, n, "%s/%s/%c/%d", p->fonte, p->id, p->serie ? 's' : 'm', p->ano);
+  // Casa (2026-12-29): GitHub #38. A Portuguese logo is kept with its country: the ones saved before may be the other country's.
+  else if (!strcmp(p->fonte, "tmdblogo") && !strncmp(desc_tmdb_idioma(), "pt", 2)) snprintf(chave, n, "%s/%s/%s", p->fonte, p->id, ajustes_titulo_original() ? "o" : desc_tmdb_idioma());
+  else if (!strcmp(p->fonte, "tmdblogo") && ajustes_titulo_original()) snprintf(chave, n, "%s/%s/o", p->fonte, p->id);
   else snprintf(chave, n, "%s/%s", p->fonte, p->id);
 }
 

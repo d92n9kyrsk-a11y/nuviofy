@@ -168,6 +168,40 @@ static int mnCenaPagina(int op) {
       if (v) mnTxt("Mais como este", 40, 1, 180, y + d + 410, 1);
       for (i = 0; i < 7 && v; i++) mnImg(AJA_POSTER, MN_R2[i], 180 + i * 260, y + d + 480, 232, 348, 20, 1);
       return 1; }
+    case AJ_DET_NUMEROS: {   // Casa (2026-12-29): the season charts and the ratings, the ratings alone on the whole width, or the cast in their place
+      float y = 120, d = v == 0 ? 640 : v == 1 ? 470 : 0;
+      char tit[80];
+      int i, t;
+      mnCam(960, 540, 1);
+      mnCor(0, 0, 1920, 1080, 0, 0.045f, 0.047f, 0.055f, 1);
+      if (v == 0) {
+        static const float K[5][3] = { { 0.26f, 0.83f, 0.62f }, { 0.36f, 0.62f, 0.98f }, { 0.96f, 0.76f, 0.12f }, { 0.75f, 0.45f, 0.95f }, { 0.96f, 0.48f, 0.42f } };
+        snprintf(tit, sizeof tit, i18n("Números da temporada %d"), 2);
+        mnTxt(tit, 40, 1, 180, y, 1);
+        mnPainel(180, y + 80, 830, 236, 28, 1);
+        for (i = 0; i < 10; i++) mnCor(220 + i * 76, y + 120 + i * 9, 62, 160 - i * 9, 10, 0.26f, 0.83f, 0.62f, 0.85f);
+        mnPainel(180, y + 340, 830, 236, 28, 1);
+        for (t = 0; t < 4; t++) for (i = 0; i < 10; i++) mnCor(220 + i * 76, y + 372 + t * 45, 62, 34, 8, K[t][0], K[t][1], K[t][2], 0.25f + 0.075f * (float)((i * 7 + t * 3) % 10));
+      } else if (v == 1) mnTxt("Notas por episódio", 40, 1, 180, y, 1);
+      if (v < 2) {
+        static const float R[4][3] = { { 0.93f, 0.62f, 0.24f }, { 0.90f, 0.78f, 0.28f }, { 0.50f, 0.79f, 0.38f }, { 0.18f, 0.72f, 0.45f } };
+        float x0 = v ? 180 : 1034, w = v ? 1560 : 706, h = v ? 326 : 496, cw = v ? 138 : 56, ch = v ? 78 : 62, px = v ? 146 : 63, py = v ? 88 : 72;
+        int nt = v ? 3 : 6;
+        mnPainel(x0, y + 80, w, h, 28, 1);
+        for (t = 0; t < nt; t++) for (i = 0; i < 10; i++) {
+          int n = 72 + (t * 11 + i * 7) % 22;
+          const float *k = R[n < 77 ? 0 : n < 82 ? 1 : n < 88 ? 2 : 3];
+          char s[8];
+          mnCor(x0 + 40 + i * px, y + 114 + t * py, cw, ch, 14, k[0], k[1], k[2], 1);
+          snprintf(s, sizeof s, "%d.%d", n / 10, n % 10);
+          if (v) mnTxtRGB(s, 36, 1, x0 + 40 + i * px + (cw - mnLarg(s, 36, 1)) * 0.5f, y + 130 + t * py, 0, 13, 18, 16, 1);
+        }
+        mnMarca(168, y + 68, 1584, v ? 350 : 520, 36);
+      }
+      mnTxt("Elenco", 40, 1, 180, y + d, 1);
+      for (i = 0; i < 6; i++) { mnVolto(3, i, 180 + i * 270, y + d + 84, 220, 1); mnCor(210 + i * 270, y + d + 326, 160, 12, 6, 1, 1, 1, 0.30f); }
+      if (v == 2) { mnTxt("Mais como este", 40, 1, 180, y + 410, 1); for (i = 0; i < 7; i++) mnImg(AJA_POSTER, MN_R2[i], 180 + i * 260, y + 480, 232, 348, 20, 1); }
+      return 1; }
     case AJ_DET_FRASES: {
       static const char *const Q[2] = { "Não olhe para trás.", "Eles já sabem que estamos aqui." };
       float w = on ? 600 : 1552;
@@ -243,6 +277,30 @@ static int mnCenaPagina(int op) {
         mnTxt(N[i], 32, 1, 1176, 590 + 124 * i, 1);
       }
       return 1; }
+    case AJ_PAGINA_DIRETA: {   // Casa (2026-12-29): the card between its neighbours, or the page
+      int i;
+      mnCam(960, 540, 1);
+      if (on) { mnPagina(2, 1); mnTrama(1); return 1; }
+      mnCor(0, 0, 1920, 1080, 0, 0.045f, 0.047f, 0.055f, 1);
+      for (i = -1; i <= 1; i += 2) mnImg(AJA_FUNDO, MNT[i < 0 ? 0 : 1].arte, 960 + i * 1440 - 690, 150, 1380, 780, 40, 0.45f);
+      mnImg(AJA_FUNDO, MNT[2].arte, 270, 110, 1380, 860, 40, 1);
+      mnVeu(270, 110, 1380, 860, 40, 0.75f, 0.92f);
+      mnLogo(MNT[2].arte, 340, 810, 520, 180, 1);
+      mnBotao("Reproduzir", 340, 840, 270, 72, 29, 1, 1);
+      return 1; }
+    case AJ_TITULO_ORIGINAL: {   // Casa (2026-12-29): the name changes, the plot under it does not
+      int l = indiceTmdbLing(ajustes_tmdb_idioma());
+      char b[120];
+      if (l < 1 || l > 33) l = 2;
+      snprintf(b, sizeof b, "%s", MN_LINGUAS[!on ? l : l == 4 ? 6 : 4]);
+      { size_t n = strlen(b); if (n && b[n - 1] == '.') b[n - 1] = 0; }
+      mnCam(640, 620, 1.55f);
+      mnPaginaFundo(2, 1); mnTrama(1);
+      mnTxt(b, 58, 1, 180, 440, 1);
+      mnBotao("Reproduzir", 180, 552, 270, 72, 29, 1, 1);
+      mnBotao("Fontes", 470, 552, 210, 72, 29, 0, 1);
+      mnMarca(164, 428, mnLarg(b, 58, 1) + 32, 96, 24);
+      return 1; }
     case AJ_TMDB_IDIOMA: {
       char b[64];
       const char *s = v >= 1 && v < 34 ? MN_LINGUAS[v] : NULL;
@@ -306,6 +364,78 @@ static int mnCenaFontes(int op) {
   int v = mnVi(op), on = mnLiga(op), i, pos[5] = { 0, 1, 2, 3, 4 }, fora[5] = { 0 }, esc = 0;
   float k = C.red ? 1 : mnVai(0.6f, 1.2f) * (1 - mnVai(3.2f, 3.55f)), a;
   switch (op) {
+    case AJ_FONTE_DENSO: {   // Casa (2026-12-29): the same list, with the rows as high as they are chosen
+      const int d = v == 1, q = d ? 9 : 5;
+      const float passo = d ? 64 : 104, h = d ? 57 : 94, px = d ? 32 : 40, y0 = d ? 330 : 390;
+      mnCam(1200, 540, 1.15f);
+      mnPagina(1, 1);
+      mnCor(0, 0, 1920, 1080, 0, 0.027f, 0.039f, 0.071f, 0.94f);
+      mnCor(700, 170, 1040, d ? 130 : 190, 30, 1, 1, 1, 0.24f);
+      mnTxt("Recomendada", d ? 28 : 34, 0, 736, 188, 1); mnTxt("4K HDR", d ? 44 : 58, 1, 736, d ? 226 : 246, 1);
+      mnTxt("19 GB", d ? 36 : 42, 1, 1704 - mnLarg("19 GB", d ? 36 : 42, 1), d ? 212 : 240, 1);
+      for (i = 0; i < q; i++) {
+        const int m = 1 + i % 4;
+        char b[24];
+        const float y = y0 + passo * i;
+        mnCor(700, y, 1040, h, d ? 20 : 26, 1, 1, 1, 0.09f);
+        mnTxt(MNF[m].det, px, 1, 736, y + (h - px * 1.25f) * 0.5f, 0.95f);
+        snprintf(b, sizeof b, "%d GB", MNF[m].gb); mnTxt(b, px, 1, 1704 - mnLarg(b, px, 1), y + (h - px * 1.25f) * 0.5f, 0.95f);
+      }
+      return 1; }
+    case AJ_FONTE_ARQUIVO: {   // Casa (2026-12-29): the title page, with the file under it: first the search, then its name
+      const float n = C.red ? 1 : mnVai(1.3f, 1.55f);
+      mnCam(960, 540, 1);
+      mnPagina(1, 1); mnTrama(1);
+      if (on) {
+        if (n < 1) mnCor(180, 880, 700, 30, 15, 1, 1, 1, 0.22f * (1 - n));
+        mnIcone("aj_film", 200, 895, 44, 1, 1, 1, 0.9f * n);
+        mnTxt("Film.2160p.WEB-DL.DV.Atmos-FLUX.mkv", 42, 1, 244, 868, n);
+        mnMarca(156, 846, 1120, 98, 30);
+      }
+      return 1; }
+    case AJ_FONTE_ELENCO: {   // Casa (2026-12-29): the two lists as they are: the best one with its reasons, or the names of the files
+      static const char *const ARQ[3] = { "Film.2160p.REMUX-FraMeSToR", "Film.2160p.WEB-DL-FLUX", "Film.1080p.BluRay-CtrlHD" };
+      if (v != 1) {
+        static const char *const Q[3] = { "Boa para a sua conexão", "A sua TV mostra em HDR", "Começa na hora" };
+        mnCam(960, 540, 1.15f);
+        mnPagina(1, 1);
+        mnCor(0, 0, 1920, 1080, 0, 0.027f, 0.039f, 0.071f, 0.94f);
+        for (i = 0; i < 3; i++) {
+          mnCor(190, 560 + 118 * i, 600, 100, 26, 1, 1, 1, 0.09f);
+          mnIcone("aj_check", 232, 610 + 118 * i, 40, 0.482f, 0.890f, 0.612f, 1);
+          mnTxt(Q[i], 34, 1, 268, 588 + 118 * i, 1);
+        }
+        mnCor(190, 196, 600, 340, 26, 1, 1, 1, 0.12f);
+        mnTxt("A melhor para você", 42, 1, 226, 456, 1);
+        mnCor(840, 196, 890, 150, 30, 1, 1, 1, 0.24f);
+        mnTxt("Recomendada", 34, 0, 876, 214, 1); mnTxt("4K HDR", 54, 1, 876, 262, 1);
+        mnTxt("19 GB", 40, 1, 1694 - mnLarg("19 GB", 40, 1), 250, 1);
+        for (i = 1; i < 5; i++) {
+          char b[24];
+          mnCor(840, 280 + 116 * i, 890, 98, 26, 1, 1, 1, 0.08f);
+          mnTxt(MNF[i].det, 38, 1, 876, 305 + 116 * i, 0.9f);
+          snprintf(b, sizeof b, "%d GB", MNF[i].gb); mnTxt(b, 38, 1, 1694 - mnLarg(b, 38, 1), 305 + 116 * i, 0.9f);
+        }
+        return 1;
+      }
+      mnFolhaFundo();
+      for (i = 0; i < 3; i++) {
+        static const char *const SELO[3][3] = { { "4K", "Dolby Vision", "Atmos" }, { "4K", "Dolby Vision", "5.1" }, { "1080p", "BluRay", "DTS" } };
+        char b[24];
+        const float y = 390 + 196 * i;
+        float x = 1096;
+        int k;
+        mnCor(1066, y, 760, 180, 26, 1, 1, 1, i ? 0.08f : 0.20f);
+        mnTxt(ARQ[i], 36, 1, 1096, y + 26, 1);
+        for (k = 0; k < 3; k++) {
+          const float w = mnLarg(SELO[i][k], 30, 1) + 32;
+          mnCor(x, y + 100, w, 54, 14, 1, 1, 1, 0.16f);
+          mnTxt(SELO[i][k], 30, 1, x + 16, y + 109, 1);
+          x += w + 14;
+        }
+        snprintf(b, sizeof b, "%d GB", MNF[i].gb); mnTxt(b, 36, 1, 1796 - mnLarg(b, 36, 1), y + 104, 1);
+      }
+      return 1; }
     case AJ_QUALIDADE: case AJ_IMAX: case AJ_FONTE_GRUPO_IDIOMA: {
       static const int LIM[4] = { 9999, 2160, 1080, 720 };
       if (op == AJ_QUALIDADE) { esc = 5; for (i = 0; i < 5; i++) { fora[i] = MNF[i].alt > LIM[v >= 0 && v < 4 ? v : 0]; if (!fora[i] && esc == 5) esc = i; } }
@@ -588,7 +718,7 @@ static int mnCenaPlayer2(int op) {
       return 1; }
     case AJ_ESTAT_TAMANHO: {   // the live statistics: everything, the main ones, a thin line
       static const char *const R[8] = { "Resolução", "Vídeo", "Áudio", "Quadros", "Fonte", "Quadros perdidos", "Legendas", "Taxa do arquivo" };
-      static const char *const S[8] = { "3840 × 2160", "HEVC · HDR10", "E-AC-3 5.1", "23.976", "WEB-DL", "0", "SRT", "24 Mb/s" };
+      static const char *const S[8] = { "3840 × 2160", "HEVC · HDR10", "DD+ 5.1", "23.976", "WEB-DL", "0", "SRT", "24 Mb/s" };
       static const int NL[4] = { 4, 8, 4, 0 };
       int n = NL[v >= 0 && v < 4 ? v : 0];
       float a = v == 0 && !C.red ? 1 - mnVai(1.1f, 1.3f) + mnVai(2.1f, 2.3f) : 1;   // closed and opened again: it comes back as it was
@@ -629,8 +759,8 @@ static int mnCenaPlayer2(int op) {
       }
       return 1; }
     case AJ_PROPORCAO_PADRAO: {
-      static const float Z[9][2] = { { 1, 1 }, { 1, 1 }, { 1.345f, 1.345f }, { 1, 1.345f }, { 1.15f, 1.15f }, { 1.34f, 1.34f }, { 1.55f, 1.55f }, { 1.345f, 1.345f }, { 1, 1 } };
-      int z = v < 0 || v > 8 ? 0 : v;
+      static const float Z[10][2] = { { 1, 1 }, { 1, 1 }, { 1.345f, 1.345f }, { 1, 1.345f }, { 1.15f, 1.15f }, { 1.34f, 1.34f }, { 1.55f, 1.55f }, { 1.345f, 1.345f }, { 1, 1 }, { 1.1f, 1.1f } };
+      int z = v < 0 || v > 9 ? 0 : v;
       float k = C.red ? 1 : mnIdaVolta(), zx, zy;
       if (z == 0) { k = C.red ? 1 : mnVai(1.4f, 1.9f) * (1 - mnVai(3.2f, 3.5f)); z = 5; }   // the one used last: it is whatever one leaves it on
       zx = mnLerp(1, Z[z][0], k); zy = mnLerp(1, Z[z][1], k);
@@ -707,7 +837,7 @@ static int mnCenaPlayer2(int op) {
       }
       return 1; }
     case AJ_PLR_CODEC: {   // the line of the format with the codec, or without
-      const char *l = on ? "Italiano · E-AC-3 · 5.1" : "Italiano · 5.1";
+      const char *l = on ? "Italiano · Dolby Digital Plus 5.1" : "Italiano · 5.1";
       mnCam(0, 0, 1.9f);
       mnVideo(33, 1, 0);
       mnControles(0.52f, 1);
@@ -715,7 +845,7 @@ static int mnCenaPlayer2(int op) {
       mnTxt("S1 E4 · 2024", 32, 0, 104, 136, 0.85f);
       mnTxt("4K · HDR10", 36, 1, 104, 196, 0.9f);
       mnTxt(l, 36, 1, 104, 252, 1);
-      if (on) mnMarca(104 + mnLarg("Italiano · ", 36, 1) - 10, 242, mnLarg("E-AC-3", 36, 1) + 20, 62, 16);
+      if (on) mnMarca(104 + mnLarg("Italiano · ", 36, 1) - 10, 242, mnLarg("Dolby Digital Plus", 36, 1) + 20, 62, 16);
       return 1; }
     case AJ_HERO_TRAILER_ESPERA: {   // the picture stays still for the seconds chosen, then the trailer plays
       float s = mnV(op) / 10, k = (s - 0.2f) / 9.8f, fim = 0.7f + 2.1f * sqrtf(k < 0 ? 0 : k > 1 ? 1 : k), f = fminf(1, t / fim);
@@ -915,7 +1045,7 @@ static int mnCenaTelas(int op) {
   char b[80];
   MnH h;
   switch (op) {
-    case AJ_ANIM: case AJ_GRADE_DENSA: case AJ_TITULO_FIL: case AJ_ABERTURA: case AJ_ESMAECER: case AJ_LEMBRAR_PERFIL: case AJ_FUNDO_DIN: case AJ_FUNDO_DIN_COR:
+    case AJ_ANIM: case AJ_CATALOGO_TAM: case AJ_TITULO_FIL: case AJ_ABERTURA: case AJ_ESMAECER: case AJ_LEMBRAR_PERFIL: case AJ_FUNDO_DIN: case AJ_FUNDO_DIN_COR:
       mnEstado(&h); break;
     default: break;
   }
@@ -960,6 +1090,8 @@ static int mnCenaTelas(int op) {
       if (k < 0.99f) iconeapp_desenhar(0, mnR(960 - d * 0.5f, 540 - d * 0.5f, d, d), 0, (1 - k) * M.a);
       return 1; }
     case AJ_FONTE_UI:
+      // Casa (2026-12-28): after the bundled menu fonts come the added ones, not a subtitle-only family.
+      if (v >= TXT_FAMILIA_UI_N) v = legfontes_selecionada(LEGFONTE_INTERFACE) >= 0 ? TXT_FAMILIA_IMPORTADA_UI : TXT_FAMILIA_INTER;
       mnCam(960, 540, 1);
       mnCor(0, 0, 1920, 1080, 0, 0.055f, 0.057f, 0.066f, 1);
       mnFamilia("Continuar assistindo", 104, 1, 130, 120, v, 1);
@@ -1005,8 +1137,9 @@ static int mnCenaTelas(int op) {
       mnCor(0, 0, 1920, 1080, 0, 0.02f, 0.02f, 0.024f, 1 - k);
       if (k < 0.99f) iconeapp_desenhar(0, mnR(750, 330, 420, 420), 0, (1 - k) * M.a);
       return 1; }
-    case AJ_GRADE_DENSA: {   // the same width, two columns more
-      int n = on ? 9 : 7, r;
+    case AJ_CATALOGO_TAM: {   // Casa (2026-12-29): the same width, with the columns of each size
+      static const int COLUNAS[4] = { 7, 5, 4, 3 };
+      int n = COLUNAS[v >= 0 && v < 4 ? v : 2], r;
       float w = (1712.0f - 24.0f * (float)(n - 1)) / (float)n;
       mnCam(960, 540, 1);
       mnCor(0, 0, 1920, 1080, 0, 0.045f, 0.047f, 0.055f, 1);
@@ -1107,7 +1240,7 @@ static int mnCenaTelas(int op) {
       mnGrupo("Séries", on ? "Cinemeta" : NULL, MN_R2, 610, 300, 1);
       if (on) mnMarca(104 + mnLarg("Filmes", 38, 1) + 14, 188, mnLarg("AIOMetadata", 27, 1) + 60, 70, 35);
       return 1;
-    case AJ_BUSCA_ESTILO:
+    case AJ_BUSCA_ESTILO: case AJ_BUSCA_ESTILO_NFX:   // the grid: mnCenaNewflix
       mnCam(960, 540, 1);
       mnBusca();
       if (v == 0) { mnGrupo("Filmes", NULL, MN_R1, 200, 200, 1); mnGrupo("Séries", NULL, MN_R2, 490, 200, 1); mnGrupo("Pessoas", NULL, MN_R1, 780, 200, 0); mnTxt("Pessoas", 38, 1, 104, 780, 1); for (i = 0; i < 9; i++) mnVolto(3 + i % 3, i, 104 + 200 * i, 850, 170, 1); }
@@ -1255,6 +1388,7 @@ static int mnCenaCanais(int op) {
     default: return 0;
   }
 }
+#include "ajustes_ux_cenas_nfx.inc"   // Casa (2026-12-29)
 static int mnCenaMais(int op) {   // everything in this file
   return mnCenaPagina(op) || mnCenaFontes(op) || mnCenaSom(op) || mnCenaTrilhas(op) || mnCenaPlayer2(op) || mnCenaTelas(op) || mnCenaCanais(op);
 }
@@ -1263,7 +1397,7 @@ static int ajcNovaNuv(int op) {
     const int antes = ajArteSoAmostra; int r;
     ajArteSoAmostra = 1;
     // Casa (2026-12-26): merge, the Christmas opening (mnCenaNatal, ajustes_ux_cenas_nuv.inc) moved here with ajcNovaNuv.
-    r = mnCenaNatal(op) || mnCenaHome(op) || mnCenaVidro(op) || mnCenaPlayer(op) || mnCenaLegenda(op) || mnCenaMais(op);
+    r = mnCenaNewflix(op) || mnCenaNatal(op) || mnCenaHome(op) || mnCenaVidro(op) || mnCenaPlayer(op) || mnCenaLegenda(op) || mnCenaMais(op);
     ajArteSoAmostra = antes;
     return r; }
 }

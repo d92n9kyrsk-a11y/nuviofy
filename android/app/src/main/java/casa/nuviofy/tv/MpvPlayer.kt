@@ -285,10 +285,14 @@ internal class MpvPlayer(
 
     // libass has no system fonts to look at on Android: this one draws whatever the file does not bring along.
     private fun prepararFonte(pasta: File) {
-        val de = File(app.filesDir, "res/fonts/Roboto-Regular.ttf")
+        // Casa (2026-12-29): the font the person chose for subtitles, when there is one.
+        val de = AssLegenda.arquivoEscolhido() ?: File(app.filesDir, "res/fonts/Roboto-Regular.ttf")
         val para = File(pasta, "subfont.ttf")
-        if (!de.exists() || para.length() == de.length()) return
-        try { de.copyTo(para, true) } catch (e: Exception) { Log.w(TAG, "[mpv] font: $e") }
+        if (!de.exists()) return
+        try {
+            if (para.length() == de.length() && para.readBytes().contentEquals(de.readBytes())) return
+            de.copyTo(para, true)
+        } catch (e: Exception) { Log.w(TAG, "[mpv] font: $e") }
     }
 
     // mpv's TLS does not know Android's certificates: the system ones are written to a file. FFmpeg refuses the

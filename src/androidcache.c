@@ -9,9 +9,19 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 #include <utime.h>
+
+/* Casa (2026-12-28): the art index must hear about every file deleted here. It kept 580 names with 271 files left, and
+ * the Home asked the disk for art that was gone. */
+#ifdef NV_ANDROID
+#include "cachearte.h"
+#define ESQUECER(p) cachearte_nativo_indice_remover(p)
+#else
+#define ESQUECER(p) ((void)0)
+#endif
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 typedef struct { char path[1200]; uint64_t bytes; time_t used; } Entry;
@@ -63,7 +73,7 @@ static int scan(const char *dir, Entry **list, size_t *n, uint64_t *bytes, int c
       if (!scan(p,list,n,bytes,clear,depth+1)) ok=0;
       /* Retain empty cache directories: live writers reuse these paths. */
     } else if (clear) {
-      if (unlink(p)) ok=0;
+      if (unlink(p)) ok=0; else ESQUECER(p);
     } else if (S_ISREG(st.st_mode)) {
       *bytes+=(uint64_t)st.st_size;
       if (list) {
@@ -97,13 +107,28 @@ uint64_t nv_android_cache_size_all(void) {
   scan(root,NULL,&n,&bytes,0,0);
   pthread_mutex_unlock(&lock); return bytes;
 }
+/* Casa (2026-12-28): the art has its own ceiling since 22/12 (up to 256 MB, 15% of the free space, #26), but this shared
+ * trim still cut everything to 80 MB, so the art never got it. The 80 MB are now for the rest, plus the room of the art.
+ * Little free space, or no answer: 80 MB as before. */
+uint64_t nv_android_cache_cap_for(uint64_t avail) {
+  uint64_t art;
+  if (avail < (300ULL << 20)) return NV_ANDROID_CACHE_BYTES;
+  art = avail / 100 * 15;
+  if (art > (256ULL << 20)) art = 256ULL << 20;
+  return NV_ANDROID_CACHE_BYTES + art;
+}
+uint64_t nv_android_cache_cap(void) {
+  struct statvfs fs;
+  if (statvfs(nv_android_cache_dir(), &fs)) return NV_ANDROID_CACHE_BYTES;
+  return nv_android_cache_cap_for((uint64_t)fs.f_bavail * fs.f_frsize);
+}
 void nv_android_cache_trim(uint64_t cap) {
   Entry *list=NULL; size_t n=0; uint64_t bytes=0;
   pthread_mutex_lock(&lock);
   scan(nv_android_cache_dir(),&list,&n,&bytes,0,0);
   if (n>1) qsort(list,n,sizeof *list,oldest);
   for (size_t i=0;i<n && bytes>cap;i++)
-    if (!unlink(list[i].path)) bytes-=list[i].bytes;
+    if (!unlink(list[i].path)) { bytes-=list[i].bytes; ESQUECER(list[i].path); }
   free(list); pthread_mutex_unlock(&lock);
 }
 int nv_android_cache_clear(void) {
@@ -149,7 +174,7 @@ static int trimRunning;
 static void *trimWorker(void *u) {
   (void)u;
   setpriority(PRIO_PROCESS, (id_t)gettid(), 10);
-  nv_android_cache_trim(NV_ANDROID_CACHE_BYTES);
+  nv_android_cache_trim(nv_android_cache_cap());
   pthread_mutex_lock(&trimGate);
   clock_gettime(CLOCK_MONOTONIC, &trimLast);
   trimRunning = 0;
@@ -193,6 +218,8 @@ const char *nv_android_cache_dir(void) { return ""; }
 int nv_android_cache_name(const char *n) { (void)n; return 0; }
 uint64_t nv_android_cache_size(void) { return 0; }
 uint64_t nv_android_cache_size_all(void) { return 0; }
+uint64_t nv_android_cache_cap_for(uint64_t avail) { (void)avail; return NV_ANDROID_CACHE_BYTES; }
+uint64_t nv_android_cache_cap(void) { return NV_ANDROID_CACHE_BYTES; }
 void nv_android_cache_trim(uint64_t cap) { (void)cap; }
 int nv_android_cache_clear(void) { return 0; }
 void nv_android_cache_touch(const char *p) { (void)p; }

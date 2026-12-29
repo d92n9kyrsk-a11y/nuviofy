@@ -92,7 +92,12 @@ internal object ReservaNativa {
     fun obter(quantas: Int, disco: Int = 0): Boolean { synchronized(trava) {
         if (!ativa) {
             // Casa (2026-12-25): a file left by a killed process (up to 512 MB) goes away on the next opening.
-            pastaDisco?.let { try { java.io.File(it, ARQUIVO).delete() } catch (_: Exception) {} }
+            // The name carries this process's tag, so the clean-up can never meet a file opened after it.
+            pastaDisco?.let { p -> faxina.execute {
+                try {
+                    p.listFiles { f -> f.name.startsWith(ARQUIVO) && !f.name.startsWith(ARQUIVO + boot) }?.forEach { it.delete() }
+                } catch (_: Exception) {}
+            } }
             val lista = ArrayList<ByteBuffer>(quantas)
             try {
                 while (lista.size < quantas) lista.add(alocar(VAGA) ?: break)
@@ -127,11 +132,29 @@ internal object ReservaNativa {
 
     // Casa (2026-12-25): one file for all disk slots. Not preallocated: only what the read-ahead really reaches is
     // written. 0 = no disk slots.
-    private const val ARQUIVO = "leitura-adiante.bin"
+    private const val ARQUIVO = "leitura-adiante"
+    private val boot = "-" + java.lang.Long.toString(System.currentTimeMillis(), 36) + "-"
+    private var nArquivos = 0
+
+    // Casa (2026-12-29): Reddit, Ninodu59 (Android 11, 3 GB): Back on a heavy film answered seconds later. The last
+    // reference is given back on the main thread BEFORE the player is told to stop, and closing and deleting up to
+    // 512 MB there made the stop, and the keys, wait for the flash. The file now goes away on its own thread; the
+    // slots are invalid at once, as before, and the native memory is still freed at once for the next film.
+    private val faxina: java.util.concurrent.ExecutorService by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "nv-reserva-faxina").apply { isDaemon = true } }
+    }
+    private val apagando = java.util.concurrent.atomic.AtomicLong()
+
+    /** Bytes of closed files still being deleted: the next opening may count them as free. */
+    fun discoAApagar(): Long = apagando.get()
+
+    /** For the tests: waits until the files already given back are gone. */
+    internal fun esperarFaxina() { faxina.submit {}.get() }
+
     private fun abrirDisco(n: Int): Int {
         val pasta = pastaDisco ?: return 0
         return try {
-            val f = java.io.File(pasta, ARQUIVO)
+            val f = java.io.File(pasta, "$ARQUIVO$boot${nArquivos++}.bin")
             arquivo = java.io.RandomAccessFile(f, "rw")
             caminho = f
             n
@@ -142,17 +165,25 @@ internal object ReservaNativa {
         }
     }
 
-    // Casa (2026-12-25): closes and deletes the disk file (under `trava`). An I/O still running under travaDisco fails
-    // with a closed channel and reports false, like a slot taken back. nDisco stays: the indices keep their meaning.
+    // Casa (2026-12-25): lets go of the disk file (under `trava`); the closing and the deletion run on `faxina`. An I/O
+    // still running under travaDisco ends on the old file, which nobody reads again, or fails with a closed channel and
+    // reports false, like a slot taken back. nDisco stays: the indices keep their meaning.
     private fun fecharDisco() {
-        try { arquivo?.close() } catch (_: Exception) {}
+        val a = arquivo; val c = caminho
         arquivo = null
-        try { caminho?.delete() } catch (_: Exception) {}
         caminho = null
         livresDisco.clear()
+        if (a == null && c == null) return
+        val n = try { c?.length() ?: 0L } catch (_: Exception) { 0L }
+        apagando.addAndGet(n)
+        faxina.execute {
+            try { a?.close() } catch (_: Exception) {}
+            try { c?.delete() } catch (_: Exception) {}
+            apagando.addAndGet(-n)
+        }
     }
 
-    /** Gives one reference back; the last one frees the native memory and deletes the disk file. */
+    /** Gives one reference back; the last one frees the native memory; the disk file is deleted in the background. */
     fun devolver() { synchronized(trava) {
         if (usuarios <= 0) return
         if (--usuarios > 0) return

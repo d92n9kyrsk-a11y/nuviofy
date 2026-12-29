@@ -15,10 +15,13 @@
 #define KBPS_MAX 10000000
 
 #ifndef REDEVEL_ESPERA_MS
-#define REDEVEL_ESPERA_MS 20000u   // after the first frame that asks: the start has the network for itself
+#define REDEVEL_ESPERA_MS 10000u   // after the first frame that asks: the start has the network for itself
 #endif
 #ifndef REDEVEL_CALMA_MS
-#define REDEVEL_CALMA_MS 5000u     // and nothing else going on for this long
+#define REDEVEL_CALMA_MS 3000u     // and nothing else going on for this long
+#endif
+#ifndef REDEVEL_CALMA_FOLHA_MS
+#define REDEVEL_CALMA_FOLHA_MS 400u   // someone is looking at the box
 #endif
 #ifndef REDEVEL_TETO
 #define REDEVEL_TETO (12L * 1000L * 1000L)
@@ -35,7 +38,7 @@
 #define CONEXOES 4
 #define SALTO 1800000L
 
-typedef struct { uint64_t chave, realMs, provaMs, tentouMs; int real, prova, minimo; } Rede;
+typedef struct { uint64_t chave, realMs, provaMs, tentouMs; int real, prova, minimo, falhas; } Rede;
 static Rede redes[REDES];
 static uint64_t seqAtual, chaveAtual;
 static int consumo = 1, iniciado;
@@ -58,14 +61,14 @@ static Rede *daChave(uint64_t chave, int criar) {
   return &redes[alvo];
 }
 static void gravarTravado(void) {
-  char t[REDES * 160] = "";
+  char t[REDES * 176] = "";
   size_t n = 0;
   for (int i = 0; i < REDES; i++) {
     const Rede *r = &redes[i];
     if (!r->chave || !ultimo(r)) continue;
-    n += (size_t)snprintf(t + n, sizeof t - n, "%llx %d %llu %d %d %llu %llu\n", (unsigned long long)r->chave, r->real,
+    n += (size_t)snprintf(t + n, sizeof t - n, "%llx %d %llu %d %d %llu %llu %d\n", (unsigned long long)r->chave, r->real,
                           (unsigned long long)r->realMs, r->prova, r->minimo, (unsigned long long)r->provaMs,
-                          (unsigned long long)r->tentouMs);
+                          (unsigned long long)r->tentouMs, r->falhas);
   }
   dados_gravar_leve(ARQ, t);
 }
@@ -76,10 +79,11 @@ static void lerTravado(void) {
   if (!t) return;
   for (l = strtok_r(t, "\n", &resto); l && n < REDES; l = strtok_r(NULL, "\n", &resto)) {
     unsigned long long c, rm, pm, tm;
-    int r, p, m;
-    if (sscanf(l, "%llx %d %llu %d %d %llu %llu", &c, &r, &rm, &p, &m, &pm, &tm) != 7) continue;
+    int r, p, m, f = 0;                      // f came on 29/12: a line without it is still good
+    if (sscanf(l, "%llx %d %llu %d %d %llu %llu %d", &c, &r, &rm, &p, &m, &pm, &tm, &f) < 7) continue;
     if (!c || r < 0 || r > KBPS_MAX || p < 0 || p > KBPS_MAX || daChave(c, 0)) continue;
-    redes[n++] = (Rede){ .chave = c, .realMs = r ? rm : 0, .provaMs = p ? pm : 0, .tentouMs = tm, .real = r, .prova = p, .minimo = m != 0 };
+    redes[n++] = (Rede){ .chave = c, .realMs = r ? rm : 0, .provaMs = p ? pm : 0, .tentouMs = tm, .real = r, .prova = p, .minimo = m != 0,
+                            .falhas = f < 0 ? 0 : f > 9 ? 9 : f };
   }
   free(t);
 }
@@ -194,7 +198,10 @@ static void *provaFio(void *arg) {
   if (kbps > KBPS_MAX) kbps = KBPS_MAX;
   pthread_mutex_lock(&trava);
   if (!cancelada && kbps > 0 && provaSeq == seqAtual && provaChave == chaveAtual && (r = daChave(provaChave, 1))) {
-    r->prova = kbps; r->provaMs = streamfit_agora_ms(); r->minimo = minimo;
+    r->prova = kbps; r->provaMs = streamfit_agora_ms(); r->minimo = minimo; r->falhas = 0;
+    gravarTravado();
+  } else if (cancelada && (r = daChave(provaChave, 0)) && r->falhas > 0) {
+    r->falhas--;                             // it did not fail, it gave way
     gravarTravado();
   }
   pthread_mutex_unlock(&trava);
@@ -203,15 +210,22 @@ static void *provaFio(void *arg) {
   atomic_store(&rodando, 0);
   return NULL;
 }
+// How long after the last attempt: one that gave way soon, one that failed later and later.
+static uint64_t esperaDe(int falhas) {
+  static const unsigned MIN[] = { 5, 10, 60, 360, 1440 };
+  return MIN[falhas < 0 ? 0 : falhas > 4 ? 4 : falhas] * UINT64_C(60000);
+}
 static int precisaTravado(uint64_t agora) {
   const Rede *r = daChave(chaveAtual, 0);
-  return chaveAtual && !consumo && agora &&
-         (!r || (!recente(r->provaMs, agora) && !recente(r->tentouMs, agora)));
+  if (!iniciado || !chaveAtual || consumo || !agora) return 0;
+  if (!r || !r->tentouMs || r->tentouMs > agora) return !r || !recente(r->provaMs, agora);
+  return !recente(r->provaMs, agora) && agora - r->tentouMs >= esperaDe(r->falhas);
 }
-void redevel_passo(unsigned agora, int livre) {
+void redevel_passo(unsigned agora, int estado) {
   static unsigned desde, calma;
   static int comecou, calmo;
   const uint64_t marca = redemarca_atual();
+  const int folha = estado == REDEVEL_FOLHA, livre = estado != REDEVEL_OCUPADO;
   pthread_t f;
   Rede *r;
   int vai = 0;
@@ -223,12 +237,14 @@ void redevel_passo(unsigned agora, int livre) {
   }
   if (!livre) { calmo = 0; return; }
   if (!calmo) { calmo = 1; calma = agora; }
-  if (agora - desde < REDEVEL_ESPERA_MS || agora - calma < REDEVEL_CALMA_MS) return;
+  if (folha ? agora - calma < REDEVEL_CALMA_FOLHA_MS : agora - desde < REDEVEL_ESPERA_MS || agora - calma < REDEVEL_CALMA_MS) return;
   calma = agora;                             // the next look is one quiet stretch away, not one frame
   pthread_mutex_lock(&trava);
-  if (iniciado && marca && marca == seqAtual && precisaTravado(streamfit_agora_ms()) && (r = daChave(chaveAtual, 1))) {
-    // The attempt is written down before it starts: a probe that hangs or brings the app down is not tried again either.
+  if (marca && marca == seqAtual && precisaTravado(streamfit_agora_ms()) && (r = daChave(chaveAtual, 1)) &&
+      !(folha && recente(r->realMs, streamfit_agora_ms()))) {   // what played already says how fast it is: nothing to hurry for
+    // The attempt is written down as a failure before it starts: a probe that hangs or brings the app down waits longer too.
     r->tentouMs = streamfit_agora_ms();
+    if (r->falhas < 9) r->falhas++;
     gravarTravado();
     provaSeq = marca; provaChave = chaveAtual; vai = 1;
   }

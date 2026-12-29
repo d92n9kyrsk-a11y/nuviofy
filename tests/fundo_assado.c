@@ -53,7 +53,12 @@ static void contexto(void) {
   x = eglCreateContext(d, c, EGL_NO_CONTEXT, xa); assert(x != EGL_NO_CONTEXT);
   assert(eglMakeCurrent(d, s, s, x));
 #else
+#ifdef NV_LINUX_DESKTOP   // Casa (2026-12-28): GLES2 there, as gl_compat.h
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
   SDL_Window *w = SDL_CreateWindow("fundo", 0, 0, 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN); assert(w);
   assert(SDL_GL_CreateContext(w));
 #endif
@@ -226,6 +231,20 @@ int main(void) {
 
   /* (2) FROST: assado = direto (dither e ampliacao: alguns niveis), e a
    * conferencia do fundo.c passa. */
+  // Casa (2026-12-28): (2a) first the two readings that used to condemn the session: with the page sliding nothing is
+  // checked, and one wrong frame (here the screen takes no colour) is not the last word.
+  { GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
+    int i;
+    quadro(); gfx_deslocar_pagina(700.0f);
+    fundo_desenhar_modo(FUNDO_FROST, tela, 0.0f, NULL, 1.0f);
+    gfx_deslocar_tela(0.0f);
+    if (fundo_conferencia(FUNDO_FROST) != -1) { printf("FALHA: conferiu com a pagina deslizando\n"); falhas++; }
+    quadro(); glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    fundo_desenhar_modo(FUNDO_FROST, tela, 0.0f, NULL, 1.0f);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    if (fundo_conferencia(FUNDO_FROST) != -1) { printf("FALHA: uma leitura errada decidiu a sessao\n"); falhas++; }
+    for (i = 0; i < 11; i++) quadro();
+  }
   d = comparar(FUNDO_FROST, NULL, 0, "frost");
   if (d > 4.0) { printf("FALHA: frost assado difere do direto\n"); falhas++; }
   printf("conferencia frost: %d\n", fundo_conferencia(FUNDO_FROST));

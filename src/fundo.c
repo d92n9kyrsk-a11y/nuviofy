@@ -66,6 +66,21 @@ void fundo_borrada_veu(float forca) {
 static const char *const NOME_K[2] = { "borrada", "frost" };
 static int conferido[2] = { -1, -1 };   // -1 a conferir, 1 certo, 0 errado (desenho direto)
 static int conferidoAssado[2] = { -1, -1 };
+// Casa (2026-12-28): ONE WRONG READING NO LONGER CONDEMNS THE SESSION. The one check fell on the first opaque frame,
+// whatever that frame was: with the page still sliding, or cut, the pixel read back belonged to something else, and the
+// direct drawing (five full-screen passes) stayed until the app was closed. On the Mi Box that was the title page at 25
+// frames a second in one run and 39 in the next. So it is checked only on a frame that is drawn where it was asked
+// (gfx_tela_lisa), and it takes CONF_ERROS wrong readings, CONF_ESPERA frames apart, to give the small frame up. A TV
+// whose bake really comes out wrong still ends on the direct drawing, half a second later.
+#define CONF_ERROS 3
+#define CONF_ESPERA 10u
+static int confErros[2];
+static unsigned confQuadro[2];
+static void conferiu(int k, int certo) {
+  if (certo) { conferido[k] = 1; return; }
+  confQuadro[k] = gfx_quadro_n;
+  if (++confErros[k] >= CONF_ERROS) conferido[k] = 0;
+}
 int fundo_conferencia(int modo) {
   return modo == FUNDO_FROST ? conferido[K_FROST] : modo == FUNDO_BORRADA ? conferido[K_BORRADA] : -1;
 }
@@ -137,6 +152,7 @@ static void despejar(int k, GLuint t) {
 }
 static int podeConferir(int k, GLuint t, float a) {
   return t && conferido[k] < 0 && conferidoAssado[k] != gfx_n_fundo_assados &&
+         (!confErros[k] || gfx_quadro_n - confQuadro[k] >= CONF_ESPERA) && gfx_tela_lisa() &&   // Casa (2026-12-28)
          a * gfx_opacidade_grupo >= 0.999f && !gfx_efeitos_leves() && !gfx_modos_desligados;
 }
 // After the Frost quad (t = the small frame, 0 in the direct drawing): the one-time
@@ -155,12 +171,12 @@ static void depoisDoFrost(GLuint t, const float *ac, float a) {
   for (j = 0; j < 3; j++) { int d = abs((int)tela[j] - ref[j]); if (d > erro) erro = d; }
   if (conferir) {
     if (dev < 12) conferidoAssado[k] = gfx_n_fundo_assados;   // luz fraca demais: confere no proximo assado
-    else conferido[k] = erro <= tol;
+    else conferiu(k, erro <= tol);
   }
   if ((conferir && dev >= 12) || despejar_) {
     printf("[cor] fundo frost %s: em %.2f,%.2f esperado %d,%d,%d (sem luz %d,%d,%d); tela %d,%d,%d; "
            "quadro pequeno %d,%d,%d%s\n",
-           !t ? "direto" : conferido[k] == 1 ? "conferido" : conferido[k] == 0 ? "CONFERIDO ERRADO (desenho direto)" : "lido",
+           !t ? "direto" : conferido[k] == 1 ? "conferido" : conferido[k] == 0 ? "CONFERIDO ERRADO (desenho direto)" : conferir && confErros[k] ? "lido errado, confere de novo" : "lido",
            u, v, ref[0], ref[1], ref[2], base[0], base[1], base[2], tela[0], tela[1], tela[2], pq[0], pq[1], pq[2],
            t ? "" : " (sem quadro pequeno)");
     fflush(stdout);
@@ -249,10 +265,10 @@ static void depoisDaBorrada(GLuint t, const Borrada *b, float a) {
   }
   // The copy (96x54) and the bake (320x180) are read at the nearest texel: near an
   // edge of the blurred art they differ by a few levels because of the bilinear.
-  if (conferir) conferido[k] = erroTela <= 6 && erroAssado <= 72;   // 72: o assado e a MEDIA de 25 copias deslocadas (pintarBorrada), nao a copia
+  if (conferir) conferiu(k, erroTela <= 6 && erroAssado <= 72);   // 72: o assado e a MEDIA de 25 copias deslocadas (pintarBorrada), nao a copia
   printf("[cor] fundo borrada %s: tela %d,%d,%d esperado %.0f,%.0f,%.0f (erro %d); quadro pequeno %d,%d,%d, "
          "copia desfocada %d,%d,%d (erro %d); desvio do fundo liso %d%s\n",
-         !t ? "direto" : conferido[k] == 1 ? "conferido" : conferido[k] == 0 ? "CONFERIDO ERRADO (desenho direto)" : "lido",
+         !t ? "direto" : conferido[k] == 1 ? "conferido" : conferido[k] == 0 ? "CONFERIDO ERRADO (desenho direto)" : conferir && confErros[k] ? "lido errado, confere de novo" : "lido",
          tela[iPior][0], tela[iPior][1], tela[iPior][2], ref[iPior][0], ref[iPior][1], ref[iPior][2], erroTela,
          pq[iPior][0], pq[iPior][1], pq[iPior][2], cd[iPior][0], cd[iPior][1], cd[iPior][2], erroAssado, desvio,
          t ? "" : " (sem quadro pequeno)");

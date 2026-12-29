@@ -59,7 +59,7 @@ class CacheMidia private constructor(
         // Player closed: keep this session's cache for `titulo` instead of
         // deleting it (when it is healthy, has bytes and the disk has room).
         fun guardar(c: CacheMidia, titulo: String, chave: String) {
-            val sadio = !c.estado.desligado && c.cache.cacheSpace > 0
+            val sadio = !c.estado.desligado && c.usado > 0
             val livre = try { c.pasta.usableSpace } catch (e: SecurityException) { 0L }
             val ficou = vaga.guardar(c, if (sadio) titulo else "", chave, c.pedidoMb, System.currentTimeMillis(), livre)
             if (ficou) { raizVaga = c.pasta.parentFile?.parentFile; Log.i(TAG, "kept for the next open: $titulo (${c.usadoMb()} MB)"); vigiar() }
@@ -148,7 +148,17 @@ class CacheMidia private constructor(
             // failing playback.
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
-    fun usadoMb(): Int = try { (cache.cacheSpace shr 20).toInt() } catch (e: Exception) { 0 }
+    // Casa (2026-12-29): SimpleCache answers under the lock it also holds while it deletes old spans and writes its index.
+    // Asked by the main thread every 2 s, on a heavy film (the cache is full, so every new span deletes one) it made the
+    // keys wait for the flash. The main thread now takes the last known size and nv-cache reads the next one.
+    @Volatile private var usado = 0L
+    private val medindo = java.util.concurrent.atomic.AtomicBoolean()
+    fun usadoMb(): Int {
+        if (medindo.compareAndSet(false, true)) fio.execute {
+            try { usado = cache.cacheSpace } catch (_: Exception) {} finally { medindo.set(false) }
+        }
+        return (usado shr 20).toInt()
+    }
 
     // Player closed / source changed: release and delete the folder, later and
     // off the main thread.

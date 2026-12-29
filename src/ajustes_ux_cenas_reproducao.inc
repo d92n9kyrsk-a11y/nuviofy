@@ -587,24 +587,25 @@ static void rDvMkv(int op) {   // arquivo MKV em Dolby Vision: a TV recebe DV ou
   ajcSelo(k > 0.5f ? "DV" : "HDR10", 392, 286, 14, k > 0.5f ? 1 : 0, 1);
   ajcChaveCanto(k);
 }
-static void rProporcao(int op) {   // o mesmo video 4:3 nos 9 modos de ocupar a tela 16:9
-  static const float W[9] = { 240, 240, 320, 320, 270, 300, 380, 240, 320 };
-  static const float H[9] = { 180, 180, 240, 180, 203, 225, 285, 180, 240 };
+static void rProporcao(int op) {   // o mesmo video 4:3 nos 10 modos de ocupar a tela 16:9
+  static const float W[10] = { 240, 240, 320, 320, 270, 300, 380, 240, 320, 264 };
+  static const float H[10] = { 180, 180, 240, 180, 203, 225, 285, 180, 240, 198 };
   float f = ajcValor(op), cw, ch;
-  int i, v = rInt(op, 8);
+  int i, v = rInt(op, 9);
   if (f < 0) f = 0;
-  if (f > 8) f = 8;
+  if (f > 9) f = 9;
   i = (int)floorf(f);
-  { int j = i < 8 ? i + 1 : 8; float t = f - i; cw = rMix(W[i], W[j], t); ch = rMix(H[i], H[j], t); }
+  { int j = i < 9 ? i + 1 : 9; float t = f - i; cw = rMix(W[i], W[j], t); ch = rMix(H[i], H[j], t); }
   ajc_tv(142, 28, 356, 200, 1);
   ajc_ret(150, 36, 340, 184, 6, 0, 0, 0, 1);
   gfx_recorte(ajc_x(150), ajc_y(36), ajc_px(340), ajc_px(184));
   ajc_cartaz(320 - cw * 0.5f, 128 - ch * 0.5f, cw, ch, 0, 1);
   ajc_ret(320 - cw * 0.26f, 128 - ch * 0.26f, cw * 0.52f, ch * 0.52f, ch * 0.26f, 0.95f, 0.95f, 0.94f, 0.85f);   // o circulo vira elipse quando estica
   gfx_recorte(ajc_x(0), ajc_y(0), ajc_px(640), ajc_px(360));
-  { const char *ic[9] = { "aj_rotate-ccw-clock", "aj_image", "aj_maximize-2", "aj_move-horizontal", "aj_maximize-2", "aj_maximize-2", "aj_maximize-2", "aj_arrow-up-down", "aj_move-horizontal" };
+  { const char *ic[10] = { "aj_rotate-ccw-clock", "aj_image", "aj_maximize-2", "aj_move-horizontal", "aj_maximize-2", "aj_maximize-2", "aj_maximize-2", "aj_arrow-up-down", "aj_move-horizontal", "aj_maximize-2" };
     ajc_ladrilho(ic[v], 320, 284, 52, 1, 1); }
   if (v == 4 || v == 5 || v == 6) { char b[8]; snprintf(b, sizeof b, "x%.1f", v == 4 ? 1.1f : v == 5 ? 1.25f : 1.6f); ajcTexto(b, 18, 1, 362, 274, 0.9f); }
+  if (v == 9) ajcTexto("+10%", 18, 1, 362, 274, 0.9f);
   if (v == 7) { ajc_ret(494, 36, 3, 184, 1.5f, C.ar, C.ag, C.ab, 1); }
   if (v == 8) { ajc_ret(150, 224, 340, 3, 1.5f, C.ar, C.ag, C.ab, 1); }
 }

@@ -425,7 +425,7 @@ static float nuvValorLargura(int op, const char *agora) {
   char b[160];
   if (n > 12) {
     k = (k ^ (unsigned)n) * 16777619u; k = (k ^ (unsigned)ajustes_idioma()) * 16777619u;
-    k = (k ^ (unsigned)NV_VTELA_W) * 16777619u; k = (k ^ (unsigned)valor[AJ_FONTE_UI]) * 16777619u;
+    k = (k ^ (unsigned)NV_VTELA_W) * 16777619u; k = (k ^ (unsigned)txt_fonte_interface()) * 16777619u;
     if (guardada[op].k == k) return fmaxf(guardada[op].w, l);
   }
   for (i = 0; i < n; i++) {
@@ -537,7 +537,7 @@ static float nuvPagAltura(int s) {
   if (!NUV_GRANDE || nuvTema < 0) return NUV_LN_H;
   nuvTemaMontar();
   k = (k ^ (unsigned)nuvTema) * 16777619u; k = (k ^ (unsigned)NV_VTELA_W) * 16777619u;
-  k = (k ^ (unsigned)valor[AJ_FONTE_UI]) * 16777619u; k = (k ^ (unsigned)ajustes_vidro()) * 16777619u;
+  k = (k ^ (unsigned)txt_fonte_interface()) * 16777619u; k = (k ^ (unsigned)ajustes_vidro()) * 16777619u;
   k = nuvSoma(k, i18n("Depende de: %s"));
   pg = k;
   for (i = secIni[s] + 1; i < secFim(s); i++)
@@ -692,7 +692,7 @@ static float nuvTemaAltura(int s) {
   static unsigned chave; static float h;   // measured when the group, the language or the size change, not every frame
   unsigned k = 2166136261u; int t;
   if (!NUV_GRANDE) return NUV_TM_H;
-  k = (k ^ (unsigned)(s + 1)) * 16777619u; k = (k ^ (unsigned)NV_VTELA_W) * 16777619u; k = (k ^ (unsigned)valor[AJ_FONTE_UI]) * 16777619u;
+  k = (k ^ (unsigned)(s + 1)) * 16777619u; k = (k ^ (unsigned)NV_VTELA_W) * 16777619u; k = (k ^ (unsigned)txt_fonte_interface()) * 16777619u;
   for (t = 0; t < NUV_NTEMAS; t++) if (TEMAS[t].sec == s) k = nuvSoma(nuvSoma(k, i18n(TEMAS[t].titulo)), i18n(TEMAS[t].sub));
   if (k == chave) return h;
   chave = k; h = NUV_TM_H;
@@ -826,7 +826,7 @@ static float nuvReporTxtLarg(int *duas) {
   float w = (float)txt_largura(TXT_V2_26, t), teto = NUV_LST_W * 0.5f;
   if (duas) *duas = NUV_GRANDE && w > teto * 0.75f;
   if (!NUV_GRANDE || w <= teto * 0.75f) return fminf(w, teto);
-  { unsigned k = nuvSoma(2166136261u ^ (unsigned)NV_VTELA_W ^ ((unsigned)valor[AJ_FONTE_UI] << 16), t);
+  { unsigned k = nuvSoma(2166136261u ^ (unsigned)NV_VTELA_W ^ ((unsigned)txt_fonte_interface() << 16), t);
     if (k != chave) {
       chave = k;
       for (guardada = w * 0.5f; guardada < teto && (nuvLinhasDe(TXT_V2_26, t, guardada) > 2 || nuvPalavraMaior(TXT_V2_26, t) > guardada); ) guardada += 6.0f;

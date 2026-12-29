@@ -824,6 +824,13 @@ class NuvioActivity : SDLActivity() {
         true
     } catch (e: Exception) { false }
 
+    // Casa (2026-12-29): GitHub #40, a trailer the app cannot play, in the app the system picks for its address (YouTube, SmartTube...).
+    // startActivity itself says whether one exists: no list to ask for, so nothing to declare in <queries>.
+    fun abrirLigacao(url: String): Boolean = try {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (e: Exception) { false }
+
     // Casa (2026-12-22): the row on the TV's own home screen (src/canaistv.c). Only queues the work.
     fun publicarCanalTv(texto: String): Boolean = CanaisTv.publicar(this, texto)
 

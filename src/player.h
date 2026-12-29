@@ -300,6 +300,8 @@ typedef enum {
   PLR_ASP_ZOOM_ULTRA,     // "Ultra Zoom"      contain x 1.55
   PLR_ASP_FIT_ALTURA,     // "Fit Height"      cover
   PLR_ASP_FIT_LARGURA,    // "Fit Width"       contain
+  // Casa (2026-12-29): at the end because the number is saved on each TV; on screen it comes before Slight Zoom.
+  PLR_ASP_ZOOM_10,        // "Zoom 10%"        contain x 1.10
   PLR_ASP_N
 } PlrAspecto;
 
@@ -307,6 +309,9 @@ typedef enum {
 #define PLR_ZOOM_LEVE    1.15f
 #define PLR_ZOOM_CINEMA  1.34f
 #define PLR_ZOOM_ULTRA   1.55f
+// Casa (2026-12-29): Reddit Waste_Lobster2877, Kodi's 10%. A larger picture that keeps thin bars on a wide film: it scales
+// the whole frame, while Slight Zoom first fills the screen and then cuts another 15%.
+#define PLR_ZOOM_10      1.10f
 // How long the mode-switch notice stays on screen. 1400 ms is the setTimeout of the
 // web's showAspectToast.
 #define PLR_TOAST_MS     1400u

@@ -123,7 +123,7 @@ int main(void) {
     // Casa (2026-12-26): B55, a playlist the add-on may still be preparing gets the longer deadline.
     assert(fontevolta_prazo_ms(&g1, FONTE_MANUAL_PRAZO_MS) == FONTE_MANUAL_PRAZO_MS);
     g1.prepara = 1;
-    assert(fontevolta_prazo_ms(&g1, FONTE_MANUAL_PRAZO_MS) > 29000u);
+    assert(fontevolta_prazo_ms(&g1, FONTE_MANUAL_PRAZO_MS) > 29000u + 2000u + 29000u);
     assert(!fontevolta_abertura_vencida(&g1, fontevolta_prazo_ms(&g1, FONTE_MANUAL_PRAZO_MS)));
     g1.prepara = 0;
     g1.quadro = 1; assert(!fontevolta_abertura_vencida(&g1, FONTE_MANUAL_PRAZO_MS));

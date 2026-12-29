@@ -55,6 +55,11 @@ int main(void) {
   caso("https://nuvio.invalid/arte/tmdb/m/278/pt", "https://nuvio.invalid/arte/tmdb/m/278/pt");
   // ultimo segmento longo SEM cara de arquivo de midia: redigido
   caso("https://addon.example.com/d/AbCdEfGhIjKlMnOpQrStUvWxYz", "https://addon.example.com/d/<redigido>");
+  // Casa (2026-12-28): Xtream films, series, channels and catch-up carry user and password in the path.
+  caso("http://panel.example.com:8080/movie/joe/pw1/77.mkv", "http://panel.example.com:8080/movie/<redigido>/<redigido>/77.mkv");
+  caso("http://panel.example.com/series/joe/pw1/9.mp4", "http://panel.example.com/series/<redigido>/<redigido>/9.mp4");
+  caso("http://panel.example.com/live/joe/pw1/5.ts", "http://panel.example.com/live/<redigido>/<redigido>/5.ts");
+  semVazar("http://panel.example.com/timeshift/joe/pw1/60/2026-12-28/5.ts", "pw1");
   // sem esquema: copia
   caso(nvt("/nuvio/cache/abc.img"), nvt("/nuvio/cache/abc.img"));
   caso("", "");

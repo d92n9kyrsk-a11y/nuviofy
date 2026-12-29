@@ -35,6 +35,17 @@
 // add-on prepare another film. Only for playlists (inicio_url_prepara): a file answers at once or is dead.
 #define INICIO_ABRE_PREPARA_MS   45000u
 #define INICIO_SONDA_PREPARA_S   35      // the check of the link before opening; a server that is off still fails in 10 s
+// Casa (2026-12-28): B55, the OPENING of such a source gets more than the 45 s above, which stay for a stall while
+// playing. After 29 s MeuStreamMux does not fail: it answers 503 "still pending" with Retry-After: 2 and expects the
+// same request again, and Media3 does repeat it. Finding the links, reading the dub and cutting the first segments can
+// add up to more than one of those waits, and 45 s gave up in the middle of the second. Two waits, plus the segments.
+#define INICIO_ABRE_PREPARA_LONGO_MS 75000u
+// The check of the link meets the same 503. One that comes this late is a server still at work, not a refusal (a full
+// or broken server says so at once): the check asks again instead of dropping the source, within the same 75 s.
+#define INICIO_SONDA_PENDENTE_MS 20000u
+static inline int inicio_ainda_prepara(int http, unsigned ms) {
+  return http == 503 && ms >= INICIO_SONDA_PENDENTE_MS;
+}
 static inline int inicio_url_prepara(const char *url) {
   const char *f = url ? strstr(url, ".m3u8") : NULL;
   // The path, not a file name quoted inside the query of another address.

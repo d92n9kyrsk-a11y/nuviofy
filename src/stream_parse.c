@@ -886,6 +886,42 @@ static int token(const char *s, const char *t) {
   return 0;
 }
 
+// Casa (2026-12-29): the weight an add-on writes in its text: "13.1 GB", "6.4GB", "71,8 GB", "638.12 MiB". The first one in
+// gigabytes, else the first one in megabytes. "80 Mbps", "10 Mb" and "200 MB/s" are speeds, not weights.
+static long tamanhoNoTexto(const char *t) {
+  for (int giga = 1; giga >= 0; giga--)
+    for (const char *u = t; *u; u++) {
+      const char *f = u + 1, *fim, *ini;
+      char num[64];
+      size_t k = 0;
+      double v;
+      if (giga ? *u != 'G' && *u != 'g' : *u != 'M' && *u != 'm') continue;
+      if (*f == 'i' || *f == 'I') f++;
+      if (*f != 'B' && !(*f == 'b' && (giga || *u == 'm'))) continue;
+      if (isalnum((unsigned char)f[1]) || (f[1] == '/' && (f[2] == 's' || f[2] == 'S'))) continue;
+      fim = u;
+      while (fim > t && fim[-1] == ' ') fim--;
+      if (fim - t >= 2 && (unsigned char)fim[-2] == 0xC2 && (unsigned char)fim[-1] == 0xA0) fim -= 2;   // a space that does not break
+      ini = fim;
+      while (ini > t && isdigit((unsigned char)ini[-1])) ini--;
+      if (ini == fim || fim - ini > 40) continue;
+      // One separator and the figures before it: "DDP5.1.4.5GB" weighs 4.5.
+      if (ini - t >= 2 && (ini[-1] == '.' || ini[-1] == ',') && isdigit((unsigned char)ini[-2])) {
+        const char *so = ini--;
+        while (ini > t && isdigit((unsigned char)ini[-1])) ini--;
+        if (giga && so - ini > 4) ini = so;                       // "2019.4GB": that was the year
+      }
+      for (const char *c = ini; c < fim && k + 1 < sizeof num; c++) {
+        if (*c == ',' && !giga && fim - c == 4) continue;         // "1,234 MB"
+        num[k++] = *c == ',' ? '.' : *c;
+      }
+      num[k] = 0;
+      v = strtod(num, NULL) * (giga ? 1024.0 : 1.0);
+      if (tamanhoMB(v) > 0) return tamanhoMB(v);
+    }
+  return 0;
+}
+
 // Decodes the JSON text whose opening quote is at `p` and returns its closing quote, or NULL.
 // The text is copied out first: js_cadeia measures to the end of what it gets, and on a list of
 // thousands of sources that would be the whole answer again for each header.
@@ -1213,16 +1249,7 @@ int stream_extrair(const char *json, const char *provedor, Stream **saida) {
       double bytes = js_num(p, fim, "videoSize", 0);
       if (s.tamanhoBytes) s.tamanhoMB = tamanhoMB((double)s.tamanhoBytes / 1048576.0);
       else if (bytes > 0) s.tamanhoMB = tamanhoMB(bytes / (1024.0 * 1024.0));
-      else {
-        const char *u = strstr(texto, " GB");
-        double escala = 1024;
-        if (!u) { u = strstr(texto, " MB"); escala = 1; }
-        if (u) {
-          const char *ini = u;
-          while (ini > texto && (isdigit((unsigned char)ini[-1]) || ini[-1] == '.')) ini--;
-          if (ini < u) s.tamanhoMB = tamanhoMB(atof(ini) * escala);
-        }
-      }
+      else s.tamanhoMB = tamanhoNoTexto(texto);
       if (n == cap) {
         int nova = cap ? cap * 2 : 32;
         Stream *tmp = realloc(v, (size_t)nova * sizeof *tmp);

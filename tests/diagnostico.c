@@ -83,6 +83,10 @@ static void tabela(void) {
   assert(ptv_gpu_fraca("Mali-450 MP"));
   assert(!ptv_gpu_fraca("Mali-G52"));
   assert(!ptv_gpu_fraca("Mali-G71"));
+  // Casa (2026-12-29): no automatic 4K try-out on these; the G310 of the Mi Box is another, faster GPU.
+  assert(ptv_gpu_modesta("Mali-G31") && ptv_gpu_modesta("Mali-G31 MP2") && ptv_gpu_modesta("Mali-G52 MC1"));
+  assert(ptv_gpu_modesta("Mali-450 MP") && ptv_gpu_modesta("PowerVR Rogue GE8320"));
+  assert(!ptv_gpu_modesta("Mali-G310") && !ptv_gpu_modesta("Mali-G57") && !ptv_gpu_modesta("NVIDIA Tegra") && !ptv_gpu_modesta(NULL));
   // Automatic trailer on the home is vetoed only on Utgard (ajustes_trailer_hero_vetar).
   assert(ptv_gpu_utgard("Mali-400 MP"));
   assert(ptv_gpu_utgard("Mali-450 MP"));

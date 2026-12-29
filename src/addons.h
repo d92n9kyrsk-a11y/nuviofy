@@ -148,6 +148,9 @@ typedef int (*OrigemExtra)(const char *id, const char *tipo, int (*cancelado)(vo
                            void *ctx, OrigemAviso aviso, void *avisoU,
                            void *saida /* Stream ** */);
 void addons_definir_origem_extra(OrigemExtra f, int (*ativa)(void));
+// Casa (2026-12-28): the sources of `f` are spare ones (Stream.reserva, streams.h): offered in the list and used by the
+// automatic choice only when nothing else plays. An empty answer from it never makes the search look incomplete.
+void addons_origem_extra_de_reserva(OrigemExtra f);
 // Capture in the UI; query only its own state in the worker. 0 is a valid empty response; -1 is a failure,
 // cancellation or incomplete response.
 typedef struct Stream Stream;
@@ -180,6 +183,8 @@ unsigned addons_parcial_rev(void);
 int  addons_busca_incompleta(void); // Finished search still missing responses.
 // Milissegundos desde o disparo dessa busca; 0 fora dela.
 unsigned addons_busca_ms(void);
+// Casa (2026-12-28): 1 while the search in progress only waits for the spare origin (addons_origem_extra_de_reserva).
+int addons_so_falta_reserva(void);
 // How many addons have not answered yet (counting those waiting for a second chance) and, in `nomes`,
 // their names separated by commas. 0 outside the search.
 int  addons_faltam(char *nomes, unsigned tam);

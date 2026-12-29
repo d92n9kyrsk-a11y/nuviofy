@@ -41,6 +41,16 @@ const char *audioinfo_codec(const char *c) {
   return "";
 }
 
+// Casa (2026-12-29): GitHub #34. On screen the Dolby codecs carry the names Dolby gives them; audioinfo_codec keeps the technical
+// ones, which are compared between track lists and matched by the badge packs.
+const char *audioinfo_nome(const char *c) {
+  const char *t = audioinfo_codec(c);
+  if (!strcmp(t, "E-AC-3")) return "Dolby Digital Plus";
+  if (!strcmp(t, "AC-3")) return "Dolby Digital";
+  if (!strcmp(t, "TrueHD")) return "Dolby TrueHD";
+  return t;
+}
+
 const char *audioinfo_canais(int n) {
   switch (n) {
     case 1: return "1.0"; case 2: return "2.0"; case 3: return "3.0"; case 4: return "4.0";
@@ -52,8 +62,14 @@ const char *audioinfo_canais(int n) {
 
 int audioinfo_codec_atmos(const char *c) { return c && !strncasecmp(c, "audio/eac3-joc", 14); }
 
-int audioinfo_texto(const char *codec, int canais, int atmos, char *out, size_t n) {
-  const char *nome = audioinfo_codec(codec), *ch = audioinfo_canais(canais);
+// The live statistics have a narrow column: Dolby's own short names, so the language still fits after them.
+static const char *nomeCurto(const char *c) {
+  const char *t = audioinfo_codec(c);
+  return !strcmp(t, "E-AC-3") ? "DD+" : !strcmp(t, "AC-3") ? "DD" : t;
+}
+
+static int texto(const char *nome, const char *codec, int canais, int atmos, char *out, size_t n) {
+  const char *ch = audioinfo_canais(canais);
   int w;
   if (!out || !n) return 0;
   out[0] = 0;
@@ -61,4 +77,10 @@ int audioinfo_texto(const char *codec, int canais, int atmos, char *out, size_t 
   w = snprintf(out, n, "%s%s%s%s", nome, ch[0] ? " " : "", ch,
                (atmos || audioinfo_codec_atmos(codec)) ? " Atmos" : "");
   return w < 0 || (size_t)w >= n ? (int)strlen(out) : w;
+}
+int audioinfo_texto(const char *codec, int canais, int atmos, char *out, size_t n) {
+  return texto(audioinfo_nome(codec), codec, canais, atmos, out, n);
+}
+int audioinfo_texto_curto(const char *codec, int canais, int atmos, char *out, size_t n) {
+  return texto(nomeCurto(codec), codec, canais, atmos, out, n);
 }

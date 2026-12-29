@@ -199,7 +199,7 @@ int main(void) {
   memset(&tela, 0, sizeof tela);
   snprintf(tela.titulo, sizeof tela.titulo, "Animals");
   snprintf(tela.sub, sizeof tela.sub, "2026 · 106 min · 4K Dolby Vision");
-  snprintf(tela.audio, sizeof tela.audio, "E-AC-3 5.1 · English");
+  snprintf(tela.audio, sizeof tela.audio, "DD+ 5.1 · English");
   snprintf(tela.resolucao, sizeof tela.resolucao, "3840 × 2160");
   snprintf(tela.codecHdr, sizeof tela.codecHdr, "Dolby Vision");
   tela.plataforma = PTV_ANDROID;

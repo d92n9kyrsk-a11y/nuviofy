@@ -23,6 +23,7 @@
 #include "escala.h"
 #include "detail.h"
 #include "idbase.h"
+#include "passaggio.h"   // Casa (2026-12-28): one trace line per opening and closing
 #include "qdpasso.h"   // Casa (2026-12-23): steps inside one frame, for the frame trace
 #include "biblioteca.h"
 #include "detail_acoes.h"
@@ -45,6 +46,7 @@ static TituloTempo detalheTempo;
 #include "home.h"
 #include "idadefiltro.h"   // Casa (2026-12-27): R81
 #include "extras.h"
+#include "trakt.h"        // Casa (2026-12-29): trakt_ativo() before playing
 #include "equipe.h"
 #include "trailer.h"
 #include "trailerimdb.h"
@@ -262,6 +264,10 @@ static unsigned epGerVista; static int epGerConferido;
 // again through /tv and /shows. See the update loop.
 static int extrasSerie;
 static float t = 0.0f;               // 0 = card on the home, 1 = full screen
+static int tVerso = -1;              // Casa (2026-12-28): the way t is moving: 0 opening, 1 closing, -1 still
+static int tPassi;                   // steps this movement has made (anim_passo)
+static Passaggio movTitolo;
+#define T_PREVISTI (3912.0f / NV_MOLA_TELA)   // ln(50)/k: the time the spring takes to 98%
 // Casa (2026-12-22): 1 when the LAST drawn frame painted the opaque full-screen background of the
 // "blurred art" mode (detalheFundo). See detail_cobre_tela.
 static int detFundoCheio;
@@ -319,6 +325,17 @@ static int posSalto;               // the page appears already scrolled to the r
 static char estudioImdb[64];
 #define POS_PRAZO_MS 5000u
 static VoltaPos posAtual(void);
+// Casa (2026-12-29): the title page as a menu on the left, and the episodes one under the other (detail_newflix.inc).
+static int  dnAtiva(void);
+static int  dnMenu(void);
+static void dnZerar(void);
+static int  dnTecla(SDL_Keycode k, int repete);
+static int  dnOk(Uint32 dur);
+static int  dnSegura(void);
+static void dnAbrirVertical(void);
+static void dnAtualizar(float dt, Uint32 agora);
+static void dnDesenhar(Uint32 agora, float s);
+static GfxRect dnTrailerRect(void);
 static void okSegurado(Uint32 agora);
 static int estudioIdx = -1;       // the title being reopened by Back from the studio list: that opening keeps the voltaPilha chain
 // Focus INSIDE the "Mais como este" tab, which is its own vertical list and not one of
@@ -390,6 +407,10 @@ static int  amigosDoTitulo(AmigosTitulo *t) {
 // terminou a série". 0/0 = not known yet: the sentence is never asserted.
 static void ultimoEpisodio(int *t, int *e);
 static int  pedReproduzir = 0, pedMarcar = 0, pedFontes = 0;
+// Casa (2026-12-29): "Play" in the held-OK menu (detail_pedir_tocar), the instant it was asked; 0 = nothing waiting.
+static Uint32 pedTocarDesde;
+#define TOCAR_TRAKT_MS 6000u    // how long the history of a connected Trakt can hold it
+#define TOCAR_MAX_MS   15000u   // no episodes by then: the page stays open and nothing starts by surprise
 // Casa (2026-12-22): the sources guide in place of Play (detail_guia in detail.h).
 static int  guiaFaltam = 0, guiaAberta = 0, primarioGuia = 0, pedGuia = 0;
 #define GUIA_AVISO_H 44.0f
@@ -408,6 +429,18 @@ static void primarioIcone(GfxRect r, float tinta, float a) {
 // Casa (2026-12-11): pending "play the trailer when it arrives" (detail_pedir_trailer).
 static int  pedTrailer = 0;
 static Uint32 pedTrailerAte = 0;
+// Casa (2026-12-29): GitHub #40, Android: a trailer asked for with OK that cannot play inside the app (a Sony Bravia gets LOGIN_REQUIRED from
+// YouTube) is handed to the TV's own YouTube app. 0 nothing, 1 the address is still being looked for, 2 opened full screen and no picture yet.
+#if defined(__ANDROID__) || defined(NV_TRAILER_FORA)
+#define TRAILER_FORA 1
+#else
+#define TRAILER_FORA 0
+#endif
+#define TRAILER_FORA_CERCA_MS 12000u
+#define TRAILER_FORA_AVVIO_MS 15000u
+static int    trailerForaPasso, trailerForaK;
+static Uint32 trailerForaAte;
+static int    trailerFonteEspera;   // trailerFonte's last answer was "it may still arrive"
 // THE EPISODE LOCKED WITH THE SOURCES REQUEST (#513). The sheet steals keyboard focus: an
 // arrow on the sheet does not reach detail_evento, but the episode menu and the
 // animations can move `foco`, and the choice on the sheet read detail_ep_foco AFTER, on
@@ -673,10 +706,11 @@ static float imHeroFim(int linhas) {
 // the drawing in desenhaHero (yMeta1, yAcoes, baseLogo): change one, change the other. The "no sources" line
 // counts here too: it is known when the page opens and is the one line that must never give way.
 // The ...De() forms take the layout and the notice as arguments so tests/detail_layout.c can walk every case.
+static float arquivoH(void);
 static float imHeroFixoDe(int opera, int guia) {
   const float pilha = opera ? NV_DETW2_M1_H + NV_DETW_GAP_RETOM + NV_DETW2_BTN_H
                             : NV_DETW2_BTN_H + NV_DETW2_GAP_ACOES + NV_DETW2_M1_H;
-  return ANC(DET_IM_LOGO_TOPO + DET_IM_LOGO_MIN) + NV_DETW_LOGO_GAP + pilha +
+  return ANC(DET_IM_LOGO_TOPO + DET_IM_LOGO_MIN) + NV_DETW_LOGO_GAP + pilha + arquivoH() +
          (guia ? GUIA_AVISO_H + NV_DETW_AMIGOS_GAP : 0.0f);
 }
 #define DET_IM_AGENDA (NV_DETW_GAP_RETOM + NV_DETW_RETOM_H)   // room the schedule line takes above the buttons
@@ -728,6 +762,7 @@ static int   imAmigosFora(void) { return imAmigosForaDe(ajustes_home_opera(), pr
 // build without the flag). tests/detail_imersiva_tv.sh builds this file the way Android does.
 static int imersivo(void) {
   if (telefoneui_ativo()) return 0;   // the phone layout has its own page, upright or on its side
+  if (ajustes_det_menu()) return 0;   // Casa (2026-12-29)
   if (!ajustes_det_imersiva() || carro || detalheRetrato() || !ehSerie() || !epModerna() || epApple()) return 0;
   return imSinLinhas() >= 0;
 }
@@ -848,6 +883,7 @@ static const char *trailerFonte(int k, int *qual, int cheia) {
   trailerfonte_definir_so_idioma(extras_trailer_so_idioma());   // Casa (05/12/2026)
   d = cheia ? trailerfonte_escolher_cheia(aj, tz, trailerfonte_com_som(tz), &c, &u, &q)
             : trailerfonte_escolher(aj, tz, &c, &u, &q);
+  trailerFonteEspera = d == TRF_ESPERA;
   if (d == TRF_ABRE) {
     if (qual) *qual = q;
 #ifdef NV_TPK
@@ -1100,6 +1136,7 @@ static int audTemp(void) {
 // memory; serieaud_abrir on the same season is cheap.
 static void abrirAudiencia(void) {
   int t = audTemp();
+  if (ajustes_det_numeros() != 0) return;   // Casa (2026-12-29): only the ratings: nothing to ask, they are already here
   const CatItem *ci = cat_item(idx);
   if (ci && ci->imdb[0] && t >= 0) {
     int numeros[EX_EP_MAX], notas[EX_EP_MAX];
@@ -1113,6 +1150,11 @@ static void abrirAudiencia(void) {
     audAberta = 1;
     audTempAberta = extras_temporada_numero(t);
   }
+}
+// Casa (2026-12-29): the seasons in the tabs of the page, known before the ratings: the height of the grid by itself.
+static int numerosTemps(void) {
+  const CatItem *ci = cat_item(idx);
+  return ci && ci->nTemporadas > 0 ? ci->nTemporadas : 1;
 }
 // The comments row is defined next to its drawing, down below, but the column count and the
 // item width, which are up here, need to ask how many pills and how many cards it has.
@@ -1425,7 +1467,7 @@ static int linhaUsuale(int r) {
   switch (r) {
     case SEC_RELACIONADOS: case SEC_TRAILERS: case SEC_COMENTARIOS: case SEC_ESTUDIOS: return 1;
     case SEC_NOTAS:   return ehSerie() && ajustes_notas_secao() != 2;
-    case SEC_NUMEROS: return ehSerie();
+    case SEC_NUMEROS: return ehSerie() && ajustes_det_numeros() != 2;
     // Casa (2026-12-28): the quotes and production sheet row asks nothing before the focus gets near it: it is on every page with an
     // IMDb id, so without its place the end of the page grew by one row when the wait was over.
     case SEC_FRASES: { const CatItem *ci = cat_item(idx); return ci && ci->imdb[0] && !seriefrases_vazio(ci->imdb); }
@@ -2022,8 +2064,10 @@ static void abrirInterno(const HomeItem *it) {
   notasui_folha_fechar(1);   // Casa (2026-12-15): item 25, a new title starts with the ratings sheet shut
   detmais_zerar();
   polZerar();   // Casa (2026-12-15): item 50, a new title starts with the thumbs chooser shut
+  dnZerar();    // Casa (2026-12-29)
   heroReiniciar();
   t = 0.0f; pg = 0.0f; scrollY = 0.0f; velY = 0.0f; abaInfo = 0; pessoaAberta = 0;
+  tVerso = -1;   // Casa (2026-12-28): a new movement, whatever the last one was doing
 #ifdef NV_TOUCH_UI
   memset(&toqueDetalhe, 0, sizeof toqueDetalhe);
   memset(toqueSec, 0, sizeof toqueSec);
@@ -2052,7 +2096,7 @@ static void abrirInterno(const HomeItem *it) {
       if (ciT && ciT->imdb[0] && trailer_aberto() && !trailer_cheia() && trailer_tocando() &&
           trailer_mostra_video() &&   // on Android trailer_tocando only says that it is open: without a picture OK would show black
           trailer_dono() == TRAILER_DONO_HOME && !strcmp(trailer_dono_imdb(), ciT->imdb) &&
-          trailer_ampliar(ajustes_trailer_som())) {
+          trailer_ampliar(ajustes_trailer_som_cheia())) {
         adotou = trailerTentado = 1;
         trailer_marcar_dono(TRAILER_DONO_DETALHE, ciT->imdb);
       }
@@ -2066,7 +2110,7 @@ static void abrirInterno(const HomeItem *it) {
         printf("[trailer] detalhe: trailer do cartaz nao continua (Trailer automatico desligado)\n");
         fflush(stdout);
       } else {
-        GfxRect telaA = { 0, 0, NV_TELA_W, NV_TELA_H };
+        GfxRect telaA = dnTrailerRect();   // Casa (2026-12-29)
         adotou = trailer_continuar(telaA, ajustes_trailer_som());
         if (adotou) {
           trailer_marcar_dono(TRAILER_DONO_DETALHE, ciA->imdb);
@@ -2137,6 +2181,7 @@ static void abrirInterno(const HomeItem *it) {
   epEscolhido = 0;
   epFixoT = epFixoE = 0;   // Casa (2026-12-22): R50
   prefConsumir();          // Casa (2026-12-28): B71
+  if (!pref.n) pedTocarDesde = 0;   // Casa (2026-12-29): the swap to the whole series keeps the "Play" asked for
   comentEp = 0;  // Every title opens on show comments, never a previous episode.
   comEpT = comEpE = 0;
   comPicando = 0;
@@ -2299,7 +2344,7 @@ void detail_abrir(const HomeItem *it) {
     if (it && (ajustes_home_nuviofy() || ajustes_hero_coerente()) && it->rect.w >= 8.0f && it->rect.h >= 8.0f && it->rect.w < NV_TELA_W * 0.6f)
       detOrigem = it->rect;
   }
-  if (!detalheRetrato() && !(aberto && !saindo) && it && ajustes_home_layout() == HOME_LAYOUT_DINAMICA)
+  if (!detalheRetrato() && !(aberto && !saindo) && it && ajustes_home_layout() == HOME_LAYOUT_DINAMICA && !ajustes_pagina_direta() && !ajustes_det_menu())   // Casa (2026-12-29): GitHub #39
     n = home_fileira_titulos(carIdx, CAR_MAX, &pos);
   if (n > 0 && pos >= 0 && carIdx[pos] == it->indice) {
     detOrigem = (GfxRect){ 0, 0, 0, 0 };   // Casa (2026-12-27): the carousel grows from carOrigem, on its own
@@ -2411,6 +2456,7 @@ static int carDesenhaFundo(void) {
 }
 
 int detail_aberto(void) { return aberto; }
+int detail_saindo(void) { return aberto && saindo; }
 // [frame] of the main: the page scrolling to the hero (up) or to the rows.
 const char *detail_transicao(void) {
   if (!aberto || (fabsf(pg - pgAlvo) <= 0.02f && fabsf(velY) < 5.0f)) return "-";
@@ -2991,7 +3037,7 @@ static float alturaSecao(int r) {
     // height MEASURED on the last drawing after that.
     // SEASON NUMBERS: fixed height, loading or not (the cards show the state inside), so the data arrives without
     // shifting the page.
-    case SEC_AUD_ARCO:  return serieaud_bloco_altura();
+    case SEC_AUD_ARCO:  return ajustes_det_numeros() == 1 ? notasui_mapa_altura(numerosTemps()) : serieaud_bloco_altura();
     case SEC_AUD_RADAR:
     case SEC_AUD_DIGITAL: return 0.0f;
     case SEC_FRASES:    return frasesAberta ? frasesAlt : CHAMADA_H;
@@ -3222,7 +3268,7 @@ static int secaoN(int r) {
     // `seasons?extended=episodes,full`.
     case SEC_AUD_ARCO: {
       int t = audTemp(), n;
-      if (t < 0) return 0;
+      if (t < 0 || ajustes_det_numeros() == 2) return 0;   // Casa (2026-12-29): turned off in Settings
       n = extras_n_eps(t);
       return n < SA_EP_MAX ? n : SA_EP_MAX;
     }
@@ -3490,6 +3536,20 @@ static int acaoEm(int n) {
   return ord[n];
 }
 
+// Casa (2026-12-29): GitHub #40. Out of the app: the system picks who opens a YouTube address (YouTube, SmartTube...). Nobody does: it says so.
+static void trailerForaAbrir(int k) {
+  const CatItem *ci = cat_item(idx);
+  trailerForaPasso = 0;
+  ilha_retirar("det-trailer");
+  if (trailer_aberto()) trailer_fechar();
+  if (!extras_trailer_fora(k, ci ? ci->imdb : ""))
+    ilha_avisar("det-trailer", ILHA_ERRO, NULL, i18n("Trailer não disponível"), 5000u, 0);
+}
+static void trailerForaEsquecer(void) {
+  if (trailerForaPasso == 1) ilha_retirar("det-trailer");
+  trailerForaPasso = 0;
+}
+
 // Plays trailer `k` in FULL SCREEN (OK on a thumbnail of the row and the "Assistir trailer" button of the action row both come
 // through here). Back closes the trailer (trailer_evento) and the page keeps the same focus.
 static void tocarTrailerCheio(int k) {
@@ -3498,7 +3558,11 @@ static void tocarTrailerCheio(int k) {
   if (u) {
     GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
     trailerEtapa = 0; trailerPrazo = 0;   // full screen: only the keyboard closes it
-    trailer_abrir(u, tela, ajustes_trailer_som(), 1);
+    trailer_abrir(u, tela, ajustes_trailer_som_cheia(), 1);
+    if (TRAILER_FORA) {
+      trailerForaEsquecer();
+      trailerForaPasso = 2; trailerForaK = k; trailerForaAte = SDL_GetTicks() + TRAILER_FORA_AVVIO_MS;
+    }
 #ifdef __EMSCRIPTEN__
     // Same deadline/fallback ladder as autoplay (trailerEscada), fullscreen.
     trailerEtapa = qual;
@@ -3515,11 +3579,30 @@ static void tocarTrailerCheio(int k) {
            extras_trailer_yt(k)[0]) {
     GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
     trailerEtapa = 0; trailerPrazo = 0;
-    trailer_abrir(extras_trailer_yt(k), tela, ajustes_trailer_som(), 1);
+    trailer_abrir(extras_trailer_yt(k), tela, ajustes_trailer_som_cheia(), 1);
   }
 #else
-  else extras_trailer_abrir(k);
+  else if (!TRAILER_FORA) extras_trailer_abrir(k);
+  else if (trailer_suportado() && trailerFonteEspera) {
+    trailerForaPasso = 1; trailerForaK = k; trailerForaAte = SDL_GetTicks() + TRAILER_FORA_CERCA_MS;
+    ilha_avisar("det-trailer", ILHA_INFO, NULL, i18n("Procurando…"), TRAILER_FORA_CERCA_MS, 0);
+  } else trailerForaAbrir(k);
 #endif
+}
+
+// Casa (2026-12-29): GitHub #40, once a frame. The person closing the trailer, pressing a key while it is looked for or leaving the page
+// means no other app opens; only a source that failed, or gave no picture in time, does.
+static void trailerForaAtualizar(Uint32 agora) {
+  if (!trailerForaPasso) return;
+  if (!aberto || saindo || coberto) { trailerForaEsquecer(); return; }
+  if (trailerForaPasso == 1) {
+    if (trailerFonte(trailerForaK, NULL, 1)) tocarTrailerCheio(trailerForaK);
+    else if (!trailerFonteEspera || (Sint32)(agora - trailerForaAte) > 0) trailerForaAbrir(trailerForaK);
+  } else if (!trailer_aberto()) {
+    if (trailer_falhou()) trailerForaAbrir(trailerForaK);
+    else trailerForaPasso = 0;
+  } else if (trailer_tocando()) trailerForaPasso = 0;
+  else if ((Sint32)(agora - trailerForaAte) > 0) trailerForaAbrir(trailerForaK);
 }
 
 #ifdef __EMSCRIPTEN__
@@ -3551,7 +3634,7 @@ static void trailerEscada(Uint32 agora, int topo) {
       if (trailer_aberto()) trailer_fechar();
       if (seg) {
         GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
-        trailer_abrir(seg, tela, ajustes_trailer_som(), trailerEtapaCheia);
+        trailer_abrir(seg, tela, trailerEtapaCheia ? ajustes_trailer_som_cheia() : ajustes_trailer_som(), trailerEtapaCheia);
         trailerEtapa = prox;
         trailerPrazo = agora + NV_TRAILER_PREPARA_MS;
       } else { trailerEtapa = -1; trailerPrazo = 0; }
@@ -3765,6 +3848,10 @@ static GfxRect polCaixa(GfxRect anc) {
   GfxRect r;
   float bloco = POL_H + POL_ROT_VAO + POL_ROT_H;
   r.w = POL_PAD * 2.0f + POL_SLOT * POL_SLOTS; r.h = POL_H;
+  if (dnMenu() && !pol.ep) {   // Casa (2026-12-29): beside the entry of the menu, not over the ones below it
+    r.x = anc.x + anc.w + POL_VAO; r.y = anc.y + anc.h * 0.5f - r.h * 0.5f;
+    return r;
+  }
   r.x = anc.x + anc.w * 0.5f - r.w * 0.5f;
   if (r.x < POL_BORDA) r.x = POL_BORDA;
   if (r.x + r.w > NV_TELA_W - POL_BORDA) r.x = NV_TELA_W - POL_BORDA - r.w;
@@ -4082,6 +4169,7 @@ static void detail_evento_(const SDL_Event *e) {
     if (!okDesceEm) return;
     dur = okVenceu || ponteiro_ok_longo() ? NV_HOLD_MS : SDL_GetTicks() - okDesceEm;
     okDesceEm = 0;
+    if (dnAtiva() && dnOk(dur)) return;   // Casa (2026-12-29)
     // Casa (2026-12-22): R34, OK on a tab of the immersive sheet shows that tab.
     if (nivel == NIVEL_IM) { imAba = imFoco; return; }
     if (nivel == 0 && focoAmigos) {
@@ -4172,6 +4260,7 @@ static void detail_evento_(const SDL_Event *e) {
       // Switching tabs FETCHES the season. Before, it only changed the highlight and the list stayed the same, which made the tab look broken.
       temporada = posTemp(foco.coluna);
       irParaTemporada(temporada, 1);
+      if (ajustes_ep_vertical() && !detalheRetrato()) dnAbrirVertical();   // Casa (2026-12-29)
     } else if (foco.fileira == SEC_ELENCO && abaIdDe(abaInfo) == ABA_ELENCO) {
       // OK on a face opens the person's FILMOGRAPHY. It is the `openCastDetail` of the web (metaDetailsScreen.js:6165); here OK on the cast did nothing.
       const CatItem *ci = cat_item(idx);
@@ -4283,6 +4372,7 @@ static void detail_evento_(const SDL_Event *e) {
   epFixoT = epFixoE = 0;   // Casa (2026-12-22): R50, from here the page decides again
   SDL_Keycode k = e->key.keysym.sym;
 
+  if (dnAtiva() && dnTecla(k, e->key.repeat)) return;   // Casa (2026-12-29)
   if (k == SDLK_ESCAPE || k == SDLK_AC_BACK || k == SDLK_BACKSPACE ||
       k == SDLK_DELETE) {
     pessoaBuscaCancelar();
@@ -4332,7 +4422,7 @@ static void detail_evento_(const SDL_Event *e) {
     // back to the page with the same focus. Only when an in-app source exists: never the external app from a stray Up.
     if (k == SDLK_UP && !e->key.repeat) {
       int q = 0;
-      if (trailer_suportado() && trailerFonte(0, &q, 1)) tocarTrailerCheio(0);
+      if (trailer_suportado() && trailerFonte(0, &q, 1)) { tocarTrailerCheio(0); trailerForaPasso = 0; }
       return;
     }
     // CAROUSEL: the first down arrow only stretches the card (see carCheia).
@@ -4666,10 +4756,29 @@ static int focoPorTmdb(int *foco, int n, long (*tmdb)(int), int *nAnt, long *ant
   *nAnt = n; *ant = n > 0 ? tmdb(*foco) : 0;
   return moveu;
 }
+// Casa (2026-12-29): "Play" chosen on a poster (Reddit S4S3350Z). It starts what the page's own button would start. A film
+// goes at once. A series waits until the page knows its episode: straight away when the card carries one left half way,
+// otherwise the final list, and the watched episodes when Trakt is still sending them (S1E1 would start instead).
+static void tocarDoMenu(Uint32 agora) {
+  const CatItem *ci = cat_item(idx);
+  Uint32 ms;
+  int t, e, o;
+  if (!pedTocarDesde) return;
+  ms = agora - pedTocarDesde;
+  if (!aberto || saindo || player_aberto() || primarioGuia || !ci || ms > TOCAR_MAX_MS) { pedTocarDesde = 0; return; }
+  if (ehSerie()) {
+    if (!episodioPadrao(&t, &e, &o)) return;
+    if (o != 2 && !cat_episodios_finais(idx, ci->imdb)) return;
+    if (o != 2 && trakt_ativo() && !extras_progresso_pronto() && (pedAdiado || extras_carregando()) && ms < TOCAR_TRAKT_MS) return;
+  }
+  pedTocarDesde = 0;
+  pedReproduzir = 1;
+}
 static void detail_atualizar_(float dt, Uint32 agora) {
   if (musicaui_aberta()) { musicaui_atualizar(agora); return; }
   if (aberto) revalidarIdx();
   if (epFixoE && (player_aberto() || !aberto)) epFixoT = epFixoE = 0;   // Casa (2026-12-22): R50
+  tocarDoMenu(SDL_GetTicks());
   pessoaBuscaAtualizar();
 #ifdef NV_TOUCH_UI
   toqueDetalheSincronizarModo();
@@ -4687,8 +4796,10 @@ static void detail_atualizar_(float dt, Uint32 agora) {
     else if ((Sint32)(agora - pedTrailerAte) > 0) {
       pedTrailer = 0;
       printf("[trailer] detalhe: nenhum trailer para o pedido do Descobrir\n"); fflush(stdout);
+      if (TRAILER_FORA) trailerForaAbrir(0);   // Casa (2026-12-29): GitHub #40
     }
   } else if (pedTrailer && !aberto) pedTrailer = 0;
+  trailerForaAtualizar(agora);
   episodios_menu_atualizar(dt);   // the springs of the watched menu / season panel
   int menuT,menuE;
   if (aberto && episodios_menu_trocou(&menuT,&menuE)) {
@@ -4767,7 +4878,7 @@ static void detail_atualizar_(float dt, Uint32 agora) {
     const int imTopo = DET_IM_ARTE_VIVA && imNoPainel();
     int topo = !saindo && (nivel == 0 || imTopo) && !pessoaAberta && !episodios_menu_aberto() &&
                !trocaarte_aberto() && !guiaAberta && !coberto &&
-               !pedReproduzir && !pedFontes && !player_aberto() &&
+               !pedReproduzir && !pedTocarDesde && !pedFontes && !player_aberto() &&
                pg < 0.05f && scrollY < 1.0f &&
                // CAROUSEL (owner, 01/10: "coloque pra tocar dentro do card"): the trailer plays in the card, but only with the strip stopped on the assembled title and the
                // opening settled. The plane is FULL SCREEN, like the art (GFX_JANELA: the art never scales, the card is a window over it); the card is the rounded hole
@@ -4790,7 +4901,7 @@ static void detail_atualizar_(float dt, Uint32 agora) {
       int qual = 0;
       const char *u = trailerFonte(0, &qual, 0);
       if (u) {
-        GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
+        GfxRect tela = dnTrailerRect();   // Casa (2026-12-29)
         trailerTentado = 1;
         trailer_abrir(u, tela, ajustes_trailer_som(), 0);
 #ifdef __EMSCRIPTEN__
@@ -4812,7 +4923,7 @@ static void detail_atualizar_(float dt, Uint32 agora) {
       // for full screen I press Trailer". In Nuviofy the text block and the buttons stay over the
       // automatic trailer (as on the home since 2026-12-11); the other layouts keep the cinema mode.
       // Casa (2026-12-22): R34, nor while the focus is inside the immersive sheet: the cinema mode would fade the very row being browsed.
-      int toca = alvo > 0.5f && !trailer_cheia() && !(carro && cartao > 0.01f) && !ajustes_home_nuviofy() && !imNoPainel();
+      int toca = alvo > 0.5f && !trailer_cheia() && !(carro && cartao > 0.01f) && !ajustes_home_nuviofy() && !imNoPainel() && !dnAtiva();
       trailerFade = anim_mola(trailerFade, alvo, dt, NV_MOLA_SCROLL);
       trailercinema_passo(&trailerCinema, toca, dt, ajustes_animacoes_reduzidas()); }
   }
@@ -4969,13 +5080,23 @@ static void detail_atualizar_(float dt, Uint32 agora) {
   // AFTER sincronizarColunas, not before: the stacking asks secaoN who has content, and secaoN looks at data that arrives from the network. Recalculating with the
   // previous frame's count would leave the layout one frame behind, visible as a jolt when the cast or the trailers arrive.
   recalcularLayout();
+  dnAtualizar(dt, agora);   // Casa (2026-12-29)
   // Casa (2026-12-15): the first frames of an opening can be slow (the page builds, the 1920 art is uploaded):
   // one 100 ms frame moved the spring most of the way, and on the Mi Box the page appeared already big instead
   // of growing out of the card. The opening counts at most a 30 fps frame per frame.
   // Casa (2026-12-22): the same on the way out. The first frame of a closing draws the home again and took
   // 83-136 ms on the Mi Box: the spring covered a third of the way in one step and the page jumped.
-  t  = anim_mola(t,  saindo ? 0.0f : 1.0f,
-                 (saindo ? t > 0.02f : t < 0.98f) ? fminf(dt, 1.0f / 30.0f) : dt, NV_MOLA_TELA);
+  { const int muove = saindo ? t > 0.02f : t < 0.98f;
+    if (muove && tVerso != saindo) passaggio_comeca(&movTitolo, saindo ? "titolo-chiude" : "titolo-apre", T_PREVISTI, agora);
+    if (muove && tVerso != saindo) { tVerso = saindo; tPassi = 0; }
+    // Casa (2026-12-28): the tight cap holds only for the first two steps, see anim_passo.
+    t = anim_mola(t, saindo ? 0.0f : 1.0f, muove ? anim_passo(dt, tPassi++) : dt, NV_MOLA_TELA);
+    if (!muove && tVerso >= 0 && tVerso != saindo) { passaggio_ferma(&movTitolo); tVerso = -1; }   // detail_fechar_seco
+    if (tVerso >= 0) {
+      const int fermo = saindo ? t <= 0.02f : t >= 0.98f;
+      passaggio_quadro(&movTitolo, agora, fermo);
+      if (fermo) tVerso = -1;
+    } }
   // Its own stiffness: the web takes 0.8s to fade out the backdrop (cubic-bezier .4,0,.2,1), and the NV_MOLA_TELA spring settles in ~330ms.
   // The series seasons and episodes live on the FIRST screen (Glass UI): with the focus on them the page does not scroll and the art does not fade.
   // The RETURN to the top (from Notas, Elenco...) relights the art at double the speed: while the page and the full art cross over, the TV paints almost five
@@ -5244,7 +5365,7 @@ static void desenhaBarraHold(GfxRect r, Uint32 agora, float a, int dentro) {
 }
 
 static void desenhaBotao(GfxRect r, const char *rot, int icone, int focado, float a) {
-  if (sobMenu && ajustes_home_nuviofy()) focado = 0;   // Casa (2026-12-13): the bar over the page has the focus, one lit thing at a time (an OK meant for "Resume" went to "Home")
+  if (sobMenu && ajustes_barra_casa()) focado = 0;   // Casa (2026-12-13): the bar over the page has the focus, one lit thing at a time (an OK meant for "Resume" went to "Home")
   // FOCUS AND SIZE, NOT A RING.
   //
   // There used to be two stacked focus marks, and both failed on the primary button: first a gfx_cor 8px bigger, which FILLS rather than outlines, and right
@@ -5440,7 +5561,7 @@ static void desenhaBotao(GfxRect r, const char *rot, int icone, int focado, floa
 // Secondary button: 345x96, radius 64, background #222 and white text; focused, background #f5f5f5 and text #111, with the same 4px ring. It has no icon: on the web it is only the
 // label, and so its width comes from `text + 2 x 34` and not from the primary's calculation.
 static void desenhaSecundario(GfxRect r, const char *rot, int focado, float a) {
-  if (sobMenu && ajustes_home_nuviofy()) focado = 0;   // Casa (2026-12-13): see desenhaBotao
+  if (sobMenu && ajustes_barra_casa()) focado = 0;   // Casa (2026-12-13): see desenhaBotao
   // THE SECONDARY SKIN FROM THE TABLE (botoes.h): outline of 1.5 px at 22% at rest, highlight + ink + glow on focus. The width and height remain the measures of this screen.
   if (ajustes_home_opera() && !detalheRetrato()) {
     // Casa (2026-12-18): Opera: the same 8 px corners and height as Resume. At rest a dark glass bar with a thin light
@@ -5553,7 +5674,7 @@ static float larguraSecundario(const char *rot) {
 // The button was not small, it was shouting. With the new drawing (4054 px, see lembrete.svg), the same 0.333 as the neighbours gives 253 px2, within their range, which runs from
 // 118 ("+") to 316 (eye). One number fewer, and what remains is what the row already used.
 static void desenhaLembrete(GfxRect r, int ligado, int focado, float a) {
-  if (sobMenu && ajustes_home_nuviofy()) focado = 0;   // Casa (2026-12-13): see desenhaBotao
+  if (sobMenu && ajustes_barra_casa()) focado = 0;   // Casa (2026-12-13): see desenhaBotao
   float cr, cg, cb, g;
   int claro = focado || ligado;
   if (focado) {
@@ -6063,6 +6184,42 @@ static int mostrarNomeLogo(const CatItem *ci, const char *url, int loaded,
      actual && known && !strcmp(actual, known));
   return same && strncmp(ci->logoIdioma, language, 2) != 0;
 }
+// Casa (2026-12-29): Reddit JuniorEmergency7687, THE FILE PLAY WILL OPEN, on the last line of the hero: right before the cast on a film
+// and the seasons on a series (AJ_FONTE_ARQUIVO, off by default). The room is decided by the setting and by the kind of title alone,
+// so nothing moves when the search ends: a skeleton stands there until there is a name.
+#define DET_ARQ_H    58.0f     // the line with the space above it: the hero's block stands this much higher
+#define DET_ARQ_LIN  36.0f
+static struct { char alvo[64], nome[400]; int estado; Uint32 em; } arqPlay;
+void detail_fonte_do_play(const char *alvo, int estado, const char *nome) {
+  if (strcmp(arqPlay.alvo, alvo) || arqPlay.estado != estado) arqPlay.em = SDL_GetTicks();
+  snprintf(arqPlay.alvo, sizeof arqPlay.alvo, "%s", alvo);
+  snprintf(arqPlay.nome, sizeof arqPlay.nome, "%s", nome ? nome : "");
+  arqPlay.estado = estado;
+}
+static float arquivoH(void) {
+  const CatItem *ci = cat_item(idx);
+  return ajustes_fonte_arquivo() && !detalheRetrato() && ci && (!strcmp(ci->tipo, "movie") || !strcmp(ci->tipo, "series")) ? DET_ARQ_H : 0.0f;
+}
+static void arquivoLinha(const CatItem *ci, float x, float yc, float larg, TxtEstilo est, float a) {
+  char alvo[64];
+  int t = 0, e = 0, estado;
+  float f;
+  if (a <= 0.005f) return;
+  if (!strcmp(ci->tipo, "series") && detail_ep_foco(&t, &e) && t >= 0 && e > 0) cat_id_stream(idx, t, e, alvo, sizeof alvo);
+  else snprintf(alvo, sizeof alvo, "%s", ci->imdb);
+  estado = strcmp(alvo, arqPlay.alvo) ? DET_FONTE_BUSCA : arqPlay.estado;
+  if (estado == DET_FONTE_NADA) return;
+  f = estado == DET_FONTE_BUSCA ? 0.0f : anim_politica_reduzida ? 1.0f : fminf(1.0f, (float)(Uint32)(SDL_GetTicks() - arqPlay.em) / DET_TROCA_MS);
+  if (f < 1.0f) esqueletoTexto(x, yc - 11.0f, 620.0f, 22.0f, a * (1.0f - f));
+  if (f > 0.0f) {
+    TxtLinha l = txt_linha_corta_crua(est, estado == DET_FONTE_SEM ? i18n("Nenhuma fonte encontrada") : arqPlay.nome, 232, 232, 236, 255, larg - 46.0f);
+    gfx_icone((GfxRect){ x, yc - 15.0f, 30.0f, 30.0f }, "aj_film", 0.91f, 0.91f, 0.925f, 0.85f * a * f);
+    txt_desenhar_alpha(l, x + 44.0f, floorf(yc - (float)l.h * 0.5f), 0.9f * a * f);
+  }
+}
+static void arquivoDesenhar(const CatItem *ci, float yFim, float a) {
+  arquivoLinha(ci, NV_DETW2_X, yFim - DET_ARQ_LIN * 0.5f, NV_TELA_W - 2.0f * NV_DETW2_X, TXT_R_CORPO, a);
+}
 static void heroWeb(float a, float desloc) {
   if (a <= 0.005f) return;
   const CatItem *ci = cat_item(idx);
@@ -6178,6 +6335,10 @@ static void heroWeb(float a, float desloc) {
   // buttons close the block: the base goes down by the gap that used to separate them from the synopsis.
   if (imHero) yMeta1 = imPainel().y - ANC(DET_IM_HERO) - NV_DETW2_M1_H +
                        (ajustes_home_opera() ? NV_DETW2_GAP_ACOES : 0.0f);
+  // Casa (2026-12-29): the line of the file closes the block; everything else stands on top of it.
+  const float hArq = arquivoH() * carSobeK();
+  float yArqFim = yMeta1 + NV_DETW2_M1_H - (imHero && ajustes_home_opera() ? NV_DETW2_GAP_ACOES : 0.0f);
+  yMeta1 -= hArq;
   // Casa (2026-12-15): item 52, a line of its own UNDER the meta line for the age badge ("VM14 (IT)", "TV-MA (US)") and the parents
   // guide warnings ("Violence · Profanity"), on films AND series. Its height is reserved by the TYPE, not by the data: the badge
   // and the warnings arrive from two different requests after the page opens, and a line born with them would push the whole
@@ -6196,7 +6357,7 @@ static void heroWeb(float a, float desloc) {
   // Casa (2026-12-18): the line's two label rows end on the old base, but the season summary starts ~60 px lower and the
   // gap read as empty space (owner, Mi Box photo, twice). The whole hero block goes down by DET_CLASSE_DESCE with the line.
   // Series only: on a film the first row starts right at the old base (NV_DETF_HERO_FIM), there is no gap to close.
-  if (temClasse && !strcmp(ci->tipo, "series")) yClasse += DET_CLASSE_DESCE * kClasse;
+  if (temClasse && !strcmp(ci->tipo, "series")) { yClasse += DET_CLASSE_DESCE * kClasse; yArqFim += DET_CLASSE_DESCE * kClasse; }
   if (temClasse) {
     const float yMetaClasse = yClasse - DET_CLASSE_GAP - NV_DETW2_M1_H;
     yMeta1 = kClasse >= 1.0f ? yMetaClasse : yMeta1 - (yMeta1 - yMetaClasse) * kClasse;
@@ -6284,6 +6445,7 @@ static void heroWeb(float a, float desloc) {
   // It rises a few pixels as it enters: this continues the motion of the art instead of appearing ready in place. `desloc` is the document's scroll.
   float sobe = (1.0f - a) * 26.0f + desloc;
   yMeta1 += sobe; ySin += sobe; yClasse += sobe;   // Casa (2026-12-15): item 52
+  if (hArq > 0.0f) arquivoDesenhar(ci, yArqFim + sobe, a * carSobeK());
   yRetom += sobe; yAgenda += sobe; yAcoes += sobe; yEstado += sobe;
   const float yTopo = yTopo0 + sobe;
   QDPASSO("hero-meta");
@@ -6607,7 +6769,7 @@ static void heroWeb(float a, float desloc) {
     // buttons above slide for a late caption, instead of jumping down and riding up with them.
     float y0 = ySin - NV_DETW2_GAP_ACOES - (hAmg - hAvi) + NV_DETW_AMIGOS_GAP;
     float d = 52.0f, pad = (NV_DETW_AMIGOS_H - d) * 0.5f;
-    int foc = nivel == 0 && focoAmigos && !(sobMenu && ajustes_home_nuviofy());   // Casa (2026-12-13): see desenhaBotao
+    int foc = nivel == 0 && focoAmigos && !(sobMenu && ajustes_barra_casa());   // Casa (2026-12-13): see desenhaBotao
     char l1[200], l2[220];
     TxtLinha t1, t2;
     float pw, larg, tintaF = tintaLente(NULL, NULL, NULL);   // Casa (2026-12-22): white under the iOS lens
@@ -9092,7 +9254,10 @@ static void desenhaNumeros(float x, float y, float a) {
   b.selEp = extras_ep_numero(t, b.sel);
   b.aberto = audAberta && audTempAberta == b.temporada;
   b.notas = notasDados();
-  serieaud_bloco(x, y, &b, a);
+  // Casa (2026-12-29): only the ratings, on the whole width.
+  if (ajustes_det_numeros() == 1)
+    notasui_mapa_secao(b.notas, x, y, NV_TELA_W - 2.0f * x, numerosTemps(), b.tempIdx, b.sel, a);
+  else serieaud_bloco(x, y, &b, a);
 }
 
 // QUOTES ON THE LEFT, RECORD ON THE RIGHT. They are two different sources (Wikiquote and
@@ -9210,6 +9375,12 @@ static float   menuOrigemF, menuOrigemA;
 static void desenhaEpisodio(GfxRect r, int c, float f, float a, Uint32 agora);
 static void menuDeVisto(Uint32 agora) {
   if (!episodios_menu_visivel()) { episodios_menu_desenhar(); return; }
+  if (dnAtiva()) {   // Casa (2026-12-29): the menu beside the picture, which stays where it is
+    float e = gfx_escala() / gfx_escala_ui();
+    if (menuOrigem.w > 8.0f) episodios_menu_ancora((GfxRect){ menuOrigem.x * e, menuOrigem.y * e, menuOrigem.w * e, menuOrigem.h * e });
+    episodios_menu_desenhar();
+    return;
+  }
   if (menuOrigem.w > 8.0f && (foco.fileira == SEC_EPISODIOS || foco.fileira == SEC_TEMPORADAS)) {
     if (foco.fileira == SEC_EPISODIOS && gfx_escala_txt() > 1.0f)
       menuOrigem.y = fminf(menuOrigem.y, NV_TELA_H - ANC(40.0f) - menuOrigem.h);
@@ -9560,7 +9731,10 @@ static void desenhaEsqueletoLinha(int r, float a) {
       esqueletoTexto(x, y + 86.0f, 460.0f, 18.0f, a * 0.8f);
       break;
     // The season numbers and the season chart bring their own title, inside the block.
-    case SEC_NUMEROS: serieaud_bloco_sagoma(x, y, a); break;
+    case SEC_NUMEROS:
+      if (ajustes_det_numeros() == 1) notasui_mapa_sagoma(x, y, larg, numerosTemps(), a);
+      else serieaud_bloco_sagoma(x, y, a);
+      break;
     case SEC_PROGTEMP: tgraf_sagoma(x, y, larg, a); break;
   }
 }
@@ -9881,7 +10055,7 @@ static float epLinhaAlfa(void) {
 // (TXT_DET_BOTAO, 25 px, the size of a Settings label). Without glass: white at focus, a light fill when shown.
 static void imAbaDesenhar(GfxRect r, const char *rot, int sel, int foc, float a) {
   int c;
-  if (sobMenu && ajustes_home_nuviofy()) foc = 0;   // one lit thing at a time, see desenhaBotao
+  if (sobMenu && ajustes_barra_casa()) foc = 0;   // one lit thing at a time, see desenhaBotao
   c = foc ? 17 : (sel ? 245 : 190);
   if (ajustes_vidro()) {
     gfx_vidro_sombra(r, NV_RAIO_PILL, a);
@@ -10014,6 +10188,8 @@ static int epFuros(GfxRect *holes) {
   return n;
 }
 
+#include "detail_newflix.inc"   // Casa (2026-12-29)
+
 static void detalheFundo(float s) {
   // Casa (2026-12-22): read the answer BEFORE clearing the flag it may come from, then let this frame
   // decide again (set further down, only on the path that paints the opaque full screen).
@@ -10117,6 +10293,26 @@ static void maisDesenhar(void) {
   detmais_desenhar(maisAncora, 1.0f - trocaarte_visivel());
 }
 
+// What lies over the page, from the person's page to the synopsis window.
+static void detalheFolhas(float s, Uint32 agora) {
+  // ABOVE everything: the person sheet is another screen, not a section of this one.
+  // The pointer (#99) does not reach the page underneath either of the two.
+  if (pessoaAberta) { ponteiro_camada(); desenhaPessoa(s); }
+  if (colListaAberta) { ponteiro_camada(); desenhaListaColecao(s); }
+  // And the watched menu over the sheet too: it is the last to open.
+  if (episodios_menu_aberto()) ponteiro_camada();
+  reacaoPendente(s);
+  menuDeVisto(agora);
+  maisDesenhar();
+  polDesenhar(1.0f - trocaarte_visivel());   // Casa (2026-12-15): item 50
+  if (amtui_aberta()) ponteiro_camada();
+  amtui_desenhar(agora);
+  if (notasui_folha_aberta()) ponteiro_camada();   // Casa (2026-12-15): item 25, the ratings sheet over everything
+  notasui_folha_desenhar(agora);
+  sinopse_desenhar();   // Casa (2026-12-22): always, it also draws its way out
+  QDPASSO("det-folhas");
+}
+
 static void detail_desenhar_(Uint32 agora) {
   if (musicaui_aberta()) { musicaui_desenhar(agora); return; }
 #ifdef NV_TOUCH_UI
@@ -10144,6 +10340,11 @@ static void detail_desenhar_(Uint32 agora) {
       trailer_osd_desenhar(ct ? ct->titulo : "", 1.0f); }
     return;
   }
+  if (dnAtiva()) {   // Casa (2026-12-29): its own page, under the same sheets
+    dnDesenhar(agora, s);
+    QDPASSO("det-newflix");
+    goto folhas;
+  }
 #ifdef NV_TOUCH_UI
   for (int r = 0; r < N_SECOES; r++) toqueSec[r].regiao.w = 0;
   toquerol_vincular(&toqueDetalhe, (GfxRect){0, 0, NV_TELA_W, NV_TELA_H}, gfx_escala(),
@@ -10155,6 +10356,15 @@ static void detail_desenhar_(Uint32 agora) {
   // the tail of the spring (at 2% of the end); the exact one returns with pg still.
   { float d = fabsf(pg - pgAlvo);
     if (d > 0.002f) gfx_vidro_fundo_passo(d > 0.02f ? (int)(pg * 4.0f) : 4); }
+  // Casa (2026-12-29): the person's page and the list of a saga are opaque over the whole screen, and the title page was still drawn
+  // whole underneath at every frame (background, art, rows, glass): Ninodu59's Google TV, "a huge difference" there with Visual
+  // effects on Minimum. Nothing of it shows, so it is not drawn; the first frame after Back draws it again.
+  if ((pessoaAberta || colListaAberta) && s * gfx_opacidade_grupo >= 0.999f) {
+    detFundoCheio = 1;   // the sheet covers the home too (detail_cobre_tela)
+    gfx_sem_recorte();
+    detalheFolhas(s, agora);
+    return;
+  }
   detalheFundo(s);
   QDPASSO("det-fundo");
   // Casa (2026-12-15): the short click's wave around the page that grows out of the card (see home_clique_onda).
@@ -10251,22 +10461,8 @@ static void detail_desenhar_(Uint32 agora) {
       qdpasso_(nomeSec[r]);
     }
   }
-  // ABOVE everything: the person sheet is another screen, not a section of this one.
-  // The pointer (#99) does not reach the page underneath either of the two.
-  if (pessoaAberta) { ponteiro_camada(); desenhaPessoa(s); }
-  if (colListaAberta) { ponteiro_camada(); desenhaListaColecao(s); }
-  // And the watched menu over the sheet too: it is the last to open.
-  if (episodios_menu_aberto()) ponteiro_camada();
-  reacaoPendente(s);
-  menuDeVisto(agora);
-  maisDesenhar();
-  polDesenhar(1.0f - trocaarte_visivel());   // Casa (2026-12-15): item 50
-  if (amtui_aberta()) ponteiro_camada();
-  amtui_desenhar(agora);
-  if (notasui_folha_aberta()) ponteiro_camada();   // Casa (2026-12-15): item 25, the ratings sheet over everything
-  notasui_folha_desenhar(agora);
-  sinopse_desenhar();   // Casa (2026-12-22): always, it also draws its way out
-  QDPASSO("det-folhas");
+folhas:
+  detalheFolhas(s, agora);
 }
 
 static void ultimoEpisodio(int *t, int *e) {
@@ -10305,10 +10501,11 @@ void detail_pedir_fontes(int temp, int epis) {   // Casa (2026-12-22): R50
   pedFontesE = epFixoE = epis;
   snprintf(epFixoId, sizeof epFixoId, "%s", ci->imdb);
 }
+void detail_pedir_tocar(void) { pedTocarDesde = SDL_GetTicks(); if (!pedTocarDesde) pedTocarDesde = 1; }
 int detail_pediu_abrir(void) { int v = pedAbrir; pedAbrir = -1; return v; }
 int detail_trocavel(void) {
   return aberto && !saindo && t > 0.985f && nivel == 0 && !(carro && !carCheia) && !pessoaAberta && !comPicando &&
-         !pedReproduzir && !pedFontes && !pedTrailer && !pedMarcar && !pedDoInicio && !pedGuia && !pedExplorar &&
+         !pedReproduzir && !pedTocarDesde && !pedFontes && !pedTrailer && !pedMarcar && !pedDoInicio && !pedGuia && !pedExplorar &&
          !pediuMenu && !sobMenu && pedAbrir < 0 && !trailer_cheia() && !musicaui_aberta() &&
          // The sheets that open over the buttons without leaving them.
          !sinopse_aberta() && !detmais_aberto() && !trocaarte_aberto() && !corpoSobArte() && !notasui_folha_aberta() &&
@@ -10415,13 +10612,17 @@ static int folhaDaPagina(void) {
 // TEXT AND COMPONENT SCALE (escala.h): the public entries link the text layer; the body measures NV_TELA_W/H on its virtual screen.
 void detail_evento(const SDL_Event *e) {
   if (e->type == SDL_KEYDOWN && !e->key.repeat) posPend.vale = 0;   // Casa (2026-12-27): the person has already moved on (VoltaPos)
+  if ((e->type == SDL_KEYDOWN && !e->key.repeat) || e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_FINGERDOWN)
+    pedTocarDesde = 0;   // Casa (2026-12-29): the same for a "Play" still waiting for its episode
   if (e->type == SDL_KEYDOWN || e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_FINGERDOWN) desceAttesa = 0;
+  if (trailerForaPasso == 1 && ((e->type == SDL_KEYDOWN && !e->key.repeat) || e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_FINGERDOWN)) trailerForaEsquecer();
   TXT_INI(); detail_evento_(e); TXT_FIM();
 }
 // Casa (2026-12-27): a held OK acts here at the threshold, with the finger still on the button, as on every poster. It
 // used to wait for the release on episodes, seasons, the main button and the "Episode" pill of the comments, so the same
 // gesture had two rhythms in one page. Only where holding does something else: elsewhere the release stays a click.
 static int okSeguraAlgo(void) {
+  if (nivel == 0 && dnAtiva()) return dnSegura();   // Casa (2026-12-29)
   if (nivel == 0) return !focoAmigos && !primarioGuia && acaoEm(botao) == ACAO_PRIMARIO;
   if (nivel == NIVEL_IM) return 0;
   if (foco.fileira == SEC_TEMPORADAS) return !ehShuffle(foco.coluna);

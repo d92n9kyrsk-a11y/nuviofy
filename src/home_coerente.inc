@@ -20,7 +20,7 @@
 #define HC_LINHA_SO   136.0f
 #define HC_TITULO     68.0f     // from the row's title down to its cards
 #define HC_VAO        42.0f     // from the cards down to the next title
-#define HC_MS         520.0f
+#define HC_MS         360.0f    // Casa (2026-12-29): it was 520, see NV_MOLA2_SCROLL
 #define HC_CURVA      3.2f
 #define HC_PAINEL_W   528.0f    // AJ_FOCO_CONTA: the panel beside the poster
 #define HC_PAINEL_COR 0.094f, 0.071f, 0.063f   // #181210
@@ -40,7 +40,7 @@ static int homeDin(void) { return hcEssencial() && !hcAtiva(); }
 static float hcSobe(void) { return ajustes_nuv_sem_barra() ? HC_SOBE : 0.0f; }
 
 // THE CLOCK (hcPasso, home_coerente_passo.inc). What is on screen is photographed when the destination changes, and everything
-// (card, rows, copy) runs from there on the same 520 ms, so a quick key never queues a movement nor jumps.
+// (card, rows, copy) runs from there on the same HC_MS, so a quick key never queues a movement nor jumps.
 typedef struct {
   float cv;   // 1 cover, 0 low highlight
   float yF;   // y of the FOCUSED row's title, layout px: the anchor, so rows arriving above it never move it

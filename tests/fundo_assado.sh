@@ -21,15 +21,22 @@ if [ "${1:-}" = gles ]; then
   for d in GLES2 EGL KHR; do ln -s "$ndk/$d" "$work/inc/$d"; done
   gl=(-DNV_GLES_NO_MAC -I"$work/inc" -L"$angle" -lEGL -lGLESv2 -Wl,-rpath,"$angle" -Wl,-headerpad_max_install_names)
 fi
-cc "${sources[@]}" tests/fundo_assado.c -Isrc -o "$work/test" \
-  -O1 -g -I/opt/homebrew/include -I/opt/homebrew/include/SDL2 \
-  -L/opt/homebrew/lib -lSDL2 -lSDL2_image -lSDL2_ttf -lz "${gl[@]}" \
+# Casa (2026-12-28): Linux too (pkg-config, GLES2), like the other tests.
+if [ "$(uname -s)" = Darwin ]; then
+  plat=(-I/opt/homebrew/include -I/opt/homebrew/include/SDL2 -L/opt/homebrew/lib -lSDL2 -lSDL2_image -lSDL2_ttf -lz)
+else
+  read -r -a plat <<< "-DNV_LINUX_DESKTOP $(pkg-config --cflags --libs sdl2 SDL2_image SDL2_ttf) -lz -pthread -lm -ldl"
+  gl=(-lGLESv2)
+fi
+cc "${sources[@]}" tests/fundo_assado.c -Isrc -o "$work/test" -O1 -g "${plat[@]}" "${gl[@]}" \
   -Wno-deprecated-declarations -Wno-macro-redefined
 if [ "${1:-}" = gles ]; then   # o ANGLE do emulador se chama ./libEGL.dylib
   for l in libEGL libGLESv2; do install_name_tool -change "./$l.dylib" "$angle/$l.dylib" "$work/test" || true; done
   codesign -f -s - "$work/test" 2>/dev/null || true
 fi
 mkdir -p "$work/dados"
-NUVIO_DUMP_FUNDO_DIR="$work" NUVIO_DADOS="$work/dados" NUVIO_TESTE_DIR="$work/dados" "$work/test" 2>&1 |
+run=()
+if [ "$(uname -s)" != Darwin ] && [ -z "${DISPLAY:-}" ]; then run=(xvfb-run -a -s "-screen 0 1920x1080x24"); fi
+NUVIO_DUMP_FUNDO_DIR="$work" NUVIO_DADOS="$work/dados" NUVIO_TESTE_DIR="$work/dados" ${run[@]+"${run[@]}"} "$work/test" 2>&1 |
   grep -vE "^\[(tex|arte|cat|desc|home|txt|corviva|ajustes|dados|perfil|badges)[a-z-]*\]"
 exit "${PIPESTATUS[0]}"
