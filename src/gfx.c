@@ -87,6 +87,16 @@ void gfx_textura_uv(GfxRect r, float raio, GLuint tex, float u, float v, float d
   gfx_rect(r, tex, GFX_TEXTURA, 1.0f, 0, 0, raio, 0, 0, 0, a);
   memcpy(txUv, ant, sizeof ant);
 }
+void gfx_arte_solta(GfxRect r, GLuint tex, float aspecto, float raio, float borda, float a) {
+  const float ar = r.h > 0.0f ? r.w / r.h : 1.0f, t = aspecto > 0.0f ? aspecto : ar;
+  float ant[4];
+  if (!tex || a <= 0.002f) return;
+  memcpy(ant, txUv, sizeof ant);
+  txUv[2] = t > ar ? ar / t : 1.0f; txUv[3] = t > ar ? 1.0f : t / ar;
+  txUv[0] = (1.0f - txUv[2]) * 0.5f; txUv[1] = (1.0f - txUv[3]) * 0.5f;
+  gfx_rect(r, tex, GFX_TEXTURA, 1.0f, -fmaxf(borda, 0.001f), 0, raio, 0, 0, 0, a);
+  memcpy(txUv, ant, sizeof ant);
+}
 float gfx_card_forcar_cover_atual = 0.0f;
 static int cardPleno;   // Casa (2026-12-29): gfx_arte_plena
 float gfx_card_veu_tela_atual = 0.0f;
@@ -1586,7 +1596,9 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "  vec4 t = texture2D(uTex, uJan.xy + vUv * uJan.zw);\n"
   "  vec3 c = mix(uCor.rgb, t.rgb, t.a * uFoco);\n"
   "  vec2 q = (vUv - vec2(0.56, 0.5)) / vec2(0.62, 0.78);\n"
-  "  c = mix(c, vec3(uPar.y), uPar.x * clamp(1.0 - length(q), 0.0, 1.0));\n"
+  "  c = mix(c, vec3(uPar.y), max(uPar.x, 0.0) * clamp(1.0 - length(q), 0.0, 1.0));\n"
+  // Casa (2026-12-29): uPar.x < 0 = no veil, the left and right edges fade over that part of the width (gfx_arte_solta).
+  "  if (uPar.x < 0.0) m *= smoothstep(0.0, -uPar.x, min(vUv.x, 1.0 - vUv.x));\n"
   "  gl_FragColor = nv_dither(c, uCor.a * m);\n"
   "}\n",
 
@@ -2511,8 +2523,32 @@ static void lgAnota(GfxRect r, GfxModo modo, GLuint tex, const float *v);   // C
 static void lgNovoQuadro(void);
 // Every drawing of the frame, already in screen layout (r after GFX_TR_RECT and the scale): it enters the
 // hash, and whatever falls on the screen enters the vidroDesde box.
+// Casa (2026-12-29): see gfx_quadro_igual (gfx.h). Text and plain colours are added up; any other mode, a turn or a clip
+// marks the frame as alive.
+static unsigned quadroSoma, quadroVidros;
+static int quadroVivo;
+static void quadroAnotar(GfxRect r, GLuint tex, GfxModo modo, float foco, float parx, float pary,
+                         float raio, float cr, float cg, float cb, float ca) {
+  float v[16] = { r.x, r.y, r.w, r.h, foco, parx, pary, raio, cr, cg, cb, ca * gfx_opacidade_grupo,
+                  subAtual[0], subAtual[1], subAtual[2], subAtual[3] };
+  unsigned e[5] = { (unsigned)modo, (unsigned)tex, lgTexVer[tex & 1023u], (unsigned)telaW, (unsigned)telaH };
+  const unsigned char *b;
+  size_t n;
+  if ((modo != GFX_TEXTO && modo != GFX_COR) || giroOn || recorteAtivo) { quadroVivo = 1; return; }
+  for (b = (const unsigned char *)v, n = sizeof v; n--; b++) quadroSoma = (quadroSoma ^ *b) * 16777619u;
+  for (b = (const unsigned char *)e, n = sizeof e; n--; b++) quadroSoma = (quadroSoma ^ *b) * 16777619u;
+}
+int gfx_quadro_igual(void) {
+  static unsigned ant;
+  static int antVivo = 1;
+  int vivo = quadroVivo || (unsigned)gfx_lg_vidros != quadroVidros || gfx_n_outros - gfx_barras_outros > 1;
+  int igual = !vivo && !antVivo && ant == quadroSoma;
+  ant = quadroSoma; antVivo = vivo;
+  return igual;
+}
 static void vidroDesenho(GfxRect r, GLuint tex, GfxModo modo, float foco, float parx, float pary,
                          float raio, float cr, float cg, float cb, float ca) {
+  quadroAnotar(r, tex, modo, foco, parx, pary, raio, cr, cg, cb, ca);
   const Programa *P = &progs[modo];
   float v[24] = { r.x, r.y, r.w, r.h, foco, parx, pary, raio, cr, cg, cb, ca, gfx_opacidade_grupo,
                   subAtual[0], subAtual[1], subAtual[2], subAtual[3], gfx_tex_aspect_atual,
@@ -2625,6 +2661,7 @@ void gfx_novo_quadro(void) {
   ambPendente = 0; ambIntacta = 0; foscoBloq = 0;
   memset(vidroDesde, 0, sizeof vidroDesde);
   vidroHash = 2166136261u; vidroNVidros = 0; vidroNFuros = 0;
+  quadroSoma = 2166136261u; quadroVivo = 0; quadroVidros = (unsigned)gfx_lg_vidros;
   memset(vidroDep, 0, sizeof vidroDep);
   memcpy(vidroLeAnt, vidroLeCur, sizeof vidroLeAnt); memset(vidroLeCur, 0, sizeof vidroLeCur);
   memcpy(vidroRegAnt, vidroRegCur, sizeof vidroRegAnt); vidroNRegAnt = vidroNRegCur; vidroNRegCur = 0;

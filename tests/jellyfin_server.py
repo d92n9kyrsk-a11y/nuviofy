@@ -171,6 +171,14 @@ class Handler(BaseHTTPRequestHandler):
                 {"Name": "Music", "Id": LIB_MUSIC, "CollectionType": "music"}] + CATALOG_VIEWS,
                 "TotalRecordCount": 3 + len(CATALOG_VIEWS)})
         if p == "/Items" and method == "GET":
+            if "SearchTerm" in q:   # Jellyfin matches the name, never a public id
+                term = q["SearchTerm"][0].lower()
+                kind = q.get("IncludeItemTypes", [""])[0]
+                items = [dict(movie(7), Name="Perfect Days \u00e8 qui", ProviderIds={"Imdb": "tt0000301"}),
+                         dict(movie(8), Name="Perfect Days (other)", ProviderIds={"Imdb": "tt0000302", "Tmdb": "701"}),
+                         {"Name": "Show", "Id": SERIES, "Type": "Series", "ProviderIds": {"Tmdb": "801"}}]
+                return self.reply(200, {"Items": [i for i in items if term in i["Name"].lower() and i["Type"] == kind],
+                                        "TotalRecordCount": 0})
             parent = q.get("ParentId", [""])[0]
             start = int(q.get("StartIndex", ["0"])[0])
             limit = int(q.get("Limit", ["100"])[0])

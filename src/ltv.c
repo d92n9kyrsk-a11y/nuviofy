@@ -263,7 +263,7 @@ LtvPref *ltv_pref(const char *chave, int criar) {
   return &prefs[nPrefs++];
 }
 void ltv_pref_gravar(void) {
-  static char buf[LTV_PREF_MAX * 2300];
+  static char buf[LTV_PREF_MAX * (LTV_GRUPOS_BYTES + LTV_GRUPOS_BYTES / 4)];
   char nome[40];
   prefNome(nome, sizeof nome, prefPerfil);
   ltv_pref_texto(prefs, nPrefs, buf, sizeof buf);
@@ -272,7 +272,7 @@ void ltv_pref_gravar(void) {
 int ltv_pref_grupos(const LtvPref *p, const char **v, int max) {
   // The names stay in a static buffer per source so the caller does not have to copy:
   // the line with '\n' becomes separate strings in a copy.
-  static char copia[LTV_PREF_MAX][2048];
+  static char copia[LTV_PREF_MAX][LTV_GRUPOS_BYTES];
   int idx = (int)(p - prefs), n = 0;
   char *s;
   if (!p || idx < 0 || idx >= LTV_PREF_MAX || !p->grupos[0]) return 0;

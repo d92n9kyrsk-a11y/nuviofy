@@ -24,6 +24,13 @@
 int trailerbusca_yt(const char *nome, const char *original, const char *iso,
                     int serie, int ano, char *yt, size_t capYt, char *titulo, size_t capTit);
 
+// Casa (2026-12-29): the same search when TMDB is off and nothing else vouches for the result: only a video that can
+// hardly be another work. The title must START with the name and either carry the year of the film or have been uploaded
+// around the release; a one-word name ("Chiara", "From") needs the year in the title, or for a series the season.
+// With no year (`ano` 0) it finds nothing.
+int trailerbusca_yt_certo(const char *nome, const char *original, const char *iso,
+                          int serie, int ano, char *yt, size_t capYt, char *titulo, size_t capTit);
+
 // Casa (2026-12-11): the owner wants dubbed trailers first. Italian channels
 // often upload the original audio with burnt-in subtitles, so the title words
 // are the only hint: 1 = says dubbed, -1 = says subtitled, 0 = says nothing.

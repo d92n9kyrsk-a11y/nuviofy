@@ -98,9 +98,18 @@ static void adicionar(int tipo,const char *url,const char *usuario) {
   int antes=iptv_contas(NULL,0);nova(tipo);
   campo(ajIptvPrimeiroCampo(tipo),url);
   if(tipo==IPTV_XTREAM){campo(AJ_XTREAM_USUARIO,usuario);campo(AJ_XTREAM_SENHA,"fixture");}
-  if(tipo==IPTV_STALKER)campo(AJ_STALKER_MAC,"00:1a:79:00:00:01");
+  if(tipo==IPTV_STALKER) {
+    campo(AJ_STALKER_MAC,"00:1a:79:00:00:01");
+    // Casa (2026-12-29): the optional codes: empty says so, typed is masked, and they reach the account with Save.
+    assert(!strcmp(textoLeitura(AJ_STALKER_DEVICE),i18n("Opcional")));
+    campo(AJ_STALKER_DEVICE,"8F3A07D2C41D");campo(AJ_STALKER_SERIAL,"012024J034567");
+    assert(!strcmp(textoLeitura(AJ_STALKER_SERIAL),"••••••") && !strcmp(textoLeitura(AJ_STALKER_DEVICE2),i18n("Opcional")));
+  } else assert(!visivel(linha(AJ_STALKER_DEVICE)) && !visivel(linha(AJ_STALKER_SERIAL)));
   assert(iptv_contas(NULL,0)==antes);tocar(AJ_IPTV_SALVAR);
   assert(iptv_contas(NULL,0)==antes+1 && !iptvForm.tipo && uxEditor && uxOp==listaOp(tipo));
+  if(tipo==IPTV_STALKER)
+    assert(!strcmp(textoLeitura(AJ_STALKER_DEVICE),"••••••C41D") && !strcmp(textoLeitura(AJ_STALKER_SERIAL),"••••••4567") &&
+           !strcmp(textoLeitura(AJ_STALKER_DEVICE2),i18n("Opcional")));
 }
 static void conta(int tipo,int pos) {
   lista(tipo);ajIptvToqueEscolher(pos,0);
@@ -278,6 +287,11 @@ int main(int argc,char **argv) {
   assert(xtream_fonte_configurado(um.id) && xtream_fonte_configurado(dois.id));
   puts("PASS: Edit/Delete actions, default Cancel and Back are safe; confirmed deletion preserves every other account");
   adicionar(IPTV_STALKER,"https://portal.invalid",NULL);assert(stalker_configurado());
+  { int recargas=recargasTeste;   // Casa (2026-12-29): the codes of a saved account: added, then erased by an empty field
+    editar(IPTV_STALKER,0);campo(AJ_STALKER_DEVICE2,"B61E94D00F0F");
+    assert(!strcmp(textoLeitura(AJ_STALKER_DEVICE2),"••••••0F0F") && recargasTeste==recargas+1);
+    tocar(AJ_STALKER_DEVICE2);assert(teclado_aberto() && !teclado_texto()[0]);salvarTeclado("");
+    assert(!strcmp(textoLeitura(AJ_STALKER_DEVICE2),i18n("Opcional")) && !strcmp(textoLeitura(AJ_STALKER_DEVICE),"••••••C41D")); }
   nova(IPTV_M3U);campo(AJ_M3U_URL,"ftp://invalid.example/list");tocar(AJ_IPTV_SALVAR);
   assert(iptv_contas(NULL,0)==4 && iptvForm.nova);
   raiz();nova(IPTV_M3U);perfis_invalidar_sessao();salvarTeclado("https://stale.invalid/list");

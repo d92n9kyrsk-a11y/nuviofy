@@ -24,7 +24,7 @@ static void hcPasso(float dt, Uint32 agora, int reduzido) {
   const int so = hcSoRighe();
   const float soma = hcSoma(r);
   HcEst al = { focoHero ? 1.0f : 0.0f,
-               ANC((focoHero ? HC_LINHA_CAPA : so ? HC_LINHA_SO : HC_LINHA) - hcSobe()),
+               ANC((focoHero ? HC_LINHA_CAPA : so ? HC_LINHA_SO : HC_LINHA) - hcSobeFila(focoHero ? 1.0f : 0.0f)),
                so ? 0.0f : 1.0f, !focoHero && hcCartaoConta(r) ? 1.0f : 0.0f };
   id = (focoHero ? 1 : 0) | (al.nu > 0.5f ? 2 : 0) | (hcSobe() > 0.0f ? 4 : 0) | prima << 3 | hcFoco() << 4 | r << 6;
   if (!hcPronto || reduzido) { hcDe = hcVal = al; hcT = 1.0f; hcPronto = 1; }

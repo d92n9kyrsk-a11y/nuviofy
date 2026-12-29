@@ -21,6 +21,7 @@ typedef struct { int op, versao; char tipo; unsigned escolhas; const char *texto
 static const NovAjuste NOV_AJUSTES[] = {
   { AJ_CATALOGO_TAM,        NOV_V(2,1,9), 'N', 0,       NULL },
   { AJ_HERO_SCORRI,         NOV_V(2,1,8), 'N', 0,       NULL },
+  { AJ_OPERA_CHEIA,         NOV_V(2,1,10), 'N', 0,      NULL },
   { AJ_CW_VISUAL,           NOV_V(2,1,8), 'M', 0x0F,    "Estilos renovados na %s" },
   { AJ_CW_FORMA_OPERA,      NOV_V(2,1,8), 'M', 0x0F,    "Estilos renovados na %s" },
   { AJ_VIDRO_BOLHA,         NOV_V(2,1,8), 'N', 0,       NULL },
@@ -30,6 +31,9 @@ static const NovAjuste NOV_AJUSTES[] = {
   { AJ_CARTAZ_FOCO,         NOV_V(2,1,8), 'N', 0,       NULL },
   { AJ_ONDE_PAIS,           NOV_V(2,1,8), 'N', 0,       NULL },
   { AJ_OK_TRAILER,          NOV_V(2,1,8), 'N', 0,       NULL },
+  { AJ_STALKER_DEVICE,      NOV_V(2,1,10), 'N', 0,      NULL },   // Casa (2026-12-29)
+  { AJ_STALKER_DEVICE2,     NOV_V(2,1,10), 'N', 0,      NULL },
+  { AJ_STALKER_SERIAL,      NOV_V(2,1,10), 'N', 0,      NULL },
   { AJ_RELOGIO_DATA,        NOV_V(2,1,8), 'N', 0,       NULL },
   { AJ_FONTE_ELENCO,        NOV_V(2,1,9), 'N', 0,       NULL },
   { AJ_HOME_LAYOUT,         NOV_V(2,1,9), 'M', 1u << 6, "Newflix, um estilo novo na %s" },   // Casa (2026-12-29)
@@ -47,10 +51,13 @@ static const NovAjuste NOV_AJUSTES[] = {
   { AJ_HERO_TRAILER_SOM,    NOV_V(2,1,9), 'M', 1u << 2, "Tem uma escolha nova na %s" },
   { AJ_GUIA,                NOV_V(2,1,8), 'M', 0,       "Explica as novidades da %s" },
   { AJ_DET_NUMEROS,         NOV_V(2,1,9), 'N', 0,       NULL },
+  { AJ_MENU_ITENS,          NOV_V(2,1,10), 'M', 0,      "Tem uma escolha nova na %s" },   // Casa (2026-12-29): Calendar, only on the homes that got it (novAcesa)
   { AJ_PROPORCAO_PADRAO,    NOV_V(2,1,9), 'M', 1u << 9, NULL },   // Casa (2026-12-29): Zoom 10%
   { AJ_TITULO_ORIGINAL,     NOV_V(2,1,9), 'N', 0,       NULL },
   { AJ_PAGINA_DIRETA,       NOV_V(2,1,9), 'N', 0,       NULL },
   { AJ_BARRA_ESSENCIAL,     NOV_V(2,1,9), 'N', 0,       NULL },
+  { AJ_HERO_TRAILER_NFX,    NOV_V(2,1,10), 'N', 0,      NULL },
+  { AJ_FOCO_TRAILER_NFX,    NOV_V(2,1,10), 'N', 0,      NULL },
   { AJ_XTREAM_VOD,          NOV_V(2,2,0), 'N', 0,       NULL },
 };
 #define NOV_N ((int)(sizeof NOV_AJUSTES / sizeof *NOV_AJUSTES))

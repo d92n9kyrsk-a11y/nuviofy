@@ -356,7 +356,8 @@ typedef struct {
 
 // Every group the source offered, including those that did not fit under the ceiling:
 // this is the list for "Escolher grupos".
-typedef struct { const char *nome; int n, nInventario; unsigned char entra; } GGrupoInfo;
+// Casa (2026-12-29): dentro = channels of this group in the staging list.
+typedef struct { const char *nome; int n, nInventario, dentro; unsigned char entra; } GGrupoInfo;
 
 typedef struct {
   char chave[LTV_CHAVE];
@@ -367,6 +368,7 @@ typedef struct {
   int  nCanais, nGrupos;        // retidos
   int  total;                   // o que a fonte ofereceu
   int  cortada;                 // over the ceiling: only part got in
+  int  fora;                    // Casa (2026-12-29): how many channels the ceilings left out
   int  deCache;                 // a rede falhou e a lista e a do disco
   int  respondeu;               // successful fetch, including filtered-empty results
   long long atualizada;         // epoch da lista
@@ -392,7 +394,13 @@ static GFonteLtv sLtvF[G_MAX_LTV]; static int sNLtvF;
 static LtvArena sArena;
 static int sTeto;            // visible channel limit
 // Bound the spool even when tmpfile() uses Emscripten's in-memory filesystem.
+// Casa (2026-12-29): on Android it is a file on disk; with one hidden category 2 MB kept only ~10 thousand channels, so
+// the last categories were missing from the list shown at startup.
+#ifdef NV_ANDROID
+#define G_RAW_BYTES_MAX (8 * 1024 * 1024)
+#else
 #define G_RAW_BYTES_MAX (2 * 1024 * 1024)
+#endif
 static size_t sCacheBytes;
 #define G_PF_CANAIS_MAX 4000
 // Global and per-category limits; category metadata and disk lookup stay available.
@@ -414,6 +422,12 @@ static FILE *sCache[G_MAX_LTV];
 static int sCacheN[G_MAX_LTV], sCacheErro[G_MAX_LTV], sCacheCortada[G_MAX_LTV];
 #define G_MAX_PENDENTES 1200  // One load's suggestion budget.
 #define G_CANDIDATOS_MAX 30000 // Bounded input; visible caps apply only in selecionarSecoes().
+// Casa (2026-12-29): NO CATEGORY DISAPPEARS. Channels come in provider order, so over the ceiling the last categories were
+// left without one. A category that has few channels still gets some after the ceiling, from this reserve.
+#define G_RESERVA 6000
+#define G_MIN_CAT 20
+static int sReserva;          // reserve used by this load
+static int sFonteUnica;       // only one source configured: it may use every candidate place
 static int sPendentes;
 static size_t sTextoSubstituido;
 
@@ -489,6 +503,7 @@ static void stagingZerar(void) {
   free(sCats); sCats = NULL; sNCats = sCapCats = 0;
   memset(sLtvF, 0, sizeof sLtvF); sNLtvF = 0;
   sPendentes = 0; sTextoSubstituido = 0;
+  sReserva = sFonteUnica = 0;
 }
 
 static int sFonteChave(const char *ch, int tipo, const char *nome, const char *base) {
@@ -512,7 +527,7 @@ static int sFonte(int tipo, const char *ref, const char *nome, const char *base)
 }
 
 // Group (with the count of what the source offered) in the full list of the source.
-#define G_GRUPOS_MAX 4096
+#define G_GRUPOS_MAX GUIACORTE_MAX_CAT
 static int sGrupoInfo(int f, const char *nome, int somar) {
   GFonteLtv *F = &sLtvF[f];
   int i;
@@ -538,7 +553,7 @@ static int sGrupoInfo(int f, const char *nome, int somar) {
     }
     i = F->ngi++;
     F->gi[i].nome = ltv_dup(&sArena, nome);
-    F->gi[i].n = F->gi[i].nInventario = 0; F->gi[i].entra = 1;
+    F->gi[i].n = F->gi[i].nInventario = F->gi[i].dentro = 0; F->gi[i].entra = 1;
   }
   F->gi[i].n += somar;
   return i;
@@ -600,10 +615,17 @@ static void sAltAdd(const char *dono, const char *id, const char *nome) {
   sAlts[sNAlts].nome = ltv_dup(&sArena, nome);
   sNAlts++;
 }
+// Casa (2026-12-29): over the ceiling, may this group still take a channel from the reserve? Smaller share in the
+// second half, so a list with thousands of categories still shows most of them.
+static int sReservaCabe(int f, int gi) {
+  return gi >= 0 && sReserva < G_RESERVA && sNCanais < G_CANDIDATOS_MAX + G_RESERVA &&
+         sLtvF[f].gi[gi].dentro < (sReserva < G_RESERVA / 2 ? G_MIN_CAT : 4);
+}
+static void sCortou(int f) { sLtvF[f].cortada = 1; sLtvF[f].fora++; }
 static int sCanalAdd(int f, const GCru *c) {
   GCanal *g;
-  const char *sel[256], *original = c->grupo && c->grupo[0] ? c->grupo : "Outros";
-  int cat, ns = sGruposEscolhidos(f, sel, 256);
+  const char *sel[LTV_GRUPOS_SEL], *original = c->grupo && c->grupo[0] ? c->grupo : "Outros";
+  int cat, ns = sGruposEscolhidos(f, sel, LTV_GRUPOS_SEL);
   int resolvido = 0;
   const char *sec = c->sug && ajustes_livetv_sugerir() ? livecat_secao(c->nome, &resolvido) : NULL;
   const char *grupo = sec ? sec : original;
@@ -654,7 +676,8 @@ static int sCanalAdd(int f, const GCru *c) {
       }
     }
   }
-  if (sNInventario >= G_INVENTARIO_MAX && sCotaCompleta(f)) { sLtvF[f].cortada = 1; return 0; }
+  int naReserva = 0;
+  if (sNInventario >= G_INVENTARIO_MAX && sCotaCompleta(f) && !sReservaCabe(f, gi)) { sCortou(f); return 0; }
   if (c->id && c->id[0] && c->nome && c->nome[0] &&
       sNInventario < G_INVENTARIO_MAX &&
       (size_t)(sNInventario + G_INVENTARIO_POR_CAT) * sizeof *sInventario <= G_INVENTARIO_BYTES_MAX &&
@@ -686,27 +709,26 @@ static int sCanalAdd(int f, const GCru *c) {
     if (velho >= 0) sAltAdd(sCanais[velho].id, c->id, c->nome);
     return 0;
   }
+  if (quem != GF_TROCA && pendente && sPendentes >= G_MAX_PENDENTES) { sCortou(f); return 0; }
   if (quem != GF_TROCA &&
       (sCotaCompleta(f) || sNCanais >= G_CANDIDATOS_MAX ||
        // Casa (2026-12-16): with filters or suggestions the quota above never fills, so one
        // source may take at most two thirds of the candidates and later lists still get in.
-       sLtvF[f].nCanais >= G_CANDIDATOS_MAX / 3 * 2 || (pendente && sPendentes >= G_MAX_PENDENTES))) {
-    sLtvF[f].cortada = 1; return 0;
+       // Casa (2026-12-29): unless it is the only one.
+       (!sFonteUnica && !sLtvF[f].deCache && sLtvF[f].nCanais >= G_CANDIDATOS_MAX / 3 * 2))) {
+    if (!sReservaCabe(f, gi)) { sCortou(f); return 0; }
+    naReserva = 1;
   }
   // Stable rows cannot free slots later. Keep scanning for inventory and filters.
   if (quem != GF_TROCA && sFltLive.modo != GF_PREFERIR_4K && !ajustes_livetv_sugerir()) {
     // Casa (2026-12-16): counted per source. A first big provider filled the shared caps and
     // every list added after it was dropped while loading ("M3U 0" on Reddit); the fair
     // split between sources is done later in selecionarSecoes().
-    int nc = 0, found = 0;
-    for (int i = 0; i < sNCats; i++) {
-      if (sCats[i].fonte != f) continue;
-      nc++;
-      if (!strcmp(sCats[i].nome, grupo)) found = 1;
-    }
-    if (sLtvF[f].nCanais >= sTeto ||
-        (!found && nc >= GUIACORTE_MAX_CAT)) {
-      sLtvF[f].cortada = 1; return 0;
+    // Casa (2026-12-29): no scan of the categories per channel; a group past G_GRUPOS_MAX has no index (gi < 0).
+    if (gi < 0) { sCortou(f); return 0; }
+    if (!naReserva && sLtvF[f].nCanais >= sTeto) {
+      if (!sReservaCabe(f, gi)) { sCortou(f); return 0; }
+      naReserva = 1;
     }
   }
   cat = sCatDe(f, grupo);
@@ -758,6 +780,8 @@ static int sCanalAdd(int f, const GCru *c) {
     guiafiltro_dup_registrar(&sFltLive, &sDup, f, grupo, c->nome, sLtvF[f].nome, sNCanais);
     sLtvF[f].nCanais++;
     sNCanais++; if (pendente) sPendentes++;
+    if (gi >= 0) sLtvF[f].gi[gi].dentro++;
+    if (naReserva) sReserva++;
   }
   g->numero = c->numero > 0 ? c->numero : sLtvF[f].nCanais;
   // Replacements leave dead arena strings; reclaim them during the scan.
@@ -1535,8 +1559,8 @@ static int lerPagina(const GFonte *f, int fl, int skip, int *novos) {
   static unsigned long ultimaPagina;
   char url[NV_ADDON_PEDIDO_MAX];
   char *corpo;
-  const char *p, *sel[256];
-  int n = 0, w, nsel = sGruposEscolhidos(fl, sel, 256);
+  const char *p, *sel[LTV_GRUPOS_SEL];
+  int n = 0, w, nsel = sGruposEscolhidos(fl, sel, LTV_GRUPOS_SEL);
   if (skip > 0)
     w = nv_addon_url(url, sizeof url, f->base, "/catalog/%s/%s/skip=%d.json",
                      f->tipo, f->id, skip);
@@ -1607,24 +1631,14 @@ static int lerPagina(const GFonte *f, int fl, int skip, int *novos) {
 // Casa (2026-12-16): the quota of one source (f), not of the whole guide, so a full first
 // source no longer stops the next ones from being read at all.
 static int sCotaCompleta(int f) {
-  int nc = 0, n = 0, visiveis[GUIACORTE_MAX_CAT];
   if (sInventarioCat[0]) return sInventarioMais;
   if (sFltLive.modo != GF_TODAS || sFltLive.nCat || sFltLive.nCan || sPendentes || sCategoriasTemOcultas()) return 0;
   if (f >= 0 && sLtvF[f].nCanais < sTeto) return 0;   // cannot be full yet: skip the scan
-  for (int i = 0; i < sNCanais; i++) {
-    const GCanal *g = &sCanais[i];
-    int j;
-    if (g->fonte != f) continue;
-    // Suggestions can still move a channel into or out of an admitted row.
-    if (g->sug && ajustes_livetv_sugerir()) return 0;
-    for (j = 0; j < nc && visiveis[j] != g->cat; j++) {}
-    if (j == nc) {
-      if (nc == GUIACORTE_MAX_CAT) continue;
-      visiveis[nc++] = g->cat;
-    }
-    if (++n >= sTeto) return 1;
-  }
-  return 0;
+  // Suggestions can still move a channel into or out of an admitted row.
+  if (ajustes_livetv_sugerir())
+    for (int i = 0; i < sNCanais; i++)
+      if (sCanais[i].fonte == f && sCanais[i].sug) return 0;
+  return 1;
 }
 static int carregarCatalogo(const GFonte *f, int fl) {
   int ok = 0;
@@ -1671,7 +1685,7 @@ static int stalkerCarregar(const IptvConta *conta) {
 
 typedef struct {
   int fl, nsel;
-  const char *sel[256];
+  const char *sel[LTV_GRUPOS_SEL];
   int *giDe;            // ordem do painel -> indice em gi
   int nOrd;
 } XtCtx;
@@ -1721,7 +1735,7 @@ static int xtreamCarregar(const IptvConta *conta) {
   memset(&x, 0, sizeof x);
   x.fl = sFonteChave(chave, LTV_XTREAM, conta->nome, "");
   if (x.fl < 0) return 0;
-  x.nsel = sGruposEscolhidos(x.fl, x.sel, 256);
+  x.nsel = sGruposEscolhidos(x.fl, x.sel, LTV_GRUPOS_SEL);
   xtream_fonte_canais_cb(conta->id, xtCat, xtCanal, &x, &total, cargaSessao);
   sXtFalha = xtream_fonte_estado(conta->id, &sXtHttp);
   sLtvF[x.fl].erro = sXtFalha;
@@ -1733,7 +1747,7 @@ static int xtreamCarregar(const IptvConta *conta) {
 // M3U BY URL (M9), streamed: the list of 20 thousand channels never exists whole.
 // Groups in the order they appear; past the ceiling, the rest counts but does not get in.
 typedef struct {
-  int fl, nsel; const char *sel[256];
+  int fl, nsel; const char *sel[LTV_GRUPOS_SEL];
   int nIdDup, conta; unsigned contaId; const char *origem;
   int *indice; unsigned capIndice;
 } M3uCtx;
@@ -1823,7 +1837,7 @@ static int m3uCarregar(const LtvUrl *u, const char *chave, const char *epgUrl) {
   memset(&x, 0, sizeof x);
   x.fl = chave ? sFonteChave(chave, LTV_M3U, u->nome, "") : sFonte(LTV_M3U, u->url, u->nome, "");
   if (x.fl < 0) return 0;
-  x.nsel = sGruposEscolhidos(x.fl, x.sel, 256);
+  x.nsel = sGruposEscolhidos(x.fl, x.sel, LTV_GRUPOS_SEL);
   x.conta=chave && fonteConta(&sLtvF[x.fl],&x.contaId);x.origem=u->url;
   if(x.conta) {
     x.capIndice=1;while(x.capIndice<(unsigned)G_CANDIDATOS_MAX*2+1)x.capIndice*=2;
@@ -2131,6 +2145,7 @@ static int cacheFonteLer(const char *chave) {
     if (versao >= 4) c.arq = lStr(&l, aq, sizeof aq);
     if (l.ok) sCanalAdd(fl, &c);
   }
+  if (cortada && total > nc) sLtvF[fl].fora += total - nc;   // Casa (2026-12-29): what was already missing when saved
   sLtvF[fl].total = total > sLtvF[fl].nCanais ? total : sLtvF[fl].nCanais;
   sLtvF[fl].cortada = cortada || sLtvF[fl].cortada;
   free(b);
@@ -2387,6 +2402,10 @@ static void *fioGuia(void *u) {
   // the home did not build. A DISABLED ADDON DOES NOT GET IN.
   sondaManifestos();
   // ADDONS: one source in the bar per addon (base), with all its catalogs.
+  { int n = sNFontes;
+    for (i = 0; i < nCargaContas; i++) n += cargaContas[i].ativa != 0;
+    for (i = 0; i < nCargaUrls; i++) n += cargaUrls[i].tipo == LTV_URL_M3U;
+    sFonteUnica = n == 1; }
   for (i = 0; cargaAtual() && i < sNFontes; i++) {
     int fl = sFonte(LTV_ADDON, sFontes[i].base, nomeDoAddon(sFontes[i].base), sFontes[i].base);
     if (fl < 0) continue;
@@ -2595,61 +2614,70 @@ static void empacotar(void) {
   vistaMontar();
 }
 
-// Resolve final sections before spending either visible-list quota.
+// Resolve final sections before spending the visible-list quota.
 static void selecionarSecoes(void) {
-  int w = 0, nc = 0, visiveis[GUIACORTE_MAX_CAT];
+  int w = 0;
   for (int f = 0; f < sNLtvF; f++) {
-    const char *sel[256];
-    int ns = sGruposEscolhidos(f, sel, 256);
+    const char *sel[LTV_GRUPOS_SEL];
+    int ns = sGruposEscolhidos(f, sel, LTV_GRUPOS_SEL);
     for (int i = 0; i < sLtvF[f].ngi; i++)
       if (ns) sLtvF[f].gi[i].entra = nomeNaLista(sLtvF[f].gi[i].nome, sel, ns);
   }
+  // Casa (2026-12-29): the rules that depend only on the category are resolved once per category (0 = unknown, 1 = in,
+  // 2 = not chosen, 3 = hidden): with hundreds of categories they were most of the time spent here, on the draw thread.
+  unsigned char *catR = calloc((size_t)sNCats + 1, 1);
   for (int i = 0; i < sNCanais; i++) {
     GCanal *g = &sCanais[i];
-    const char *sel[256];
-    int ns = sGruposEscolhidos(g->fonte, sel, 256);
-    if (ns && !nomeNaLista(sCats[g->cat].nome, sel, ns)) continue;
-    if (sCategoriaOculta(g->fonte,sCats[g->cat].nome) || guiafiltro_cat_oculta(&sFltLive, sCats[g->cat].nome) ||
-        guiafiltro_canal_oculto_fonte(&sFltLive, sLtvF[g->fonte].chave, g->id)) { sFiltrados++; continue; }
+    int r = catR ? catR[g->cat] : 0;
+    if (!r) {
+      const char *sel[LTV_GRUPOS_SEL];
+      int ns = sGruposEscolhidos(g->fonte, sel, LTV_GRUPOS_SEL);
+      r = ns && !nomeNaLista(sCats[g->cat].nome, sel, ns) ? 2
+        : sCategoriaOculta(g->fonte,sCats[g->cat].nome) || guiafiltro_cat_oculta(&sFltLive, sCats[g->cat].nome) ? 3 : 1;
+      if (catR) catR[g->cat] = (unsigned char)r;
+    }
+    if (r == 2) continue;
+    if (r == 3 || guiafiltro_canal_oculto_fonte(&sFltLive, sLtvF[g->fonte].chave, g->id)) { sFiltrados++; continue; }
     sCanais[w++] = *g;
   }
+  free(catR);
   guiafiltro_dup_zerar(&sDup);
-  sNCanais = w; w = 0;
-  // Casa (2026-12-16): admission in two passes. First every source gets its fair share of
-  // the category and channel caps (a source that uses less leaves the rest to the others),
-  // then what is left is filled in server order as before. Order of the rows is unchanged.
+  sNCanais = w;
+  if (sNCanais <= sTeto) return;
+  // Casa (2026-12-16): over the ceiling, admission in passes. First every source gets its fair share of the
+  // channels (a source that uses less leaves the rest to the others), then what is left is filled in server
+  // order as before. Order of the rows is unchanged.
+  // Casa (2026-12-29): before both, some channels of every category, so none disappears.
   {
-    int nf = 0, catsF[G_MAX_LTV] = {0}, canF[G_MAX_LTV] = {0}, tem[G_MAX_LTV] = {0};
-    unsigned char *entra = sNCanais ? calloc((size_t)sNCanais, 1) : NULL;
-    for (int i = 0; i < sNCanais; i++)
-      if (sCanais[i].fonte >= 0 && sCanais[i].fonte < G_MAX_LTV && !tem[sCanais[i].fonte]) { tem[sCanais[i].fonte] = 1; nf++; }
-    int rCat = nf ? GUIACORTE_MAX_CAT / nf : GUIACORTE_MAX_CAT, rCan = nf ? sTeto / nf : sTeto;
-    if (rCat < 1) rCat = 1;
-    if (rCan < 1) rCan = 1;
-    for (int passo = entra ? 0 : 1; passo < 2; passo++)
-      for (int i = 0, j; i < sNCanais; i++) {
-        GCanal *g = &sCanais[i];
-        int fo = g->fonte >= 0 && g->fonte < G_MAX_LTV ? g->fonte : 0;
-        if (entra && entra[i]) continue;
-        for (j = 0; j < nc && visiveis[j] != g->cat; j++) {}
-        if ((j == nc && nc >= GUIACORTE_MAX_CAT) || w >= sTeto) {
-          if (!entra) sLtvF[g->fonte].cortada = 1;
-          continue;
-        }
-        if (passo == 0 && ((j == nc && catsF[fo] >= rCat) || canF[fo] >= rCan)) continue;
-        if (j == nc) { visiveis[nc++] = g->cat; catsF[fo]++; }
-        canF[fo]++; w++;
-        if (entra) entra[i] = 1;
-        else sCanais[w - 1] = *g;   // no memory: the old single pass, in place
-      }
-    if (entra) {
-      w = 0;
-      for (int i = 0; i < sNCanais; i++) {
-        if (entra[i]) sCanais[w++] = sCanais[i];
-        else sLtvF[sCanais[i].fonte].cortada = 1;
-      }
-      free(entra);
+    int nf = 0, canF[G_MAX_LTV] = {0}, tem[G_MAX_LTV] = {0}, porCat, nc = 0;
+    unsigned char *entra = calloc((size_t)sNCanais, 1);
+    int *catK = calloc((size_t)sNCats + 1, sizeof *catK);
+    w = 0;
+    if (!entra || !catK) {   // no memory: server order, in place
+      for (int i = sTeto; i < sNCanais; i++) sCortou(sCanais[i].fonte);
+      free(entra); free(catK); sNCanais = sTeto; return;
     }
+    for (int i = 0; i < sNCanais; i++) {
+      if (!tem[sCanais[i].fonte]) { tem[sCanais[i].fonte] = 1; nf++; }
+      if (!catK[sCanais[i].cat]++) nc++;
+    }
+    memset(catK, 0, sizeof *catK * (size_t)(sNCats + 1));
+    int rCan = sTeto / nf > 0 ? sTeto / nf : 1;
+    porCat = sTeto / 2 / nc;
+    if (porCat < 1) porCat = 1;
+    if (porCat > G_MIN_CAT) porCat = G_MIN_CAT;
+    for (int passo = 0; passo < 3; passo++)
+      for (int i = 0; i < sNCanais && w < sTeto; i++) {
+        const GCanal *g = &sCanais[i];
+        if (entra[i] || (passo == 0 && catK[g->cat] >= porCat) || (passo < 2 && canF[g->fonte] >= rCan)) continue;
+        catK[g->cat]++; canF[g->fonte]++; w++; entra[i] = 1;
+      }
+    w = 0;
+    for (int i = 0; i < sNCanais; i++) {
+      if (entra[i]) sCanais[w++] = sCanais[i];
+      else sCortou(sCanais[i].fonte);
+    }
+    free(entra); free(catK);
   }
   sNCanais = w;
 }
@@ -2778,6 +2806,9 @@ static void adotarStaging(void) {
   memset(sLtvF, 0, sizeof sLtvF); sNLtvF = 0;
   memset(&sArena, 0, sizeof sArena);
   sPendentes = 0;
+  // Casa (2026-12-29): nobody filled `corte`, so the header never said that channels were missing.
+  memset(&corte, 0, sizeof corte);
+  for (int f = 0; f < nLtvF; f++) guiacorte_perdeu_canais(&corte, ltvF[f].fora);
   empacotar();
 }
 
@@ -4617,8 +4648,8 @@ static int gpConta(int *auto_) {
 static void gpAbrir(int f) {
   const GFonteLtv *F = &ltvF[f];
   LtvPref *p = ltv_pref(F->chave, 0);
-  const char *sel[256];
-  int i, ns = p ? ltv_pref_grupos(p, sel, 256) : 0;
+  const char *sel[LTV_GRUPOS_SEL];
+  int i, ns = p ? ltv_pref_grupos(p, sel, LTV_GRUPOS_SEL) : 0;
   if (F->ngi <= 0) return;
   free(gpMarca);
   gpMarca = calloc((size_t)F->ngi, 1);
@@ -6638,7 +6669,7 @@ static void desenharFontes(float a) {
       else {
         size_t u;
         if (F->cortada) snprintf(linha, sizeof linha, i18n("Mostrando %d de %d canais (o que cabe nesta TV)"),
-                                 F->nCanais, F->total);
+                                 F->nCanais, F->fora > 0 ? F->nCanais + F->fora : F->total);
         else snprintf(linha, sizeof linha, i18n("%d canais · %d grupos"), F->nCanais, F->nGrupos);
         u = strlen(linha);
         if (grade[0]) u += (size_t)snprintf(linha + u, sizeof linha - u, " \xc2\xb7 %s", grade);

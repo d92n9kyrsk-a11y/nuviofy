@@ -538,7 +538,7 @@ static int nuvEstilo(void) { return ajustes_home_opera() || hcAtiva() ? AJ_HERO_
 #define NV_NUV2_CARD_Y       (hcAtiva() ? hcRet().y : ajustes_home_opera() ? (ajustes_nuv_sem_barra() ? NV_OPERA_CARD_X : NV_OPERA_CARD_Y) \
                                                    : (ajustes_nuv_sem_barra() ? 64.0f : 112.0f))
 #define NV_NUV2_CARD_W       (hcAtiva() ? hcRet().w : ajustes_home_opera() ? NV_OPERA_CARD_W : 1480.0f)
-#define NV_NUV2_CARD_H_ALTA  (hcAtiva() ? (hcEssencial() ? 1080.0f : HC_H_CAPA) : ajustes_home_opera() ? NV_OPERA_CARD_H_ALTA : 810.0f)   // Casa (2026-12-18): see layout.h
+#define NV_NUV2_CARD_H_ALTA  (hcAtiva() ? (hcTela() ? 1080.0f : HC_H_CAPA) : ajustes_home_opera() ? NV_OPERA_CARD_H_ALTA : 810.0f)   // Casa (2026-12-18): see layout.h
 #define NV_NUV2_CARD_H_BAIXA (hcAtiva() ? HC_H : ajustes_home_opera() ? NV_OPERA_CARD_H_BAIXA : 300.0f)
 #define NV_NUV2_CARD_FIL_GAP (ajustes_home_opera() ? NV_OPERA_CARD_FIL_GAP : 48.0f)
 #define NV_NUV2_CARD_RAIO    (hcAtiva() ? HC_RAIO : ajustes_home_opera() ? NV_OPERA_CARD_RAIO : 28.0f)
@@ -1115,8 +1115,11 @@ static int heroTrailerSegurando(Uint32 agora);
 static int heroTrailerTocando(void);
 // The wait is a setting; the Apple window (NV_TRAILER_HERO_JANELA_MS) counts from it,
 // otherwise a long wait would overrun the window before opening.
+// Casa (2026-12-29): the billboard of Newflix comes alive on its own, silent, also when nobody has pressed a key yet.
+static int heroTrailerSemTecla(void) { return heroTrailerLiberado || ajustes_home_newflix(); }
 static Uint32 heroTrailerEspera(void) { return ajustes_trailer_hero_espera_ms(); }
 // Casa (2026-12-18): the compact styles' wait: the setting, never under NV_NUV2_TRAILER_MS.
+static Uint32 trailerRepouso(void) { return !focoHero && ajustes_home_newflix() ? (Uint32)NV_NFX_TRAILER_MS : heroTrailerEspera(); }   // Casa (2026-12-29)
 static Uint32 heroNuvEspera(void) { Uint32 e = heroTrailerEspera(); return e > NV_NUV2_TRAILER_MS ? e : (Uint32)NV_NUV2_TRAILER_MS; }
 // Destino pedido ao trailer; o furo usa o plano final aplicado em video_tpk.c.
 static GfxRect cartaoVideoRect(GfxRect c) {
@@ -1372,10 +1375,10 @@ static float topoFileiras(void) {
 // Nothing of a row is drawn above this (gfx_recorte): Moderna lets the rows rise 96 px over the art; Padrao cuts flush with the banner, so the row that leaves does NOT pass over it; Dinamica does not cut: the row vanishes by the fade and the highlight has already risen.
 static float corteFileiras(void) {
   // Casa (2026-12-27): the row that leaves goes BEHIND the low highlight; with hcPrima rows and highlight are one block, no cut.
-  // Essential's cover is the whole screen and the rows stand ON it, so there the cut goes away as the cover comes.
+  // A whole-screen cover (hcTela) is under the rows: they stand ON it, so there the cut goes away as the cover comes.
   if (hcAtiva()) {
     const GfxRect h = hcRet();
-    return hcPrima() ? 0.0f : ANC(hcEssencial() ? hcMix(HC_Y + HC_H - hcSobe(), 0.0f, hcVal.cv) : h.y + h.h);
+    return hcPrima() ? 0.0f : ANC(hcTela() ? hcMix(HC_Y + HC_H - hcSobe(), 0.0f, hcVal.cv) : h.y + h.h);
   }
   if (homeRetratoTelefone() && !ajustes_hero_ligado()) return 132.0f;
 #ifdef NV_TOUCH_UI
@@ -1829,6 +1832,13 @@ static void heroSetGarantir(void) {
     if (antN != heroBaseN || memcmp(ant, heroBase, sizeof(int) * (size_t)heroBaseN)) {
       memcpy(ant, heroBase, sizeof(int) * (size_t)heroBaseN); antN = heroBaseN;
       desc_sinopse_hero(heroBase, heroBaseN);
+      // Casa (2026-12-29): the plot of the episode too, so each title comes round with its text already in the language.
+      for (int k = 0; desc_trama && k < heroBaseN; k++) {
+        CatItem ep;
+        char t[900];
+        const CatItem *c = cat_item(heroBase[k]);
+        if (c && c->episodio > 0 && (c = continuar_efetivo(c, &ep)) != NULL) (void)desc_trama(c, t, sizeof t);
+      }
     } }
 }
 
@@ -1855,7 +1865,7 @@ static int heroIntencao(void) {
   return heroDesejado >= 0 ? heroDesejado : heroAtual;
 }
 // Casa (2026-12-15): the focus is on "Continue watching". The hero used to hide synopsis and buttons here;
-// the owner wants the episode and its plot up there (heroSinopseEpisodio).
+// the owner wants the episode and its plot up there (heroTrama).
 static int nuvNaContinua(void) {
   return nuvCompacto() && !focoHero && foco.fileira >= 0 && foco.fileira < nFileiras &&
          (fileiras[foco.fileira].tipo == FILEIRA_CONTINUE || fileiras[foco.fileira].tipo == FILEIRA_RETORNO);
@@ -4756,6 +4766,7 @@ static int heroPolegarEspera(const CatItem *ci) {
   if (!ci || ci->imdb[0] != 't' || ci->imdb[1] != 't' || !ajustes_hero_notas() || polegar_fixo(ci->imdb) > 0) return 0;
   return polegar_espera(ci->imdb, extras_resumo_obter(ci->imdb, &r) && r.pronto, SDL_GetTicks());   // capped: offline closes it
 }
+extern int desc_trama(const CatItem *, char *, size_t) __attribute__((weak));
 static void heroPreBuscarInfo(int indice) {
   if (indice < 0 || heroInfoItem == indice) return;
   heroInfoItem = indice;
@@ -6238,15 +6249,38 @@ void hero_meta_linha(const CatItem *ci, char *dst, size_t n) {
     memcpy(dst, t, w + 1); }
 }
 
-// Casa (2026-12-15): the plot of the episode a "Continue watching" title is at, or NULL: a film, not arrived
-// yet (asked for by this very call) or nobody has it. The caller then keeps the plot of the series.
-extern int desc_sinopse_episodio(const char *, int, int, char *, size_t) __attribute__((weak));
-static const char *heroSinopseEpisodio(const CatItem *ci) {
-  static char txt[2][900];
-  static int vez;
-  if (!desc_sinopse_episodio || !ci || strcmp(ci->tipo, "series") || ci->temporada <= 0 || ci->episodio <= 0) return NULL;
-  vez ^= 1;   // two titles are on screen while one slides out
-  return desc_sinopse_episodio(ci->imdb, ci->temporada, ci->episodio, txt[vez], sizeof txt[vez]) ? txt[vez] : NULL;
+// Casa (2026-12-29): the plot of a title, "" while the one in the app's language is on its way: what is written once does not change
+// under the eyes of who reads it. After TRAMA_ESPERA_MS the best so far is written. `luz` (may be NULL) = how much of it is in.
+#define TRAMA_ESPERA_MS 4000u
+static const char *heroTrama(const CatItem *ci, float *luz) {
+  static struct { char id[sizeof ci->imdb], lingua[8]; int t, e, posta; Uint32 desde, em, visto; char txt[900]; } m[24];
+  const Uint32 agora = SDL_GetTicks();
+  int i, v = 0;
+  if (luz) *luz = 1.0f;
+  if (!ci) return "";
+  if (!desc_trama) return ci->sinopse;
+  for (i = 0; i < 24; i++) {
+    if (m[i].t == ci->temporada && m[i].e == ci->episodio && !strcmp(m[i].id, ci->imdb) && !strncmp(m[i].lingua, desc_tmdb_idioma(), 7)) break;
+    if (m[i].visto < m[v].visto) v = i;
+  }
+  if (i == 24) {
+    i = v;
+    memset(&m[i], 0, sizeof m[i]);
+    snprintf(m[i].id, sizeof m[i].id, "%s", ci->imdb);
+    snprintf(m[i].lingua, sizeof m[i].lingua, "%s", desc_tmdb_idioma());
+    m[i].t = ci->temporada; m[i].e = ci->episodio;
+    m[i].desde = m[i].visto = agora;
+  }
+  if (agora - m[i].visto > 1000u) { m[i].posta = 0; m[i].desde = agora; }   // it left the screen: free to change
+  m[i].visto = agora;
+  if (!m[i].posta) {
+    const int certa = desc_trama(ci, m[i].txt, sizeof m[i].txt);
+    if (!m[i].txt[0] || (!certa && agora - m[i].desde < TRAMA_ESPERA_MS)) return "";
+    m[i].posta = 1;
+    m[i].em = agora - m[i].desde < 50u ? agora - 200u : agora;   // already known: no fade
+  }
+  if (luz) *luz = anim_clamp((agora - m[i].em) / 200.0f, 0.0f, 1.0f);
+  return m[i].txt;
 }
 // Ceiling and top of the collection showcase block (home_vitrine_texto); 0 = Home.
 static float vitTeto, vitTopoBloco;
@@ -6326,8 +6360,7 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
   const char *sinopse = (ci && ci->sinopse[0] && ajustes_hero_sinopse() &&
                          nuvEstilo() != AJ_HERO_ESTILO_GRADE) ? ci->sinopse : "";
   if (ci && homeNuv() && ajustes_hero_sinopse() && nuvEstilo() != AJ_HERO_ESTILO_GRADE) {
-    const char *ep = heroSinopseEpisodio(ci);
-    if (ep) sinopse = ep;
+    sinopse = heroTrama(ci, NULL);
   }
   // Casa (2026-12-18): the short carousel card shows logo, meta and the hint only. vitTeto > 0 is the collection
   // Showcase (home_vitrine_texto), another screen that borrows this block: the carousel rules stay out of it.
@@ -8410,7 +8443,7 @@ static int heroNuvEsperaTrailer(Uint32 agora) {
   static int titulo = -1;
   static Uint32 desde;
   const CatItem *ci;
-  int pode = nuvCompacto() && focoHero && trailer_suportado() && ajustes_trailer_hero() && heroTrailerLiberado &&
+  int pode = nuvCompacto() && focoHero && trailer_suportado() && ajustes_trailer_hero() && heroTrailerSemTecla() &&
              heroFocoDesde && agora - heroFocoDesde + (Uint32)NV_HERO_PRE_MS >= heroNuvEspera();
   if (pode) {
     ci = cat_item_exato(heroAtual);
@@ -8527,6 +8560,7 @@ static int trailerNoCartao(int posterSetting) {
 // Seconds the focus rests on a poster before its trailer. "Wait before opening" counts only where the poster opens: with one that
 // just grows the line is greyed out, and it kept delaying the trailer all the same.
 static float trailerCartazEspera(void) {
+  if (ajustes_home_newflix()) return NV_NFX_TRAILER_PEDE_S;   // Casa (2026-12-29): asked for while the card opens, see NV_NFX_TRAILER_MS
   return hcAtiva() && hcFoco() == AJ_FOCO_CRESCE ? NV_EXP_TRAILER_S : fmaxf(ajustes_expandir_poster_atraso(), NV_EXP_TRAILER_S);
 }
 // The highlight is telling the title in focus on the row. It is not on "Continue watching" with the highlight kept on the carousel,
@@ -8682,6 +8716,7 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
     trailerapple_pedir(ci->imdb, ci->titulo, ci->meta, ci->tipo[0] ? !strcmp(ci->tipo, "series") : 0);
     // The hero's query is only /videos; extras_pedir (sheet, credits, related and images) stays reserved for the details page. Home: also on Android, for YouTube inside the app (trailerytb.c).
 #if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
+    extras_hero_trailer_dica(ci->imdb, ci->titulo, ci->meta);   // Casa (2026-12-29): for the search without TMDB
     if (heroTrailerTipoCerto(ci))
       extras_hero_trailer_pedir(ci->imdb,
                                 ci->tipo[0] ? !strcmp(ci->tipo, "series") : 0,
@@ -8758,12 +8793,12 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
       // The rule lives ONLY here, in the start: in `pronto` a key press would close a playing trailer.
       ((heroTrailerPedido == 2 && !destCartao) ? 1 :
        nuvNoHero
-         ? (heroTrailerLiberado && agora - heroUltTecla >= (Uint32)NV_NUV2_TRAILER_MS &&
+         ? (heroTrailerSemTecla() && agora - heroUltTecla >= (Uint32)NV_NUV2_TRAILER_MS &&
             // Casa (2026-12-18): the total time on the hero, not the time on this title (the carousel used to
             // turn first); the title only needs a moment on screen.
             heroFocoDesde && agora - heroFocoDesde >= heroNuvEspera() &&
             agora - heroTrailerDesde >= (Uint32)NV_NUV2_TRAILER_TITULO_MS)
-         : agora - heroTrailerDesde >= heroTrailerEspera())) {
+         : agora - heroTrailerDesde >= trailerRepouso())) {
     // THE ORDER is that of the "Fonte do trailer" setting (trailerfonte.h). Automatic: Apple (HLS matted) before IMDb (MP4 with a band, LG) or YouTube (ID of the lean TMDB search,
     // Samsung). A fixed source is the only one tried.
     //
@@ -8803,22 +8838,23 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
     { char k[16];
       // TMDB off (no key, or "trailers do TMDB" off): there is no list to wait for, otherwise each highlight would hold Apple for the whole window.
       int tmdbOk = desc_chave_tmdb()[0] && ajustes_tmdb_trailers();
+      int lista = extras_hero_trailer_tem_lista();   // Casa (2026-12-29): also YouTube by name, without TMDB
       int tmdbDisse = extras_hero_trailer_respondeu(ci->imdb);   // read before the list: the answer may land in between
       int pref = tmdbOk ? extras_hero_trailer_idioma_preferido(ci->imdb) : 0;
       int i = 0;
       // The first of the list that YouTube still has (removed videos stay on TMDB).
-      while (tmdbOk && i < 3 && extras_hero_trailer_obter_i(ci->imdb, i, k, sizeof k) &&
+      while (lista && i < 3 && extras_hero_trailer_obter_i(ci->imdb, i, k, sizeof k) &&
              trailerytb_removido(k) &&
              extras_hero_trailer_obter_i(ci->imdb, i + 1, k, sizeof k)) i++;
       if (tmdbOk && i > 0 && pref >= 0) pref = extras_hero_trailer_idioma_preferido_i(ci->imdb, i);
-      if (tmdbOk && extras_hero_trailer_obter_i(ci->imdb, i, k, sizeof k)) {
+      if (lista && extras_hero_trailer_obter_i(ci->imdb, i, k, sizeof k)) {
         trailerytb_pedir(k);
         c.youtube = trailerytb_url(k);
         c.youtubeRespondeu = trailerytb_respondeu(k) || venceu;
         if (pref > 0 && !c.youtube) pref = c.youtubeRespondeu ? 0 : -1;
       // Casa (2026-12-26): B58. In English `pref` is 0 before TMDB answers: wait for the answer itself, never past the
       // window (heroTrailerMaxEspera). Apple and IMDb still open at once when they have the trailer.
-      } else c.youtubeRespondeu = !tmdbOk || (pref >= 0 && tmdbDisse) || venceu;
+      } else c.youtubeRespondeu = !lista || (pref >= 0 && tmdbDisse) || venceu;
       if (pref < 0 && venceu) pref = 0;
       c.youtubeIdiomaPreferido = pref;
       if (heroTrailerFalhas & (1u << TRF_YOUTUBE)) { c.youtube = NULL; c.youtubeRespondeu = 1; c.youtubeIdiomaPreferido = 0; } }
@@ -10537,7 +10573,7 @@ static void operaCwInfo(const CatItem *ci, float x, float y, float wMax, float a
   CatItem copia;
   char rot[96], resta[64];
   const char *sin;
-  static char sinEp[900];
+  float luz;
   if (!ci || a <= 0.01f || wMax < 120.0f) return;
   // Casa (2026-12-18): a finished episode whose season list is not in yet would read "Resume S1E5" and flip to
   // "Watch S1E6" once the list lands (Mi Box). Until the next episode is known the line stays empty, then fades in.
@@ -10572,12 +10608,8 @@ static void operaCwInfo(const CatItem *ci, float x, float y, float wMax, float a
     TxtLinha d = txt_linha_corta(TXT_SINOPSE_28, resta, 168, 172, 180, 255, wMax - l.w - 12.0f);
     txt_desenhar_alpha(d, x + l.w + 12.0f, y + (l.h - d.h) * 0.5f, a);
   }
-  sin = ci->sinopse;
-  if (serie && desc_sinopse_episodio &&
-      desc_sinopse_episodio(ci->imdb, ci->temporada, ci->episodio, sinEp, sizeof sinEp) && sinEp[0])
-    sin = sinEp;
-  if (sin && sin[0])
-    txt_bloco_corta(TXT_SINOPSE_24, sin, 196, 199, 206, x, y + l.h + 8.0f, wMax, 32.0f, a, 2);
+  sin = heroTrama(ci, &luz);
+  if (sin[0]) txt_bloco_corta(TXT_SINOPSE_24, sin, 196, 199, 206, x, y + l.h + 8.0f, wMax, 32.0f, a * luz, 2);
 }
 
 // Register cached horizontal slices before draw can admit new requests.

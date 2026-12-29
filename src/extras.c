@@ -20,6 +20,7 @@
 #include "idiomacod.h"
 #include "linguas.h"
 #include "trailerbusca.h"
+#include "metaprov.h"   // Casa (2026-12-29)
 #ifdef __ANDROID__
 #include "android.h"      // Casa (2026-12-29): GitHub #40
 #include "retornoapp.h"
@@ -263,6 +264,9 @@ static int nHeroTrailer;
 static char heroTrailerPedido[24];
 static int heroTrailerSerie;
 static long heroTrailerTmdb;
+// Casa (2026-12-29): see extras_hero_trailer_dica.
+static char heroDicaId[24], heroDicaNome[120];
+static int  heroDicaAno;
 // Trailer audio the cached ranking was made for: a change refetches.
 static char heroTrailerAudio[16];
 static unsigned long heroTrailerGer, heroTrailerExecutada;
@@ -2144,6 +2148,82 @@ void extras_teste_url_hero(char *dst, unsigned cap, int serie, long id, const ch
 }
 #endif
 
+#if defined(__ANDROID__) && !defined(NUVIO_TRAILER_TEST)
+static int heroTrailerVelho(unsigned long ger) {
+  int velho;
+  pthread_mutex_lock(&heroTrailerTrava);
+  velho = ger != heroTrailerGer;
+  pthread_mutex_unlock(&heroTrailerTrava);
+  return velho;
+}
+
+// Casa (2026-12-29): the trailers of a title WITHOUT TMDB. The record of Cinemeta (by id) gives the videos of that very
+// title, the genre and the year. The search by name only goes in front of them for a trailer in the chosen language that
+// is surely of this title, and never for documentaries, news, reality and talk shows, nor when the genre is not known
+// (the owner, 18/12: better the image than the wrong video). Returns how many went into `v`; a video YouTube refuses is
+// skipped by whoever plays the list.
+static int trailerSemTmdb(const char *id, int serie, const char *nome, int ano, unsigned long ger, HeroTrailer *v) {
+  static const char *const SEM_NOME[] = { "Documentary", "News", "Reality", "Talk", "Game-Show", "Game Show", NULL };
+  char titulo[120] = "", yt[16], tit[120], iso[4], quando[16] = "";
+  const char *m, *fim, *p;
+  char *corpo = NULL;
+  int n = 0, i, k, porNome = 0, ids;
+  for (i = 0; i < 2 && !corpo && !heroTrailerVelho(ger); i++) {   // the type of the catalog can be wrong
+    MetaprovCineResult r;
+    if (i) serie = !serie;
+    corpo = metaprov_meta_cinemeta_com(serie ? "series" : "movie", id, 4, NULL, NULL, &r);
+    if (r != METAPROV_CINE_ABSENT) break;
+  }
+  if (!corpo) return 0;
+  m = strstr(corpo, "\"meta\"");
+  m = m ? strchr(m, '{') : NULL;
+  if (!m) { free(corpo); return 0; }
+  fim = js_fim(m);
+  js_texto_raiz_em(m, fim, "name", titulo, sizeof titulo);
+  js_texto_raiz_em(m, fim, "releaseInfo", quando, sizeof quando);
+  if (atoi(quando) > 1880) ano = atoi(quando);
+  for (p = js_array(m, fim, "genres"); p; p = js_prox(js_fim_elemento(p))) {
+    char g[40] = "";
+    if (*p != '"' || !js_cadeia(p, g, sizeof g) || !g[0]) break;
+    porNome = 1;
+    for (k = 0; SEM_NOME[k]; k++) if (!strncasecmp(g, SEM_NOME[k], strlen(SEM_NOME[k]))) break;
+    if (SEM_NOME[k]) { porNome = 0; break; }
+  }
+  for (p = js_array(m, fim, "trailers"); p && n < 3; p = js_prox(js_fim(p))) {
+    char tipo[24] = "";
+    if (*p != '{') break;
+    yt[0] = 0;
+    js_texto(p, js_fim(p), "source", yt, sizeof yt);
+    js_texto(p, js_fim(p), "type", tipo, sizeof tipo);
+    if (strlen(yt) != 11 || strcasecmp(tipo, "Trailer")) continue;
+    memset(&v[n], 0, sizeof v[n]);
+    snprintf(v[n++].yt, sizeof v[0].yt, "%s", yt);
+  }
+  free(corpo);
+  ids = n;
+  if (!nome[0]) nome = titulo;
+  extras_trailer_audio_iso(iso);
+  if (porNome && iso[0] && strcmp(iso, "en") && !heroTrailerVelho(ger) &&
+      trailerbusca_yt_certo(nome, titulo, iso, serie, ano, yt, sizeof yt, tit, sizeof tit)) {
+    for (k = 0; k < n && strcmp(v[k].yt, yt); k++) {}
+    if (k == n) n++;
+    for (; k > 0; k--) v[k] = v[k - 1];
+    memset(&v[0], 0, sizeof v[0]);
+    snprintf(v[0].yt, sizeof v[0].yt, "%s", yt);
+    v[0].dub = trailerbusca_marca(tit);
+  }
+  if (porNome && !ids && !heroTrailerVelho(ger) &&
+      trailerbusca_yt_certo(titulo, "", "en", serie, ano, yt, sizeof yt, tit, sizeof tit) && (!n || strcmp(v[0].yt, yt))) {
+    memset(&v[n], 0, sizeof v[n]);
+    snprintf(v[n++].yt, sizeof v[0].yt, "%s", yt);
+  }
+  printf("[trailer] hero %s: no TMDB, '%s' (%d): %d by id, name search %s, first %s\n", id, titulo, ano, ids,
+         porNome ? "yes" : "no", n ? v[0].yt : "none");
+  fflush(stdout);
+  return n;
+}
+#endif
+
 static void *lacoHeroTrailer(void *ignorado) {
   (void)ignorado;
   for (;;) {
@@ -2155,6 +2235,8 @@ static void *lacoHeroTrailer(void *ignorado) {
     int n = 0, tbAno = 0;
     char tbNome[120] = "", tbOrig[120] = "";
     int tbSemNome = 0;   // Casa (2026-12-18): documentary/news/reality/talk, see semBuscaPorNome
+    char dica[120] = "";
+    int dicaAno = 0;
     pthread_mutex_lock(&heroTrailerTrava);
     while (heroTrailerExecutada == heroTrailerGer)
       pthread_cond_wait(&heroTrailerCv, &heroTrailerTrava);
@@ -2163,6 +2245,7 @@ static void *lacoHeroTrailer(void *ignorado) {
     serie = heroTrailerSerie;
     tmdb = heroTrailerTmdb;
     heroTrailerExecutada = ger;
+    if (!strcmp(heroDicaId, id)) { snprintf(dica, sizeof dica, "%s", heroDicaNome); dicaAno = heroDicaAno; }
     pthread_mutex_unlock(&heroTrailerTrava);
 
     snprintf(chave, sizeof chave, "%s", desc_chave_tmdb());
@@ -2232,6 +2315,16 @@ static void *lacoHeroTrailer(void *ignorado) {
              tbSemNome ? " (no name search: documentary/news/reality/talk)" : "");
       fflush(stdout);
     }
+#if defined(__ANDROID__) && !defined(NUVIO_TRAILER_TEST)
+    // Casa (2026-12-29): no TMDB, see trailerSemTmdb. Never marked as preferred language: Apple, which answers sooner,
+    // still goes first.
+    else if (!strncmp(id, "tt", 2)) {
+      SDL_Delay(350);   // same short pause as below: not for a title that is only being passed over
+      n = trailerSemTmdb(id, serie, dica, dicaAno, ger, encontrados);
+    }
+#else
+    (void)dica; (void)dicaAno;
+#endif
 
 #if defined(__ANDROID__) && !defined(NUVIO_TRAILER_TEST)
     // Casa (05/12/2026): no trailer in the chosen language on TMDB (e.g. From
@@ -2277,11 +2370,40 @@ static void *lacoHeroTrailer(void *ignorado) {
   return NULL;
 }
 
+// Casa (2026-12-29): IMDb started to refuse the app (403) and, with TMDB off, YouTube was never asked: only the titles
+// Apple has kept a trailer on the cards. Without TMDB the list comes from trailerSemTmdb.
+int extras_hero_trailer_tem_lista(void) {
+  if (desc_chave_tmdb()[0]) return ajustes_tmdb_trailers();
+#ifdef __ANDROID__
+  return !ajustes_tmdb_ligado() || ajustes_tmdb_trailers();
+#else
+  return 0;
+#endif
+}
+
+void extras_hero_trailer_dica(const char *imdb, const char *titulo, const char *meta) {
+  char id[24];
+  const char *p;
+  int ano = 0;
+  normalizarHeroId(imdb, id, sizeof id);
+  // The first group of exactly four digits that reads as a year.
+  for (p = meta ? meta : ""; *p && !ano; ) {
+    size_t n = strspn(p, "0123456789");
+    if (n == 4) { ano = atoi(p); if (ano <= 1880 || ano >= 2100) ano = 0; }
+    p += n ? n : 1;
+  }
+  pthread_mutex_lock(&heroTrailerTrava);
+  snprintf(heroDicaId, sizeof heroDicaId, "%s", id);
+  snprintf(heroDicaNome, sizeof heroDicaNome, "%s", titulo ? titulo : "");
+  heroDicaAno = ano;
+  pthread_mutex_unlock(&heroTrailerTrava);
+}
+
 void extras_hero_trailer_pedir(const char *imdb, int serie, long tmdbId) {
   char id[24];
   time_t agora = time(NULL);
   normalizarHeroId(imdb, id, sizeof id);
-  if (!id[0] || !desc_chave_tmdb()[0] || !ajustes_tmdb_trailers()) return;
+  if (!id[0] || !extras_hero_trailer_tem_lista()) return;
   if (!strncmp(id, "tmdb:", 5)) {
     // The id itself is the TMDB number, there is nothing to look up (/find only knows IMDb ids).
     long n = tmdbDoHeroId(id, &serie);

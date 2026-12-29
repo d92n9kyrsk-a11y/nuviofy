@@ -201,6 +201,10 @@ int main(void) {
     static const char *CONTA_DESLIGADO =
       "{\"features\":{\"layout_settings\":{"
       "\"focused_poster_backdrop_trailer_enabled\":{\"type\":\"boolean\",\"value\":false}}}}";
+    static const char *CONTA_DESLIGADO_AQUI =
+      "{\"features\":{\"layout_settings\":{"
+      "\"focused_poster_backdrop_trailer_enabled\":{\"type\":\"boolean\",\"value\":false}}},"
+      "\"c_settings_v1\":{\"version\":1,\"values\":{}}}";
     char dir[NVT_MAX], cam[200], *saida = NULL; nvt_set(dir, sizeof dir, "/nuvio-conta-trailer.XXXXXX");
     unsigned q;
     FILE *f;
@@ -217,8 +221,17 @@ int main(void) {
     confere("card mode plus portable section", ajustes_mesclar_blob(CONTA_DESLIGADO, &saida), 2);
     confere("  e o valor e true", saida && strstr(saida, "\"value\":true") != NULL, 1);
     free(saida); saida = NULL;
+    // Casa (2026-12-29): the false Nuvio's own app starts with, in an account this app never wrote to, is nobody's choice.
     ajustes_aplicar_blob(CONTA_DESLIGADO);
+    confere("conta false de fabrica mantem No card", ajustes_trailer_cartaz(), AJ_TRAILER_CARTAZ_CARD);
+    ajustes_aplicar_blob(CONTA_DESLIGADO_AQUI);
     confere("conta false -> Desligado", ajustes_trailer_cartaz(), AJ_TRAILER_CARTAZ_DESLIGADO);
+    // Casa (2026-12-29): Newflix has its own two lines: the account's false never reaches them.
+    f = fopen(cam, "w"); fputs("homeLayoutLocal 6\n", f); fclose(f); ajustes_dir(dir);
+    ajustes_aplicar_blob(CONTA_DESLIGADO_AQUI);
+    confere("Newflix: conta false, a scheda resta accesa", ajustes_trailer_cartaz(), AJ_TRAILER_CARTAZ_CARD);
+    confere("Newflix: conta false, il riquadro resta acceso", ajustes_trailer_hero(), 1);
+    f = fopen(cam, "w"); fputs("homeLayoutLocal 4\ntrailerCartazModo 0\n", f); fclose(f); ajustes_dir(dir);
     ajustes_aplicar_blob(CONTA_LIGADO);
     confere("conta true sobre Desligado -> Tela cheia", ajustes_trailer_cartaz(), AJ_TRAILER_CARTAZ_CHEIA);
     confere("same web trailer seeds portable section", ajustes_mesclar_blob(CONTA_LIGADO, &saida), 1);

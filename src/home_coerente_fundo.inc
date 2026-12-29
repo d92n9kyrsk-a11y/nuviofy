@@ -52,7 +52,7 @@ static int hcDesenhaFundo(Uint32 agora) {
     glClearColor(clear[0], clear[1], clear[2], clear[3]);
   }
   if (!hcFh) return 0;
-  // Essential's cover is the whole screen and opaque: the page is not seen, so it is not painted.
-  if (!(hcEssencial() && hcVal.cv >= 1.0f && hcVal.ha >= 1.0f)) gfx_luz_canal_desenhar(hcFcena.tex, 1.0f, NULL, 1);
+  // A whole-screen cover is opaque: the page is not seen, so it is not painted.
+  if (!(hcTela() && hcVal.cv >= 1.0f && hcVal.ha >= 1.0f)) gfx_luz_canal_desenhar(hcFcena.tex, 1.0f, NULL, 1);
   return 1;
 }

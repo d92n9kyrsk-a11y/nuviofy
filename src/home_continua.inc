@@ -36,7 +36,7 @@ static void cwnCarregar(CwCarta *k, int r, int c, Uint32 agora) {
                                         (float)k->ci->progresso, SDL_GetTicks()) / 100.0f, 0.0f, 1.0f);
   if (k->ci->progresso <= 0) k->prog = 0.0f;
   k->novo = continuar_novidade(ori);
-  (void)heroSinopseEpisodio(k->ci);   // asked for ahead, so the hero has it when the focus gets here
+  (void)heroTrama(k->ci, NULL);   // asked for ahead, so the hero has it when the focus gets here
 }
 
 static void cwnArte(const CwCarta *k, GLuint t, GfxRect q, float raioPx, float a) {

@@ -14,6 +14,7 @@
 #undef sessao_rpc
 #undef contalib_ler_biblioteca
 
+static int paginasBoas;
 static int perfilTeste = 1, trocaResposta, paginaStatus, paginaN;
 static int vistosTeste, repeatPage;
 static char *paginaTeste;
@@ -36,6 +37,10 @@ char *sessao_tabela(const char *t, const char *q, int *st) {
   return r;
 }
 char *sessao_rpc(const char *funcao, const char *corpo, int *st) {
+  if (paginasBoas && !strcmp(funcao, "sync_pull_watched_items")) {   // N full pages, then a short one
+    *st = 200;
+    return strdup(paginaN++ < paginasBoas ? paginaTeste : "[{\"x\":2}]");
+  }
   if (paginaTeste && !strcmp(funcao, vistosTeste ? "sync_pull_watched_items" : "sync_pull_library")) {
     if (paginaN++ && !repeatPage) { *st = paginaStatus; return strdup("falha de pagina"); }
     *st = 200;
@@ -191,6 +196,15 @@ int main(void) {
   paginaIncompleta(0, 400, 1);
   repeatPage = 1;
   paginaIncompleta(0, 200, 1);
+  // Casa (2026-12-29): an account with more than three pages of watched items is read to the end.
+  { char *b = NULL; int i, n;
+    cicloTeste(); paginaN = 0; paginasBoas = 7;
+    paginaTeste = malloc(12000); strcpy(paginaTeste, "[");
+    for (i = 0; i < CONTALIB_VISTO_PAGINA; i++) strcat(paginaTeste, i ? ",{\"x\":1}" : "{\"x\":1}");
+    strcat(paginaTeste, "]");
+    n = puxarVistos(1, &b);
+    confere("seven full pages and the last line are all read", n == 7 * CONTALIB_VISTO_PAGINA + 1 && b && strstr(b, "\"x\":2"));
+    free(b); free(paginaTeste); paginaTeste = NULL; paginasBoas = 0; }
   printf("%s\n", falhas ? "FALHOU" : "PASSOU");
   return falhas ? 1 : 0;
 }

@@ -13,7 +13,7 @@
 
 #define ST_ARQ_FMT     "stalker-p%d.txt"
 #define ST_MAX_CANAL   1200
-#define ST_MAX_GENERO  512
+#define ST_MAX_GENERO  4096   // Casa (2026-12-29): as many as the guide shows
 #define ST_MAX_PAGINA  3000
 #define ST_PRAZO_S     15
 // Token renewal floor. The 401 is the real signal and it is the one that decides; this only
@@ -29,6 +29,7 @@ typedef struct FonteContexto {
   char portal_[256];
   char mac_[32];
   char deviceId_[80];
+  char deviceId2_[80];   // Casa (2026-12-29)
   char serial_[64];
   char token_[128];
   char caminho_[96];
@@ -50,6 +51,7 @@ typedef struct FonteContexto {
 #define portal (contexto()->portal_ )
 #define mac (contexto()->mac_ )
 #define deviceId (contexto()->deviceId_ )
+#define deviceId2 (contexto()->deviceId2_ )
 #define serial (contexto()->serial_ )
 #define token (contexto()->token_ )
 #define caminho (contexto()->caminho_ )
@@ -148,7 +150,7 @@ static void carregarTravado(void) {
   NvPerfilSessao sessao = nv_perfil_sessao_ler();
   if (lido && p == perfilLido && sessao == sessaoLida) return;
   perfilLido = p; sessaoLida = sessao; lido = 1;
-  portal[0] = mac[0] = deviceId[0] = serial[0] = 0;
+  portal[0] = mac[0] = deviceId[0] = deviceId2[0] = serial[0] = 0;
   limparSessao();
   pthread_mutex_lock(&travaTabela); nTabela = 0; pthread_mutex_unlock(&travaTabela);
   b = dados_ler(arquivo());
@@ -164,6 +166,7 @@ static void carregarTravado(void) {
     if (!strcmp(linha, "portal")) snprintf(portal, sizeof portal, "%s", sep);
     else if (!strcmp(linha, "mac")) snprintf(mac, sizeof mac, "%s", sep);
     else if (!strcmp(linha, "device")) snprintf(deviceId, sizeof deviceId, "%s", sep);
+    else if (!strcmp(linha, "device2")) snprintf(deviceId2, sizeof deviceId2, "%s", sep);
     else if (!strcmp(linha, "serial")) snprintf(serial, sizeof serial, "%s", sep);
   }
   free(b);
@@ -179,15 +182,17 @@ void stalker_carregar(void) {
 }
 
 static int gravar(void) {
-  char txt[720];
+  char txt[1024];
   // THE COMMENT GOES IN THE FILE, as in listas.c: whoever finds it first will be debugging someone
   // else's TV, and needs to know right away that it is not configuration, it is a credential.
   snprintf(txt, sizeof txt,
            "# CREDENCIAL. O MAC autentica a assinatura de quem configurou este\n"
            "# portal, como uma senha. Nao versionar, nao empacotar, nao colar\n"
            "# em issue nem em log.\n"
-           "portal\t%s\nmac\t%s\ndevice\t%s\nserial\t%s\n",
-           portal, mac, deviceId, serial);
+           "portal\t%s\nmac\t%s\ndevice\t%s\nserial\t%s\n%s%s%s",
+           portal, mac, deviceId, serial,
+           // Casa (2026-12-29): only when there is one, so the file of who does not use it stays as it was.
+           deviceId2[0] ? "device2\t" : "", deviceId2, deviceId2[0] ? "\n" : "");
   return dados_gravar(arquivo(), txt);
 }
 
@@ -232,20 +237,56 @@ void stalker_definir_mac(const char *m) {
   pthread_mutex_lock(&travaTabela); nTabela = 0; pthread_mutex_unlock(&travaTabela);
 }
 
-void stalker_definir_aparelho(const char *d, const char *ser) {
+// Casa (2026-12-29): the three optional codes (Reddit LazzyEviil). Call with travaSessao held.
+static char *codigoTravado(StalkerCodigo qual, size_t *tam) {
+  if (qual == STALKER_DEVICE) { *tam = sizeof deviceId; return deviceId; }
+  if (qual == STALKER_DEVICE2) { *tam = sizeof deviceId2; return deviceId2; }
+  *tam = sizeof serial; return serial;
+}
+
+int stalker_definir_codigo(StalkerCodigo qual, const char *v) {
+  char novo[80], anterior[80], *campo;
+  size_t tam, n;
+  int ok = 0;
+  v = v ? v : "";
+  while (*v == ' ') v++;
+  n = strlen(v);
+  while (n && v[n - 1] == ' ') n--;
+  if (strpbrk(v, "\r\n\t")) return 0;   // it would break the lines of the file
   pthread_mutex_lock(&travaSessao);
   carregarTravado();
-  snprintf(deviceId, sizeof deviceId, "%s", d ? d : "");
-  snprintf(serial, sizeof serial, "%s", ser ? ser : "");
-  limparSessao();
-  gravar();
+  campo = codigoTravado(qual, &tam);
+  if (n < tam) {
+    snprintf(novo, sizeof novo, "%.*s", (int)n, v);
+    snprintf(anterior, sizeof anterior, "%s", campo);
+    snprintf(campo, tam, "%s", novo);
+    ok = gravar();
+    if (ok) limparSessao(); else snprintf(campo, tam, "%s", anterior);
+  }
   pthread_mutex_unlock(&travaSessao);
+  if (ok) { pthread_mutex_lock(&travaTabela); nTabela = 0; pthread_mutex_unlock(&travaTabela); }
+  return ok;
+}
+
+const char *stalker_codigo_mascarado(StalkerCodigo qual) {
+  static char m[24];
+  const char *campo;
+  size_t tam, n;
+  pthread_mutex_lock(&travaSessao);
+  carregarTravado();
+  campo = codigoTravado(qual, &tam);
+  n = strlen(campo);
+  // As with the MAC, the end is enough to recognize it. A short one shows nothing: four characters would be most of it.
+  if (!n) m[0] = 0;
+  else snprintf(m, sizeof m, "••••••%s", n >= 12 ? campo + n - 4 : "");
+  pthread_mutex_unlock(&travaSessao);
+  return m;
 }
 
 void stalker_esquecer(void) {
   pthread_mutex_lock(&travaSessao);
   dados_apagar(arquivo());
-  portal[0] = mac[0] = deviceId[0] = serial[0] = 0;
+  portal[0] = mac[0] = deviceId[0] = deviceId2[0] = serial[0] = 0;
   limparSessao();
   lido = 1; perfilLido = perfis_ativo();
   pthread_mutex_unlock(&travaSessao);
@@ -274,7 +315,7 @@ const char *stalker_portal_curto(void) {
 }
 
 const char *stalker_mac_mascarado(void) {
-  static char m[24];
+  static char m[32];   // Casa (2026-12-29): the dots take two bytes each; in 24 the last octet was cut off
   size_t n;
   pthread_mutex_lock(&travaSessao);
   carregarTravado();
@@ -382,6 +423,7 @@ static int candidato(int k, const char *portalBase, char *base, unsigned tam, co
 
 typedef struct {
   char portalCopia[256], macCopia[32], tokenCopia[128], rota[96], efetiva[256];
+  char deviceCopia[80], device2Copia[80], serialCopia[64];
   time_t tokenEmCopia;
 } StConexao;
 
@@ -391,6 +433,9 @@ static int conexaoLer(StConexao *c, NvPerfilSessao sessao) {
   carregarTravado();
   snprintf(c->portalCopia, sizeof c->portalCopia, "%s", portal);
   snprintf(c->macCopia, sizeof c->macCopia, "%s", mac);
+  snprintf(c->deviceCopia, sizeof c->deviceCopia, "%s", deviceId);
+  snprintf(c->device2Copia, sizeof c->device2Copia, "%s", deviceId2);
+  snprintf(c->serialCopia, sizeof c->serialCopia, "%s", serial);
   snprintf(c->tokenCopia, sizeof c->tokenCopia, "%s", token);
   snprintf(c->rota, sizeof c->rota, "%s", caminho);
   snprintf(c->efetiva, sizeof c->efetiva, "%s", baseEf);
@@ -398,6 +443,21 @@ static int conexaoLer(StConexao *c, NvPerfilSessao sessao) {
   nv_perfil_sessao_destravar();
   pthread_mutex_unlock(&travaSessao);
   return c->portalCopia[0] && c->macCopia[0];
+}
+
+// Casa (2026-12-29): the get_profile query. A portal that checks the box reads its codes here and nowhere else (the
+// names are the ones of the box itself, as in Kodi's pvr.stalker). Each one goes only when filled in: with none, the
+// request is the same as always, byte for byte.
+static void consultaPerfil(const StConexao *c, char *dst, size_t tam) {
+  const char *const nome[3] = { "sn", "device_id", "device_id2" };
+  const char *const v[3] = { c->serialCopia, c->deviceCopia, c->device2Copia };
+  size_t k = (size_t)snprintf(dst, tam, "type=stb&action=get_profile&hd=1&num_banks=2"
+                              "&stb_type=MAG250&image_version=218&auth_second_step=0");
+  for (int i = 0; i < 3; i++) if (v[i][0]) {
+    char e[80 * 3 + 4];
+    urlenc(v[i], e, sizeof e);
+    k += (size_t)snprintf(dst + k, tam - k, "&%s=%s", nome[i], e);
+  }
 }
 
 // Serializes only the renewals, never the drawing getters. The HTTP uses a copy of the registration;
@@ -437,12 +497,14 @@ static int renovarToken(NvPerfilSessao sessao, const char *usado, int renovarAnt
         // get_profile confirms the MAC. A portal that refuses the subscription answers here, and not at the
         // handshake: without this call the app would only find out at create_link, with the person already
         // looking at the loading screen.
-        corpo = pedir(base, c.macCopia, rota, t, "type=stb&action=get_profile&hd=1&num_banks=2"
-                                           "&stb_type=MAG250&image_version=218&auth_second_step=0", sessao);
+        char perfil[1024];   // 3 codes, all percent-encoded, take under 700
+        consultaPerfil(&c, perfil, sizeof perfil);
+        corpo = pedir(base, c.macCopia, rota, t, perfil, sessao);
         if (corpo) free(corpo);
         pthread_mutex_lock(&travaSessao);
         if (nv_perfil_sessao_travar(sessao)) {
-          if (!strcmp(portal, c.portalCopia) && !strcmp(mac, c.macCopia)) {
+          if (!strcmp(portal, c.portalCopia) && !strcmp(mac, c.macCopia) && !strcmp(serial, c.serialCopia) &&
+              !strcmp(deviceId, c.deviceCopia) && !strcmp(deviceId2, c.device2Copia)) {
             snprintf(token, sizeof token, "%s", t);
             snprintf(caminho, sizeof caminho, "%s", rota);
             snprintf(baseEf, sizeof baseEf, "%s", base);
@@ -726,7 +788,7 @@ int stalker_resolver_sessao(const char *id,char *out,unsigned n,uint64_t sessao)
 void stalker_fontes_invalidar(void) {
   pthread_mutex_lock(&fontesTrava);
   for(FonteContexto *c=fontesContextos;c;c=c->proximo){ pthread_mutex_lock(&c->travaSessao_);c->lido_=0;c->token_[0]=0;c->tokenEm_=0;
-    c->portal_[0]=c->mac_[0]=c->deviceId_[0]=c->serial_[0]=0;
+    c->portal_[0]=c->mac_[0]=c->deviceId_[0]=c->deviceId2_[0]=c->serial_[0]=0;
     pthread_mutex_lock(&c->travaTabela_);memset(c->tabela_,0,sizeof c->tabela_);c->nTabela_=0;pthread_mutex_unlock(&c->travaTabela_);
     pthread_mutex_unlock(&c->travaSessao_); }
   pthread_mutex_unlock(&fontesTrava);

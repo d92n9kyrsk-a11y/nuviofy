@@ -17,13 +17,14 @@
 static Uint32 fxRelogio = 1000;
 static Uint32 fx_ticks(void) { return fxRelogio; }
 static int fxAberto, fxCheia, fxAberturas, fxSom, fxSinopse;
+static GfxRect fxRect;
 static const char *fxUrl;                       // NULL: still on its way
 static int fx_sim(void) { return 1; }
 static int fx_sim_id(const char *s) { (void)s; return 1; }
 static const char *fx_nada(const char *s) { (void)s; return NULL; }
 static const char *fx_imdb(const char *s, const char *q) { (void)s; (void)q; return fxUrl; }
 static int fx_imdb_resp(const char *s) { (void)s; return fxUrl != NULL; }
-static void fx_abrir(const char *f, GfxRect r, int som, int cheia) { (void)f; (void)r; fxAberto = 1; fxCheia = cheia; fxSom = som; fxAberturas++; }
+static void fx_abrir(const char *f, GfxRect r, int som, int cheia) { (void)f; fxRect = r; fxAberto = 1; fxCheia = cheia; fxSom = som; fxAberturas++; }
 static void fx_fechar(void) { fxAberto = fxCheia = 0; }
 static int fx_aberto(void) { return fxAberto; }
 static int fx_cheia(void) { return fxAberto && fxCheia; }
@@ -122,6 +123,16 @@ int main(void) {
   OK(!fxAberturas, "8 side bar: nothing starts under it (%d)", fxAberturas);
   detail_sob_menu(0); quadros(3000); detail_sob_menu(1); quadros(1000);
   OK(fxAberto && !fxSom, "8 side bar: a playing one goes on, muted");
+  // 9. Casa (2026-12-29): the page of Newflix, with its menu on the left: the same rule, inside its own picture and not full screen.
+  { FILE *f; char c[600];
+    snprintf(c, sizeof c, "%s/ajustes.txt", getenv("NUVIO_DADOS"));
+    f = fopen(c, "w"); assert(f); fputs("idioma 8\nhomeLayoutLocal 6\n", f); fclose(f);
+    ajustes_dir(getenv("NUVIO_DADOS"));
+    abrir(); quadros(2000);
+    const int cedo = fxAberturas; quadros(1000);
+    OK(dnAtiva() && !cedo && fxAberturas == 1 && fxAberto && !fxCheia, "9 Newflix: not at 2 s (%d), started at 3 s (%d)", cedo, fxAberturas);
+    OK(fxRect.w > 900.0f && fxRect.w < 1900.0f, "9 Newflix: inside the picture (%.0f wide)", fxRect.w);
+    quadros(2000); OK(trailerFade > 0.99f, "9 Newflix: the picture has given way (%.2f)", trailerFade); }
   if (falhas) { printf("%d checks failed\n", falhas); return 1; }
   puts("PASS: no trailer starts under a window of the title page");
   return 0;

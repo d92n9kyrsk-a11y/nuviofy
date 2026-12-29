@@ -8,7 +8,7 @@
 typedef struct { short op; unsigned char lista, n; const short *m; } AjJunta;
 static const short JT_HERO[] = { AJ_HERO_NOTAS, AJ_HERO_ANO, AJ_HERO_DURACAO, AJ_HERO_GENERO };
 static const short JT_MENU[] = { AJ_MENU_EXPLORAR, AJ_MENU_FILMES, AJ_MENU_SERIES, AJ_MENU_BIBLIOTECA,
-                                 AJ_MENU_GUIA, AJ_MENU_SPORT, AJ_MENU_AGENDA, AJ_MENU_PERFIL };
+                                 AJ_MENU_GUIA, AJ_MENU_SPORT, AJ_MENU_AGENDA, AJ_MENU_AGENDA_CASA, AJ_MENU_PERFIL };
 static const short JT_TMDB[] = { AJ_TMDB_ARTE, AJ_TMDB_BASICO, AJ_TMDB_FICHA, AJ_TMDB_DATAS, AJ_TMDB_ELENCO, AJ_TMDB_PROD,
                                  AJ_TMDB_REDES, AJ_TMDB_EPS, AJ_TMDB_TRAILERS, AJ_TMDB_MAIS, AJ_TMDB_COL, AJ_TMDB_CW };
 static const short JT_DET[]  = { AJ_DET_SO_CINEMETA, AJ_DET_META_EXT };
@@ -188,7 +188,7 @@ static const char *jtRotulo(int op) {
     case AJ_MENU_BIBLIOTECA: return "Biblioteca";
     case AJ_MENU_GUIA: return "Guia TV";
     case AJ_MENU_SPORT: return "Esportes";
-    case AJ_MENU_AGENDA: return "Agenda";
+    case AJ_MENU_AGENDA: case AJ_MENU_AGENDA_CASA: return "Agenda";
     case AJ_MENU_PERFIL: return "Perfil e Stats";
     default: return rotuloOpcao(op);
   }

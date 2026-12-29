@@ -30,6 +30,7 @@
 #define NFX_NUM       132.0f    // room for the big number of a Top 10
 #define NFX_OMEGA       8.6f    // critically damped: 0.8-0.9 s, as in the recordings
 #define NFX_OMEGA_AB   11.0f
+#define NFX_TROCA       0.80f   // the poster is gone at this point of the opening
 
 static struct {
   float sy, vsy;                       // how far the page has gone
@@ -37,6 +38,8 @@ static struct {
   float rf[MAX_FIL], vrf[MAX_FIL];     // how much of the focus the row has
   float ab[MAX_FIL], vab[MAX_FIL];     // how much its cards may open: 0 while it runs fast
   unsigned chave[MAX_FIL];
+  // Whether the wide picture of a card is there. A card without it stays a poster: it opens when it has it, never halfway.
+  struct { unsigned fila; int c, idx; float a, v; Uint32 em; } pr[12];
   float tit[MAX_FIL], h[MAX_FIL];      // page y of the title's centre, height of the cards
   int n, pronto, comCapa;
   unsigned focoChave;
@@ -70,6 +73,35 @@ static float nfxMola(float *v, float x, float alvo, float dt, float om, float ep
   x = anim_mola2_reduzida(v, x, alvo, dt, om, ajustes_animacoes_reduzidas());
   if (fabsf(alvo - x) < eps && fabsf(*v) < eps * 20.0f) { x = alvo; *v = 0.0f; }
   return x;
+}
+
+// The wide picture a card opens to: its address, and its texture once it can be drawn.
+static GLuint nfxLarga(int r, int c, const char **arte) {
+  const Fileira *f = &fileiras[r];
+  const char *ch = c >= 0 && c < f->n ? arte_por_identidade(fileiraItemIndice(f, c), nfxContinua(r) ? 3 : formatoDeitado(f->tipo)) : NULL;
+  const GLuint t = ch ? tex_obter_larg_qualquer(ch, NFX_ABERTO_W) : 0;
+  if (arte) *arte = ch;
+  return t && tex_aspecto(ch) > 1.2f ? t : 0;
+}
+static int nfxProntaAcha(int r, int c) {
+  const int idx = fileiraItemIndice(&fileiras[r], c);
+  for (int i = 0; i < 12; i++) if (nfx.pr[i].em && nfx.pr[i].c == c && nfx.pr[i].idx == idx && nfx.pr[i].fila == nfx.chave[r]) return i;
+  return -1;
+}
+static void nfxPronta(int r, int c, float dt, Uint32 agora) {
+  int i, k = 0;
+  GLuint t;
+  if (c < 0 || c >= fileiras[r].n) return;
+  t = nfxLarga(r, c, NULL);
+  if ((i = nfxProntaAcha(r, c)) < 0) {
+    for (int j = 1; j < 12; j++) if (nfx.pr[j].em < nfx.pr[k].em) k = j;
+    i = k;
+    nfx.pr[i].fila = nfx.chave[r]; nfx.pr[i].c = c; nfx.pr[i].idx = fileiraItemIndice(&fileiras[r], c); nfx.pr[i].em = 0;
+  }
+  if (nfx.pr[i].em == agora) return;
+  if (!nfx.pr[i].em || agora - nfx.pr[i].em > 250u) { nfx.pr[i].a = t ? 1.0f : 0.0f; nfx.pr[i].v = 0.0f; }   // not on its way open: nothing to animate
+  else if (t || nfx.pr[i].a > 0.0f) nfx.pr[i].a = nfxMola(&nfx.pr[i].v, nfx.pr[i].a, 1.0f, dt, NFX_OMEGA, 0.001f);
+  nfx.pr[i].em = agora ? agora : 1u;
 }
 
 static void nfxAtualizar(float dt, Uint32 agora) {
@@ -107,6 +139,12 @@ static void nfxAtualizar(float dt, Uint32 agora) {
     nfx.p[r] = nfxMola(&nfx.vp[r], nfx.p[r], (float)c, dt, NFX_OMEGA, 0.001f);
     nfx.rf[r] = nfxMola(&nfx.vrf[r], nfx.rf[r], quer, dt, NFX_OMEGA_AB, 0.002f);
     nfx.ab[r] = nfxMola(&nfx.vab[r], nfx.ab[r], fabsf((float)c - nfx.p[r]) > 1.5f ? 0.0f : 1.0f, dt, NFX_OMEGA_AB, 0.002f);
+  }
+  // The row in focus: the card the focus goes to, from the first frame, and the two under the frame. The row that loses it: its two.
+  for (int r = 0; r < nFileiras; r++) if ((r == alvo || nfx.rf[r] > 0.0f) && !nfxEspecial(r) && !planoFalta(r)) {
+    const int k = (int)floorf(nfx.p[r]), c = nfxCol(r);
+    if (nfx.p[r] > (float)k || k != c) { nfxPronta(r, k, dt, agora); if (k + 1 != c) nfxPronta(r, k + 1, dt, agora); }
+    nfxPronta(r, c, dt, agora);
   }
   nfx.n = nFileiras; nfx.pronto = nFileiras > 0; nfx.comCapa = capa;
   if (salta) { nfx.sy = s; nfx.vsy = 0.0f; }
@@ -246,6 +284,13 @@ static void nfxCapa(Uint32 agora, float u, float saida) {
     const float cobre = aTr < 0.5f ? aTr * 2.0f : (1.0f - aTr) * 2.0f;
     if (aTr >= 0.5f) { gfx_furo_raio(r, NFX_BB_RAIO / r.h); gfx_veu_base(r, NFX_BB_RAIO / r.h, 0.55f, 0.75f); }
     if (cobre > 0.004f) gfx_cor(r, NFX_BB_RAIO / r.h, 0, 0, 0, cobre);
+    // Casa (2026-12-29): the plot stays with the trailer. Behind the words the video is nearly gone, as in the other homes
+    // (hcTrailer): a bright scene, or the trailer's own writing, must not cross them.
+    { const float av = 0.90f * aTr, w = 620.0f;
+      gfx_moldura_abrir(r, NFX_BB_RAIO);
+      gfx_cor((GfxRect){ r.x, r.y, w, r.h }, 0.0f, 0, 0, 0, av);
+      gfx_veu_css((GfxRect){ r.x + w, r.y, 620.0f, r.h }, 2, 0.0f, 1.0f, av);
+      gfx_moldura_fechar(); }
   }
   if (nfx.luz > 0.01f) gfx_anel(r, NFX_BB_RAIO / r.h, 2.0f, 1.0f, 1.0f, 1.0f, 0.42f * nfx.luz);
   { const int troca = nfx.bbDe >= 0;
@@ -253,14 +298,14 @@ static void nfxCapa(Uint32 agora, float u, float saida) {
     const float aB = troca ? anim_suave(anim_clamp(1.0f - nfx.bb / 0.45f, 0.0f, 1.0f)) : 0.0f;
     const float x = r.x + 40.0f;
     for (int q = 0; q < 2; q++) {
-      const float k = q ? aT : aB, pl = aTr > 0.5f && q ? 0.0f : 1.0f;
+      const float k = q ? aT : aB;
       if (k <= 0.004f || (!q && !troca)) continue;
       hcCopiaTitulo(&c, q ? heroAtual : nfx.bbDe, q, k);
       if (!c.ci) continue;
       nfxLogo(c.ci->titulo, c.logo, c.tlogo, x, r.y + 352.0f, 520.0f, 210.0f, TXT_NF_60B, 72.0f, k);
       nfxDados(&c, NULL, x, r.y + 408.0f, 900.0f, k * c.copia);
       if (c.trama && c.trama[0])
-        txt_bloco_corta(TXT_NF_28, c.trama, 236, 236, 236, x, r.y + 445.0f, 780.0f, 42.0f, k * c.copia * pl, 3);
+        txt_bloco_corta(TXT_NF_28, c.trama, 236, 236, 236, x, r.y + 445.0f, 780.0f, 42.0f, k * c.copia * c.luzTrama, 3);
       nfxBotoes(c.ci, x, r.y + 625.0f, k);
     } }
   gfx_opacidade_grupo = og;
@@ -291,21 +336,13 @@ static void nfxCartao(int r, int c, GfxRect q, float o, int alvo, float u, Uint3
   tv = cv ? tex_obter_larg_qualquer(cv, NFX_CARD_W) : 0;
   aV = revela_arte(&revArte[r][c], tv != 0, agora);
   if (o > 0.0f || comFoco) {
-    ch = arte_por_identidade(idx, cont ? 3 : formatoDeitado(f->tipo));
-    if (ch && (!cv || strcmp(cv, ch)) && (comFoco || o > 0.02f)) th = tex_obter_larg_qualquer(ch, NFX_ABERTO_W);
-    // The wide picture comes in over the first two thirds of the opening, and never in one frame when it arrives late.
-    static struct { int r, c, idx; float a; Uint32 em; } vem;
-    float quer = th ? anim_suave(anim_clamp(o / 0.62f, 0.0f, 1.0f)) : 0.0f;
-    if (comFoco) {
-      const float dt = vem.idx == idx && vem.r == r && vem.c == c ? fminf((agora - vem.em) / 1000.0f, 0.05f) : 0.0f;
-      if (vem.idx != idx || vem.r != r || vem.c != c) { vem.idx = idx; vem.r = r; vem.c = c; vem.a = quer; }
-      vem.a = vem.a < quer ? fminf(quer, vem.a + dt * 5.0f) : quer;
-      vem.em = agora; quer = vem.a;
-    }
-    m = quer;
+    th = nfxLarga(r, c, &ch);
+    // One movement: while the frame widens, the wide picture is there at its own size (the frame uncovers it) and the poster, at its
+    // own size too, dissolves on it. Neither of the two is ever enlarged.
+    m = th ? anim_suave(anim_clamp(o / NFX_TROCA, 0.0f, 1.0f)) : 0.0f;
   }
-  if (aV < 0.999f && m < 0.999f) { corDeEspera(cv, rgb); cinzaQuadro += !tv; gfx_cor(q, raio, rgb[0], rgb[1], rgb[2], 1.0f); }
-  if (th && m > 0.004f) {
+  if (aV < 0.999f && m <= 0.0f) { corDeEspera(cv, rgb); cinzaQuadro += !tv; gfx_cor(q, raio, rgb[0], rgb[1], rgb[2], 1.0f); }
+  if (th && m > 0.0f) {
     if (comFoco && o >= 0.999f) aTr = cartaoTrailerAlpha(idx, agora);
     if (aTr > 0.004f) gfx_furo_raio(q, raio);
     if (home_proximo_desfocar(ci, ch)) th = gfx_desfocado(th, ch);
@@ -313,7 +350,10 @@ static void nfxCartao(int r, int c, GfxRect q, float o, int alvo, float u, Uint3
   }
   if (tv && m < 0.996f && aV > 0.004f) {
     if (home_proximo_desfocar(ci, cv)) tv = gfx_desfocado(tv, cv);
-    if (tv) gfx_arte_plena(q, tv, tex_aspecto(cv), raio, aV * (1.0f - m));
+    if (tv && m > 0.0f) {
+      const float sobra = (q.w - NFX_CARD_W) * 0.5f;
+      gfx_arte_solta((GfxRect){ q.x + sobra, q.y, NFX_CARD_W, q.h }, tv, tex_aspecto(cv), raio, fminf(0.5f, sobra * 1.6f / NFX_CARD_W), aV * (1.0f - m));
+    } else if (tv) gfx_arte_plena(q, tv, tex_aspecto(cv), raio, aV);
   }
   { const float al = anim_clamp((o - 0.66f) / 0.34f, 0.0f, 1.0f) * m;
     const int pct = ci->progresso;
@@ -339,12 +379,11 @@ static void nfxCartao(int r, int c, GfxRect q, float o, int alvo, float u, Uint3
     itemFoco.anel = NFX_ANEL / u;
     itemFoco.anelCor[0] = itemFoco.anelCor[1] = itemFoco.anelCor[2] = 1.0f;
     itemFoco.pressao = pressaoNoCard(r, c) ? okAnelA : 0.0f;
-    if (!cont) {
-      cartaoTrailerItem = idx;
-      cartaoTrailerRect = d;
-      cartaoTrailerPode = q.x >= 0.0f && q.y >= 0.0f;
-      cartaoTrailerServe = cartaoTrailerPode && th && o >= 0.999f && nfx.sy == nfx.tit[r] - NFX_TIT_FOCO;
-    }
+    // "Continue watching" too, unlike the other homes: here it is a row of cards like the rest, the first one under the billboard.
+    cartaoTrailerItem = idx;
+    cartaoTrailerRect = d;
+    cartaoTrailerPode = q.x >= 0.0f && q.y >= 0.0f;
+    cartaoTrailerServe = cartaoTrailerPode && th && o >= 0.999f && nfx.sy == nfx.tit[r] - NFX_TIT_FOCO;
     if (tPrimeiraFileiraPintada < 0) { tPrimeiraFileiraPintada = (int)agora; marco("primeira fileira pintada"); }
   }
 }
@@ -370,7 +409,14 @@ static void nfxNumero(int n, float px, float y, float h, float a) {
 }
 static float nfxAbre(int r, int c) {
   const float d = fabsf((float)c - nfx.p[r]);
-  return d >= 1.0f ? 0.0f : (1.0f - d) * nfx.rf[r] * nfx.ab[r];
+  int i;
+  if (d >= 1.0f || c >= fileiras[r].n || (i = nfxProntaAcha(r, c)) < 0) return 0.0f;
+  return (1.0f - d) * nfx.rf[r] * nfx.ab[r] * nfx.pr[i].a;
+}
+static int nfxPedeLarga(int r, int c) {
+  const Fileira *f = &fileiras[r];
+  const char *ch = c >= 0 && c < f->n ? arte_por_identidade(fileiraItemIndice(f, c), nfxContinua(r) ? 3 : formatoDeitado(f->tipo)) : NULL;
+  return ch && tex_precarga_fila(ch, NFX_ABERTO_W) >= 0;
 }
 static void nfxFila(int r, float yT, float u, Uint32 agora) {
   const Fileira *f = &fileiras[r];
@@ -410,29 +456,24 @@ static void nfxFila(int r, float yT, float u, Uint32 agora) {
   // The frame stays, the row runs under it.
   { const float a = nfx.rf[r];
     if (a > 0.01f) {
-      const int noFim = p > (float)f->n - 1.0f;   // under it the "see all" card, that does not open
-      const float ab = nfx.ab[r] * (noFim ? fmaxf(0.0f, (float)f->n - p) : 1.0f);
-      GfxRect q = { NFX_X, y, NFX_CARD_W + (NFX_ABERTO_W - NFX_CARD_W) * a * ab, NFX_CARD_H };
+      const int k0 = (int)floorf(p);   // as wide as the two cards under it are open, the "see all" one never is
+      GfxRect q = { NFX_X, y, NFX_CARD_W + (NFX_ABERTO_W - NFX_CARD_W) * (nfxAbre(r, k0) + nfxAbre(r, k0 + 1)), NFX_CARD_H };
       const float z = okCliqueFil == r && okClique > 0.0f ? 3.0f * sinf(okClique * 3.14159f) : 0.0f;
       nfxAnel(q, NFX_RAIO, z, a);
       if (pressaoNoCard(r, alvo)) { desenhaAnelPressao(q, NFX_RAIO, NFX_BAIXO); gfx_recorte(0.0f, NFX_BAIXO, NV_TELA_W, NV_TELA_H - NFX_BAIXO); }
     } }
-  // Loading ahead: the row in focus whole, from the frame outwards, then the wide picture of the two neighbours.
+  // Loading ahead: the wide pictures the next key would open, then the posters of the row from the frame outwards, then two more wide ones.
   if (r == foco.fileira && !focoHero && f->n > 0) {
+    static const int V[4] = { 1, -1, 2, -2 };
     int pediu = 0;
-    const int lim = f->n <= NV_PRECARGA_FILA_MAX ? f->n : 14;
+    const int lim = f->n <= NV_PRECARGA_FILA_MAX ? f->n : 14, calmo = fabsf(nfx.vp[r]) < 1.6f;
+    for (int j = 0; j < 2 && calmo && !pediu; j++) pediu = nfxPedeLarga(r, alvo + V[j]);
     for (int j = 0; j < 2 * lim && !pediu; j++) {
       const int c = alvo + ((j & 1) ? (j + 1) / 2 : -(j / 2));
       if (c < 0 || c >= f->n || (c >= vis0 && c <= vis1)) continue;
       pediu = tex_precarga_fila(arte_por_identidade(fileiraItemIndice(f, c), 0), NFX_CARD_W) >= 0;
     }
-    if (!pediu && fabsf(nfx.vp[r]) < 0.4f)
-      for (int j = 0; j < 4 && !pediu; j++) {
-        static const int V[4] = { 1, -1, 2, -2 };
-        const int c = alvo + V[j];
-        const char *ch = c >= 0 && c < f->n ? arte_por_identidade(fileiraItemIndice(f, c), nfxContinua(r) ? 3 : formatoDeitado(f->tipo)) : NULL;
-        if (ch) pediu = tex_precarga_fila(ch, NFX_ABERTO_W) >= 0;
-      }
+    for (int j = 2; j < 4 && calmo && !pediu; j++) pediu = nfxPedeLarga(r, alvo + V[j]);
   }
 #undef NFX_LARG
 #undef NFX_FOLGA
@@ -444,6 +485,7 @@ static void nfxConta(int r, float yT) {
   const CatItem *ci = cat_item_exato(nfx.txItem);
   const float y = yT + NFX_TIT_CARD + NFX_CARD_H, a = nfx.txA * nfx.rf[r];
   const char *s;
+  float luz;
   HcCopia c;
   if (!ci || a <= 0.004f || nfxEspecial(r)) return;
   memset(&c, 0, sizeof c);
@@ -459,9 +501,8 @@ static void nfxConta(int r, float yT) {
     else snprintf(antes, sizeof antes, i18n("%d min restantes"), ci->restanteMin);
   }
   nfxDados(&c, antes, NFX_X, y + NFX_META, NFX_ABERTO_W + 120.0f, a);
-  s = heroSinopseEpisodio(ci);
-  if (!s) s = ci->sinopse;
-  if (s && s[0]) txt_bloco_corta(TXT_NF_28, s, 188, 188, 188, NFX_X, y + NFX_TRAMA - 19.0f, NFX_ABERTO_W + 20.0f, NFX_TRAMA_L, a, 2);
+  s = heroTrama(ci, &luz);
+  if (s[0]) txt_bloco_corta(TXT_NF_28, s, 188, 188, 188, NFX_X, y + NFX_TRAMA - 19.0f, NFX_ABERTO_W + 20.0f, NFX_TRAMA_L, a * luz, 2);
 }
 
 // ---------------------------------------------------------------- the page
@@ -587,6 +628,8 @@ static void nfxDesenhar(Uint32 agora) {
       for (int j = 0, pediu = 0; j < 3 && !pediu; j++) {
         const int r = base + V[j];
         if (r < 0 || r >= nFileiras || fileiras[r].tipo == FILEIRA_SOCIAL || fileiraEhCanal(&fileiras[r])) continue;
+        // The wide picture of the card the focus would land on comes first: it opens as the row arrives.
+        if (j != 1 && fileiras[r].tipo != FILEIRA_CATALOGOS && !planoFalta(r)) pediu = nfxPedeLarga(r, nfxCol(r));
         for (int i = 0, c0 = nfxCol(r); i < 7 && !pediu; i++) {
           if (c0 + i >= fileiras[r].n) break;
           pediu = fileiras[r].tipo == FILEIRA_CATALOGOS ? tex_lookahead_pedir(arteColecao(r, c0 + i), larguraFil(r))
@@ -605,6 +648,6 @@ static void nfxResidencia(int r) {
     if (f->tipo == FILEIRA_CATALOGOS) { tex_residencia_marcar(arteColecao(r, c), r); continue; }
     { const int idx = fileiraItemIndice(f, c);
       tex_residencia_marcar(arte_por_identidade(idx, 0), r);
-      if (perto && abs(c - c0) <= 2) tex_residencia_marcar(arte_por_identidade(idx, nfxContinua(r) ? 3 : formatoDeitado(f->tipo)), r); }
+      if (abs(c - c0) <= (perto ? 2 : 0)) tex_residencia_marcar(arte_por_identidade(idx, nfxContinua(r) ? 3 : formatoDeitado(f->tipo)), r); }
   }
 }

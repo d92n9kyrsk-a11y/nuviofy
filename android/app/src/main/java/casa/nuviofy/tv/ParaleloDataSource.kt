@@ -452,8 +452,14 @@ class ParaleloDataSource(
     // Casa (2026-12-18): a piece lives either in a heap array or in a native slot (B16, ReservaNativa).
     private class Pedaco(val dados: ByteArray?, val vaga: ReservaNativa.Vaga?, val tamanho: Int)
     private val pedidos = HashMap<Long, Future<Pedaco>>()   // inicio do pedaco -> dados
-    // Slots of the pieces still in `pedidos`, by start; reader thread only. close() gives them back.
-    private val vagas = HashMap<Long, ReservaNativa.Vaga>()
+    // Slots of the pieces still in `pedidos`, by start. close() gives them back.
+    // Casa (2026-12-29): a slot is taken when the piece STARTS downloading, not when it is queued. Queueing handed out
+    // every slot at once: the first pieces got the memory ones and the next ~400 MB went through the disk even with
+    // the read-ahead nearly empty and memory slots free again (Reddit, oyeskd, Fire TV Cube: stalls in the first
+    // minute). The download threads write this map; `Lote` tells one that outlived its pool to give the slot back.
+    private val vagas = java.util.concurrent.ConcurrentHashMap<Long, ReservaNativa.Vaga>()
+    private class Lote { @Volatile var morto = false }
+    private var lote = Lote()
     private var comReserva = false
     private var proximoPedido = 0L
     private var pedacoAtual = pedaco
@@ -472,6 +478,9 @@ class ParaleloDataSource(
     private var unicaCon: HttpURLConnection? = null
     private var unicaIn: InputStream? = null
     private var unicaOrigem: String? = null
+    // Casa (2026-12-29): this single connection exists only because the host was braked, see voltarAoParalelo.
+    private var unicaPorFreio = false
+    private var unicaConferida = 0L
     private var aberto = false
     @Volatile private var fechado = false
     // Casa (2026-12-23): an opening served from the tail that CaudaAntecipada already holds.
@@ -490,6 +499,36 @@ class ParaleloDataSource(
 
     private fun foiCancelado(e: IOException): Boolean =
         fechado || Thread.currentThread().isInterrupted || e is Cancelamento
+
+    /** The slot for the piece at [ini]; null = heap. The oldest piece always starts first, so it never waits here for a
+     *  slot held by a later one; the wait only covers the reader about to give one back. */
+    private fun pegarVaga(l: Lote, ini: Long): ReservaNativa.Vaga? {
+        val disco = ReservaNativa.discoServe(total)
+        var v = ReservaNativa.tomar(disco)
+        var voltas = 0
+        while (v == null && voltas++ < 40) {
+            if (l.morto) throw cancelado()
+            try { Thread.sleep(50) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw cancelado(e) }
+            v = ReservaNativa.tomar(disco)
+        }
+        if (v == null) return null
+        vagas[ini] = v
+        if (l.morto) { ReservaNativa.soltar(v); throw cancelado() }
+        return v
+    }
+
+    private fun soltarVagas() {
+        lote.morto = true
+        for (v in vagas.values) ReservaNativa.soltar(v)
+        vagas.clear()
+        comReserva = false
+    }
+
+    private fun abrirPool() {
+        lote = Lote()
+        comReserva = reserva && pedidosFeitos >= 0 && pedacoAtual <= ReservaNativa.VAGA && ReservaNativa.capacidadePara(total) > 0
+        exec = Executors.newFixedThreadPool(conexoes)
+    }
 
     private fun conferirCancelamento() {
         if (fechado || Thread.currentThread().isInterrupted) throw cancelado()
@@ -761,6 +800,9 @@ class ParaleloDataSource(
                         if (pedido == C.LENGTH_UNSET.toLong()) -1 else pos + pedido - 1)
                 } else unicaCon = c
                 val uc = unicaCon!!
+                fim = if (total > 0) minOf(total, pos + janela) else 0L
+                unicaPorFreio = freado && uc.responseCode == 206 && total > 0
+                unicaConferida = pos
                 if (uc.responseCode !in 200..299) {
                     val erro = HttpDataSource.InvalidResponseCodeException(
                         uc.responseCode, uc.responseMessage, null, uc.headerFields, dataSpec, ByteArray(0))
@@ -808,8 +850,7 @@ class ParaleloDataSource(
         }
         // Casa (2026-12-18): B16. Only the ordinary parallel opening reads ahead into native slots; the short
         // end-of-file windows (finestraFinal) stay in the heap.
-        comReserva = reserva && !finestraFinal && pedacoAtual <= ReservaNativa.VAGA && ReservaNativa.capacidade() > 0
-        exec = Executors.newFixedThreadPool(conexoes)
+        abrirPool()
         if (finestraFinal) encher()
         sondaOrigem = PassivoMedidor.origemDe(c.url)
         sondaCon = c
@@ -819,7 +860,7 @@ class ParaleloDataSource(
         transferStarted(dataSpec)
         if (finestraFinal) Log.i(TAG, "paralelo no fim do arquivo: ${fim - pos} bytes, pedaco ${pedacoAtual shr 10} KB a partir de $pos")
         else Log.i(TAG, "paralelo: $conexoes conexoes, pedaco ${pedaco shr 20} MB, ${(fim - pos) shr 20} MB a partir de $pos" +
-            if (comReserva) ", reserva nativa ${ReservaNativa.capacidade() * (ReservaNativa.VAGA shr 20)} MB" else "")
+            if (comReserva) ", reserva nativa ${ReservaNativa.capacidadePara(total) * (ReservaNativa.VAGA shr 20)} MB" else "")
         return fim - pos
     }
 
@@ -939,18 +980,16 @@ class ParaleloDataSource(
         val u = urlFinal ?: return
         // Casa (2026-12-17): braked host (HTTP 429): one piece downloading and one waiting, not 12 in flight.
         // Casa (2026-12-18): B16. With native slots the read-ahead is bounded by the free slots (up to ~150 MB) instead
-        // of 12 heap pieces; with none free it waits for the reader to give one back, unless nothing is queued at all.
+        // of 12 heap pieces; one slot stays with the piece being read.
         // Casa (2026-12-22): on a braked host the small first pieces only add requests, so they go back to full size.
         val freado = FreioHost.freado(u)
-        val limite = if (freado) 2 else if (comReserva) Int.MAX_VALUE else conexoes * ADIANTE
+        val limite = if (freado) 2 else if (comReserva) (ReservaNativa.capacidadePara(total) - 1).coerceAtLeast(1) else conexoes * ADIANTE
         while (pedidos.size < limite && proximoPedido < fim) {
             val ini = proximoPedido
             val tam = if (freado || pedidosFeitos < 0) pedacoAtual else tamanhoPedaco(pedidosFeitos, pedacoAtual, conexoes)
             val ult = minOf(fim, ini + tam) - 1
-            val vaga = if (comReserva) ReservaNativa.tomar() else null
-            if (comReserva && vaga == null && pedidos.isNotEmpty()) break
-            if (vaga != null) vagas[ini] = vaga
-            pedidos[ini] = ex.submit<Pedaco> { baixar(u, ini, ult, vaga) }
+            val l = if (comReserva) lote else null
+            pedidos[ini] = ex.submit<Pedaco> { baixar(u, ini, ult, if (l != null) pegarVaga(l, ini) else null) }
             proximoPedido = ult + 1
             if (pedidosFeitos in 0 until conexoes * 3) pedidosFeitos++
         }
@@ -1032,7 +1071,9 @@ class ParaleloDataSource(
                 finally { medidor?.fim(token) }
             if (n > 0) { medidor?.bytes(token, unicaOrigem, n); Estat.bytes.addAndGet(n.toLong()) }
             if (n < 0) return C.RESULT_END_OF_INPUT
+            pos += n
             bytesTransferred(n)
+            if (unicaPorFreio && pos - unicaConferida >= PRIMEIRO) { unicaConferida = pos; voltarAoParalelo() }
             return n
         }
         if (pos >= fim) return C.RESULT_END_OF_INPUT
@@ -1100,9 +1141,7 @@ class ParaleloDataSource(
         exec = null
         for (f in pedidos.values) f.cancel(true)
         pedidos.clear()
-        for (v in vagas.values) ReservaNativa.soltar(v)
-        vagas.clear()
-        comReserva = false
+        soltarVagas()
         for (c in ativas.toList()) desconectar(c)
         medidor?.inicio(token)
         try {
@@ -1136,6 +1175,28 @@ class ParaleloDataSource(
         return false
     }
 
+    // Casa (2026-12-29): the brake lasts MODO_UNICO_MS, but a film opened during it kept its one connection to the end:
+    // for oyeskd's server (36 Mbps per connection) a 66 Mbps remux could never play again after one 429. Once the brake
+    // is over, the connection in use becomes the probe and the pool takes the rest. Hosts always on one connection
+    // (vazaoCurta) stay braked and never get here.
+    private fun voltarAoParalelo() {
+        val c = unicaCon ?: return
+        if (fim - pos <= pedaco.toLong() * 2 || FreioHost.freado(c.url) || uri?.let { FreioHost.freado(URL(it.toString())) } == true) return
+        unicaPorFreio = false
+        urlFinal = c.url
+        sondaCon = c; sondaIn = unicaIn; sondaOrigem = unicaOrigem
+        unicaCon = null; unicaIn = null; unicaOrigem = null
+        sondaIni = pos
+        sondaFim = minOf(fim, pos + pedaco)
+        sondaToda = false
+        proximoPedido = sondaFim
+        pedidosFeitos = 0
+        pedacoAtual = pedaco
+        pedacoServido = false
+        abrirPool()
+        Log.i(TAG, "freio terminado: de volta a $conexoes conexoes a partir de $pos")
+    }
+
     private fun soltarAtual() {
         buf?.vaga?.let { ReservaNativa.soltar(it) }
         buf = null
@@ -1151,9 +1212,7 @@ class ParaleloDataSource(
         for (f in pedidos.values) f.cancel(true)
         pedidos.clear()
         // Casa (2026-12-18): B16. A download thread still running writes nothing more: the slot's generation changes.
-        for (v in vagas.values) ReservaNativa.soltar(v)
-        vagas.clear()
-        comReserva = false
+        soltarVagas()
         soltarSonda(false)
         // Interrompe connect/read antigos imediatamente ao buscar outra posicao.
         for (c in ativas.toList()) desconectar(c)

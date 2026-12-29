@@ -44,7 +44,7 @@ static int temCadastro(int tipo,unsigned id,int p) {
       *v++=0;
       int campo=tipo==IPTV_XTREAM?(!strcmp(l,"servidor") || !strcmp(l,"usuario") || !strcmp(l,"senha")):
         tipo==IPTV_M3U?(!strcmp(l,"lista") || !strcmp(l,"epg")):
-        (!strcmp(l,"portal") || !strcmp(l,"mac") || !strcmp(l,"device") || !strcmp(l,"serial"));
+        (!strcmp(l,"portal") || !strcmp(l,"mac") || !strcmp(l,"device") || !strcmp(l,"device2") || !strcmp(l,"serial"));
       if(campo && v[0] && v[0]!='\r') { tem=1;break; }
       if(!campo && l[0] && l[0]!='#') { tem=1;break; }
     } else if(l[0] && l[0]!='#' && l[0]!='\r') {

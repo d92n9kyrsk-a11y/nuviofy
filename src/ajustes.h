@@ -67,6 +67,7 @@ int  ajustes_menu_series(void);
 int  ajustes_menu_biblioteca(void);
 int  ajustes_menu_guia(void);
 int  ajustes_menu_agenda(void);
+int  ajustes_menu_agenda_casa(void);   // Casa (2026-12-29): Calendar asked for on the Nuviofy, Opera or Newflix home
 int  ajustes_menu_sport(void);   // Casa (2026-12-22): R38, the Sport hub shows in the menu (off by default)
 int  ajustes_menu_perfil(void);
 // "Trailer do cartaz em foco" (#124; tres modos desde 08/10/2026). Na conta
@@ -792,6 +793,7 @@ int   ajustes_live_setas_lista(void);   // Casa (2026-12-15): 1 = Up/Down on a l
 int   ajustes_selo_idade(void);         // Casa (2026-12-17): 0 = no age badge on the Title page, home cards and highlight
 enum { AJ_SCORRI_HERO, AJ_SCORRI_PRIMA, AJ_SCORRI_N };
 int   ajustes_hero_scorri(void);        // Casa (2026-12-27): what the highlight does while in the rows, AJ_SCORRI_*
+int   ajustes_opera_cheia(void);        // Casa (2026-12-29): the cover of Opera takes the whole screen (off by default)
 enum { AJ_FOCO_CRESCE, AJ_FOCO_LARGA, AJ_FOCO_CONTA, AJ_FOCO_N };
 int   ajustes_cartaz_foco(void);        // Casa (2026-12-27): what the poster in focus does on the coherent home: grows, opens to 16:9 (default), opens rating and plot
 int   ajustes_hero_parado(void);        // Casa (2026-12-17): 1 = the highlight does not follow the focused card nor rotate while in the rows

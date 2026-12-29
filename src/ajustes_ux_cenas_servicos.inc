@@ -760,6 +760,10 @@ static int ajcNovaServicos(int sec, int op) {
     case AJ_XTREAM_LIMPAR: ajcSvServ(SV_LIMPAR, "Xtream", "aj_tv-minimal-play", "", 4, 1, ""); return 1;
     case AJ_STALKER_PORTAL: ajcSvServ(SV_URL, "Stalker", "aj_monitor-cog", "10.0.0.5:8080", 0, 2, "00:1A:79"); return 1;
     case AJ_STALKER_MAC: ajcSvServ(SV_MAC, "Stalker", "aj_monitor-cog", "", 0, 2, "00:1A:79:4F:C2:B8"); return 1;
+    // Casa (2026-12-29): the same scene as the MAC, with a sample code
+    case AJ_STALKER_DEVICE: ajcSvServ(SV_MAC, "Stalker", "aj_monitor-cog", "", 0, 2, "8F3A07D2C41B"); return 1;
+    case AJ_STALKER_DEVICE2: ajcSvServ(SV_MAC, "Stalker", "aj_monitor-cog", "", 0, 2, "B61E94D07A25"); return 1;
+    case AJ_STALKER_SERIAL: ajcSvServ(SV_MAC, "Stalker", "aj_monitor-cog", "", 0, 2, "012024J034567"); return 1;
     case AJ_STALKER_LIMPAR: ajcSvServ(SV_LIMPAR, "Stalker", "aj_monitor-cog", "", 0, 2, "00:1A:79"); return 1;
     case AJ_EPG_PAIS: ajcSvGrade(); return 1;
     case AJ_LIVETV_DIAG: ajcSvDiag(); return 1;

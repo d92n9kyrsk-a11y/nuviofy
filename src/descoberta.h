@@ -330,6 +330,8 @@ int desc_loc_arte(const CatItem *c, char *poster, size_t np, char *titulo, size_
 void desc_sinopse_hero(const int *idx, int n);
 // Casa (2026-12-15): the plot of one episode (imdb with or without ":s:e"). 1 = filled; 0 = not known yet.
 int desc_sinopse_episodio(const char *imdb, int temporada, int episodio, char *dst, size_t n);
+// Casa (2026-12-29): the plot to write for a title, episode or series, the app's language first. 1 = settled, 0 = still arriving.
+int desc_trama(const CatItem *c, char *dst, size_t n);
 // Already-known localized text and art (memory + loc-texto.txt) applied to the catalog that came from the cache, without
 // network (#213). Returns how many changed.
 int desc_localizar_catalogo_cache(void);

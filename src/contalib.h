@@ -29,11 +29,16 @@
 // Paging of `sync_pull_library`, as the web does: pages of CONTALIB_PAGINA until one comes back incomplete. Only this way is it possible to know which are the most recent when the account has more than the cap: the server does not promise an order. Up to CONTALIB_PAGINAS pages (2000 lines, ~2 MB of transient body in the sync thread); what goes beyond that is not downloaded, and the log says so.
 #define CONTALIB_PAGINA     500
 #define CONTALIB_PAGINAS    4
-// Watched items cost 48 bytes each; the cap here can be generous.
-#define CONTALIB_VISTO_MAX  2700
-// Paging of `sync_pull_watched_items`, as the web does (pullRemoteWatchedItems, watchedItemsSyncService.js:146): pages of 900 until one comes back incomplete. It was ONLY the first page: the account in issue #199 replied exactly 900 lines, one full page, and the rest was never requested. Three pages fit under the cap above.
+// Casa (2026-12-29): all the watched items, as Nuvio does. It was 2700 (three pages), and the server does not promise
+// an order: with a longer history what was left out could be yesterday's episode, and its series had no next episode.
+// 48 bytes each, allocated for the lines that came.
+#define CONTALIB_VISTO_MAX  18000
+// How many of them mark episodes as watched in the lists (vistoep, a linear search per episode, main thread): the most
+// recent ones. The same number as before.
+#define CONTALIB_VISTO_APLICA 2700
+// Paging of `sync_pull_watched_items`, as the web does (pullRemoteWatchedItems, watchedItemsSyncService.js:146): pages of 900 until one comes back incomplete. It was ONLY the first page: the account in issue #199 replied exactly 900 lines, one full page, and the rest was never requested.
 #define CONTALIB_VISTO_PAGINA   900
-#define CONTALIB_VISTO_PAGINAS  3
+#define CONTALIB_VISTO_PAGINAS  20
 
 typedef struct {
   char id[24];        // content_id, "tt0111161"

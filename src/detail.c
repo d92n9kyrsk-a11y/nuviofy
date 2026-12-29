@@ -874,6 +874,17 @@ static const char *trailerFonte(int k, int *qual, int cheia) {
       c.youtubeRespondeu = c.youtubeRespondeu && trailerytb_respondeu(extras_trailer_yt(kk));
       c.youtubeIdiomaPreferido = extras_trailer_idioma_preferido(kk);
       if (c.youtubeIdiomaPreferido > 0 && !c.youtube) c.youtubeIdiomaPreferido = c.youtubeRespondeu ? 0 : -1;
+    } else if (ci && !desc_chave_tmdb()[0] && extras_hero_trailer_tem_lista()) {
+      // Casa (2026-12-29): no TMDB key, the same list as the Home (extras.c, trailerSemTmdb).
+      char y[16];
+      int i = 0;
+      c.youtubeRespondeu = extras_hero_trailer_respondeu(ci->imdb);
+      while (i < 3 && extras_hero_trailer_obter_i(ci->imdb, i, y, sizeof y) && trailerytb_removido(y)) i++;
+      if (extras_hero_trailer_obter_i(ci->imdb, i, y, sizeof y)) {
+        trailerytb_pedir(y);
+        c.youtube = trailerytb_url(y);
+        c.youtubeRespondeu = trailerytb_respondeu(y);
+      }
     } else c.youtubeIdiomaPreferido = extras_trailer_idioma_preferido(0);   // -1: lista ainda vindo
   }
 #else
@@ -2155,6 +2166,13 @@ static void abrirInterno(const HomeItem *it) {
   { const CatItem *ci = cat_item(idx);
     extrasSerie = ehSerie();
     extras_pedir(ci ? ci->imdb : "", extrasSerie, ci ? ci->tmdb : 0);
+#ifdef __ANDROID__
+    // Casa (2026-12-29): without a TMDB key this page has no list of its own: the one of the Home, see trailerFonte.
+    if (ci && !desc_chave_tmdb()[0]) {
+      extras_hero_trailer_dica(ci->imdb, ci->titulo, ci->meta);
+      extras_hero_trailer_pedir(ci->imdb, extrasSerie, ci->tmdb);
+    }
+#endif
     esperasZerar();   // Casa (2026-12-27): G609, after the request: it says whether there is anything to wait for
     // Casa (2026-12-15): the parents guide for the Details table (issue #4); idempotent per id.
     // Casa (2026-12-15): item 52, series too: the hero shows the warnings under the meta line on both types (the table stays films only).

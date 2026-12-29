@@ -221,6 +221,12 @@ int         extras_trailer_fora(int i, const char *imdb);
 void        extras_hero_trailer_pedir(const char *imdb, int serie, long tmdbId);
 // Copies a valid id to `dst` only when the complete response belongs to the requested IMDb. The snapshot under the
 // lock stops home from combining n and a pointer from two generations during an A -> B -> A switch.
+// Casa (2026-12-29): the name and the year (any text holding it) of the title about to be asked, called right before
+// extras_hero_trailer_pedir. Only used where TMDB cannot answer: YouTube is then searched by name.
+void        extras_hero_trailer_dica(const char *imdb, const char *titulo, const char *meta);
+// 1 when the YouTube trailer of the highlight can arrive: from the TMDB list, or (Android, TMDB off or without a key)
+// from the search by name. 0 when TMDB is on and its trailers were switched off: that is the person's choice.
+int         extras_hero_trailer_tem_lista(void);
 int         extras_hero_trailer_obter(const char *imdb, char *dst, unsigned cap);
 int extras_hero_trailer_obter_i(const char *imdb, int i, char *dst, unsigned cap);  // Casa
 int         extras_hero_trailer_respondeu(const char *imdb);   // Casa: 0 while TMDB is still being asked about this title

@@ -245,6 +245,14 @@ int contalib_ler_biblioteca(const char *json) {
   return k;
 }
 
+static int vistoMaisRecente(const void *a, const void *b) {
+  const ContaVisto *x = a, *y = b;
+  if (x->vistoMs != y->vistoMs) return x->vistoMs > y->vistoMs ? -1 : 1;
+  { int c = strcmp(x->id, y->id); if (c) return c; }
+  if (x->temporada != y->temporada) return x->temporada < y->temporada ? -1 : 1;
+  return (x->episodio > y->episodio) - (x->episodio < y->episodio);
+}
+
 int contalib_ler_vistos(const char *json) {
   ContaVisto *novo;
   const char *p;
@@ -270,6 +278,7 @@ int contalib_ler_vistos(const char *json) {
     k++;
   }
   if (k < 1) { free(novo); return nVistos > 0 ? -1 : 0; }
+  if (k > CONTALIB_VISTO_APLICA) qsort(novo, (size_t)k, sizeof *novo, vistoMaisRecente);
   pthread_mutex_lock(&vistosTrava);
   if (k != nVistos || !vistos || memcmp(novo, vistos, sizeof *novo * (size_t)k))
     vistosRev++;
@@ -407,7 +416,7 @@ int contalib_aplicar_vistos(void) {
   VistoFonte total;
   int i, j, k = 0, ke = 0, nBarrado = 0, jornal = 0;
   memset(&total, 0, sizeof total);
-  for (i = 0; i < nVistos; i++) {
+  for (i = 0; i < nVistos && i < CONTALIB_VISTO_APLICA; i++) {
     if (!vistos[i].id[0]) continue;
     // UNMARKED ON THIS TV after this line: it does not re-mark (contapend.h).
     if (vistoOculto && vistoOculto(vistos[i].id, vistos[i].temporada,

@@ -43,6 +43,22 @@ for L in ${NV_LAYOUTS:-5 2 4}; do   # an unknown name in NV_CASI runs nothing: r
   caso $L 1 0 2 none none $d    # first row only + grows: nowhere to play once the highlight has left
   caso $L 0 1 0 none none $d    # off
 done
+# Casa (2026-12-29): Newflix with the other homes' trailers off: the billboard on its own, no key pressed, 5 s; the card 2.5 s after the
+# focus rests on it; both off with its own two lines.
+nfx() {
+  local nome="$1" out
+  case " ${NV_CASI:-$nome} " in *" $nome "*) ;; *) return 0;; esac
+  n=$((n+1))
+  out=$(NV_TRAILER_VERO=1 NV_VIDRO=1 NV_FILAS=4 NV_AJ=$(printf 'idioma 8\nheroSectionEnabled 0\ntrailerCartazModo 0\n%b' "$2") NV_PASSI="$3" \
+    xvfb-run -a -s "-screen 0 1920x1080x24" "$bin" "${d:-$NUVIO_DADOS}/tr" 6 2>&1 | grep -a '\[passo\]' | grep -a trailer=) || rc=1
+  echo "$nome: $(echo $out)"
+  case "$out" in *FALHOU*|"") rc=1;; esac
+}
+nfx NFX-riquadro "" "60 c 300 ?hero"
+nfx NFX-scheda "" "60 c d d 150 ?card r 150 ?card"
+# From the billboard with its trailer going, down to "Continue watching" and along it, then a catalogue: a trailer each.
+nfx NFX-continua "" "60 c 300 ?hero d r 150 ?card r 150 ?card d 150 ?card"
+nfx NFX-spenti "trailerDestaqueNewflixLocal 1\ntrailerCartazNewflixLocal 1" "60 c 300 ?none d d 200 ?none"
 [ "$n" -gt 0 ] || rc=1   # nothing ran
 [ $rc = 0 ] && echo "home_trailer_fileira: ok" || echo "home_trailer_fileira: FALHOU"
 exit $rc

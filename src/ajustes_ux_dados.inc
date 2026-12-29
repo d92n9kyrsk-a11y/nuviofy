@@ -241,7 +241,7 @@ static const char *uxSinonimos(int op) {
     case AJ_LEG_CONTORNO_COR: return "legenda contorno sombra borda cor preto branco cinza outline edge shadow subtitle color";
     // Casa (2026-12-26): gathered rows; the names and words of their items are added to the index by itself
     case AJ_HERO_DADOS: return "destaque hero dados notas ano duracao genero esconder mostrar info details rating year";
-    case AJ_MENU_ITENS: return "menu barra itens telas esconder mostrar explorar filmes series biblioteca guia esportes agenda perfil items hide show";
+    case AJ_MENU_ITENS: return "menu barra itens telas esconder mostrar explorar filmes series biblioteca guia esportes agenda perfil items hide show calendario calendar schedule programmazione kalender";
     case AJ_TMDB_ITENS: return "tmdb dados elenco datas arte trailers episodios colecao data cast artwork";
     case AJ_DET_ORIGEM: return "sinopse elenco dados ficha metadados addon cinemeta nuvio origem metadata plot source";
     case AJ_FONTE_ANTECIPAR: return "preparar antecipar aquecer precarregar fonte conexao video inicio rapido lento demora prepare preload warm source fast start";
@@ -373,11 +373,14 @@ static const char *uxSinonimos(int op) {
     case AJ_PLR_ESTILO: return "estilo player botoes icones grandes netflix classico controles nomes rotulos style buttons";
     case AJ_HERO_PASTA_DETALHES: return "pasta colecao detalhes destaque hero folder collection details title";
     case AJ_HERO_DURACAO: return "duracao tempo destaque hero runtime minutos horas esconder mostrar";
-    case AJ_HERO_TRAILER: return "trailer trailers destaque topo hero autoplay automatico";
-    case AJ_FOCO_TRAILER: return "trailer trailers cartaz poster foco autoplay";
+    case AJ_HERO_TRAILER: case AJ_HERO_TRAILER_NFX: return "trailer trailers destaque topo hero autoplay automatico";
+    case AJ_FOCO_TRAILER: case AJ_FOCO_TRAILER_NFX: return "trailer trailers cartaz poster foco autoplay";
     case AJ_PAGINA_DIRETA: return "carrossel cartao grande abrir direto pagina titulo ok tela cheia essencial carosello scheda grande aprire subito pagina schermo intero essenziale carousel card open directly title page full screen essential skip";   // Casa (2026-12-29)
     case AJ_BARRA_ESSENCIAL: return "barra topo alto menu filmes series essencial barra in alto menu film serie essenziale top bar menu movies series essential";   // Casa (2026-12-29)
+    case AJ_OPERA_CHEIA: return "destaque hero opera tela cheia inteira grande topo hero a tutto schermo intero grande full screen highlight big fullscreen";   // Casa (2026-12-29)
     case AJ_TITULO_ORIGINAL: return "titulo original nome origem traduzido traducao idioma lingua titolo originale nome tradotto traduzione original title name translated translation untranslated titulo original traducido";   // Casa (2026-12-29)
+    case AJ_STALKER_DEVICE: case AJ_STALKER_DEVICE2: case AJ_STALKER_SERIAL:   // Casa (2026-12-29)
+      return "stalker ministra portal iptv mag stb device id serial number sn mac codigo aparelho serie codice dispositivo seriale numero di serie";
     case AJ_XTREAM_VOD: return "xtream iptv vod filmes series conta fontes reserva movies shows account sources spare film serie tv fonti riserva peliculas";   // Casa (2026-12-28)
     case AJ_RELOGIO_DATA: return "data dia calendario relogio hora date day calendar clock giorno orologio fecha reloj datum";   // Casa (2026-12-27)
     case AJ_OK_TRAILER: return "trailer ok clique tela cheia cartaz abrir fullscreen click schermo intero locandina pantalla completa";   // Casa (2026-12-27)
@@ -446,6 +449,7 @@ static const char *uxCaminhoAntigo(int op) {
     case AJ_IDIOMA: return "Idioma";
     // 2.0.3: Cartazes e arte + Trailers viraram Cartazes e trailers; Desempenho
     // desta TV virou Esta TV; Conta e perfis virou Conta e servicos.
+    case AJ_HERO_TRAILER_NFX: case AJ_FOCO_TRAILER_NFX:
     case AJ_HERO_TRAILER: case AJ_FOCO_TRAILER: case AJ_OK_TRAILER: case AJ_DET_TRAILER_AUTO: case AJ_DET_TRAILER:
     case AJ_HERO_TRAILER_SOM: case AJ_DET_TRAILER_SOM: case AJ_TRAILER_FONTE: case AJ_HERO_TRAILER_ESPERA:
     case AJ_TRAILER_QUAL: case AJ_TRAILER_ASPECTO: case AJ_TRAILER_ZOOM_TPK: case AJ_LOGO_TRAILER:  case AJ_TRAILER_AUDIO:

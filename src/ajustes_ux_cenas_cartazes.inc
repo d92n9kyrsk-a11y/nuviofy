@@ -458,7 +458,7 @@ static int ajcNovaCartazes(int sec, int op) {
       return 1;
     }
     // --- trailers: cada um no lugar onde acontece ---
-    case AJ_HERO_TRAILER: {   // o destaque da Home: a arte vira trailer
+    case AJ_HERO_TRAILER: case AJ_HERO_TRAILER_NFX: {   // o destaque da Home: a arte vira trailer
       float k = ajcLig(op), vid = k * czPulso(5.0f);
       czHero(vid);
       ajc_play(560, 114, 46, 1 - vid);

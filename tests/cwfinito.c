@@ -13,11 +13,14 @@
 #define floppy_e_a_seguir          fp_a_seguir
 #define floppy_continuar_falhou    fp_falhou
 #define sessao_logada              conta_ligada
+#define ajustes_cw_fonte           fonte_escolhida
 #define trakt_ativo                tk_ativo
 #define trakt_continuar            tk_continuar
 #define trakt_e_a_seguir           tk_a_seguir
 #include "../src/descoberta.c"
 #include "perfis.h"
+static int fonteCw;   // AJ_CWF_*
+int fonte_escolhida(void) { return fonteCw; }
 
 #define DIA (24LL * 3600 * 1000)
 static long long AGORA;
@@ -38,14 +41,22 @@ int tk_ativo(void) { return comTrakt; }
 int tk_continuar(CatItem *s, int max) { (void)max; memcpy(s, tkItem, sizeof *s * (size_t)tkN); return tkN; }
 int tk_a_seguir(const char *id) { int i; for (i = 0; i < tkN; i++) if (!tkItem[i].progresso && !strcmp(tkItem[i].imdb, id)) return 1; return 0; }
 
+static void tk(const char *id, int t, int e, long long ms) {
+  CatItem *k = &tkItem[tkN++];
+  memset(k, 0, sizeof *k);
+  snprintf(k->imdb, sizeof k->imdb, "%s:%d:%d", id, t, e); snprintf(k->tipo, sizeof k->tipo, "series");
+  k->temporada = t; k->episodio = e; k->retomadoMs = ms;
+}
+
 // The guide: last existing episode, and the release date of the suggested one (0 = no date).
-static struct { const char *id; int t, e; long long ms; } GUIA[16];
-static int nGuia;
+static struct { const char *id; int t, e; long long ms; } GUIA[24];
+static int nGuia, semGuia;   // semGuia: the network is down
 static void existe(const char *id, int t, int e, long long ms) {
   GUIA[nGuia].id = id; GUIA[nGuia].t = t; GUIA[nGuia].e = e; GUIA[nGuia++].ms = ms;
 }
 int guia(CatItem *v, int n) {
   int i, j, w = 0;
+  if (semGuia) return 0;
   for (i = 0; i < n; i++) {
     pedidos++;
     for (j = 0; j < nGuia; j++)
@@ -90,6 +101,16 @@ static const char *naFila(const char *id) {
   return "";
 }
 static int falhas;
+static int posicao(const char *id) { int i; for (i = 0; i < nFila; i++) if (!strncmp(fila[i].imdb, id, strlen(id))) return i; return -1; }
+static void umaSo(const char *id) {
+  int i, k = 0;
+  for (i = 0; i < nFila; i++) k += !strncmp(fila[i].imdb, id, strlen(id));
+  if (k != 1) { falhas++; printf("FALHOU %s: %d cards\n", id, k); }
+}
+static void antesDe(const char *caso, const char *a, const char *b) {
+  int pa = posicao(a), pb = posicao(b);
+  if (pa < 0 || pb < 0 || pa >= pb) { falhas++; printf("FALHOU %s: %s at %d, %s at %d\n", caso, a, pa, b, pb); }
+}
 static void quer(const char *caso, const char *id, const char *esperado) {
   const char *v = naFila(id);
   int ok = !strcmp(v, esperado);
@@ -184,13 +205,59 @@ int main(void) {
   quer("Trakt suggests nothing: next one from the account", "tt9000002", "tt9000002:1:8");
   quer("Trakt suggests nothing: a year ago stays out", "tt9000004", "");
   if (!desc_continuar_da_conta()) { falhas++; printf("FALHOU the sync must rebuild this row\n"); }
-  { CatItem *k = &tkItem[tkN++];
-    snprintf(k->imdb, sizeof k->imdb, "tt9000013:2:4"); snprintf(k->tipo, sizeof k->tipo, "series");
-    k->temporada = 2; k->episodio = 4; k->retomadoMs = AGORA - 3 * DIA; }
+  tk("tt9000013", 2, 4, AGORA - 3 * DIA);
   montarFila();
   quer("Trakt suggests: its next one", "tt9000013", "tt9000013:2:4");
-  quer("Trakt suggests: the account stays out", "tt9000002", "");
-  if (desc_continuar_da_conta()) { falhas++; printf("FALHOU no rebuild when Trakt gives the row\n"); }
+  // Casa (2026-12-29): one suggestion from Trakt used to silence every next episode the account knows.
+  quer("Trakt suggests one: the account adds its own", "tt9000002", "tt9000002:1:8");
+  if (!desc_continuar_da_conta()) { falhas++; printf("FALHOU the account is in the row: the sync must rebuild it\n"); }
+
+  // The same series from both: one card, the most recent watch decides which episode.
+  tk("tt9000002", 1, 6, AGORA - 6 * DIA);                 // Trakt is behind the account
+  existe("tt9000015", 1, 3, AGORA - 30 * DIA); existe("tt9000015", 1, 5, AGORA - 30 * DIA);
+  conta("tt9000015", 1, 2, AGORA - 8 * DIA);
+  tk("tt9000015", 1, 5, AGORA - 7 * DIA);                 // the account is behind Trakt
+  montarFila();
+  quer("both know it, account ahead", "tt9000002", "tt9000002:1:8"); umaSo("tt9000002");
+  quer("both know it, Trakt ahead", "tt9000015", "tt9000015:1:5"); umaSo("tt9000015");
+  antesDe("by date of the last episode watched", "tt9000013", "tt9000002");
+  antesDe("by date of the last episode watched", "tt9000002", "tt9000015");
+
+  // "Nuvio account" chosen on purpose, with Trakt linked: same row as without Trakt, no 60-day cutoff.
+  fonteCw = AJ_CWF_CONTA; montarFila();
+  quer("account as the source: watched a year ago, new episode", "tt9000004", "tt9000004:1:9");
+  quer("account as the source: nothing from Trakt", "tt9000013", "");
+
+  // The guide does not answer: the card that is on screen stays where it is.
+  { static CatItem tela[CONT_MAX]; int n = nFila;
+    memcpy(tela, fila, sizeof tela); cat_trocar_continuar(tela, n);
+    semGuia = 1; montarFila(); semGuia = 0;
+    quer("guide down: the card on screen stays", "tt9000002", "tt9000002:1:8");
+    if (n != nFila) { falhas++; printf("FALHOU guide down: %d cards became %d\n", n, nFila); }
+    cat_trocar_continuar(tela, 0); }
+
+  // A long row of things left halfway (more than the row holds) does not push out a next episode watched later.
+  comTrakt = 0; tkN = 0;
+  { int i; char id[16];
+    for (i = 0; i < 45; i++) { snprintf(id, sizeof id, "tt91%05d", i); visto(id, 0, 0, 40, AGORA - (10 + i) * DIA); } }
+  montarFila();
+  quer("45 paused: the next episode is still there", "tt9000002", "tt9000002:1:8");
+  antesDe("45 paused: and before the older ones", "tt9000002", "tt9100000");
+  if (nFila != CONT_MAX) { falhas++; printf("FALHOU row of %d\n", nFila); }
+  if (naFila("tt9100044")[0]) { falhas++; printf("FALHOU the oldest paused one should give way\n"); }
+
+  // An account with more watched episodes than one read of the server used to keep, the newest one last.
+  { size_t cap = 3200 * 130, w = 1; int i; char *g = malloc(cap); strcpy(g, "[");
+    for (i = 0; i < 3100; i++)
+      w += (size_t)snprintf(g + w, cap - w, "%s{\"content_id\":\"tt92%05d\",\"content_type\":\"series\",\"season\":1,"
+                            "\"episode\":%d,\"watched_at\":%lld}", i ? "," : "", i / 20, i % 20 + 1,
+                            AGORA - 400 * DIA + i * 1000LL);
+    snprintf(g + w, cap - w, ",{\"content_id\":\"tt9000016\",\"content_type\":\"series\",\"season\":1,\"episode\":1,"
+             "\"watched_at\":%lld}]", AGORA - DIA);
+    contalib_ler_vistos(g); free(g); }
+  existe("tt9000016", 1, 2, AGORA - 4 * DIA);
+  montarFila();
+  quer("3101 watched episodes: first episode seen yesterday", "tt9000016", "tt9000016:1:2");
   printf(falhas ? "cwfinito: %d FALHA(S)\n" : "cwfinito: ok\n", falhas);
   return falhas != 0;
 }

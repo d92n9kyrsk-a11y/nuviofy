@@ -1074,17 +1074,23 @@ static const int LAT_ORDEM[MENU_N] = {
   MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_INICIO, MENU_FILMES, MENU_SERIES, MENU_BUSCAR,
   MENU_BIBLIOTECA, MENU_AJUSTES, MENU_AGENDA, MENU_PERFIL   // Casa (2026-12-22): R38, idem
 };
-static int tvOrd(int i) { return lat ? LAT_ORDEM[i] : TV_ORDEM[i]; }
+// Casa (2026-12-29): the same with Calendar, when it was asked for: under Library, not after Settings.
+static const int LAT_ORDEM_AG[MENU_N] = {
+  MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_INICIO, MENU_FILMES, MENU_SERIES, MENU_BUSCAR,
+  MENU_BIBLIOTECA, MENU_AGENDA, MENU_AJUSTES, MENU_PERFIL
+};
+static int tvOrd(int i) { return lat ? (ajustes_menu_agenda_casa() ? LAT_ORDEM_AG : LAT_ORDEM)[i] : TV_ORDEM[i]; }
 // Casa (2026-12-20): without the top bar the side panel is the only menu, so Profile (Opera's avatar in the bar) comes back
-// to it. Its "show in the menu" switch is hidden on these homes, so it is shown unconditionally; Calendar stays out,
-// as in the bar.
+// to it. Its "show in the menu" switch is hidden on these homes, so it is shown unconditionally; Calendar follows
+// its own switch, as in the bar.
 static int tvMostra(int d) {
   // Casa (2026-12-22): R38, Sport follows its own switch on every bar (the side panel shows the others unconditionally).
   if (d == MENU_SPORT) return mostra(d);
+  if (d == MENU_AGENDA && ajustes_menu_agenda_casa()) return 1;   // Casa (2026-12-29): asked for on a Nuviofy home
   if (ajustes_barra_essencial()) return mostra(d);   // Casa (2026-12-29): Calendar and Profile have no pill in the bar: they stay in the side panel
   if (lat && ajustes_nuv_sem_barra()) return d == MENU_PERFIL ? 1 : d == MENU_AGENDA ? 0 : mostra(d);
   // Casa (2026-12-23): Reddit RedVladimir. The side panel ignored the switches and always showed Discover and the TV guide,
-  // even turned off. It now follows them like the bar; Calendar and Profile stay on the bar only.
+  // even turned off. It now follows them like the bar; Profile stays on the bar only, Calendar comes when asked for (above).
   return (!lat || (d != MENU_AGENDA && d != MENU_PERFIL)) && mostra(d);
 }
 static const char *tvRotulo(int d) { return menu_rotulo(d); }
@@ -1750,19 +1756,20 @@ static int topoLista(int *ordem) {
     // Casa (2026-12-18): Opera, Debrid Stream's pill: search first, then the destinations, Settings as a gear
     // (the only way back to the settings). TV stays: the live channels have no other door.
     // Discover (Scout) too, after Home: it is reachable from nowhere else (review of 2026-12-18).
-    static const int OPE[] = { MENU_BUSCAR, MENU_INICIO, MENU_EXPLORAR, MENU_FILMES, MENU_SERIES, MENU_GUIA, MENU_SPORT, MENU_BIBLIOTECA, MENU_AJUSTES };   // Casa (2026-12-22): R38, Sport after TV
-    for (i = 0; i < (int)(sizeof OPE / sizeof OPE[0]); i++) if (mostra(OPE[i])) ordem[n++] = OPE[i];
+    static const int OPE[] = { MENU_BUSCAR, MENU_INICIO, MENU_EXPLORAR, MENU_FILMES, MENU_SERIES, MENU_GUIA, MENU_SPORT, MENU_BIBLIOTECA, MENU_AGENDA, MENU_AJUSTES };   // Casa (2026-12-22): R38, Sport after TV
+    // Casa (2026-12-29): Calendar only where it was asked for: Essenziale borrows this bar and keeps it in the side panel.
+    for (i = 0; i < (int)(sizeof OPE / sizeof OPE[0]); i++) if (OPE[i] == MENU_AGENDA ? ajustes_menu_agenda_casa() : mostra(OPE[i])) ordem[n++] = OPE[i];
     return n;
   }
   if (TOPO_NFX) {   // Casa (2026-12-29): search first, as there; the rest are the pages this app has
-    static const int NFX[] = { MENU_BUSCAR, MENU_INICIO, MENU_EXPLORAR, MENU_SERIES, MENU_FILMES, MENU_GUIA, MENU_SPORT, MENU_BIBLIOTECA, MENU_AJUSTES };
+    static const int NFX[] = { MENU_BUSCAR, MENU_INICIO, MENU_EXPLORAR, MENU_SERIES, MENU_FILMES, MENU_GUIA, MENU_SPORT, MENU_BIBLIOTECA, MENU_AGENDA, MENU_AJUSTES };
     for (i = 0; i < (int)(sizeof NFX / sizeof NFX[0]); i++) if (mostra(NFX[i])) ordem[n++] = NFX[i];
     return n;
   }
   if (ajustes_home_nuviofy()) {
     // Casa (2026-12-11): Discover (the Scout page) joins the top bar, right after Home.
     // Casa (2026-12-12): and so does TV, which from the top of the home could not be reached at all.
-    static const int NUV[] = { MENU_INICIO, MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_FILMES, MENU_SERIES, MENU_BUSCAR, MENU_AJUSTES };   // Casa (2026-12-22): R38, Sport after TV
+    static const int NUV[] = { MENU_INICIO, MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_FILMES, MENU_SERIES, MENU_AGENDA, MENU_BUSCAR, MENU_AJUSTES };   // Casa (2026-12-22): R38, Sport after TV
     for (i = 0; i < (int)(sizeof NUV / sizeof NUV[0]); i++) if (mostra(NUV[i])) ordem[n++] = NUV[i];
     return n;
   }

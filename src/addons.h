@@ -151,6 +151,9 @@ void addons_definir_origem_extra(OrigemExtra f, int (*ativa)(void));
 // Casa (2026-12-28): the sources of `f` are spare ones (Stream.reserva, streams.h): offered in the list and used by the
 // automatic choice only when nothing else plays. An empty answer from it never makes the search look incomplete.
 void addons_origem_extra_de_reserva(OrigemExtra f);
+// Casa (2026-12-29): `f` answers 0 only when it is sure the title is not there (-1 = failure), so its empty answer
+// does not make the search look incomplete and the list of the add-ons can still be cached.
+void addons_origem_extra_vazio_certo(OrigemExtra f);
 // Capture in the UI; query only its own state in the worker. 0 is a valid empty response; -1 is a failure,
 // cancellation or incomplete response.
 typedef struct Stream Stream;

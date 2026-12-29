@@ -448,9 +448,13 @@
   1,        // Casa (2026-12-29): tituloOriginalLocal: 1 = off
   1,        // Casa (2026-12-29): paginaDiretaLocal: 1 = off
   1,        // Casa (2026-12-29): barraEssencialLocal: 1 = off
+  1,        // Casa (2026-12-29): menuAgendaCasaLocal: 1 = off
+  1,        // Casa (2026-12-29): operaCheiaLocal: 1 = off
   0,        // Casa (2026-12-29): relogioTamLocal
   0,        // Casa (2026-12-29): relogioOpacLocal
   0,        // Casa (2026-12-29): fonteDensoLocal
   1,        // Casa (2026-12-29): fonteArquivoLocal
   0,        // Casa (2026-12-29): canaisFormaLocal
+  0, 0,     // Casa (2026-12-29): trailerDestaqueNewflixLocal, trailerCartazNewflixLocal: on
   0,        // Casa (2026-12-28): the films and series of the Xtream account: 0 = on (the real value is with the account)
+  0, 0, 0,  // Casa (2026-12-29): the optional codes of a Stalker account: actions

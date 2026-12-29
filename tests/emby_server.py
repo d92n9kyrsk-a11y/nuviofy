@@ -21,7 +21,7 @@ PASSWORD = "emby pässword"
 TOKEN = "embytoken0123456789abcdef0123456789"
 
 lock = threading.Lock()
-state = {"events": [], "unknown": []}
+state = {"events": [], "unknown": [], "lookups": []}
 
 
 def movie(i):
@@ -48,7 +48,34 @@ def episodes():
     return out
 
 
+# Titles found by public id. 1001/1002 also sit in the Movies library; 1003 is a
+# second copy of 1001 (4K library), with no TranscodingUrl and direct play refused
+# (a shared account without transcoding, DTS audio).
+PUBLIC = {"1001": {"Imdb": "tt0000101", "Tmdb": "501"}, "1003": {"IMDB": "tt0000101"},
+          "1002": {"Tmdb": "502"}, "2001": {"Imdb": "tt0000201", "Tmdb": "601"}}
+IGNORE_FILTER = "imdb.tt0000999"   # an old server that ignores the filter returns everything
+
+
+def lookup(q):
+    """Emby's AnyProviderIdEquals, one id only as on older servers."""
+    want = q["anyprovideridequals"][0]
+    prov, _, val = want.partition(".")
+    kind = q.get("includeitemtypes", [""])[0]
+    out = []
+    for i, ids in PUBLIC.items():
+        low = {k.lower(): v for k, v in ids.items()}
+        item = dict(SERIES if i == "2001" else movie(int(i) - 1000), Id=i, ProviderIds=ids)
+        if item["Type"] == kind and (want == IGNORE_FILTER or low.get(prov) == val):
+            out.append(item)
+    return out
+
+
 def media_source(item):
+    if item == "1003":
+        return {"Id": "mediasource_1003", "Container": "mkv", "Name": "Emby 4K", "Size": 60000000000,
+                "SupportsDirectPlay": False, "SupportsDirectStream": False, "SupportsTranscoding": False,
+                "MediaStreams": [{"Type": "Video", "Codec": "hevc", "Height": 2160, "VideoRange": "HDR"},
+                                 {"Type": "Audio", "Codec": "dts", "Channels": 6}]}
     return {"Id": "mediasource_%s" % item, "Container": "mkv", "Name": "Emby 1080p", "Size": 4000000000,
             "SupportsDirectPlay": True, "SupportsDirectStream": True, "SupportsTranscoding": True,
             "Path": "/srv/private/movie.mkv",
@@ -108,6 +135,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, state["events"])
                 if p == "/control/unknown":
                     return self.reply(200, state["unknown"])
+                if p == "/control/lookups":
+                    return self.reply(200, state["lookups"])
             return self.reply(404)
         if p == "/jf/emby/System/Info/Public":
             return self.reply(200, {"ServerName": "Actually Jellyfin", "Version": "10.10.3",
@@ -137,6 +166,12 @@ class Handler(BaseHTTPRequestHandler):
                 {"Name": "Shows", "Id": LIB_SHOWS, "CollectionType": "tvshows"},
                 {"Name": "Music", "Id": "33", "CollectionType": "music"}]})
         if p == base + "/Items" and method == "GET":
+            if "anyprovideridequals" in q:
+                with lock:
+                    state["lookups"].append(q["anyprovideridequals"][0])
+                if q.get("recursive", [""])[0] != "true" or "ProviderIds" not in q.get("fields", [""])[0]:
+                    return self.reply(400)
+                return self.reply(200, {"Items": lookup(q), "TotalRecordCount": 0})
             parent = q.get("parentid", [""])[0]
             items = [movie(1), movie(2)] if parent == LIB_MOVIES else [SERIES] if parent == LIB_SHOWS else []
             start = int(q.get("startindex", ["0"])[0])
@@ -154,7 +189,12 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/Shows/2001/Episodes" and method == "GET":
             if q.get("userid", [""])[0] != USER_ID:
                 return self.reply(400)
-            return self.reply(200, {"Items": episodes(), "TotalRecordCount": 4})
+            season = q.get("season", [""])[0]
+            eps = [e for e in episodes() if not season or str(e["ParentIndexNumber"]) == season]
+            if season:
+                eps.append({"Name": "No file", "Id": "3099", "Type": "Episode", "ParentIndexNumber": int(season),
+                            "IndexNumber": 9, "LocationType": "Virtual"})
+            return self.reply(200, {"Items": eps, "TotalRecordCount": len(eps)})
         m = re.fullmatch(r"/Items/(\d+)/PlaybackInfo", p)
         if m and method == "POST":
             b = self.body()

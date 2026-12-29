@@ -7,6 +7,7 @@
 #include "player.h"
 #include "plex.h"
 #include "rede.h"
+#include "tituloficha.h"
 #include "xtreamvod.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -17,13 +18,13 @@
 // ends when it does.
 #define XV_PRAZO_MS 6000
 
-// TMDB id, year and names of a title, asked once. The last ones are kept: the next episode is the same series.
-typedef struct { char id[24]; int serie; long tmdb; int ano; char t[2][160]; } Ficha;
+// The last ones are kept: the next episode is the same series (tituloficha.h).
+typedef TituloFicha Ficha;
 static Ficha fichas[16];
 static int nFicha;
 static pthread_mutex_t fichaTrava = PTHREAD_MUTEX_INITIALIZER;
 
-static int ficha(const char *imdb, long tmdb, int serie, Ficha *o) {
+int titulo_ficha(const char *imdb, long tmdb, int serie, Ficha *o) {
   char url[320], *corpo;
   const char *chave = desc_chave_tmdb_reserva(), *p, *f;
   char base[24], data[16] = "";
@@ -72,7 +73,7 @@ static int buscar(const XvConta *contas, int nc, uint64_t sessao, const char *id
   p.serie = tipo[0] == 's';
   if (nc < 1 || !px_id_titulo(id, imdb, &p.tmdb, &p.temp, &p.ep)) return 0;
   if (p.serie && p.ep < 1) return 0;
-  if (ficha(imdb, p.tmdb, p.serie, &fi)) {
+  if (titulo_ficha(imdb, p.tmdb, p.serie, &fi)) {
     p.tmdb = fi.tmdb; p.ano = fi.ano;
     for (int i = 0; i < 2; i++) if (fi.t[i][0]) memcpy(p.titulos[p.nt++], fi.t[i], sizeof fi.t[i]);
   }

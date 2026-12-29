@@ -150,6 +150,27 @@ int jf_ler_playbackinfo(const JfConta *c, const char *itemLimpo, const char *cor
 int jf_perfil_dispositivo(JfBackend b, char *json, size_t tam);
 int jf_playbackinfo(const JfConta *c, RedeJob *job, const char *itemId,
                     JfBackend b, JfPlayback *out);
+
+// ---- a regular catalogue title ("tt...", "tmdb:...") looked up on the server
+// Without this, a server only gives sources to the titles of its own Home rows.
+#define JF_TITULOS_MAX 10
+#define JF_CASADOS_MAX 4     // the same film in more libraries (1080p, 4K)
+typedef struct {
+  int  serie;
+  char imdb[16];             // "" when unknown
+  int  imdbVisto;            // Emby was already asked for it: only the TMDB id is left
+  long tmdb;                 // 0 when unknown
+  int  temp, ep;             // series only
+  int  nt;
+  char titulos[JF_TITULOS_MAX][160];   // names to search for (Jellyfin has no search by id)
+} JfTitulo;
+// Items (movie or series) whose ProviderIds are the title's. Emby is asked by
+// id; Jellyfin has no such filter, so it is asked by name and every answer is
+// checked by id. How many, or JF_ERR_*.
+int jf_procurar(const JfConta *c, RedeJob *job, const JfTitulo *t, char ids[][JFID_ITEM + 1], int max);
+// Item of one episode. 1 found, 0 the server does not have it, or JF_ERR_*.
+int jf_achar_episodio(const JfConta *c, RedeJob *job, const char *serieId, int temp, int ep,
+                      char id[JFID_ITEM + 1]);
 // evento: JF_REL_*; positions in seconds, converted to int64 ticks inside.
 enum { JF_REL_INICIO = 0, JF_REL_PROGRESSO, JF_REL_PAUSA, JF_REL_RETOMA, JF_REL_FIM };
 int jf_reportar(const JfConta *c, RedeJob *job, int evento,
@@ -216,6 +237,15 @@ enum { JF_FONTES_NADA = 0, JF_FONTES_PENDENTE, JF_FONTES_PRONTO, JF_FONTES_FALHO
 int  jellyfin_fontes_pedir(const char *alvo);
 int  jellyfin_fontes_colher(const char *alvo, Stream **lista, int *n);
 
+// Sources for a REGULAR catalogue title, on addons.c's extra-source thread
+// (mediaaddons.c). BLOCKS. `completar` (may be NULL) is asked once, only if
+// needed, for what is missing in the title: the other id and its names.
+// Returns how many sources (malloc'd list), 0 when the server does not have the
+// title, -1 on failure or cancellation. The preparation is the same query on a
+// captured account, for the next episode: it never evicts a check-in session.
+typedef void (*JfCompletar)(JfTitulo *t, void *u);
+typedef struct JfPreparo JfPreparo;
+
 // Playback check-ins, called by the player on the UI thread with the URL it is
 // playing. Unknown URLs are ignored (addon sources never match). Progress is
 // sent every 10 s while playing and immediately on pause/resume; stop ends the
@@ -258,5 +288,17 @@ int  jellyfin_relatorios_pendentes(void);
   void P##_reproducao_fim(const char *url, double posSeg, double durSeg);                \
   int P##_relatorios_pendentes(void);
 JF_EMBY_DECL(emby)
+
+#define JF_CASAMENTO_DECL(P)                                                             \
+  int P##_consultar(const JfTitulo *t, JfCompletar completar, void *u,                   \
+                    int (*cancelado)(void *), void *ctx, Stream **saida);                \
+  JfPreparo *P##_preparo_capturar(void);                                                 \
+  int P##_preparo_atual(const JfPreparo *p);                                             \
+  int P##_preparo_consultar(const JfPreparo *p, const JfTitulo *t, JfCompletar completar, \
+                            void *u, int (*cancelado)(void *), void *ctx, Stream **saida);
+JF_CASAMENTO_DECL(jellyfin)
+JF_CASAMENTO_DECL(emby)
+void jf_preparo_liberar(JfPreparo *p);
+void mediaservidores_ligar_aos_addons(void);   // mediaaddons.c: registers both with addons.c
 
 #endif

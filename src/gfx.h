@@ -369,6 +369,8 @@ void gfx_recorte(float x, float y, float w, float h);
 // Casa (2026-12-29): a picture that fills `r` (cut in the middle where the shape differs), with round corners and at its full
 // light: a GFX_CARD at rest is at 80% of it, and with focus it has a reflection. `aspecto` = tex_aspecto of the picture.
 void gfx_arte_plena(GfxRect r, GLuint tex, float aspecto, float raio, float alfa);
+// Casa (2026-12-29): a picture (cover) whose left and right edges fade into what is underneath, over `borda` of its width.
+void gfx_arte_solta(GfxRect r, GLuint tex, float aspecto, float raio, float borda, float a);
 
 // --- ICONS ------------------------------------------------------------------
 //
@@ -483,6 +485,9 @@ extern int    gfx_n_rect;   // chamadas de gfx_rect
 extern int    gfx_furo_reto;
 extern GfxRect gfx_furo_ret;
 extern int    gfx_barras_rect, gfx_barras_outros;
+// Casa (2026-12-29): 1 = this frame draws exactly what the one before it drew: the video hole, its black bars, text and
+// plain colours (a subtitle that stays), with no glass, picture, clip or animation. Once per frame, after the drawing.
+int gfx_quadro_igual(void);
 extern int    gfx_n_prog;   // trocas de programa GL (glUseProgram)
 extern int    gfx_n_bind;   // trocas de textura (glBindTexture)
 extern double gfx_ms_rect;  // ms de CPU dentro de gfx_rect

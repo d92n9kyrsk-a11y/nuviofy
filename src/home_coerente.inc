@@ -33,11 +33,16 @@ static int heroCompactoTelefone(void);
 static int hcPrima(void) { return ajustes_hero_scorri() == AJ_SCORRI_PRIMA; }
 static int hcFoco(void) { return ajustes_cartaz_foco(); }   // AJ_FOCO_*: what the card in focus does
 static int hcEssencial(void) { return ajustes_home_layout() == HOME_LAYOUT_DINAMICA; }
+// Casa (2026-12-29): the cover is the whole screen: always on Essential, on Opera when asked (AJ_OPERA_CHEIA). Only the cover:
+// from the first row down nothing changes.
+static int hcTela(void) { return hcEssencial() || ajustes_opera_cheia(); }
 static int hcAtiva(void) { return ajustes_hero_coerente() && !homeRetratoTelefone() && !heroCompactoTelefone(); }
 // Essential takes this home's rows, sizes and keys from Nuviofy, and leaves its own (homeDin) for the phone and the highlight off.
 static int homeNuv(void) { return ajustes_home_nuviofy() || hcAtiva(); }
 static int homeDin(void) { return hcEssencial() && !hcAtiva(); }
 static float hcSobe(void) { return ajustes_nuv_sem_barra() ? HC_SOBE : 0.0f; }
+// The same, for a row at `cv`: a whole-screen cover is as tall with the bar or without, so on it the first row does not rise.
+static float hcSobeFila(float cv) { return hcSobe() * (hcTela() ? 1.0f - cv : 1.0f); }
 
 // THE CLOCK (hcPasso, home_coerente_passo.inc). What is on screen is photographed when the destination changes, and everything
 // (card, rows, copy) runs from there on the same HC_MS, so a quick key never queues a movement nor jumps.
@@ -60,13 +65,13 @@ static float hcCurva(float t) { return t >= 1.0f ? 1.0f : 1.0f - powf(1.0f - t, 
 static float hcFuga(void) {
   float d;
   if (!hcPrima() || !hcPronto) return 0.0f;
-  d = hcY0 * gfx_escala_tela_txt() - (hcMix(HC_LINHA, HC_LINHA_CAPA, hcVal.cv) - hcSobe());
+  d = hcY0 * gfx_escala_tela_txt() - (hcMix(HC_LINHA, HC_LINHA_CAPA, hcVal.cv) - hcSobeFila(hcVal.cv));
   return d < 0.0f ? d : 0.0f;
 }
 // The highlight's card in real px. On the cover it is the layout's own; low it is the same for all.
 static GfxRect hcRet(void) {
   const float cv = hcVal.cv, y = HC_Y - hcSobe();
   GfxRect a = { HC_X, y, HC_W, HC_H }, b = { HC_X, y, ajustes_home_opera() ? HC_W : HC_NUV_W, HC_H_CAPA };
-  if (hcEssencial()) b = (GfxRect){ 0, 0, 1920, 1080 };
+  if (hcTela()) b = (GfxRect){ 0, 0, 1920, 1080 };
   return (GfxRect){ hcMix(a.x, b.x, cv), hcMix(a.y, b.y, cv) + hcFuga(), hcMix(a.w, b.w, cv), hcMix(a.h, b.h, cv) };
 }

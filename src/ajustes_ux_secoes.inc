@@ -194,7 +194,7 @@ static int ajCenaSecao(int op) {
     case AJ_MENU_TOPO: case AJ_RAIL_MODERNA: case AJ_RAIL: case AJ_MENU_EXPLORAR: case AJ_MENU_GUIA: case AJ_MENU_AGENDA:
     case AJ_MENU_PERFIL: case AJ_RAIL_BLUR: case AJ_DESCOBRIR: case AJ_MIC_BUSCA:
     case AJ_BARRA_TOPO:   // Casa (2026-12-20)
-    case AJ_BARRA_ESSENCIAL:   // Casa (2026-12-29)
+    case AJ_BARRA_ESSENCIAL: case AJ_MENU_AGENDA_CASA:   // Casa (2026-12-29)
     case AJ_MENU_SPORT:   // Casa (2026-12-22): R38
     case AJ_MENU_FILMES: case AJ_MENU_SERIES: case AJ_MENU_BIBLIOTECA:   // Casa (2026-12-24)
       return AJC_HOME_BARRA;
@@ -213,6 +213,7 @@ static int ajCenaSecao(int op) {
     case AJ_CANAIS_HOME: case AJ_CANAIS_FORMA: case AJ_CANAL_TV: return AJC_HOME_FILEIRAS;   // Casa (2026-12-22)
     case AJ_POPULARES: return AJC_HOME_FILEIRAS;   // Casa (2026-12-22)
     case AJ_HERO_PARADO: return AJC_HOME_ESTILO;   // Casa (2026-12-17)
+    case AJ_OPERA_CHEIA: return AJC_HOME_ESTILO;   // Casa (2026-12-29)
     case AJ_CARTAZ_TAM: return AJC_HOME_ESTILO;    // Casa (2026-12-17)
     case AJ_TITULOS_CARTAZ: return AJC_HOME_ESTILO; // Casa (2026-12-18)
     case AJ_NT_IMDB: case AJ_NT_TOMATES: case AJ_NT_AUDIENCIA: case AJ_NT_META: case AJ_NT_METAUSER:
@@ -241,6 +242,7 @@ static int ajCenaSecao(int op) {
     case AJ_POSTER_CHAVE: case AJ_POSTER_MODELO: case AJ_POSTER_TESTAR:
     case AJ_FANART_CHAVE:
       return AJC_CAR_ORIGEM;
+    case AJ_HERO_TRAILER_NFX: case AJ_FOCO_TRAILER_NFX:
     case AJ_HERO_TRAILER: case AJ_FOCO_TRAILER: case AJ_OK_TRAILER: case AJ_DET_TRAILER_AUTO: case AJ_DET_TRAILER: return AJC_TRL_ONDE;
     case AJ_HERO_TRAILER_SOM: case AJ_DET_TRAILER_SOM: case AJ_TRAILER_FONTE: case AJ_HERO_TRAILER_ESPERA:
     case AJ_TRAILER_QUAL: case AJ_TRAILER_ASPECTO: case AJ_TRAILER_ZOOM_TPK: case AJ_LOGO_TRAILER:  case AJ_TRAILER_AUDIO:
@@ -274,6 +276,7 @@ static int ajCenaSecao(int op) {
     case AJ_XTREAM_SERVIDOR: case AJ_XTREAM_USUARIO: case AJ_XTREAM_SENHA: case AJ_XTREAM_CONTA:
     case AJ_GUIA_FONTE: case AJ_GUIA_RECARREGAR: case AJ_M3U_URL: case AJ_M3U_EPG: case AJ_M3U_LIMPAR: case AJ_IPTV_ARQUIVO:
     case AJ_XTREAM_CONEXOES: case AJ_XTREAM_VOD: case AJ_XTREAM_LIMPAR: case AJ_STALKER_PORTAL: case AJ_STALKER_MAC: case AJ_STALKER_LIMPAR: case AJ_EPG_PAIS:
+    case AJ_STALKER_DEVICE: case AJ_STALKER_DEVICE2: case AJ_STALKER_SERIAL:
     case AJ_URL_LISTA: case AJ_URL_M3U_ADD: case AJ_URL_XMLTV_ADD: case AJ_URL_REM:
       return AJC_TV_PROVEDOR;
     case AJ_LIVETV_DIAG: case AJ_LIVETV_RES: case AJ_LIVETV_ESPERA: case AJ_LIVETV_FORMATO: case AJ_LIVETV_MODO:
@@ -728,7 +731,7 @@ static void ajcCarOrigem(int A) {
 // --- TRAILERS ------------------------------------------------------------------------
 // Onde toca: destaque, cartaz em foco e pagina do titulo, cada um ligado ou nao.
 static void ajcTrlOnde(int A) {
-  static const int OP[3] = { AJ_HERO_TRAILER, AJ_FOCO_TRAILER, AJ_DET_TRAILER_AUTO };
+  const int nfx = ajustes_home_newflix(), OP[3] = { nfx ? AJ_HERO_TRAILER_NFX : AJ_HERO_TRAILER, nfx ? AJ_FOCO_TRAILER_NFX : AJ_FOCO_TRAILER, AJ_DET_TRAILER_AUTO };
   int i, k;
   ajCenaArte(ajArte(AJA_FUNDO, A), (GfxRect){ ajc.x, ajc.y, 640 * ajc.s, ajc.h }, 22, 0.75f);
   for (i = 0; i < 3; i++) {
@@ -1044,7 +1047,7 @@ static void ajcTvProvedor(int A) {
   static const int XT[4] = { AJ_XTREAM_SERVIDOR, AJ_XTREAM_USUARIO, AJ_XTREAM_SENHA, AJ_XTREAM_CONTA };
   static const int ST[2] = { AJ_STALKER_PORTAL, AJ_STALKER_MAC };
   static const char *const ICX[4] = { "aj_server", "aj_user-round", "aj_key-round", "aj_circle-check" };
-  int stalker = ajc.op == AJ_STALKER_PORTAL || ajc.op == AJ_STALKER_MAC || ajc.op == AJ_STALKER_LIMPAR, i;
+  int stalker = ajc.op == AJ_STALKER_PORTAL || ajc.op == AJ_STALKER_MAC || ajc.op == AJ_STALKER_LIMPAR || ajStalkerCodigo(ajc.op), i;
   ajCenaArte(ajArte(AJA_FUNDO, A), (GfxRect){ ajc.x, ajc.y, 640 * ajc.s, ajc.h }, 22, 0.66f);
   CVID(36, 28, 320, 304, 24);
   { float w1 = ajcTxt("Xtream", 12, 1, 0, 0, 0, 0) + 28, w2 = ajcTxt("Stalker", 12, 1, 0, 0, 0, 0) + 28;

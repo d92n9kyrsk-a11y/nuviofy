@@ -159,6 +159,8 @@ void extras_hero_trailer_pedir(const char *imdb, int serie, long tmdbId) {
   (void)imdb; (void)serie; (void)tmdbId;
   sourceRequests++;
 }
+// Casa (2026-12-29): name and year for the search without TMDB; the bench has its own list.
+void extras_hero_trailer_dica(const char *imdb, const char *titulo, const char *meta) { (void)imdb; (void)titulo; (void)meta; }
 int extras_hero_trailer_obter(const char *imdb, char *dst, unsigned cap) {
   (void)imdb;
   if (!youtubeReady || !dst || cap < 12) return 0;

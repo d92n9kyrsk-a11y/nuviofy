@@ -47,13 +47,15 @@ int  stalker_configurado(void);
 // layer to READ the current MAC in clear just to rewrite it when changing the address.
 // `mac` in the format 00:1a:79:xx:xx:xx.
 //
-// Any of the three drops the in-memory session: the token and the channel table belong to the
+// Any of them drops the in-memory session: the token and the channel table belong to the
 // record that produced them.
 int stalker_definir_portal(const char *portal);
 int stalker_conta_definir(const char *portal,const char *mac);
 void stalker_definir_mac(const char *mac);
-// Optional: most portals do not check, and those that do ask for exactly these two fields.
-void stalker_definir_aparelho(const char *deviceId, const char *serial);
+// Casa (2026-12-29): optional codes of the box. Most portals look only at the MAC; those that check the box too want
+// these in get_profile (`device_id`, `device_id2`, `sn`). Credentials, like the MAC. Empty erases. 0 = refused or not saved.
+typedef enum { STALKER_DEVICE, STALKER_DEVICE2, STALKER_SERIAL } StalkerCodigo;
+int stalker_definir_codigo(StalkerCodigo qual, const char *valor);
 
 // Erases the configuration of this profile and the in-memory session. Called on logout and
 // on profile change, like debrid_esquecer().
@@ -64,6 +66,8 @@ void stalker_esquecer(void);
 // valid until the next call.
 const char *stalker_portal_curto(void);
 const char *stalker_mac_mascarado(void);
+// "••••••C41D", or "" when there is none.
+const char *stalker_codigo_mascarado(StalkerCodigo qual);
 
 // ----------------------------------------------------------------- canais
 

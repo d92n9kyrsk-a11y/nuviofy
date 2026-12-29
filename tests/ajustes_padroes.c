@@ -387,6 +387,20 @@ int main(void) {
     valor[AJ_FOCO_TRAILER] = AJ_TRAILER_CARTAZ_CARD; assert(!inativa(AJ_OK_TRAILER));
     valor[AJ_OK_TRAILER] = 0; assert(ajustes_ok_trailer());
     valor[AJ_OK_TRAILER] = 1; valor[AJ_FOCO_TRAILER] = era; }
+  // Casa (2026-12-29): the trailers of Newflix: on by default whatever the other homes and the account say, and never touching theirs.
+  { const int era = valor[AJ_HOME_LAYOUT], eraH = valor[AJ_HERO_TRAILER], eraC = valor[AJ_FOCO_TRAILER];
+    assert(somenteDesteAparelho(AJ_HERO_TRAILER_NFX) && !strcmp(CHAVE[AJ_HERO_TRAILER_NFX], "trailerDestaqueNewflixLocal"));
+    assert(somenteDesteAparelho(AJ_FOCO_TRAILER_NFX) && !strcmp(CHAVE[AJ_FOCO_TRAILER_NFX], "trailerCartazNewflixLocal"));
+    assert(!ajOpcaoDisponivel(AJ_HERO_TRAILER_NFX) && ajOpcaoDisponivel(AJ_HERO_TRAILER));
+    valor[AJ_HERO_TRAILER] = 1; valor[AJ_FOCO_TRAILER] = AJ_TRAILER_CARTAZ_DESLIGADO;
+    assert(!ajustes_trailer_hero() && !ajustes_trailer_cartaz());
+    valor[AJ_HOME_LAYOUT] = 6;
+    assert(ajustes_home_newflix() && ajustes_trailer_hero() && ajustes_trailer_cartaz() == AJ_TRAILER_CARTAZ_CARD);
+    assert(ajOpcaoDisponivel(AJ_HERO_TRAILER_NFX) && ajOpcaoDisponivel(AJ_FOCO_TRAILER_NFX) && !ajOpcaoDisponivel(AJ_HERO_TRAILER) && !ajOpcaoDisponivel(AJ_FOCO_TRAILER));
+    valor[AJ_HERO_TRAILER_NFX] = valor[AJ_FOCO_TRAILER_NFX] = 1;
+    assert(!ajustes_trailer_hero() && !ajustes_trailer_cartaz());
+    valor[AJ_HERO_TRAILER_NFX] = valor[AJ_FOCO_TRAILER_NFX] = 0;
+    valor[AJ_HOME_LAYOUT] = era; valor[AJ_HERO_TRAILER] = eraH; valor[AJ_FOCO_TRAILER] = eraC; }
   // Casa (2026-12-27): R85, the date in the clock pill: off by default, of this TV, and nothing without the clock.
   assert(!ajustes_relogio_data() && somenteDesteAparelho(AJ_RELOGIO_DATA) && !strcmp(CHAVE[AJ_RELOGIO_DATA], "relogioDataLocal"));
   { int era = valor[AJ_RELOGIO];
@@ -427,6 +441,27 @@ int main(void) {
     assert(!ajustes_barra_essencial() && ajustes_barra_opera() && !ajOpcaoDisponivel(AJ_BARRA_ESSENCIAL) && ajOpcaoDisponivel(AJ_BARRA_TOPO));
     valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_NUVIOFY; assert(!ajustes_barra_opera() && ajustes_barra_casa());
     valor[AJ_BARRA_ESSENCIAL] = 1; valor[AJ_HOME_LAYOUT] = era; }
+  // Casa (2026-12-29): Reddit elking81, Calendar in the menu of the Nuviofy homes: its own switch, off by default, this TV's; every home shows one of the two.
+  assert(!lig(AJ_MENU_AGENDA_CASA) && somenteDesteAparelho(AJ_MENU_AGENDA_CASA) && !strcmp(CHAVE[AJ_MENU_AGENDA_CASA], "menuAgendaCasaLocal"));
+  { static const int H[] = { HOME_LAYOUT_NUVIOFY, HOME_LAYOUT_OPERA, HOME_LAYOUT_NEWFLIX, HOME_LAYOUT_DINAMICA };
+    int era = valor[AJ_HOME_LAYOUT], it[JT_MAX], n, k, q;
+    for (q = 0; q < 4; q++) {
+      valor[AJ_HOME_LAYOUT] = H[q];
+      for (n = ajListaItens(AJ_MENU_ITENS, it), k = 0; k < n && it[k] != AJ_MENU_AGENDA && it[k] != AJ_MENU_AGENDA_CASA; k++) { }
+      assert(k < n && it[k] == (q < 3 ? AJ_MENU_AGENDA_CASA : AJ_MENU_AGENDA) && !strcmp(jtRotulo(it[k]), "Agenda"));
+      assert(ajustes_menu_agenda() == (q == 3) && !ajustes_menu_agenda_casa());
+    }
+    valor[AJ_HOME_LAYOUT] = era; }
+  // Casa (2026-12-29): the cover of Opera on the whole screen: off by default, this TV's, a row of Opera only, greyed without the highlight.
+  assert(!lig(AJ_OPERA_CHEIA) && somenteDesteAparelho(AJ_OPERA_CHEIA) && !strcmp(CHAVE[AJ_OPERA_CHEIA], "operaCheiaLocal"));
+  { int era = valor[AJ_HOME_LAYOUT], eraH = valor[AJ_HERO];
+    valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_OPERA; valor[AJ_HERO] = 0;
+    assert(!ajustes_opera_cheia() && ajOpcaoDisponivel(AJ_OPERA_CHEIA) && !inativa(AJ_OPERA_CHEIA));
+    valor[AJ_OPERA_CHEIA] = 0; assert(ajustes_opera_cheia());
+    valor[AJ_HERO] = 1; assert(inativa(AJ_OPERA_CHEIA) && uxRequisito(AJ_OPERA_CHEIA) == AJ_HERO); valor[AJ_HERO] = eraH;
+    valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_NUVIOFY; assert(!ajustes_opera_cheia() && !ajOpcaoDisponivel(AJ_OPERA_CHEIA));
+    valor[AJ_HOME_LAYOUT] = HOME_LAYOUT_DINAMICA; assert(!ajustes_opera_cheia() && !ajOpcaoDisponivel(AJ_OPERA_CHEIA));
+    valor[AJ_OPERA_CHEIA] = 1; valor[AJ_HOME_LAYOUT] = era; }
   // Casa (2026-12-26): a Bubble that never blurs: the two rows about the blur are greyed and say why, the opacity is not.
   assert(inativa(AJ_VIDRO_FOSCO) && inativa(AJ_VIDRO_QUALIDADE) && !inativa(AJ_VIDRO_OPAC) && !inativa(AJ_VIDRO_CONTORNO));
   assert(uxRequisito(AJ_VIDRO_FOSCO) == AJ_VIDRO_BOLHA && uxRequisito(AJ_VIDRO_QUALIDADE) == AJ_VIDRO_BOLHA);

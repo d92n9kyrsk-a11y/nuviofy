@@ -55,10 +55,11 @@ static int uxRequisito(int op) {
   if (ajustes_fonte_prioridade() == 3 &&
       (op == AJ_FONTE_AUTO || op == AJ_FONTE_GRUPO || op == AJ_FONTE_GRUPO_SESSOES || op == AJ_LINK_REUSAR || op == AJ_LINK_PRAZO)) return AJ_FONTE_PRIORIDADE;
   switch (op) {
-    case AJ_HERO_NOTAS: case AJ_HERO_ANO: case AJ_HERO_DURACAO: case AJ_HERO_PASTA_DETALHES: case AJ_HERO_TAMANHO: case AJ_HERO_TRAILER: return AJ_HERO;
+    case AJ_HERO_NOTAS: case AJ_HERO_ANO: case AJ_HERO_DURACAO: case AJ_HERO_PASTA_DETALHES: case AJ_HERO_TAMANHO: case AJ_HERO_TRAILER: case AJ_HERO_TRAILER_NFX: return AJ_HERO;
     case AJ_HERO_SINOPSE: return !ajustes_hero_ligado() ? AJ_HERO : AJ_HERO_ESTILO;
     case AJ_HERO_TRANSICAO: return !ajustes_hero_ligado() ? AJ_HERO : ajustes_home_opera() || !ajustes_home_nuviofy() ? AJ_HOME_LAYOUT : AJ_HERO_ESTILO;
     case AJ_HERO_PARADO: return !ajustes_hero_ligado() ? AJ_HERO : AJ_HERO_SCORRI;
+    case AJ_OPERA_CHEIA: return AJ_HERO;   // Casa (2026-12-29)
     case AJ_VIDRO_QUALIDADE: return vidroDesligado() ? AJ_VIDRO : vidroBolha() ? AJ_VIDRO_BOLHA : AJ_VIDRO_FOSCO;   // Casa (2026-12-26): + Bubble
     case AJ_VIDRO_FOSCO: return vidroDesligado() ? AJ_VIDRO : AJ_VIDRO_BOLHA;   // Casa (2026-12-27): it is the glass of the Bubble that decides, not the style
     case AJ_LARGURA_DP: return AJ_CARTAZ_TAM;
@@ -109,14 +110,14 @@ static int uxRequisito(int op) {
     case AJ_CW_VISUAL:
     case AJ_HERO_CW: return casaNuv() ? AJ_CW_LIGADO : ajustes_home_layout() == HOME_LAYOUT_DINAMICA ? AJ_HERO : AJ_HOME_LAYOUT;
     case AJ_HERO_CATALOGOS: return AJ_HERO;
-    case AJ_OK_TRAILER: return AJ_FOCO_TRAILER;   // Casa (2026-12-27)
-    case AJ_HERO_TRAILER_ESPERA: return !ajustes_hero_ligado() ? AJ_HERO : AJ_HERO_TRAILER;
+    case AJ_OK_TRAILER: return ajustes_home_newflix() ? AJ_FOCO_TRAILER_NFX : AJ_FOCO_TRAILER;   // Casa (2026-12-27)
+    case AJ_HERO_TRAILER_ESPERA: return !ajustes_hero_ligado() ? AJ_HERO : ajustes_home_newflix() ? AJ_HERO_TRAILER_NFX : AJ_HERO_TRAILER;
     // #509: um ajuste de som para todo trailer; ativo sempre que algum trailer
     // automatico pode tocar. Sem nenhum, o OK leva ao trailer do destaque.
     case AJ_HERO_TRAILER_SOM:
-      if (lig(AJ_HERO_TRAILER) && !ajustes_hero_ligado() && valor[AJ_FOCO_TRAILER] == AJ_TRAILER_CARTAZ_DESLIGADO && !lig(AJ_DET_TRAILER_AUTO)) return AJ_HERO;   // Casa (2026-12-26)
-      return (lig(AJ_HERO_TRAILER) || valor[AJ_FOCO_TRAILER] != AJ_TRAILER_CARTAZ_DESLIGADO ||
-              lig(AJ_DET_TRAILER_AUTO)) ? -1 : AJ_HERO_TRAILER;
+      if (trlHero() && !ajustes_hero_ligado() && !trlCartaz() && !lig(AJ_DET_TRAILER_AUTO)) return AJ_HERO;   // Casa (2026-12-26)
+      return (trlHero() || trlCartaz() ||
+              lig(AJ_DET_TRAILER_AUTO)) ? -1 : ajustes_home_newflix() ? AJ_HERO_TRAILER_NFX : AJ_HERO_TRAILER;
     // Casa (2026-12-27): on Opera the choice that never opens a card comes first, then the layout, which opens it at once.
     case AJ_EXPANDIR_ATRASO: return ajustes_hero_coerente() && (!ajustes_home_opera() || ajustes_cartaz_foco() == AJ_FOCO_CRESCE) ? AJ_CARTAZ_FOCO : ajustes_home_opera() ? AJ_HOME_LAYOUT : AJ_EXPANDIR;
     case AJ_EXPANDIR_ZOOM: return ajustes_hero_coerente() ? AJ_CARTAZ_FOCO : AJ_EXPANDIR;   // Casa (2026-12-19)
@@ -267,6 +268,11 @@ static void ajIptvSalvar(void) {
   ajIptvEspelhar();
   ok=tipo==IPTV_XTREAM?xtream_conta_definir(iptvForm.servidor,iptvForm.usuario,iptvForm.senha):
      tipo==IPTV_M3U?(caminho[0]?m3u_arquivo_adotar(caminho,iptvForm.epg):m3u_conta_definir(iptvForm.url,iptvForm.epg)):stalker_conta_definir(iptvForm.servidor,iptvForm.mac);
+  if(ok && tipo==IPTV_STALKER) {   // Casa (2026-12-29): the optional codes
+    if(iptvForm.device[0])ok=stalker_definir_codigo(STALKER_DEVICE,iptvForm.device);
+    if(ok && iptvForm.device2[0])ok=stalker_definir_codigo(STALKER_DEVICE2,iptvForm.device2);
+    if(ok && iptvForm.serial[0])ok=stalker_definir_codigo(STALKER_SERIAL,iptvForm.serial);
+  }
   if(ok && iptvForm.nome[0])ok=iptv_conta_renomear(iptvForm.nome);
   if(ok && !iptvForm.ativa)ok=iptv_conta_ativar(0);
   if(!ok) {

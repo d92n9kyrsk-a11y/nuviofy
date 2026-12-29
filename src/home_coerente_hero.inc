@@ -11,6 +11,7 @@ typedef struct {
   int pct, pctEspera;        // the green thumb: its value, or room kept for it
   const char *selo;
   float copia;               // light of facts and plot
+  float luzTrama;            // of the plot alone, while it comes in (heroTrama)
 } HcCopia;
 
 // What is remembered of each picture: its dark colour, eased so it never flips, and how far it has come in.
@@ -44,7 +45,7 @@ static GfxRect hcRetImg(GfxRect v) {
   const float w = hcMix(fminf(ANC(hcMix(1010.0f, 1130.0f, hcVal.nu)), v.w), v.w, hcVal.cv);
   return (GfxRect){ v.x + v.w - w, v.y, w, v.h };
 }
-static float hcRaio(void) { return ANC(HC_RAIO) * (hcEssencial() ? 1.0f - hcVal.cv : 1.0f); }
+static float hcRaio(void) { return ANC(HC_RAIO) * (hcTela() ? 1.0f - hcVal.cv : 1.0f); }
 
 // The veil that joins picture and colour, on the left 44% of the picture: 65% of the colour at 16% of its width, none past 44%.
 static void hcVeu(GfxRect v, GfxRect im, const float rgb[3], float a) {
@@ -92,10 +93,10 @@ static void hcArte(GfxRect v, const CatItem *item, const char *arte, int poster,
 // y of a line, from its place in the low card and on the cover (which is measured from the cover's foot, so Essential's taller
 // one keeps the same block).
 static float hcY(GfxRect v, float baixa, float capa) {
-  return v.y + ANC(hcMix(baixa, capa + (hcEssencial() ? HC_PE_ESS : 0.0f), hcVal.cv));
+  return v.y + ANC(hcMix(baixa, capa + (hcTela() ? HC_PE_ESS : 0.0f), hcVal.cv));
 }
-static float hcBotoesY(void) { return hcEssencial() ? 654.0f : 644.0f; }
-static float hcX(GfxRect v) { return v.x + ANC(hcEssencial() ? hcMix(HC_PAD, 96.0f, hcVal.cv) : HC_PAD); }
+static float hcBotoesY(void) { return hcTela() ? 654.0f : 644.0f; }
+static float hcX(GfxRect v) { return v.x + ANC(hcTela() ? hcMix(HC_PAD, 96.0f, hcVal.cv) : HC_PAD); }
 
 // The facts: [thumb 68%] · [when, or S1 E5 and its name] · year · genre · length. Whole parts leave from the end when they do not fit.
 static void hcDadosPartes(const CatItem *ci, char *dst, size_t n) {
@@ -214,7 +215,7 @@ static void hcTexto(GfxRect v, const HcCopia *c, float aTit, float aCopia, float
   if (aCopia <= 0.004f) return;
   hcDadosDesenha(c, x, hcY(v, 176.0f, 500.0f) + semTrama, larg, aCopia);
   if (c->trama && c->trama[0])
-    txt_bloco_corta(TXT_R_CORPO, c->trama, 255, 255, 255, x, hcY(v, 224.0f, 548.0f), larg, ANC(40.0f), 0.88f * aCopia, 2);
+    txt_bloco_corta(TXT_R_CORPO, c->trama, 255, 255, 255, x, hcY(v, 224.0f, 548.0f), larg, ANC(40.0f), 0.88f * aCopia * (c->ci ? c->luzTrama : 1.0f), 2);
 }
 
 // While the next episode of a finished one is unknown the facts wait, then come in: "S1 E5" never flips to "S1 E6". `quem`: 0 the
@@ -235,9 +236,9 @@ static void hcCopiaTitulo(HcCopia *c, int idx, int principal, float aTexto) {
   static CatItem ep[2];
   static char dados[2][420];
   const CatItem *ci = cat_item_exato(idx);
-  const char *lg, *s;
+  const char *lg;
   memset(c, 0, sizeof *c);
-  c->copia = 1.0f;
+  c->copia = c->luzTrama = 1.0f;
   if (!ci) return;
   if (principal) c->copia = hcEspera(ci, 0);
   if (ci->episodio > 0) ci = continuar_efetivo(ci, &ep[principal]);
@@ -267,10 +268,7 @@ static void hcCopiaTitulo(HcCopia *c, int idx, int principal, float aTexto) {
   c->dados = dados[principal];
   if (ajustes_hero_notas()) { c->pct = heroPolegar(ci); c->pctEspera = c->pct <= 0 && heroPolegarEspera(ci); }
   if (ci->classificacao[0] && ajustes_selo_idade() && ci->episodio <= 0) c->selo = ci->classificacao;
-  if (ajustes_hero_sinopse()) {
-    s = heroSinopseEpisodio(ci);
-    c->trama = s ? s : ci->sinopse;
-  }
+  if (ajustes_hero_sinopse()) c->trama = heroTrama(ci, &c->luzTrama);
 }
 
 // ---------------------------------------------------------------- folders and the friends' row: the same card, other words
@@ -453,7 +451,7 @@ static void hcDesenhaHero(float saida) {
   gfx_tex_aspect_atual = 0.0f;
   aTrailer = heroTrailerFade > 0.005f && heroTrailerItem == heroAtual && !heroTrailerNoCartao && !anda && !comPasta ? heroTrailerFade : 0.0f;
   if (aTrailer > 0.0f) hcTrailer(r, hcArteEst(arteA)->rgb, aTrailer * a);
-  if (ajustes_home_opera() && cv * operaAro.val > 0.004f)
+  if (ajustes_home_opera() && !hcTela() && cv * operaAro.val > 0.004f)
     gfx_anel(r, hcRaio() / r.h, ANC(NV_OPERA_ARO), 1.0f, 1.0f, 1.0f, 0.90f * cv * operaAro.val * a);
 
   // Words. They ride their own card; on the spot they give way one after the other.
@@ -483,7 +481,7 @@ static void hcDesenhaHero(float saida) {
   }
   { const int n = heroNLista();
     const float ab = aTexto * (1.0f - cin) * fmaxf(0.0f, 1.0f - (1.0f - cv) * 4.0f);
-    if (n > 0 && ab > 0.004f) desenhaBarrasHero(r.x + r.w * 0.5f, hcY(r, HC_H + 20.0f, hcEssencial() ? 746.0f : HC_H_CAPA + 20.0f), n, ab);
+    if (n > 0 && ab > 0.004f) desenhaBarrasHero(r.x + r.w * 0.5f, hcY(r, HC_H + 20.0f, hcTela() ? 746.0f : HC_H_CAPA + 20.0f), n, ab);
     if (n > 0 && focoHero && ci) {
       itemFoco.indice = heroAtual;
       itemFoco.rect = heroArteRect;

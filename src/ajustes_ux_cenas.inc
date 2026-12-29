@@ -282,7 +282,7 @@ static void ajcCenaHome(int op) {
     case AJ_HERO_SCORRI: o.layout = 0; o.hero = valor[op] != AJ_SCORRI_PRIMA; o.marca = AJC_M_HERO; break;   // Casa (2026-12-27)
     case AJ_CARTAZ_FOCO: o.layout = 0; break;   // Casa (2026-12-27): the Nuviofy settings have the real scene (ajustes_ux_cenas_nuv.inc)
     case AJ_HERO: o.hero = ajcLig(op); o.marca = AJC_M_HERO; break;
-    case AJ_HERO_CW: case AJ_FUNDO_NUV: o.layout = 0; o.marca = AJC_M_HERO; break;   // Casa (2026-12-14)
+    case AJ_HERO_CW: case AJ_FUNDO_NUV: case AJ_OPERA_CHEIA: o.layout = 0; o.marca = AJC_M_HERO; break;   // Casa (2026-12-14)
     case AJ_HERO_ESTILO: o.layout = 0; o.heroCheio = (valor[op] == AJ_HERO_ESTILO_CHEIO) * 0.45f; o.marca = AJC_M_HERO; break;   // Casa (2026-12-14): reuses the full-screen hero scene
     case AJ_HERO_CHEIO: o.layout = 0; o.heroCheio = ajcLig(op) * 0.45f; o.marca = AJC_M_HERO; break;
     case AJ_HERO_CATALOGOS: case AJ_HERO_TRANSICAO: o.marca = AJC_M_HERO; break;
@@ -304,7 +304,7 @@ static void ajcCenaHome(int op) {
     case AJ_MENU_TOPO: case AJ_RAIL_MODERNA: case AJ_RAIL: case AJ_MENU_EXPLORAR: case AJ_MENU_GUIA: case AJ_MENU_AGENDA:
     case AJ_MENU_PERFIL: case AJ_RAIL_BLUR: case AJ_DESCOBRIR:
     case AJ_BARRA_TOPO:   // Casa (2026-12-20)
-    case AJ_BARRA_ESSENCIAL:   // Casa (2026-12-29)
+    case AJ_BARRA_ESSENCIAL: case AJ_MENU_AGENDA_CASA:   // Casa (2026-12-29)
     case AJ_MENU_SPORT:   // Casa (2026-12-22): R38
     case AJ_MENU_FILMES: case AJ_MENU_SERIES: case AJ_MENU_BIBLIOTECA:   // Casa (2026-12-24)
       o.marca = AJC_M_RAIL; break;
@@ -460,7 +460,7 @@ static void ajcCenaTrailer(int op) {
         : (f < 0.3f ? 0.0f : anim_suave((f - 0.3f) / 0.15f > 1 ? 1 : (f - 0.3f) / 0.15f));
   if (ajc_reduzido()) vid = 1;
   if (!ligado && op != AJ_HERO_TRAILER_ESPERA) vid = 0;
-  if (op == AJ_FOCO_TRAILER || op == AJ_OK_TRAILER) {   // no cartaz em foco da fileira
+  if (op == AJ_FOCO_TRAILER || op == AJ_FOCO_TRAILER_NFX || op == AJ_OK_TRAILER) {   // no cartaz em foco da fileira
     int i;
     if (op == AJ_OK_TRAILER) {   // Casa (2026-12-27): R82, the trailer in the poster, then OK: full screen when on, the page when off
       const float k = f < 0.45f ? 0.0f : anim_suave(f > 0.60f ? 1.0f : (f - 0.45f) / 0.15f);
@@ -525,7 +525,7 @@ static void ajcCenaTrailer(int op) {
     for (i = 0; i < 3; i++) ajcSeloVivo(R[i], 400 + i * 74, 300, 13, i == a ? 1.0f : 0.0f, 1);
   }
   if (op == AJ_TRAILER_FONTE) ajc_ladrilho("aj_film", 586, 56, 52, 1, 1);
-  if (op == AJ_HERO_TRAILER || op == AJ_DET_TRAILER_AUTO || op == AJ_DET_TRAILER || op == AJ_LOGO_TRAILER
+  if (op == AJ_HERO_TRAILER || op == AJ_HERO_TRAILER_NFX || op == AJ_DET_TRAILER_AUTO || op == AJ_DET_TRAILER || op == AJ_LOGO_TRAILER
       || op == AJ_HERO_TRAILER_SOM || op == AJ_DET_TRAILER_SOM) ajcChaveCanto(ajcLig(op));
 }
 // Cor de destaque: o foco de uma fileira e um botao, recoloridos; embaixo a
@@ -1370,7 +1370,7 @@ static int ajcSecCena(int sec, int op) {
     case AJ_ADDON_POSTER: case AJ_ADDON_FUNDO: case AJ_ADDON_LOGO: case AJ_COL_ARTE_CONTA:
     case AJ_POSTER_INST: case AJ_POSTER_TOKEN: case AJ_POSTER_EXTRA: case AJ_POSTER_CHAVE:
     case AJ_POSTER_MODELO: case AJ_POSTER_TESTAR:
-    case AJ_HERO_TRAILER: case AJ_FOCO_TRAILER: case AJ_OK_TRAILER: case AJ_DET_TRAILER_AUTO: case AJ_DET_TRAILER:
+    case AJ_HERO_TRAILER: case AJ_HERO_TRAILER_NFX: case AJ_FOCO_TRAILER: case AJ_FOCO_TRAILER_NFX: case AJ_OK_TRAILER: case AJ_DET_TRAILER_AUTO: case AJ_DET_TRAILER:
     case AJ_HERO_TRAILER_SOM: case AJ_DET_TRAILER_SOM: case AJ_TRAILER_FONTE: case AJ_HERO_TRAILER_ESPERA:
     case AJ_TRAILER_QUAL: case AJ_TRAILER_ASPECTO: case AJ_TRAILER_ZOOM_TPK: case AJ_LOGO_TRAILER: case AJ_TRAILER_AUDIO:
       return AJS_CARTAZES;
@@ -1416,6 +1416,7 @@ static void ajcCenaOpcao(int sec, int op) {
       ajcCenaServico(op, "aj_server"); return;
     case AJ_XTREAM_SERVIDOR: case AJ_XTREAM_USUARIO: case AJ_XTREAM_SENHA: case AJ_XTREAM_CONTA: case AJ_XTREAM_LIMPAR:
     case AJ_STALKER_PORTAL: case AJ_STALKER_MAC: case AJ_STALKER_LIMPAR:
+    case AJ_STALKER_DEVICE: case AJ_STALKER_DEVICE2: case AJ_STALKER_SERIAL:
       ajcCenaServico(op, "aj_tv-minimal-play"); return;
     default: break;
   }
@@ -1424,7 +1425,7 @@ static void ajcCenaOpcao(int sec, int op) {
   sec = ajcSecCena(sec, op);
   // As opcoes de trailer moram em Cartazes e trailers, mas a cena e a do trailer.
   if (sec == AJS_CARTAZES) switch (op) {
-    case AJ_HERO_TRAILER: case AJ_FOCO_TRAILER: case AJ_OK_TRAILER: case AJ_DET_TRAILER_AUTO: case AJ_DET_TRAILER:
+    case AJ_HERO_TRAILER: case AJ_HERO_TRAILER_NFX: case AJ_FOCO_TRAILER: case AJ_FOCO_TRAILER_NFX: case AJ_OK_TRAILER: case AJ_DET_TRAILER_AUTO: case AJ_DET_TRAILER:
     case AJ_HERO_TRAILER_SOM: case AJ_DET_TRAILER_SOM: case AJ_TRAILER_FONTE: case AJ_HERO_TRAILER_ESPERA:
     case AJ_TRAILER_QUAL: case AJ_TRAILER_ASPECTO: case AJ_TRAILER_ZOOM_TPK: case AJ_LOGO_TRAILER:  case AJ_TRAILER_AUDIO:
       sec = AJS_TRAILERS; break;

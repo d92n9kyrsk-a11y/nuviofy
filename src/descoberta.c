@@ -3672,9 +3672,9 @@ static void localizarContinuarPublicado(void);
 // merges with the paused ones by instant (that of the anchor episode) and returns how many remained
 // in `lista`.
 //
-// Only when neither Trakt nor Simkl is connected: that is when the web reads the account's watched
-// items (shouldUseSupabaseWatchProgressSync) and when sync.c applies them. With one of them linked,
-// the "next up" already comes from it.
+// Casa (2026-12-29): also with Trakt or Simkl linked, under "Todas as fontes". One suggestion from Trakt used to
+// silence every next episode of the account; whoever moved from Nuvio Sync to Trakt has most of the history only
+// there. What the linked service already suggests, with the same or a later watch, is not looked up again.
 #define CONTA_JANELA_MS (60LL * 24 * 3600 * 1000)
 // Casa (2026-12-13): 64 and not PROX_MAX_BUSCAS (24). The series are looked up from the most recent one,
 // and a series that comes back after a year is far down that list: with 24 it was never checked, and
@@ -3768,17 +3768,19 @@ static int sementesDaqui(ContaSemente *sem, int n, int max, int todas, long long
 }
 
 extern int sessao_logada(void) __attribute__((weak));
-// `comConta` 0: the linked service gives the "next up" and the account stays out of it; only the series
-// in terminadosAqui are looked up.
-static int contaASeguir(CatItem *lista, int n, int max, int comConta, int comOutraFonte) {
+// `comConta` 0: the account stays out of it; only the series in terminadosAqui are looked up.
+// `rem`: the cards of the linked services, one per work. `comOutraFonte`: they are in the row too.
+static int contaASeguir(CatItem *lista, int n, int max, int comConta, int comOutraFonte,
+                        CatItem *const *rem, int nRem) {
   static ContaSemente sem[CONTA_SEMENTES];
   static const char *ids[CONTA_SEMENTES];
   static char idsTxt[CONTA_SEMENTES][sizeof(((CatItem *)0)->imdb)];
+  static int pedido[CONTA_SEMENTES][2];
   long long agoraMs = (long long)time(NULL) * 1000LL;
   CatItem *lote;
   int fNeg = 0, semConta = 0;
   int nSem, nLote = 0, i, j, confirmados, entraram = 0;
-  int fVelho = 0, fVisto = 0, fPausado = 0;
+  int fVelho = 0, fVisto = 0, fPausado = 0, fRemoto = 0, mantidos = 0;
   if (!ajustes_cw_proximo()) { descCwoDefinir(cwo_conta_definir, NULL, 0); return n; }
   nSem = comConta ? contalib_sementes_a_seguir(sem, CONTA_SEMENTES,
                                                ajustes_cw_do_episodio_mais_alto()) : 0;
@@ -3808,6 +3810,9 @@ static int contaASeguir(CatItem *lista, int n, int max, int comConta, int comOut
              sem[i].episodio);
     for (j = 0; j < n && !ja; j++) ja = mesmaObra(&lista[j], d);
     if (ja) { fPausado++; continue; }
+    for (j = 0; j < nRem && !ja; j++)
+      ja = !emAndamento(rem[j]->progresso) && rem[j]->retomadoMs >= sem[i].vistoMs && mesmaObra(rem[j], d);
+    if (ja) { fRemoto++; continue; }
     // Watched in ANY source (account, Trakt, Simkl, this TV): it is not "a seguir".
     if (vistoep_estado(sem[i].id, sem[i].temporada, sem[i].episodio) == 1) {
       fVisto++;
@@ -3830,6 +3835,7 @@ static int contaASeguir(CatItem *lista, int n, int max, int comConta, int comOut
     d->retomadoMs = sem[i].vistoMs;
     snprintf(idsTxt[nLote], sizeof idsTxt[0], "%s", d->imdb);
     ids[nLote] = idsTxt[nLote];
+    pedido[nLote][0] = d->temporada; pedido[nLote][1] = d->episodio;
     nLote++;
   }
   // Published BEFORE the decoration: that is how trakt.c knows it has to check.
@@ -3848,10 +3854,37 @@ static int contaASeguir(CatItem *lista, int n, int max, int comConta, int comOut
         if (cwo_conta_fim(serie)) { cwNegMarcar(idsTxt[i]); marcados++; } }
     }
     if (marcados) cwNegGravar();
+    // Casa (2026-12-29): the guide did not answer for a card that is on screen: the card stays. It used to
+    // leave the row and come back at the next round.
+    if (confirmados + marcados < nLote) {
+      CatItem *tela = malloc(sizeof *tela * CONT_MAX);
+      int nTela = tela ? cat_copiar_fileira("continue_watching", tela, CONT_MAX, NULL) : 0, dela = confirmados;
+      for (i = 0; i < nLote; i++) {
+        size_t L = idbase_len(idsTxt[i]);
+        char serie[24];
+        if (L >= sizeof serie) continue;
+        snprintf(serie, sizeof serie, "%.*s", (int)L, idsTxt[i]);
+        for (j = 0; j < dela; j++)
+          if (idbase_len(lote[j].imdb) == L && !strncmp(lote[j].imdb, idsTxt[i], L)) break;
+        if (j < dela || cwo_conta_fim(serie)) continue;
+        for (j = 0; j < nTela; j++)
+          if (tela[j].progresso == 0 && idbase_len(tela[j].imdb) == L && !strncmp(tela[j].imdb, serie, L) &&
+              (tela[j].temporada > pedido[i][0] ||
+               (tela[j].temporada == pedido[i][0] && tela[j].episodio >= pedido[i][1]))) {
+            lote[confirmados++] = tela[j];
+            if (strcmp(tela[j].imdb, idsTxt[i])) cwo_conta_trocar(idsTxt[i], tela[j].imdb);   // it had moved to a new season
+            mantidos++;
+            break;
+          }
+      }
+      free(tela);
+    }
   }
-  // Suggestions only compete with each other; paused ones stay. With "Mostrar nao exibidos" off, the
-  // future does not even compete for a place: the filter further below would remove it, and the paused
-  // item it pushed out would not come back.
+  // Casa (2026-12-29): with the row full, the oldest card gives way, paused or not. Suggestions used to
+  // compete only with each other: with 40 titles left halfway (Nuvio keeps 300) no next episode ever entered,
+  // not even the one of an episode finished yesterday. With "Mostrar nao exibidos" off, the future does not
+  // compete for a place: the filter further below would remove it, and the paused item it pushed out would
+  // not come back.
   for (i = 0; i < confirmados; i++) {
     int alvo;
     CwoItem x;
@@ -3867,8 +3900,7 @@ static int contaASeguir(CatItem *lista, int n, int max, int comConta, int comOut
     else {
       int vel = -1;
       for (j = 0; j < n; j++)
-        if (lista[j].progresso == 0 &&
-            (vel < 0 || lista[j].retomadoMs < lista[vel].retomadoMs)) vel = j;
+        if (vel < 0 || lista[j].retomadoMs < lista[vel].retomadoMs) vel = j;
       if (vel < 0 || lista[vel].retomadoMs >= lote[i].retomadoMs) continue;
       alvo = vel;
     }
@@ -3882,9 +3914,9 @@ static int contaASeguir(CatItem *lista, int n, int max, int comConta, int comOut
       lista[b + 1] = t;
     } }
   printf("[desc] continuar assistindo: a seguir da conta: %d da conta, %d ja pausada(s), "
-         "%d vista(s) em outra fonte, %d velha(s) (>60 dias), %d sem proximo, %d consultada(s), "
-         "%d confirmada(s), %d na lista\n", nSem, fPausado, fVisto, fVelho, fNeg, nLote,
-         confirmados, entraram);
+         "%d ja no servico, %d vista(s) em outra fonte, %d velha(s) (>60 dias), %d sem proximo, "
+         "%d consultada(s), %d confirmada(s), %d mantida(s), %d na lista\n", nSem, fPausado, fRemoto, fVisto,
+         fVelho, fNeg, nLote, confirmados - mantidos, mantidos, entraram);
   free(lote);
   return n;
 }
@@ -4038,22 +4070,16 @@ static int montarContinuarDe(CatItem *saida, int max, int soConta) {
       remotos[achou] = &doFloppy[i];
   }
   nL = querConta ? continuarLocal(daConta, CONT_MAX) : 0;
-  // Chosen "Conta" source: the account gives the "next up" even with Trakt/Simkl linked (the owner's
-  // decision). In "Ambas" it still comes from the link.
-  // Casa (2026-12-13): Floppy does not count as that link. It only suggests the shows being followed on
-  // Floppy (often none), and with it linked the account's "next up" disappeared: a series never came
-  // back with its new episodes. The two are merged below, one card per work.
-  // Casa (2026-12-24): a linked Trakt or Simkl that suggests NOTHING (account just linked and still empty, link
-  // expired, nothing in "watching") used to leave the row with no next episode at all, although the account knew
-  // them (Reddit, samflynnstone). In "Ambas" the account now fills in, with the 60-day cutoff of contaASeguir.
-  { int semSugestao = 1, comConta;
-    for (i = 0; i < nT && semSugestao; i++) if (!emAndamento(doTrakt[i].progresso)) semSugestao = 0;
-    for (i = 0; i < nS && semSugestao; i++) if (!emAndamento(doSimkl[i].progresso)) semSugestao = 0;
-    comConta = !soConta && querConta &&
-               (fonte == AJ_CWF_CONTA || (!trakt_ativo() && !simkl_ativo()) || semSugestao);
+  // The account gives its "next up" in "Conta" and in "Todas as fontes", whatever is linked. The two are merged
+  // below, one card per work.
+  // Casa (2026-12-29): in "Todas" it used to come in only when Trakt and Simkl suggested NOTHING (2026-12-24): one
+  // suggestion from Trakt was enough to hide all the others (Reddit, samflynnstone). With a service in the row the
+  // 60-day cutoff of contaASeguir applies; with "Conta" chosen on purpose it does not, linked or not.
+  { int comConta = !soConta && querConta;
     if (!soConta) __atomic_store_n(&cwDaConta, comConta, __ATOMIC_RELAXED);
     if (comConta || nTerminadosAqui)
-      nL = contaASeguir(daConta, nL, CONT_MAX, comConta, trakt_ativo() || simkl_ativo());
+      nL = contaASeguir(daConta, nL, CONT_MAX, comConta,
+                        fonte != AJ_CWF_CONTA && (trakt_ativo() || simkl_ativo()), remotos, nR);
     else
       descCwoDefinir(cwo_conta_definir, NULL, 0);
   }
@@ -6904,6 +6930,20 @@ static int textoDoAddon(const char *tipo, const char *id, char *tit, size_t nt,
   return 0;
 }
 
+// Casa (2026-12-29): the plot alone, from the first add-on that has it in the app's language: TMDB may know the title and not the plot.
+static int sinopseDoAddon(const char *tipo, const char *id, char *sin, size_t ns) {
+  char tit[160];
+  int i, n = addons_n();
+  for (i = 0; i < n; i++) {
+    char *c = metaDoAddon(i, tipo, id);
+    int ok = c && metaTextos(c, tit, sizeof tit, sin, ns) && sin[0] && !lt_ingles(sin, desc_tmdb_idioma());
+    free(c);
+    if (ok) return 1;
+  }
+  sin[0] = 0;
+  return 0;
+}
+
 // Casa (2026-12-29): GitHub #38, "Original titles". The title of a TMDB answer (root of /tv or /movie): the translated one, or the
 // original when the setting asks for it and the app has the letters to write it (legivel.h). The plot is not touched. 1 = the original.
 static int tmdbTitulo(const char *corpo, int serie, char *tit, size_t nt) {
@@ -7298,6 +7338,7 @@ static int localizarTexto(const char *tipo, const char *id, char *tit, size_t nt
                      naoIng ? logoTmdb : NULL, sizeof logoTmdb,
                      naoIng ? poster : NULL, sizeof poster, &semLogo);
     if (!tit[0] && !sin[0]) ok = textoDoAddon(tipo, id, tit, nt, sin, ns, NULL);
+    else if (!sin[0] && idiomaNaoIngles() && sinopseDoAddon(tipo, id, sin, ns)) ok = 1;
   }
   if (arteDoAddon(tipo, id, logo, nl, fundo, nf)) ok = 1;
   // Casa (2026-12-29): with the original titles the add-on's logo, in its own language, would say another name.
@@ -7865,7 +7906,7 @@ void desc_sinopse_hero(const int *idx, int n) {
 #define EPS_MAX 96
 #define EPS_ARQ "ep-sinopse.txt"
 enum { EPS_VAZIO, EPS_PEDIDO, EPS_TEM, EPS_NAO };
-static struct { char chave[56]; char sin[900]; int estado; long quando; unsigned uso; } epsT[EPS_MAX];
+static struct { char chave[56]; char sin[900]; int estado, outra; long quando; unsigned uso; } epsT[EPS_MAX];
 static unsigned epsUso;
 static int epsVivo, epsLido;
 static pthread_mutex_t epsTrava = PTHREAD_MUTEX_INITIALIZER;
@@ -7884,7 +7925,10 @@ static void epsLer(void) {   // under epsTrava
       *tab = 0;
       snprintf(epsT[n].chave, sizeof epsT[n].chave, "%s", p);
       snprintf(epsT[n].sin, sizeof epsT[n].sin, "%s", tab + 1);
-      epsT[n++].estado = EPS_TEM;
+      // Casa (2026-12-29): the file used to keep English plots as if they were translated: those are asked again.
+      { const char *l = strchr(p, '|');
+        if (l && lt_ingles(epsT[n].sin, l + 1)) memset(&epsT[n], 0, sizeof epsT[n]);
+        else epsT[n++].estado = EPS_TEM; }
     }
     p = fim ? fim + 1 : NULL;
   }
@@ -7898,7 +7942,7 @@ static void epsGravar(void) {
   t[0] = 0;
   pthread_mutex_lock(&epsTrava);
   for (i = 0; i < EPS_MAX; i++)
-    if (epsT[i].estado == EPS_TEM)
+    if (epsT[i].estado == EPS_TEM && !epsT[i].outra)   // a stand-in is asked again next time: the translation may have arrived
       w += (size_t)snprintf(t + w, cap - w, "%s\t%s\n", epsT[i].chave, epsT[i].sin);
   pthread_mutex_unlock(&epsTrava);
   dados_gravar_leve(EPS_ARQ, t);
@@ -7919,7 +7963,7 @@ static int epsCinemeta(const char *id, int temp, int ep, char *sin, size_t ns) {
   return sin[0] != 0;
 }
 // Only the worker calls it, and there is one worker at a time.
-static int epsBaixar(const char *id, int temp, int ep, const char *lingua, char *sin, size_t ns) {
+static int epsBaixar(const char *id, int temp, int ep, const char *lingua, char *sin, size_t ns, int *outra) {
   static struct { char id[24]; long tv; } serie[32];
   static int giro;
   const char *k = desc_chave_tmdb();
@@ -7927,6 +7971,7 @@ static int epsBaixar(const char *id, int temp, int ep, const char *lingua, char 
   long tv = 0;
   int i;
   sin[0] = 0;
+  *outra = idiomaNaoIngles();   // whatever does not come from TMDB in the language is a stand-in
   // Casa (2026-12-23): Reddit RedVladimir, a series in Continue watching showed the plot of the series. Without TMDB, or
   // when it has no text for this episode, the text comes from Cinemeta.
   if (!strcmp(lingua, EPS_CINE)) return epsCinemeta(id, temp, ep, sin, ns);
@@ -7952,6 +7997,7 @@ static int epsBaixar(const char *id, int temp, int ep, const char *lingua, char 
     if (!c) return 0;   // Casa (2026-12-23): asked again later; the English text saved now would stay for good
     js_texto_raiz(c, "overview", sin, ns);
     free(c);
+    if (sin[0] && !i) *outra = lt_ingles(sin, lingua);
   }
   if (!sin[0]) return epsCinemeta(id, temp, ep, sin, ns);
   epsUmaLinha(sin);
@@ -7962,7 +8008,7 @@ static void *fioSinopseEp(void *u) {
   (void)u;
   for (;;) {
     char chave[56], id[24], lingua[16], sin[900];
-    int i, q = -1, temp = 0, ep = 0, ok;
+    int i, q = -1, temp = 0, ep = 0, ok, outra = 0;
     pthread_mutex_lock(&epsTrava);
     for (i = 0; i < EPS_MAX; i++)   // the last one looked at first: it is the one on screen
       if (epsT[i].estado == EPS_PEDIDO && (q < 0 || epsT[i].uso > epsT[q].uso)) q = i;
@@ -7971,24 +8017,27 @@ static void *fioSinopseEp(void *u) {
     pthread_mutex_unlock(&epsTrava);
     if (q < 0) { epsGravar(); novos = 0; continue; }
     ok = sscanf(chave, "%23[^:]:%d:%d|%15s", id, &temp, &ep, lingua) == 4 &&
-         epsBaixar(id, temp, ep, lingua, sin, sizeof sin);
+         epsBaixar(id, temp, ep, lingua, sin, sizeof sin, &outra);
     pthread_mutex_lock(&epsTrava);
     if (!strcmp(epsT[q].chave, chave)) {
       snprintf(epsT[q].sin, sizeof epsT[q].sin, "%s", ok ? sin : "");
       epsT[q].estado = ok ? EPS_TEM : EPS_NAO;
+      epsT[q].outra = outra;
       epsT[q].quando = (long)time(NULL);
       novos += ok;
     }
     pthread_mutex_unlock(&epsTrava);
   }
 }
-int desc_sinopse_episodio(const char *imdb, int temporada, int episodio, char *dst, size_t n) {
+// `outra` = the text is not in the app's language. Returns EPS_VAZIO when the question makes no sense (a film).
+static int epsEstado(const char *imdb, int temporada, int episodio, char *dst, size_t n, int *outra) {
   char chave[56];
   size_t ni;
-  int i, vaga = 0, tem = 0, abrir = 0;
-  if (!imdb || strncmp(imdb, "tt", 2) || temporada <= 0 || episodio <= 0 || !dst || !n) return 0;
+  int i, vaga = 0, estado, abrir = 0;
+  dst[0] = 0; *outra = 0;
+  if (!imdb || strncmp(imdb, "tt", 2) || temporada <= 0 || episodio <= 0) return EPS_VAZIO;
   ni = strcspn(imdb, ":");
-  if (ni > 20) return 0;
+  if (ni > 20) return EPS_VAZIO;
   snprintf(chave, sizeof chave, "%.*s:%d:%d|%.15s", (int)ni, imdb, temporada, episodio,
            desc_chave_tmdb()[0] && ajustes_tmdb_basico() ? desc_tmdb_idioma() : EPS_CINE);   // Casa (2026-12-23)
   pthread_mutex_lock(&epsTrava);
@@ -7997,17 +8046,18 @@ int desc_sinopse_episodio(const char *imdb, int temporada, int episodio, char *d
     if (epsT[i].uso < epsT[vaga].uso) vaga = i;
   if (i < EPS_MAX) {
     vaga = i;
-    tem = epsT[i].estado == EPS_TEM;
-    if (tem) snprintf(dst, n, "%s", epsT[i].sin);
+    if (epsT[i].estado == EPS_TEM) { snprintf(dst, n, "%s", epsT[i].sin); *outra = epsT[i].outra; }
     // Nothing found (or no network): asked again after ten minutes.
     else if (epsT[i].estado == EPS_NAO && (long)time(NULL) - epsT[i].quando > 600) { epsT[i].estado = EPS_PEDIDO; abrir = 1; }
   } else {
     snprintf(epsT[vaga].chave, sizeof epsT[vaga].chave, "%s", chave);
     epsT[vaga].sin[0] = 0;
+    epsT[vaga].outra = 0;
     epsT[vaga].estado = EPS_PEDIDO;
     abrir = 1;
   }
   epsT[vaga].uso = ++epsUso;
+  estado = epsT[vaga].estado;
   if (abrir && !epsVivo) {
     pthread_t t;
     epsVivo = 1;
@@ -8015,7 +8065,55 @@ int desc_sinopse_episodio(const char *imdb, int temporada, int episodio, char *d
     else pthread_detach(t);
   }
   pthread_mutex_unlock(&epsTrava);
-  return tem;
+  return estado;
+}
+int desc_sinopse_episodio(const char *imdb, int temporada, int episodio, char *dst, size_t n) {
+  int outra;
+  return dst && n && epsEstado(imdb, temporada, episodio, dst, n, &outra) == EPS_TEM;
+}
+
+// The plot of the title from the localized cache, asked for when nobody has yet. 1 = in the app's language, 0 = there is none, -1 = on its way.
+static int locTrama(const CatItem *c, char *sin, size_t n) {
+  char id[24], chave[64];
+  const char *tipo;
+  int i, r = -1, pedir = 1;
+  sin[0] = 0;
+  if (!idiomaNaoIngles() || !locChaveDoItem(c, id, sizeof id, &tipo)) return 0;
+  // Drawing thread: the file is read by the network one (desc_loc_arte).
+  if (__atomic_load_n(&locDiscoLido, __ATOMIC_ACQUIRE)) {
+    locChave(chave, sizeof chave, tipo, id);
+    pthread_mutex_lock(&locTrava);
+    for (i = 0; i < LOC_N; i++) {
+      if (!locCache[i].chave[0] || strcmp(locCache[i].chave, chave)) continue;
+      if (locCache[i].ok && !lt_ingles(locCache[i].sinopse, desc_tmdb_idioma())) snprintf(sin, n, "%s", locCache[i].sinopse);
+      pedir = locCache[i].doDisco || (!locCache[i].ok && time(NULL) - locCache[i].quando > 600);
+      r = sin[0] ? 1 : locCache[i].doDisco ? -1 : 0;
+      break;
+    }
+    pthread_mutex_unlock(&locTrava);
+  }
+  if (pedir) locPedir(id, tipo);
+  return r;
+}
+
+// Casa (2026-12-29): THE PLOT TO WRITE FOR A TITLE (owner: "Seveso", English plot in an Italian app). An episode TMDB has only in
+// English used to win over the Italian plot of the series, and the English one was written while the right one was on its way.
+// In order: the episode in the language, the title in the language, the episode in English, what the catalog says.
+// 1 = settled; 0 = something better may still arrive, `dst` is the best so far. No network here.
+int desc_trama(const CatItem *c, char *dst, size_t n) {
+  char loc[900];
+  int outra = 0, ep, r;
+  if (!dst || !n) return 1;
+  dst[0] = 0;
+  if (!c) return 1;
+  ep = strcmp(c->tipo, "series") ? EPS_VAZIO : epsEstado(c->imdb, c->temporada, c->episodio, dst, n, &outra);
+  if (ep == EPS_TEM && !outra) return 1;
+  r = locTrama(c, loc, sizeof loc);
+  if (r > 0) snprintf(dst, n, "%s", loc);
+  // A catalog may be in the language on its own.
+  else if (c->sinopse[0] && (!dst[0] || (idiomaNaoIngles() && !lt_ingles(c->sinopse, desc_tmdb_idioma()) &&
+                                         !lt_estrangeiro(c->sinopse, desc_tmdb_idioma())))) snprintf(dst, n, "%s", c->sinopse);
+  return ep != EPS_PEDIDO && r >= 0;
 }
 
 // Publishes the critical part before any optional enrichment. That way the episodes row appears after the first response, without waiting for

@@ -179,7 +179,7 @@ static void ajcHMenuItem(int op, const char *ico) {
         }
       }
       ajc_acento_ret(x0 + 172, y0 - 4, 3, 252, 1.5f, a);
-    } else if (op == AJ_MENU_AGENDA) {   // grade de dias com estreias
+    } else if (op == AJ_MENU_AGENDA || op == AJ_MENU_AGENDA_CASA) {   // grade de dias com estreias
       for (j = 0; j < 4; j++) for (i = 0; i < 7; i++) {
         int est = (i * 3 + j * 5) % 7 == 0;
         float cx = x0 + i * 46, cy = y0 + j * 62;
@@ -878,7 +878,7 @@ static int ajcNovaHome(int sec, int op) {
     case AJ_RAIL: ajcHRailFixa(op); return 1;
     case AJ_MENU_EXPLORAR: ajcHMenuItem(op, "aj_compass"); return 1;
     case AJ_MENU_GUIA: ajcHMenuItem(op, "aj_tv-minimal-play"); return 1;
-    case AJ_MENU_AGENDA: ajcHMenuItem(op, "aj_calendar"); return 1;
+    case AJ_MENU_AGENDA: case AJ_MENU_AGENDA_CASA: ajcHMenuItem(op, "aj_calendar"); return 1;
     case AJ_MENU_PERFIL: ajcHMenuItem(op, "aj_user-round"); return 1;
     case AJ_MENU_FILMES: ajcHMenuItem(op, "aj_film"); return 1;         // Casa (2026-12-24)
     case AJ_MENU_SERIES: ajcHMenuItem(op, "aj_clapperboard"); return 1; // Casa (2026-12-24)

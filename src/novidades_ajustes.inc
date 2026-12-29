@@ -139,7 +139,7 @@ static void novEsquecer(void) {
 
 // --- WHAT IS LIT -------------------------------------------------------------------
 static int novVale(void) { return novDe > 0 && novDe == perfis_ativo() && !edPerfil && lig(AJ_NOVIDADES_MARCAR) && !perfil_infantil_ativo(); }
-static int novAcesa(int r) { return r >= 0 && !novVista[r] && NOV_AJUSTES[r].versao > novBase; }
+static int novAcesa(int r) { return r >= 0 && !novVista[r] && NOV_AJUSTES[r].versao > novBase && (NOV_AJUSTES[r].op != AJ_MENU_ITENS || agendaCasa()); }
 // Could the person get to this row now, opening its topic and "Avançadas"?
 static int novAlcanca(int i) {
   const int t = nuvTema, s = secDoItem[i], m = maisAberto[s];

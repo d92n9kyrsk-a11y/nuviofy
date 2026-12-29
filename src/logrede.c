@@ -158,6 +158,9 @@ int logrede_segnala_linha(const char *linha) {
   if (!linha || !linha[0]) return 0;
   for (i = 0; i + 1 < sizeof b && linha[i]; i++) b[i] = (char)tolower((unsigned char)linha[i]);
   b[i] = 0;
+  // Casa (2026-12-29): the player's one line a minute (frames shown and dropped, decoder, buffer) says "[quadro]" and
+  // "fps=", which are noise everywhere else, so a report about stutter came without the only numbers that matter.
+  if (strstr(b, "[quadro] minuto:")) return 1;
   for (int k = 0; SEG_FORA[k]; k++) if (strstr(b, SEG_FORA[k])) return 0;
   for (int k = 0; SEG_DENTRO[k]; k++) if (strstr(b, SEG_DENTRO[k])) return 1;
   return segHttpErro(b);

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <time.h>
 
 #define TB_MAX 32
 typedef struct { char chave[200]; char yt[16]; char titulo[120]; } TbEntrada;
@@ -154,6 +155,52 @@ static int outroAno(const char *bruto, int ano) {
   return 0;
 }
 
+// Casa (2026-12-29): how many years ago it was uploaded ("4 anni fa", "vor 4 Jahren"); 0 = less than one, -1 = not known.
+static int anosAtras(const char *quando, const char *hl) {
+  static const char *const LINGUE[] = { "it", "en", "pt", "es", "fr", "de", NULL };
+  static const char *const ANNO[] = { " anni", " anno", " year", " ano", " a\xc3\xb1o", " ans", " an", " Jahr", NULL };
+  const char *p = quando;
+  int i, n;
+  for (i = 0; LINGUE[i] && strcmp(LINGUE[i], hl); i++) {}
+  while (*p && !isdigit((unsigned char)*p)) p++;
+  if (!LINGUE[i] || !*p) return -1;
+  for (n = 0; isdigit((unsigned char)*p); p++) n = n * 10 + (*p - '0');
+  if (!strncmp(p, "\xc2\xa0", 2)) p += 2;   // French and others put a no-break space here
+  else if (*p == ' ') p++;
+  for (i = 0; ANNO[i]; i++) if (!strncmp(p, ANNO[i] + 1, strlen(ANNO[i] + 1))) return n;
+  return 0;
+}
+
+// See trailerbusca_yt_certo. `nt` = normalised title, `nm` = the normalised name found in it.
+static int certo(const char *nt, const char *nm, int serie, int ano, int atras) {
+  static const char *const STAG[] = { " stagione ", " season ", " temporada ", " saison ", " staffel ", NULL };
+  size_t ln = strlen(nm);
+  const char *resto, *p;
+  int umaPalavra, anoOk = 0, temp = 0, i, envio;
+  time_t agora = time(NULL);
+  struct tm tm;
+  if (ano < 1900 || ln < 3 || strncmp(nt, nm, ln)) return 0;
+  resto = nt + ln - 1;   // keeps the space
+  umaPalavra = !memchr(nm + 1, ' ', ln - 2);
+  for (p = resto; *p; ) {
+    size_t n = strspn(p, "0123456789");
+    if (n == 4 && (p[4] == ' ' || !p[4])) {
+      int a = atoi(p);
+      // A later year on a series is the one of a season; an earlier one is the old series of the same name.
+      if (a >= 1900 && a <= 2099) { if (a < ano - 1 || (!serie && a > ano + 1)) return 0; anoOk = !serie; }
+    }
+    p += n ? n : 1;
+  }
+  { size_t n = strspn(resto + 1, "0123456789"); temp = (n == 1 || n == 2) && resto[1 + n] == ' '; }   // "FROM 4 | Trailer"
+  for (i = 0; STAG[i]; i++) if (strstr(resto, STAG[i])) temp = 1;
+  if (umaPalavra && !(serie ? temp : anoOk)) return 0;
+  if (anoOk) return 1;
+  if (atras < 0) return 0;
+  gmtime_r(&agora, &tm);
+  envio = tm.tm_year + 1900 - atras;
+  return serie ? envio >= ano - 1 && envio <= ano + 6 : envio >= ano - 2 && envio <= ano + 1;
+}
+
 // "2:15" / "1:02:03" -> seconds; -1 with no duration (live, premiere).
 static int segundos(const char *s) {
   int total = 0, campo = 0, achou = 0;
@@ -242,7 +289,7 @@ static void ytHlGl(const char *iso, const char **hl, const char **gl, const char
     }
 }
 
-static int buscar(const char *nome, const char *original, int serie, int ano, const char *iso,
+static int buscar(const char *nome, const char *original, int serie, int ano, const char *iso, int soCerto,
                   char *yt, size_t capYt, char *titulo, size_t capTit) {
   static const char *const RUIM[] = {
     " clip ", " scena ", " recensione ", " review ", " reaction ", " analisi ",
@@ -281,7 +328,7 @@ static int buscar(const char *nome, const char *original, int serie, int ano, co
   for (p = strstr(resp, "\"videoRenderer\":{"); p && vistos < 12; vistos++) {
     const char *prox2 = strstr(p + 17, "\"videoRenderer\":{");
     const char *fim = prox2 ? prox2 : p + strlen(p);
-    char id[16] = "", tit[160] = "", canal[100] = "", dur[16] = "";
+    char id[16] = "", tit[160] = "", canal[100] = "", dur[16] = "", quando[60] = "";
     char nt[200], nc[120];
     const char *k = strstr(p, "\"videoId\":\"");
     int pontos = 0, s, i, ruim = 0;
@@ -292,6 +339,11 @@ static int buscar(const char *nome, const char *original, int serie, int ano, co
     if (k && k < fim && (k = strstr(k, "\"simpleText\":")) != NULL && k < fim) {
       k += 13; while (*k == ' ') k++;
       if (*k == '"') js_cadeia(k, dur, sizeof dur);
+    }
+    k = strstr(p, "\"publishedTimeText\":");
+    if (k && k < fim && (k = strstr(k, "\"simpleText\":")) != NULL && k < fim) {
+      k += 13; while (*k == ' ') k++;
+      if (*k == '"') js_cadeia(k, quando, sizeof quando);
     }
     p = prox2;
     if (!id[0] || !tit[0]) continue;
@@ -354,6 +406,8 @@ static int buscar(const char *nome, const char *original, int serie, int ano, co
       else if (!strncmp(iso, "it", 2) && (tem(nt, " italiano ") || tem(nt, " ita "))) pontos += 5; }
     // Another work with this name inside: below everything else, never above a TMDB trailer.
     if (outraObra(tit, nNome[1] && tem(nt, nNome) ? nNome : nOrig, serie)) continue;
+    if (soCerto && !(nNome[1] && certo(nt, nNome, serie, ano, anosAtras(quando, hl))) &&
+        !(nOrig[1] && certo(nt, nOrig, serie, ano, anosAtras(quando, hl)))) continue;
     if (pontos > melhor) {
       melhor = pontos;
       snprintf(yt, capYt, "%s", id);
@@ -367,7 +421,7 @@ static int buscar(const char *nome, const char *original, int serie, int ano, co
   return yt[0] != 0;
 }
 
-int trailerbusca_yt(const char *nome, const char *original, const char *iso,
+static int procurar(const char *nome, const char *original, const char *iso, int soCerto,
                     int serie, int ano, char *yt, size_t capYt, char *titulo, size_t capTit) {
   char chave[200];
   int i, ok;
@@ -375,7 +429,8 @@ int trailerbusca_yt(const char *nome, const char *original, const char *iso,
   if (titulo && capTit) titulo[0] = 0;
   if (!nome || !nome[0] || !yt || !titulo) return 0;
   if (!iso || !iso[0]) iso = "en";
-  snprintf(chave, sizeof chave, "%d|%.8s|%d|%s", serie ? 1 : 0, iso, serie ? 0 : ano, nome);
+  snprintf(chave, sizeof chave, "%d|%.8s|%d|%s", (serie ? 1 : 0) + (soCerto ? 2 : 0), iso,
+           serie && !soCerto ? 0 : ano, nome);
   trancar();
   for (i = 0; i < nTab; i++)
     if (!strcmp(tab[i].chave, chave)) {
@@ -385,7 +440,7 @@ int trailerbusca_yt(const char *nome, const char *original, const char *iso,
       return yt[0] != 0;
     }
   destrancar();
-  ok = buscar(nome, original, serie, ano, iso, yt, capYt, titulo, capTit);
+  ok = buscar(nome, original, serie, ano, iso, soCerto, yt, capYt, titulo, capTit);
   // No answer is not "not found": it is not stored, and the next opening tries again.
   if (ok < 0) { yt[0] = 0; titulo[0] = 0; return 0; }
   trancar();
@@ -397,4 +452,14 @@ int trailerbusca_yt(const char *nome, const char *original, const char *iso,
     snprintf(e->titulo, sizeof e->titulo, "%s", ok ? titulo : ""); }
   destrancar();
   return ok;
+}
+
+int trailerbusca_yt(const char *nome, const char *original, const char *iso,
+                    int serie, int ano, char *yt, size_t capYt, char *titulo, size_t capTit) {
+  return procurar(nome, original, iso, 0, serie, ano, yt, capYt, titulo, capTit);
+}
+
+int trailerbusca_yt_certo(const char *nome, const char *original, const char *iso,
+                          int serie, int ano, char *yt, size_t capYt, char *titulo, size_t capTit) {
+  return procurar(nome, original, iso, 1, serie, ano, yt, capYt, titulo, capTit);
 }

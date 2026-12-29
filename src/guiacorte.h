@@ -1,7 +1,11 @@
 // Caps of the channel guide and the COUNT OF WHAT WAS LEFT OUT.
 //
-// The guide keeps at most GUIACORTE_MAX_CANAL channels in GUIACORTE_MAX_CAT categories,
-// in the order the server sends them. A provider with thousands of channels was cut
+// Casa (2026-12-29): the category cap was 128 on Android and 48 on the other TVs, from when the guide kept fixed
+// vectors; a provider with 231 categories showed 128 (Reddit). Rows are now a few bytes each in a growing vector, so
+// the cap only stops a broken list with a different group on every entry. The channels shown are capped by
+// ltv_teto_canais (platform and RAM); GUIACORTE_MAX_CANAL is only the small map of m3u.c.
+//
+// The guide used to keep the first channels in the order the server sends them. A provider with thousands of channels was cut
 // without warning and the person only saw the start of the list (a Shield user thought
 // the app only had the UK and the USA). Here we count who got in and who did not, and
 // why, so the screen can say "Showing N of M".
@@ -9,19 +13,12 @@
 #define NV_GUIACORTE_H
 #include <stdio.h>
 
-// TV: 900 channels / 48 categories (GCanal is ~2.4 KB and the guide keeps three vectors
-// of it: 900 x 2.4 KB x 3 = ~6.5 MB, on a 2016 TV that still keeps a texture cache).
-// Android TV: 3000 / 128. The vectors are static (BSS) and Linux only allocates the page
-// that is touched: it costs ~2.4 KB x channels read x 3, and at the cap 3000 x 2.4 KB x
-// 3 = ~21.6 MB, on devices with 2 GB or more. The guide's disk cache has the same size
-// (~7 MB at the cap).
 #ifdef NV_ANDROID
 #define GUIACORTE_MAX_CANAL 3000
-#define GUIACORTE_MAX_CAT    128
 #else
 #define GUIACORTE_MAX_CANAL  900
-#define GUIACORTE_MAX_CAT     48
 #endif
+#define GUIACORTE_MAX_CAT   4096   // per source
 
 typedef struct {
   int porCanais;   // perdidos porque o teto de canais encheu

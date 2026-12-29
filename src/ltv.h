@@ -94,6 +94,8 @@ int ltv_fav_linha(const char *linha, char *chave, size_t nc, char *id, size_t ni
 // --- per-source preferences (disk) ----------------------------------------------
 // A-Z, time zone (minutes), player format/mode recorded by the diagnostics, and the
 // groups chosen when the source goes over the ceiling.
+// Casa (2026-12-29): 2 KB held about 100 names; choosing 200 groups of a big provider silently lost the rest.
+#define LTV_GRUPOS_BYTES 16384
 typedef struct {
   char chave[LTV_CHAVE];
   int  az;          // 1 = grupos em ordem alfabetica
@@ -101,7 +103,7 @@ typedef struct {
   int  formato;     // 0 automatico, 1 HLS, 2 TS (diagnostico)
   int  modo;        // -1 = o de Ajustes; 0..2 = modo A/B/C do player
   int  proxy;       // -1 = o de Ajustes; 0/1
-  char grupos[2048];// grupos escolhidos, separados por '\n'; "" = sem escolha
+  char grupos[LTV_GRUPOS_BYTES];// grupos escolhidos, separados por '\n'; "" = sem escolha
 } LtvPref;
 #define LTV_PREF_MAX 16
 int    ltv_pref_de_texto(const char *t, LtvPref *out, int max);
@@ -113,6 +115,7 @@ LtvPref *ltv_pref(const char *chave, int criar);
 void     ltv_pref_gravar(void);
 // Chosen groups as a vector (points into p->grupos, until that changes).
 int  ltv_pref_grupos(const LtvPref *p, const char **v, int max);
+#define LTV_GRUPOS_SEL 1024   // most groups a choice can hold: size of the vectors that receive it
 void ltv_pref_definir_grupos(LtvPref *p, const char *const *v, int n);
 
 // --- M3U ------------------------------------------------------------------------------

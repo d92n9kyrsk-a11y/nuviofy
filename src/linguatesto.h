@@ -75,6 +75,32 @@ static const struct { char l[3]; const char *p; } LT_COMUNS[] = {
 };
 #define LT_NCOMUNS ((int)(sizeof LT_COMUNS / sizeof LT_COMUNS[0]))
 
+// 1 = the text is English while another language was asked for. English is accepted when there is nothing better, but it must not
+// pass for a translation ("Seveso", 2026-12-29).
+static inline int lt_ingles(const char *txt, const char *lingua) {
+  const char *l[2] = { LT_COMUNS[0].p, NULL };
+  int n[2] = {0}, i;
+  char pal[24]; size_t k = 1;
+  if (!txt || !lingua || !lingua[0] || !strncmp(lingua, "en", 2)) return 0;
+  for (i = 1; i < LT_NCOMUNS; i++) if (!strncmp(lingua, LT_COMUNS[i].l, 2)) l[1] = LT_COMUNS[i].p;
+  pal[0] = ' ';
+  for (;; txt++) {
+    unsigned char ch = (unsigned char)*txt;
+    if (ch >= 0x80 || isalpha(ch)) {
+      if (k + 2 < sizeof pal) pal[k] = (char)(ch < 0x80 ? tolower(ch) : ch);
+      k++;
+      continue;
+    }
+    if (k > 1 && k + 1 < sizeof pal) {
+      pal[k] = ' '; pal[k + 1] = 0;
+      for (i = 0; i < 2; i++) if (l[i] && strstr(l[i], pal)) n[i]++;
+    }
+    k = 1;
+    if (!ch) break;
+  }
+  return n[0] >= (l[1] ? 2 : 3) && n[0] > n[1];
+}
+
 // 1 = the text is in a language nobody asked for (`lingua` such as "it-IT"; English is always accepted).
 static inline int lt_estrangeiro(const char *txt, const char *lingua) {
   unsigned ok = lt_permitidas(lingua), c;

@@ -920,18 +920,19 @@ static void spTrAbrir(const MapaObra *o, Uint32 agora) {
 #ifdef __ANDROID__
   { char k[16];
     int tmdbOk = desc_chave_tmdb()[0] && ajustes_tmdb_trailers();
+    int lista = extras_hero_trailer_tem_lista();   // Casa (2026-12-29), as in home.c
     int tmdbDisse = extras_hero_trailer_respondeu(id);   // read before the list, as in home.c
     int pref = tmdbOk ? extras_hero_trailer_idioma_preferido(id) : 0, i = 0;
-    while (tmdbOk && i < 3 && extras_hero_trailer_obter_i(id, i, k, sizeof k) && trailerytb_removido(k) &&
+    while (lista && i < 3 && extras_hero_trailer_obter_i(id, i, k, sizeof k) && trailerytb_removido(k) &&
            extras_hero_trailer_obter_i(id, i + 1, k, sizeof k)) i++;
     if (tmdbOk && i > 0 && pref >= 0) pref = extras_hero_trailer_idioma_preferido_i(id, i);
-    if (tmdbOk && extras_hero_trailer_obter_i(id, i, k, sizeof k)) {
+    if (lista && extras_hero_trailer_obter_i(id, i, k, sizeof k)) {
       trailerytb_pedir(k);
       c.youtube = trailerytb_url(k);
       c.youtubeRespondeu = trailerytb_respondeu(k) || venceu;
       if (pref > 0 && !c.youtube) pref = c.youtubeRespondeu ? 0 : -1;
     // Casa (2026-12-26): B58, as in home.c: in English TMDB may still be answering.
-    } else c.youtubeRespondeu = !tmdbOk || (pref >= 0 && tmdbDisse) || venceu;
+    } else c.youtubeRespondeu = !lista || (pref >= 0 && tmdbDisse) || venceu;
     c.youtubeIdiomaPreferido = pref < 0 && venceu ? 0 : pref; }
 #else
   c.youtubeRespondeu = 1;
@@ -973,6 +974,7 @@ static void spTrBuscar(const MapaObra *o, Uint32 agora) {
   if (o->ano) snprintf(ano, sizeof ano, "%d", o->ano);
   trailerapple_pedir(spTr.imdb, o->titulo, ano, serie);
 #if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
+  extras_hero_trailer_dica(spTr.imdb, o->titulo, ano);   // Casa (2026-12-29): for the search without TMDB
   extras_hero_trailer_pedir(spTr.imdb, serie, o->tmdb);
 #endif
   if (!trailerfonte_tizen() || trailerfonte_imdb_tizen()) trailerimdb_pedir(spTr.imdb);

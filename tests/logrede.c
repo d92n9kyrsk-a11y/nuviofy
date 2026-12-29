@@ -41,6 +41,9 @@ int main(void) {
   assert(logrede_segnala_linha("algo qualquer status=503 no servidor"));
   assert(logrede_segnala_linha("Exception in thread main"));
   assert(logrede_segnala_linha("[ciclo] app=voltou t=5 descanso=0 estagio=0 player=1 trailer=0/0 video=1/0 rss=440.0MB"));
+  // Casa (2026-12-29): the player's line of the minute is wanted, the interface's frame noise is not.
+  assert(logrede_segnala_linha("[video] android audio: [quadro] minuto: mostrados=1438 perdidos=3 fps=23.976 tela=60.0Hz"));
+  assert(!logrede_segnala_linha("[quadro-des] rects=12 out=0.4 ms/3 fill=1.18"));
   assert(!logrede_segnala_linha("FPS=59.9 pior=18.2ms janks=0 | pior-quadro: texto 1.0ms em 3 linhas"));
   assert(!logrede_segnala_linha("[tex] erro ao enviar textura 512x512"));
   assert(!logrede_segnala_linha("[mem] livre 512 MB"));

@@ -49,7 +49,6 @@ static void hcCartaoCopia(HcCopia *c, const CartaoFoco *k, char *dados, size_t n
   static char pedido[sizeof ci->imdb];
   static CatItem ep;
   const int viva = k->r == expFileira && k->c == expColuna, idx = fileiraItemIndice(&fileiras[k->r], k->c);
-  const char *s;
   memset(c, 0, sizeof *c);
   c->copia = viva ? hcEspera(ci, 1) : ci->episodio > 0 && continuar_pendente(ci) ? 0.0f : 1.0f;
   if (viva && strcmp(pedido, ci->imdb)) {
@@ -63,8 +62,7 @@ static void hcCartaoCopia(HcCopia *c, const CartaoFoco *k, char *dados, size_t n
   hcDadosPartes(ci, dados, n);
   c->dados = dados;
   if (ajustes_hero_notas()) { c->pct = heroPolegar(ci); c->pctEspera = c->pct <= 0 && heroPolegarEspera(ci); }
-  s = heroSinopseEpisodio(ci);
-  c->trama = s ? s : ci->sinopse;
+  c->trama = heroTrama(ci, &c->luzTrama);
 }
 
 // AJ_FOCO_CONTA: the frame `q` (poster and panel), `wP` the poster's width in it, `abre` 0..1 how far it has opened. The poster keeps
@@ -105,7 +103,7 @@ static void hcPainelTexto(const CartaoFoco *k, GfxRect q, float wP) {
   linhas = (int)((q.y + q.h - ANC(18.0f) - y) / ANC(40.0f));
   if (linhas > 4) linhas = 4;
   if (linhas > 0 && c.trama && c.trama[0])
-    txt_bloco_corta(TXT_R_CORPO, c.trama, 255, 255, 255, x, y, larg, ANC(40.0f), 0.88f * a, linhas);
+    txt_bloco_corta(TXT_R_CORPO, c.trama, 255, 255, 255, x, y, larg, ANC(40.0f), 0.88f * a * c.luzTrama, linhas);
   gfx_recorte_volta(antes);
 }
 

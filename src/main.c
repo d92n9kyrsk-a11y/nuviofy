@@ -235,6 +235,7 @@ static void aoSinalTerminar(int sig) {
 #include "layout.h"
 #include "plugins.h"
 #include "plex.h"
+#include "jellyfin.h"   // Casa (2026-12-29): mediaservidores_ligar_aos_addons()
 #include "xtreamvod.h"   // Casa (2026-12-29): xtreamvod_ligar_aos_addons() is called at startup; without its prototype the Android build stops (implicit declaration is an error there)
 #include "esmaecer.h"
 #include "descanso.h"
@@ -1815,6 +1816,7 @@ int main(int argc, char **argv) {
   plugins_ligar_aos_addons();
   xtreamvod_ligar_aos_addons();   // Casa (2026-12-28): films and series of the Xtream accounts, as spare sources
   plex_ligar_aos_addons();   // Plex: server file as one more source on matching titles
+  mediaservidores_ligar_aos_addons();   // Emby and Jellyfin: the same (mediaaddons.c)
   // Ajustes tambem sao do USUARIO, nao do pacote.
   ajustes_dir(dirDados);
   ajustes_migrar_escopo();   // 2.1: cada perfil parte do que esta TV usa hoje (uma vez, com backup)
@@ -2462,6 +2464,12 @@ int main(int argc, char **argv) {
       }
       static GfxRect furoAnt;
       int nu = player_aberto() && !playerUi && gfx_furo_reto;
+      // Casa (2026-12-29): stutter with subtitles on (Reddit). A subtitle that stays on screen made the app present the
+      // same picture 60 times a second over the film, the very thing measured above. The same rule now covers it: the
+      // first frames of a new line are presented, then only one in 30 until something changes.
+      int igual = gfx_quadro_igual();
+      if (player_aberto() && gfx_furo_reto && igual) nu = 1;
+      else if (!igual) furoSeguidos = 0;
       // A hole that moved or changed size (aspect mode, bars) is new content: present it again first.
       if (nu && memcmp(&furoAnt, &gfx_furo_ret, sizeof furoAnt) != 0) { furoSeguidos = 0; furoAnt = gfx_furo_ret; }
       furoSeguidos = nu ? furoSeguidos + 1 : 0;

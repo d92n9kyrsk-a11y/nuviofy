@@ -2194,7 +2194,7 @@ object NvPlayer {
         val n = ReservaNativa.vagasAuto(livre)
         // Casa (2026-12-25): memory first, then disk slots up to 512 MB in all (see ReservaNativa.vagasDisco).
         val d = ReservaNativa.vagasDisco(ReservaNativa.ALVO_AUTO, n, discoLivre(act))
-        val ok = (n > 0 || d > 0) && ReservaNativa.obter(n, d)
+        val ok = (n > 0 || d > 0) && ReservaNativa.obter(n, d, soPesado = true)
         if (!ok) Log.i(TAG, "[player] sem reserva nativa (livre=${livre shr 20} MB)")
         return ok
     }
@@ -3019,7 +3019,11 @@ object NvPlayer {
         logTaxa("[quadro] minuto: mostrados=${d[0]} perdidos=${d[1]} saltados=${d[2]} ate-chave=${d[3]} " +
             "pior-sequencia=${c.maxConsecutiveDroppedBufferCount} offset-medio=${offset}ms " +
             "fps=${if (fpsOk(fpsInfo)) fpsInfo else formatoFps} tela=${hz}Hz pos=${p.currentPosition / 1000}s" +
-            " deriva-audio=${AudioSyncSink.derivaMs}ms saltos=${AudioSyncSink.saltos}")   // Casa (2026-12-17): B14
+            " deriva-audio=${AudioSyncSink.derivaMs}ms saltos=${AudioSyncSink.saltos}" +   // Casa (2026-12-17): B14
+            // Casa (2026-12-29): for a report about stutter: which decoder, how much video is ready, where it is kept.
+            " decoder=$decoderVideoInfo buffer=${(p.bufferedPosition - p.currentPosition) / 1000}s teto=${bufferBytes shr 20}MB" +
+            " reserva=${ReservaNativa.capacidade() * (ReservaNativa.VAGA shr 20)}MB" +
+            " disco=${ReservaNativa.capacidadeDisco() * (ReservaNativa.VAGA shr 20)}MB")
     }
 
     // Once per second, from the main thread: cheap reads, nothing allocated

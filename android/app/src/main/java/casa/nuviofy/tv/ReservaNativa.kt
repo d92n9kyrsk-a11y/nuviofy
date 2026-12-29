@@ -89,8 +89,9 @@ internal object ReservaNativa {
 
     /** Takes one reference. Allocates up to [quantas] memory slots and [disco] disk slots on the first one; false =
      *  nothing could be allocated. */
-    fun obter(quantas: Int, disco: Int = 0): Boolean { synchronized(trava) {
+    fun obter(quantas: Int, disco: Int = 0, soPesado: Boolean = false): Boolean { synchronized(trava) {
         if (!ativa) {
+            discoSoPesado = soPesado
             // Casa (2026-12-25): a file left by a killed process (up to 512 MB) goes away on the next opening.
             // The name carries this process's tag, so the clean-up can never meet a file opened after it.
             pastaDisco?.let { p -> faxina.execute {
@@ -204,9 +205,23 @@ internal object ReservaNativa {
     private fun capDisco() = if (discoFalhou) 0 else nDisco
     internal fun livresAgora(): Int = synchronized(trava) { livres.size + livresDisco.size }
 
-    fun tomar(): Vaga? { synchronized(trava) {
+    // Casa (2026-12-29): disk slots are for heavy films only. A file under this size holds many seconds in the memory
+    // slots, yet its first minute also wrote up to 512 MB to the flash at full link speed. Only with "Buffer size" on
+    // Auto: a size chosen by hand is honoured for every file.
+    const val ARQUIVO_PESADO = 8L shl 30
+
+    private var discoSoPesado = false
+
+    fun discoServe(total: Long): Boolean = synchronized(trava) { !discoSoPesado || total >= ARQUIVO_PESADO }
+
+    /** Slots a file of [total] bytes may use. */
+    fun capacidadePara(total: Long): Int = synchronized(trava) {
+        if (!ativa) 0 else (vagas?.size ?: 0) + if (discoServe(total)) capDisco() else 0
+    }
+
+    fun tomar(disco: Boolean = true): Vaga? { synchronized(trava) {
         if (!ativa) return null
-        val i = livres.removeFirstOrNull() ?: livresDisco.removeFirstOrNull() ?: return null
+        val i = livres.removeFirstOrNull() ?: (if (disco) livresDisco.removeFirstOrNull() else null) ?: return null
         return Vaga(i, epoca, geracoes[i])
     } }
 

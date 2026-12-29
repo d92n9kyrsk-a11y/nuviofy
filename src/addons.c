@@ -263,7 +263,7 @@ static char progChaveEx[ADD_EXTRA_MAX][FONTEFALHA_CHAVE];
 // Goes up on each progMarcar/progMarcarEx: the sheet watches and re-evaluates the tabs even
 // when a part ended with no sources (0 or a failure do not generate an Arrival).
 static _Atomic unsigned progRev;
-#define PROG_FILA_MAX (ADD_MAX * 2 + ADD_EXTRA_MAX + 3)   // + 3: one arrival for each quiet origin (progPublicarMuda)
+#define PROG_FILA_MAX (ADD_MAX * 2 + ADD_EXTRA_MAX + 5)   // + ORIGENS_EXTRA_MAX: one arrival for each quiet origin (progPublicarMuda)
 static Chegada progFila[PROG_FILA_MAX];
 static int progN;
 static int progLigado, progPublicou, progExtraPublicou;
@@ -3006,15 +3006,27 @@ static void segundaChance(Consulta *c, int fios) {
 // compiling on its own in the tests. It runs on its own thread AT THE SAME TIME as the add-ons; each scraper enters the
 // sheet as one more origin (progMarcarEx), and the final list adds its sources after those of the add-ons, with the
 // scraper's name as the provider.
-// Up to three origins (the Nuvio plugins, the Xtream films and the Plex server matched by IMDb/TMDB), each on its own thread: the fast Plex
+// Up to five origins (the Nuvio plugins, the Xtream films and the Plex, Emby and Jellyfin servers matched by IMDb/TMDB), each on its own thread: the fast Plex
 // query does not wait for the scrapers, and the scrapers do not hold up the server's sources. The lists add up in registration order.
-#define ORIGENS_EXTRA_MAX 3
+#define ORIGENS_EXTRA_MAX 5
 static OrigemExtra origensExtra[ORIGENS_EXTRA_MAX];
 static int (*origensExtraAtiva[ORIGENS_EXTRA_MAX])(void);
 static OrigemPreparoOps origensExtraPreparo[ORIGENS_EXTRA_MAX];
 static int nOrigensExtra;
 static OrigemExtra origemReserva;   // Casa (2026-12-28): see addons_origem_extra_de_reserva
 void addons_origem_extra_de_reserva(OrigemExtra f) { origemReserva = f; }
+// Casa (2026-12-29): origins whose 0 means "the server does not have it" and never a failure (that is -1): see addons.h.
+static OrigemExtra origemCerta[ORIGENS_EXTRA_MAX];
+void addons_origem_extra_vazio_certo(OrigemExtra f) {
+  for (int i = 0; i < ORIGENS_EXTRA_MAX; i++) {
+    if (origemCerta[i] == f) return;
+    if (!origemCerta[i]) { origemCerta[i] = f; return; }
+  }
+}
+static int vazioCerto(OrigemExtra f) {
+  for (int i = 0; i < ORIGENS_EXTRA_MAX; i++) if (origemCerta[i] == f) return 1;
+  return 0;
+}
 void addons_definir_origem_extra(OrigemExtra f, int (*ativa)(void)) {
   int i;
   if (!f) return;
@@ -3112,7 +3124,7 @@ static void *fioUmaOrigem(void *u) {
   if (o->f == origemReserva) return NULL;   // Casa (2026-12-28): no film in the account is the normal answer, not a failure
   // ponytail: zero can also be a failure without callbacks (Plex/TMDB).
   // Do not cache until the origins can tell a failure from an empty response.
-  if (o->n <= 0) atomic_store(&o->pai->incompleta, 1);
+  if (o->n < 0 || (o->n == 0 && !vazioCerto(o->f))) atomic_store(&o->pai->incompleta, 1);
   return NULL;
 }
 static void *fioExtra(void *u) {

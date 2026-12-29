@@ -205,6 +205,7 @@ typedef struct {
   float foco;                   // the focus on the row, -1 = on the highlight
   int cw;                       // the shape of Continue watching on the first row, -1 = posters
   const char *fila1, *fila2;
+  int cheia;                    // Casa (2026-12-29): the cover is the whole screen: Essential, and Opera when asked
   int marca;                    // the option whose piece of the highlight gets the outline
   float expande;                // how far the focused poster has opened (0..1)
   float riga;                   // coherent home: 0 = the focus is on the first row, 1 = on the second
@@ -216,6 +217,7 @@ static void mnEstado(MnH *h) {
   h->ess = ajustes_home_layout() == HOME_LAYOUT_DINAMICA;   // Casa (2026-12-27): Nuviofy's rows, its own cover and pill
   h->opera = ajustes_home_opera() || (!ajustes_home_nuviofy() && !h->ess);
   h->est = h->opera || h->ess ? 0 : ajustes_hero_estilo();
+  h->cheia = h->ess || ajustes_opera_cheia();
   h->hero = ajustes_hero_ligado(); h->scorri = ajustes_hero_scorri(); h->cf = ajustes_cartaz_foco();
   h->barra = h->ess || !ajustes_nuv_sem_barra();
   h->foco = -1; h->cw = -1; h->expande = 1; h->marca = -1;
@@ -228,7 +230,7 @@ static float mnSobeBarra(const MnH *h) { return h->barra ? 0 : 60; }
 // y of the title of the row in focus (at rest).
 static float mnLinha(const MnH *h) {
   if (!h->hero) return h->barra ? 132 : 60;
-  if (mnCoe(h)) return mnLerp(mnLerp(936, 506, h->rol), 136, h->scorri == AJ_SCORRI_PRIMA ? h->riga : 0) - mnSobeBarra(h);
+  if (mnCoe(h)) return mnLerp(mnLerp(936, 506, h->rol), 136, h->scorri == AJ_SCORRI_PRIMA ? h->riga : 0) - mnSobeBarra(h) * (h->cheia ? h->rol : 1);
   return h->est == 3 ? mnLerp(790, 540, h->rol) : 620;
 }
 static float mnTitoloAlt(const MnH *h) { return mnCoe(h) ? 68 : 48; }   // from the title of a row to its cards
@@ -358,7 +360,7 @@ static void mnInfoCoe(const MnH *h, int t, float x, float y, float a) {
   }
   if (aB > 0.01f) {
     float b1 = mnLarg("Retomar", NV_R_TXT_CORPO, 1) + 72, b2 = mnLarg("Detalhes", NV_R_TXT_CORPO, 1) + 72;
-    d = y + mnLerp(330, h->ess ? 654 : 644, cv);
+    d = y + mnLerp(330, h->cheia ? 654 : 644, cv);
     mnCor(x, d, b1, 72, 36, 1, 1, 1, aB * a);
     mnTxtRGB("Retomar", NV_R_TXT_CORPO, 1, x + 36, d + 18, 0, 20, 20, 24, aB * a);
     mnCor(x + b1 + 16, d, b2, 72, 36, NV_R_CAPSULA, NV_R_CAPSULA_A * aB * a);
@@ -398,7 +400,7 @@ static float mnHeroFaz(const MnH *h) {
     float ht = mnLerp(764, 346, h->rol), w = mnLerp(h->opera ? 1728 : 1632, 1728, h->rol), cv = 1 - h->rol;
     float y = 124 - mnSobeBarra(h) - (h->scorri == AJ_SCORRI_PRIMA ? h->riga * mnFilaAlta(h, h->cw) : 0);
     if (y + ht < 0) return mnLinha(h);
-    if (h->ess) {   // hcRet, hcRaio, hcX and hcY of Essential
+    if (h->cheia) {   // hcRet, hcRaio, hcX and hcY of the whole-screen cover
       float q = NV_R_RAIO_PAINEL * h->rol, x = mnLerp(0, 96, h->rol), xt = mnLerp(96, 152, h->rol), yt = y + mnLerp(0, 162 - 124, cv);
       y = mnLerp(0, y, h->rol); w = mnLerp(1920, 1728, h->rol); ht = mnLerp(1080, 346, h->rol);
       mnArte(h, x, y, w, ht, q, 1);
@@ -671,7 +673,7 @@ static void mnHome(const MnH *h) {
   // Coherent home: the row that leaves goes behind the low highlight; with AJ_SCORRI_PRIMA nothing covers it.
   y = mnLinha(h) - (coe ? h->riga * alt : 0);
   taglio = coe && h->riga > 0.001f && h->scorri != AJ_SCORRI_PRIMA;
-  if (!coe || h->ess) mnHero(h);   // Essential: the first row lies on the cover
+  if (!coe || h->cheia) mnHero(h);   // whole screen: the first row lies on the cover
   if (taglio) gfx_recorte_dentro(mnR(0, 124 - mnSobeBarra(h) + 346, 1920, 1080), antes);
   if (h->cw >= 0) mnContinua(h, y, h->riga > 0.5f ? -1 : h->foco, taglio ? 1 - mnSuave(h->riga * 1.8f) : 1);
   else { MnH g = *h; g.riga = 0; mnFila(&g, h->fila1, MN_R1, y, h->riga > 0.5f ? -1 : h->foco, taglio ? 1 - mnSuave(h->riga * 1.8f) : 1, 0); }
@@ -679,7 +681,7 @@ static void mnHome(const MnH *h) {
   mnFila(h, h->fila2, MN_R2, y + alt, f2, 1, 0);
   if (coe && h->riga > 0.3f) mnFila(h, "Populares", MN_R1, y + alt + mnFilaAlta(h, -1), -1, 1, 0);
   if (taglio) gfx_recorte_volta(antes);
-  if (coe && !h->ess) mnHero(h);
+  if (coe && !h->cheia) mnHero(h);
   mnBarra(h, h->barra ? 1 : 0);
 }
 
@@ -809,8 +811,9 @@ static int mnCenaHome(int op) {
       mnCam(800, 540, 1.2f);
       mnHome(&h);
       return 1;
-    case AJ_HOME_LAYOUT: case AJ_HERO: case AJ_HERO_ESTILO: case AJ_BARRA_TOPO: case AJ_BARRA_ESSENCIAL:
+    case AJ_HOME_LAYOUT: case AJ_HERO: case AJ_HERO_ESTILO: case AJ_BARRA_TOPO: case AJ_BARRA_ESSENCIAL: case AJ_OPERA_CHEIA:
       if (op == AJ_HERO_ESTILO) h.est = mnVi(op);
+      if (op == AJ_OPERA_CHEIA) { h.cheia = mnVi(op) == 0; ida = 0; }   // Casa (2026-12-29)
       if (op == AJ_BARRA_TOPO || op == AJ_BARRA_ESSENCIAL) ida = 0;
       h.rol = h.hero ? ida : 1;
       if (ida > 0.5f || !h.hero) h.foco = h.hero ? 0 : p;
@@ -849,7 +852,7 @@ static int mnCenaHome(int op) {
         mnMarca(90, 602, 888, gp * 1.4f * (gp > 30 ? 3 : 2) + 24, 14);
         return 1;
       }
-      if (op == AJ_HERO_TAMANHO) mnCam(0, 560, z); else mnCam(h.ess ? 504 : 560, (sin ? 700 : 655) + (h.ess ? 38 : 0), z);   // the Essential text starts further left and lower
+      if (op == AJ_HERO_TAMANHO) mnCam(0, 560, z); else mnCam(h.cheia ? 504 : 560, (sin ? 700 : 655) + (h.cheia ? 38 : 0), z);   // the whole-screen text starts further left and lower
       mnHome(&h);
       mnMarca(mnPeca.x, mnPeca.y, mnPeca.w, mnPeca.h, 14);
       return 1; }

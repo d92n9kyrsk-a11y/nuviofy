@@ -12,6 +12,7 @@
 #include "jsraiz.h"
 #include "jsw.h"
 #include "perfis.h"
+#include "perfisessao.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -618,6 +619,128 @@ int jf_episodios(const JfConta *c, RedeJob *job, const char *serieId, CatEp *out
   return n;
 }
 
+// ------------------------------------------------- title lookup by public id
+#define JF_PRAZO_PROCURA_MS 8000u   // the source list is waiting
+
+static void codificar(char *dst, size_t tam, const char *s) {
+  static const char hex[] = "0123456789ABCDEF";
+  size_t k = 0;
+  for (; *s && k + 4 < tam; s++) {
+    unsigned char b = (unsigned char)*s;
+    if ((b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || strchr("-_.~", b)) dst[k++] = (char)b;
+    else { dst[k++] = '%'; dst[k++] = hex[b >> 4]; dst[k++] = hex[b & 15]; }
+  }
+  dst[k] = 0;
+}
+
+// ProviderIds keys are free text on the server ("Imdb", "imdb", "IMDB").
+static void idPublico(const char *i, const char *f, const char *const chaves[3], char *dst, size_t tam) {
+  int k;
+  dst[0] = 0;
+  for (k = 0; k < 3 && !dst[0]; k++) txtRaiz(i, f, chaves[k], dst, tam);
+}
+
+// The answer is never trusted to be filtered: a server that ignores the filter
+// returns the whole library. IMDb decides; TMDB only when one side has no IMDb.
+static int casa(const JfTitulo *t, const char *i, const char *f) {
+  static const char *const kI[3] = { "Imdb", "imdb", "IMDB" }, *const kT[3] = { "Tmdb", "tmdb", "TMDB" };
+  char tipo[16] = "", imdb[24], tmdb[24];
+  const char *pi, *pf;
+  txtRaiz(i, f, "Type", tipo, sizeof tipo);
+  if (strcmp(tipo, t->serie ? "Series" : "Movie") || !blocoRaiz(i, f, "ProviderIds", &pi, &pf)) return 0;
+  idPublico(pi, pf, kI, imdb, sizeof imdb);
+  if (t->imdb[0] && imdb[0]) return !strcasecmp(imdb, t->imdb);
+  idPublico(pi, pf, kT, tmdb, sizeof tmdb);
+  return t->tmdb > 0 && tmdb[0] && atol(tmdb) == t->tmdb;
+}
+
+static int procurarUm(const JfConta *c, RedeJob *job, const JfTitulo *t, const char *filtro,
+                      char ids[][JFID_ITEM + 1], int n, int max) {
+  RedeResposta r;
+  char caminho[900], raiz[96];
+  const char *ai, *af, *p;
+  int e, k;
+  if (c->tipo == JF_TIPO_EMBY) snprintf(raiz, sizeof raiz, "/Users/%s/Items?", c->usuarioId);
+  else snprintf(raiz, sizeof raiz, "/Items?userId=%s&", c->usuarioId);
+  snprintf(caminho, sizeof caminho, "%sRecursive=true&IncludeItemTypes=%s&Fields=ProviderIds&EnableImages=false"
+           "&EnableUserData=false&Limit=50&%s", raiz, t->serie ? "Series" : "Movie", filtro);
+  e = pedir(c, c->base, job, "GET", caminho, NULL, "title lookup", JF_PRAZO_PROCURA_MS, &r);
+  if (e) return e;
+  if (!blocoRaiz(r.corpo, r.corpo + r.n_corpo, "Items", &ai, &af)) { rede_resposta_limpar(&r); return JF_ERR_FORMATO; }
+  for (p = ai + 1; n < max && (p = elemento(p, af)) != NULL; ) {
+    const char *f = depoisElemento(p);
+    char id[64] = "";
+    if (!f) break;
+    if (*p == '{' && casa(t, p, f) && txtRaiz(p, f, "Id", id, sizeof id) && jfid_hex_limpo(id, ids[n], JFID_ITEM)) {
+      for (k = 0; k < n && strcmp(ids[k], ids[n]); k++) {}
+      if (k == n) n++;
+    }
+    p = f;
+  }
+  rede_resposta_limpar(&r);
+  return n;
+}
+
+int jf_procurar(const JfConta *c, RedeJob *job, const JfTitulo *t, char ids[][JFID_ITEM + 1], int max) {
+  char filtro[600], termo[500];
+  int n = 0, i;
+  if (c->tipo == JF_TIPO_EMBY) {
+    // One id per request: Emby servers before the list was supported answer
+    // only for one id of a comma-separated value.
+    if (t->imdb[0] && !t->imdbVisto) {
+      snprintf(filtro, sizeof filtro, "AnyProviderIdEquals=imdb.%s", t->imdb);
+      n = procurarUm(c, job, t, filtro, ids, 0, max);
+    }
+    if (n == 0 && t->tmdb > 0) {
+      snprintf(filtro, sizeof filtro, "AnyProviderIdEquals=tmdb.%ld", t->tmdb);
+      n = procurarUm(c, job, t, filtro, ids, 0, max);
+    }
+    return n;
+  }
+  for (i = 0; i < t->nt && n == 0; i++) {
+    int k;
+    for (k = 0; k < i && strcasecmp(t->titulos[k], t->titulos[i]); k++) {}
+    if (k < i || !t->titulos[i][0]) continue;
+    codificar(termo, sizeof termo, t->titulos[i]);
+    snprintf(filtro, sizeof filtro, "SearchTerm=%s", termo);
+    n = procurarUm(c, job, t, filtro, ids, 0, max);
+  }
+  return n;
+}
+
+int jf_achar_episodio(const JfConta *c, RedeJob *job, const char *serieId, int temp, int ep,
+                      char id[JFID_ITEM + 1]) {
+  RedeResposta r;
+  char caminho[256], limpo[40];
+  const char *ai, *af, *p;
+  int e, achou = 0;
+  if (!jfid_hex_limpo(serieId, limpo, 32)) return JF_ERR_ENTRADA;
+  snprintf(caminho, sizeof caminho, "/Shows/%s/Episodes?UserId=%s&Season=%d&EnableImages=false&EnableUserData=false",
+           limpo, c->usuarioId, temp);
+  e = pedir(c, c->base, job, "GET", caminho, NULL, "episode lookup", JF_PRAZO_PROCURA_MS, &r);
+  if (e == JF_ERR_EXPIRADO) return 0;   // 404: the season is not there
+  if (e) return e;
+  if (!blocoRaiz(r.corpo, r.corpo + r.n_corpo, "Items", &ai, &af)) { rede_resposta_limpar(&r); return JF_ERR_FORMATO; }
+  for (p = ai + 1; !achou && (p = elemento(p, af)) != NULL; ) {
+    const char *f = depoisElemento(p);
+    char bruto[64] = "", onde[16] = "";
+    int de, ate;
+    if (!f) break;
+    if (*p == '{') {
+      de = (int)numRaiz(p, f, "IndexNumber", -1);
+      ate = (int)numRaiz(p, f, "IndexNumberEnd", de);   // one file with two episodes
+      txtRaiz(p, f, "LocationType", onde, sizeof onde);
+      // "Virtual" is an episode the server knows about and has no file for.
+      if ((int)numRaiz(p, f, "ParentIndexNumber", -1) == temp && de >= 0 && ep >= de && ep <= ate &&
+          strcmp(onde, "Virtual") && txtRaiz(p, f, "Id", bruto, sizeof bruto))
+        achou = jfid_hex_limpo(bruto, id, JFID_ITEM);
+    }
+    p = f;
+  }
+  rede_resposta_limpar(&r);
+  return achou;
+}
+
 // ------------------------------------------------------- device profiles
 // What each pipeline is declared to open. CONSERVATIVE AND UNPROVEN on TVs:
 // unknown capability is not announced (it would only trade a transcode for a
@@ -750,6 +873,10 @@ int jf_ler_playbackinfo(const JfConta *c, const char *itemLimpo, const char *cor
     stream = boolRaiz(p, f, "SupportsDirectStream", 0);
     transc = txtRaiz(p, f, "TranscodingUrl", tr, sizeof tr) && tr[0] == '/';
     if (!fonteIdValido(fid)) { p = f; continue; }
+    // The server refuses direct play for a codec outside our cautious profile
+    // (DTS, TrueHD) and, on an account without transcoding, offers nothing
+    // else: the title had no source at all. The original file is still there.
+    if (!direto && !transc) direto = 1;
     for (k = 0; k < 2 && out->n < JF_FONTES_MAX; k++) {
       JfSessaoPlay *sp = &out->sessao[out->n];
       Stream *s = &out->fonte[out->n];
@@ -972,6 +1099,7 @@ static void jfi_reproducao_fim(JfInst *I, const char *url, double pos, double du
 static int jfi_fontes_pedir(JfInst *I, const char *alvo);
 static int jfi_fontes_colher(JfInst *I, const char *alvo, Stream **lista, int *n);
 static int jfi_ficha(JfInst *I, CatItem *item, CatEp *eps, int maxEps);
+static Sessao *sessaoDaUrlLocked(JfInst *I, const char *url);
 
 
 int jellyfin_disponivel(void) {
@@ -1598,6 +1726,30 @@ static void tarefaBibliotecas(JfInst *I, const Tarefa *t) {
   fecharTarefa(I, j);
 }
 
+// Check-in sessions by URL. `despejar`: the oldest never started gives its
+// place; a preparation (0) only takes free ones. 0 if one did not fit.
+static int registrarSessoesLocked(JfInst *I, const JfPlayback *pb, int despejar) {
+  int i, k, livres = 0;
+  for (k = 0; k < JF_SESSOES; k++) if (!I->sessoes[k].ativo) livres++;
+  if (!despejar && livres < pb->n) return 0;
+  for (i = 0; i < pb->n; i++) {
+    int alvo = -1;
+    unsigned long long velho = ~0ull;
+    if (sessaoDaUrlLocked(I, pb->sessao[i].url)) continue;
+    for (k = 0; k < JF_SESSOES; k++) {
+      if (!I->sessoes[k].ativo) { alvo = k; break; }
+      if (!I->sessoes[k].iniciado && I->sessoes[k].criadoMs < velho) { velho = I->sessoes[k].criadoMs; alvo = k; }
+    }
+    if (alvo < 0) return 0;
+    memset(&I->sessoes[alvo], 0, sizeof I->sessoes[alvo]);
+    I->sessoes[alvo].ativo = 1;
+    I->sessoes[alvo].geracao = I->geracao;
+    I->sessoes[alvo].criadoMs = agoraMs();
+    I->sessoes[alvo].s = pb->sessao[i];
+  }
+  return 1;
+}
+
 static void tarefaFontes(JfInst *I, const Tarefa *t) {
   JfConta c;
   RedeJob *j = abrirTarefa(I, t, &c);
@@ -1614,27 +1766,12 @@ static void tarefaFontes(JfInst *I, const Tarefa *t) {
     if (e == JF_ERR_AUTH) { expirouLocked(I); }
     else if (e != JF_OK) I->fontesEstado = JF_FONTES_FALHOU;
     else {
-      int i, k;
       free(I->fontesLista);
       I->fontesLista = pb->n ? malloc(sizeof(Stream) * (size_t)pb->n) : NULL;
       I->nFontes = I->fontesLista ? pb->n : 0;
       if (I->nFontes) memcpy(I->fontesLista, pb->fonte, sizeof(Stream) * (size_t)I->nFontes);
       I->fontesEstado = JF_FONTES_PRONTO;
-      // Register check-in sessions by URL; evict the oldest never started.
-      for (i = 0; i < I->nFontes; i++) {
-        int alvo = -1;
-        unsigned long long velho = ~0ull;
-        for (k = 0; k < JF_SESSOES; k++) {
-          if (!I->sessoes[k].ativo) { alvo = k; break; }
-          if (!I->sessoes[k].iniciado && I->sessoes[k].criadoMs < velho) { velho = I->sessoes[k].criadoMs; alvo = k; }
-        }
-        if (alvo < 0) break;
-        memset(&I->sessoes[alvo], 0, sizeof I->sessoes[alvo]);
-        I->sessoes[alvo].ativo = 1;
-        I->sessoes[alvo].geracao = I->geracao;
-        I->sessoes[alvo].criadoMs = agoraMs();
-        I->sessoes[alvo].s = pb->sessao[i];
-      }
+      registrarSessoesLocked(I, pb, 1);
     }
   }
   pthread_mutex_unlock(&I->trava);
@@ -1857,6 +1994,115 @@ static int jfi_fontes_colher(JfInst *I, const char *alvo, Stream **lista, int *n
   return e;
 }
 
+// ------------------------------------------- sources of a catalogue title
+struct JfPreparo {
+  JfInst *I;
+  JfConta conta;
+  unsigned geracao;
+  uint64_t sessao;   // profile opening: A -> B -> A is another one
+};
+
+static int preparoValeLocked(const JfPreparo *p) {
+  return !p->I->parar && p->geracao == p->I->geracao && p->I->perfilLido == perfis_ativo() &&
+         p->I->estado == JF_EST_CONECTADO && nv_perfil_sessao_atual(p->sessao);
+}
+static JfPreparo *jfi_preparo_capturar(JfInst *I) {
+  JfPreparo *p = calloc(1, sizeof *p);
+  int ok;
+  if (!p) return NULL;
+  garantir(I);
+  p->I = I;
+  p->sessao = nv_perfil_sessao_ler();
+  pthread_mutex_lock(&I->trava);
+  conferirPerfilLocked(I);
+  p->conta = I->conta;
+  p->geracao = I->geracao;
+  ok = preparoValeLocked(p);
+  pthread_mutex_unlock(&I->trava);
+  if (!ok) { jf_preparo_liberar(p); return NULL; }
+  return p;
+}
+static int jfi_preparo_atual(const JfPreparo *p) {
+  int ok;
+  pthread_mutex_lock(&p->I->trava);
+  ok = preparoValeLocked(p);
+  pthread_mutex_unlock(&p->I->trava);
+  return ok;
+}
+void jf_preparo_liberar(JfPreparo *p) {
+  if (!p) return;
+  apagarSegredo(p, sizeof *p);
+  free(p);
+}
+
+static int jfi_consultar(JfInst *I, const JfPreparo *foto, const JfTitulo *pedido, JfCompletar completar, void *u,
+                         int (*cancelado)(void *), void *ctx, Stream **saida) {
+  JfConta c;
+  JfTitulo t = *pedido;
+  JfPlayback *pb = NULL;
+  Stream *lista = NULL;
+  RedeJob *j = NULL;
+  unsigned g;
+  char ids[JF_CASADOS_MAX][JFID_ITEM + 1];
+  int n = 0, i, e = 0, falha = 0;
+  *saida = NULL;
+  garantir(I);
+  pthread_mutex_lock(&I->trava);
+  if (!foto) conferirPerfilLocked(I);
+  g = foto ? foto->geracao : I->geracao;
+  if (I->estado == JF_EST_CONECTADO && I->conta.token[0] && I->grupo && g == I->geracao) {
+    c = foto ? foto->conta : I->conta;
+    j = rede_job_criar(I->grupo);
+  }
+  pthread_mutex_unlock(&I->trava);
+  if (!j) return foto ? -1 : 0;
+#define PAROU() (cancelado && cancelado(ctx))
+  // Emby answers by the id already in hand; Jellyfin needs the names first.
+  if (I->tipo == JF_TIPO_EMBY || !completar) e = jf_procurar(&c, j, &t, ids, JF_CASADOS_MAX);
+  if (e == 0 && completar && !PAROU()) {
+    completar(&t, u);
+    // Emby: only the id it was not asked for yet.
+    if (I->tipo != JF_TIPO_EMBY) e = jf_procurar(&c, j, &t, ids, JF_CASADOS_MAX);
+    else if (!pedido->tmdb && t.tmdb > 0) { t.imdbVisto = 1; e = jf_procurar(&c, j, &t, ids, JF_CASADOS_MAX); }
+  }
+  if (e < 0) falha = 1;
+  else if (e > 0) pb = malloc(sizeof *pb);
+  if (e > 0 && !pb) falha = 1;
+  for (i = 0; pb && i < e && !PAROU(); i++) {
+    char item[JFID_ITEM + 1];
+    Stream *maior;
+    int r = 1;
+    copiar(item, sizeof item, ids[i]);
+    if (t.serie) r = jf_achar_episodio(&c, j, ids[i], t.temp, t.ep, item);
+    if (r < 0) { falha = 1; continue; }
+    if (r == 0) continue;
+    if (jf_playbackinfo(&c, j, item, jellyfin_backend(), pb) != JF_OK) { falha = 1; continue; }
+    if (!pb->n) continue;
+    maior = realloc(lista, sizeof *lista * (size_t)(n + pb->n));
+    if (!maior) { falha = 1; break; }
+    lista = maior;
+    pthread_mutex_lock(&I->trava);
+    // In the foreground a source without a free check-in place still plays.
+    if (g == I->geracao && (registrarSessoesLocked(I, pb, foto == NULL) || !foto)) {
+      memcpy(lista + n, pb->fonte, sizeof *lista * (size_t)pb->n);
+      n += pb->n;
+    } else falha = 1;
+    pthread_mutex_unlock(&I->trava);
+  }
+  pthread_mutex_lock(&I->trava);
+  if (g != I->geracao || rede_job_estado(j) != REDE_OK) { n = 0; falha = 1; }
+  pthread_mutex_unlock(&I->trava);
+  if (PAROU()) { n = 0; falha = 1; }
+#undef PAROU
+  printf("[%s] catalogue title: %d match(es), %d source(s)%s\n", I->log, e > 0 ? e : 0, n, falha ? " (failed)" : "");
+  if (pb) { apagarSegredo(pb, sizeof *pb); free(pb); }
+  apagarSegredo(&c, sizeof c);
+  rede_job_soltar(j);
+  if (!n) { free(lista); return falha ? -1 : 0; }
+  *saida = lista;
+  return n;
+}
+
 // ---------------------------------------------------------- title page
 static int jfi_ficha(JfInst *I, CatItem *item, CatEp *eps, int maxEps) {
   char tag[JFID_TAG + 1], id[JFID_ITEM + 1];
@@ -1937,7 +2183,14 @@ static int jfi_ficha(JfInst *I, CatItem *item, CatEp *eps, int maxEps) {
   int P##_fontes_colher(const char *a, Stream **l, int *n) { return jfi_fontes_colher(I, a, l, n); } \
   void P##_reproducao_tick(const char *u, double p, double d, int t) { jfi_reproducao_tick(I, u, p, d, t); } \
   void P##_reproducao_fim(const char *u, double p, double d) { jfi_reproducao_fim(I, u, p, d); } \
-  int P##_relatorios_pendentes(void) { return jfi_relatorios_pendentes(I); }
+  int P##_relatorios_pendentes(void) { return jfi_relatorios_pendentes(I); }                  \
+  int P##_consultar(const JfTitulo *t, JfCompletar f, void *u, int (*k)(void *), void *x, Stream **s) { \
+    return jfi_consultar(I, NULL, t, f, u, k, x, s); }                                        \
+  JfPreparo *P##_preparo_capturar(void) { return jfi_preparo_capturar(I); }                   \
+  int P##_preparo_atual(const JfPreparo *p) { return jfi_preparo_atual(p); }                  \
+  int P##_preparo_consultar(const JfPreparo *p, const JfTitulo *t, JfCompletar f, void *u,    \
+                            int (*k)(void *), void *x, Stream **s) {                          \
+    return jfi_consultar(I, p, t, f, u, k, x, s); }
 
 JF_API(jellyfin, &instJf)
 JF_API(emby, &instEm)

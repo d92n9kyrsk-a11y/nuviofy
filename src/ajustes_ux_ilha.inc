@@ -1934,7 +1934,7 @@ static void ajPontJunta(int i, int col) {
 static void desenhaFolhaJunta(void) {
   int op = jtFolha(frAberta), i;
   GfxRect m = { 340, 112, 1240, 920 };
-  float topo, base, y, alvo;
+  float topo, base, y, alvo, passo = 84.0f, h;
   char k[200];
   jtMontar();
   if (op < 0 || !jtN) { frAberta = 0; return; }
@@ -1945,31 +1945,36 @@ static void desenhaFolhaJunta(void) {
   snprintf(k, sizeof k, "%s · %s", i18n(uxCaminho(op)), i18n(uxBloco(op)));
   topo = ajCabecalhoFolhaG(m, k, rotuloOpcao(op), i18n(ajudaOpcaoBase(op)), 0, 1);
   base = m.y + m.h - 96.0f - 126.0f;
-  alvo = frFoco * 84.0f - (base - topo - 80.0f) * 0.5f;
-  if (alvo > jtN * 84.0f - (base - topo)) alvo = jtN * 84.0f - (base - topo);
+  // Casa (2026-12-29): the seventh menu entry, Calendar, was below the edge with nothing saying it was there. When a slightly
+  // tighter step shows the whole list it is used, same words and icons; longer lists scroll as before.
+  h = floorf((base - topo) / jtN);
+  if (h < passo && h >= 66.0f) passo = h;
+  h = passo - 4.0f;
+  alvo = frFoco * passo - (base - topo - h) * 0.5f;
+  if (alvo > jtN * passo - (base - topo)) alvo = jtN * passo - (base - topo);
   if (alvo < 0) alvo = 0;
 #ifdef NV_TOUCH_UI
   if (ajTelaCheia()) {
     ajToqueCamada();
     alvo = ajToqueRegistrar(AJT_FONTES, (GfxRect){m.x, topo, m.w, base - topo}, &ajToqueOffset[AJT_FONTES],
-                            jtN * 84.0f - (base - topo), alvo, frAberta);
+                            jtN * passo - (base - topo), alvo, frAberta);
   }
 #endif
   gfx_recorte(m.x, topo, m.w, base - topo);
   y = topo - alvo;
   gfx_foco_grupo(GFX_FOCO_AJ_FOLHA, m.x, y);
-  for (i = 0; i < jtN; i++, y += 84) {
-    GfxRect r = { m.x + 18, y, m.w - 36, 80 };
+  for (i = 0; i < jtN; i++, y += passo) {
+    GfxRect r = { m.x + 18, y, m.w - 36, h };
     int f = i == frFoco, fora = inativa(jtOp[i]);
     float cw, al = fora ? 0.42f : f ? 1.0f : 0.86f;
-    if (y + 80 < topo || y > base) continue;
+    if (y + h < topo || y > base) continue;
     ponteiro_alvo_faixa(r.x, r.y, r.w, r.h, topo, base, ajPontJunta, NULL, i, -1);
     if (f) ajFocoLinha(r, 22, 1, 1);
-    ajNeutro((GfxRect){ r.x + 22, y + 16, 48, 48 }, 14, 0.09f, 0.141f, 0.149f, 0.173f, 1);
-    ajIcone(ajIconeOpcao(jtOp[i]), r.x + 22 + 14, y + 16 + 14, 20, al * 0.95f);
-    cw = ajChipLiga(r.x + r.w - 22, y + 40, lig(jtOp[i]), fora ? 0.45f : 1);
+    ajNeutro((GfxRect){ r.x + 22, y + h * 0.5f - 24, 48, 48 }, 14, 0.09f, 0.141f, 0.149f, 0.173f, 1);
+    ajIcone(ajIconeOpcao(jtOp[i]), r.x + 22 + 14, y + h * 0.5f - 10, 20, al * 0.95f);
+    cw = ajChipLiga(r.x + r.w - 22, y + h * 0.5f, lig(jtOp[i]), fora ? 0.45f : 1);
     { TxtLinha t = ajTxtC(TXT_V2_28, jtRotulo(jtOp[i]), r.w - 22 - 64 - cw - 40);
-      txt_desenhar_alpha(t, r.x + 22 + 48 + 16, y + 40 - t.h * 0.5f, al); }
+      txt_desenhar_alpha(t, r.x + 22 + 48 + 16, y + h * 0.5f - t.h * 0.5f, al); }
   }
   gfx_foco_grupo_fim();
   gfx_sem_recorte();

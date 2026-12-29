@@ -343,6 +343,10 @@ int layout_modo_mobile(void);
 // Casa (2026-12-20): 15 s -> 10 s, the copy is read well before (Reddit ProcedureSoggy5193).
 #define NV_NUV2_INTERVALO_MS 10000
 #define NV_NUV2_TRAILER_MS    3000
+// Casa (2026-12-29): Newflix. The trailer of the card is asked for this long after the focus rests on it, and starts this much
+// later at the soonest: by then the card is open. The other homes add up the poster's wait and the highlight's, 4 s in all.
+#define NV_NFX_TRAILER_PEDE_S  0.35f
+#define NV_NFX_TRAILER_MS      900
 // Casa (2026-12-18): the compact hero's trailer waits for the TOTAL time with the focus on the hero (not per title);
 // a title must still have been on screen this long, and the carousel is held at most this long waiting for its start.
 #define NV_NUV2_TRAILER_TITULO_MS 1000

@@ -233,7 +233,7 @@ static void aj2CatValor(int cat, char *b, size_t n) {
       }
       return; }
     case AJS_CARTAZES: {   // onde o trailer toca (mockup: "Trailer: so na pagina")
-      int home = (lig(AJ_HERO_TRAILER) && ajustes_hero_ligado()) || valor[AJ_FOCO_TRAILER] != AJ_TRAILER_CARTAZ_DESLIGADO, pag = lig(AJ_DET_TRAILER_AUTO);
+      int home = (trlHero() && ajustes_hero_ligado()) || trlCartaz(), pag = lig(AJ_DET_TRAILER_AUTO);
       snprintf(b, n, "%s", i18n(home && pag ? "Trailer na home e na página" : pag ? "Trailer: só na página"
                                 : home ? "Trailer: só na home" : "Trailer automático desligado"));
       return; }

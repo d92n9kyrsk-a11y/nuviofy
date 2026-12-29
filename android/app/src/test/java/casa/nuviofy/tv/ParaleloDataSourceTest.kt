@@ -921,4 +921,72 @@ class ParaleloDataSourceTest {
         } catch (e: FalhaDownloadParalelo) { assertEquals(403, (e.cause as RespostaHttp).status) }
         assertFalse(FreioHost.freado(URL(url)))
     }
+
+    private fun lerConferindo(fonte: ParaleloDataSource, de: Long, ate: Long) {
+        val b = ByteArray(64 * 1024)
+        var p = de
+        while (p < ate) {
+            val n = fonte.read(b, 0, minOf(b.size.toLong(), ate - p).toInt())
+            if (n < 0) throw AssertionError("fim em $p")
+            for (k in 0 until n) if (b[k] != ServidorSemPedacos.valor(p + k)) throw AssertionError("byte errado em ${p + k}")
+            p += n
+        }
+    }
+
+    // Casa (2026-12-29): Reddit, oyeskd. A film opened while the host was braked goes back to the pool when the brake
+    // ends, with no hole and no repeated byte, and not before.
+    @Test fun depoisDoFreioOFilmeAbertoVoltaAoParalelo() = comFreioDeTeste {
+        var relogio = 1_000L
+        FreioHost.agora = { relogio }
+        val total = 100L shl 20
+        val url = "https://freio.example.invalid/filme.mkv"
+        FreioHost.registrar(URL(url), "2")
+        val abertas = AtomicInteger()
+        val s = ServidorSemPedacos(total) { HttpURLConnection.HTTP_PARTIAL }
+        val fonte = ParaleloDataSource(null, emptyMap(), novaConexao = { abertas.incrementAndGet(); s.abrir(it) }, dormir = {})
+        try {
+            assertEquals(total, fonte.open(DataSpec(android.net.Uri.parse(url))))
+            lerConferindo(fonte, 0, 30L shl 20)
+            assertEquals(1, abertas.get())
+            relogio += FreioHost.MODO_UNICO_MS
+            lerConferindo(fonte, 30L shl 20, total)
+            assertTrue("conexoes ${abertas.get()}", abertas.get() > 5)
+            assertEquals(C.RESULT_END_OF_INPUT, fonte.read(ByteArray(10), 0, 10))
+        } finally { fonte.close() }
+        assertEquals(0, ParaleloDataSource.Estat.conexoes.get())
+    }
+
+    // Casa (2026-12-29): the disk slots are for what memory cannot hold. A reader as fast as the link never needs them;
+    // queueing used to hand them out from the ninth piece on. The bytes stay right either way, and every slot comes back.
+    @Test fun discoSoQuandoAMemoriaEncheu() = comFreioDeTeste {
+        val pasta = java.nio.file.Files.createTempDirectory("reserva").toFile()
+        ReservaNativa.alocar = { java.nio.ByteBuffer.allocate(it) }
+        ReservaNativa.liberarMem = {}
+        ReservaNativa.pastaDisco = pasta
+        fun gravado() = pasta.listFiles()!!.sumOf { it.length() }
+        fun fonte(s: ServidorSemPedacos) = ParaleloDataSource(null, emptyMap(), novaConexao = { u ->
+            val c = s.abrir(u)
+            Thread.sleep(2)
+            c
+        }, dormir = {}, reserva = true)
+        val total = 400L shl 20
+        try {
+            for (soPesado in listOf(true, false)) {
+                assertTrue(ReservaNativa.obter(8, 20, soPesado))
+                val f = fonte(ServidorSemPedacos(total) { HttpURLConnection.HTTP_PARTIAL })
+                f.open(DataSpec(android.net.Uri.parse("https://disco.example.invalid/f.mkv")))
+                lerConferindo(f, 0, 2L shl 20)
+                // The reader stops: what is ahead fills the slots this file may use.
+                Thread.sleep(1500)
+                if (soPesado) assertEquals("arquivo leve gravou no disco", 0L, gravado())
+                else assertTrue("disco ${gravado()}", gravado() >= 60L shl 20)
+                lerConferindo(f, 2L shl 20, total)
+                f.close()
+                Thread.sleep(200)
+                assertEquals(28, ReservaNativa.livresAgora())
+                ReservaNativa.devolver()
+                ReservaNativa.esperarFaxina()
+            }
+        } finally { ReservaNativa.pastaDisco = null; pasta.deleteRecursively() }
+    }
 }

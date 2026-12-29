@@ -52,6 +52,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_FONTE_ANTECIPAR: return "aj_download";
     case AJ_BARRA_TOPO: return "aj_panel-top";   // Casa (2026-12-20)
     case AJ_BARRA_ESSENCIAL: return "aj_panel-top";   // Casa (2026-12-29)
+    case AJ_OPERA_CHEIA: return "aj_panel-top";   // Casa (2026-12-29)
     case AJ_ABAS_ESTILO: return "aj_panel-top";
     case AJ_TECLADO_ANDROID: return "aj_keyboard";
     case AJ_FALHA_PROVEDORES: case AJ_FALHA_PROVEDOR_ORDEM: case AJ_FALHA_RD_LIMITE:
@@ -59,7 +60,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_FALHA_ADDONS: case AJ_FALHA_ADDON_ORDEM: case AJ_FALHA_ADDON_LIMITE: return "aj_plug";
     case AJ_MENU_EXPLORAR: return "aj_panel-left";
     case AJ_MENU_GUIA: return "aj_panel-left";
-    case AJ_MENU_AGENDA: return "aj_panel-left";
+    case AJ_MENU_AGENDA: case AJ_MENU_AGENDA_CASA: return "aj_panel-left";
     case AJ_MENU_PERFIL: return "aj_panel-left";
     case AJ_MENU_FILMES: case AJ_MENU_SERIES: case AJ_MENU_BIBLIOTECA: return "aj_panel-left";   // Casa (2026-12-24)
     case AJ_MENU_SPORT: return "aj_trophy";   // Casa (2026-12-22): R38
@@ -106,7 +107,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_POSTER_CHAVE: return "aj_image";
     case AJ_POSTER_MODELO: return "aj_image";
     case AJ_POSTER_TESTAR: return "aj_image";
-    case AJ_HERO_TRAILER: return "aj_clapperboard";
+    case AJ_HERO_TRAILER: case AJ_HERO_TRAILER_NFX: case AJ_FOCO_TRAILER_NFX: return "aj_clapperboard";
     case AJ_FOCO_TRAILER: return "aj_clapperboard";
     case AJ_OK_TRAILER: return "aj_clapperboard";   // Casa (2026-12-27)
     case AJ_DET_TRAILER_AUTO: return "aj_clapperboard";
@@ -295,7 +296,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_XTREAM_CONTA: case AJ_XTREAM_CONEXOES: return "aj_server";
     case AJ_XTREAM_LIMPAR: return "aj_server";
     case AJ_STALKER_PORTAL: return "aj_server";
-    case AJ_STALKER_MAC: return "aj_server";
+    case AJ_STALKER_MAC: case AJ_STALKER_DEVICE: case AJ_STALKER_DEVICE2: case AJ_STALKER_SERIAL: return "aj_server";
     case AJ_STALKER_LIMPAR: return "aj_server";
     case AJ_GUIA_FONTE: case AJ_GUIA_RECARREGAR: case AJ_M3U_URL: case AJ_M3U_EPG: case AJ_M3U_LIMPAR:
     case AJ_IPTV_CONTA: case AJ_IPTV_ADD_XTREAM: case AJ_IPTV_ADD_M3U: case AJ_IPTV_ADD_STALKER:
