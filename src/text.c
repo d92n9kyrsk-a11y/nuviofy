@@ -19,6 +19,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+// 1 when this build's SDL_ttf shapes with HarfBuzz (Android CMake sets it;
+// other platforms keep the presentation-form path below).
+#ifndef NV_TTF_HARFBUZZ
+#define NV_TTF_HARFBUZZ 0
+#endif
+
 // How many text lines are kept cached at the same time.
 //
 // 256 was reached when the title page gained the comments section: each card is ~7 lines (name, five of text and the footer), and they share the screen with episodes, cast, tabs, synopsis and the two meta lines. Past that ceiling, the LRU evicts lines that the SCREEN itself is still going to draw in the same frame; they come back through the TXT_POR_QUADRO queue, two at a time, and are evicted again. This loop is what shows up as the text "flickering".
@@ -749,12 +755,26 @@ static int faceImportada(TTF_Font *f) {
 static int arabeJunta(TTF_Font *f) {
   return TTF_GlyphIsProvided(f, 0xFEFB) && TTF_GlyphIsProvided(f, 0xFEE1) && TTF_GlyphIsProvided(f, 0xFEB3);
 }
+// Basic Arabic letters (same probes as legfontes faceArabico): a modern font
+// like Cairo has these and joins through GSUB, which only HarfBuzz applies.
+static int arabeBasico(TTF_Font *f) {
+  static const Uint16 sondas[] = { 0x0627, 0x0628, 0x0644, 0x0645, 0x064A };
+  for (size_t i = 0; i < sizeof sondas / sizeof sondas[0]; i++)
+    if (!TTF_GlyphIsProvided(f, sondas[i])) return 0;
+  return 1;
+}
+// Can `f` draw joined Arabic in this build: presentation forms always, or
+// GSUB joining when SDL_ttf has HarfBuzz.
+static int arabeDesenha(TTF_Font *f) {
+  return arabeJunta(f) || (NV_TTF_HARFBUZZ && arabeBasico(f));
+}
 static TTF_Font *fonteDe(TxtFamilia familia, TxtEstilo estilo, const char *s) {
   TTF_Font *principal = NULL, *r;
   if (familiaImportada(familia)) {
     principal = importadaDe(familia, estilo);
     // Casa (2026-12-28): an added font that cannot join Arabic leaves the line to the bundled one, readable.
-    if (principal && bidi_tem_arabe(s) && !arabeJunta(principal) && (r = reservaDe(ESC_ARABE, estilo, s))) return r;
+    // With HarfBuzz in SDL_ttf a modern GSUB font (Cairo) joins, so it stays.
+    if (principal && bidi_tem_arabe(s) && !arabeDesenha(principal) && (r = reservaDe(ESC_ARABE, estilo, s))) return r;
     if (principal) return fonteDeLento(familia, estilo, s, principal);
   }
   if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_TODAS)
@@ -903,6 +923,18 @@ static const char *visualDe(TTF_Font *f, const char *s, char *dst, size_t tam) {
     p += n;
   }
   tmp[k] = 0;
+#if NV_TTF_HARFBUZZ
+  // A font that joins only through GSUB (Cairo and friends) must get the
+  // LOGICAL text: HarfBuzz shapes and orders it. The presentation-form /
+  // visual-order rewrite below would feed it reversed U+06xx letters, which
+  // shape with the wrong joining forms. Fonts with presentation forms keep
+  // the old path, byte for byte.
+  if (f && bidi_tem_arabe(tmp) && !arabeJunta(f) && arabeBasico(f)) {
+    if (k >= tam) return s;
+    memcpy(dst, tmp, k + 1);
+    return dst;
+  }
+#endif
   arCtxDe(f, &c);
   r = bidi_visual_utf8_ex(tmp, dst, tam, c.f ? arTemGlifo : NULL, &c);
   if (r < 0) return s;
