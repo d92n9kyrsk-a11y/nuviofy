@@ -775,10 +775,18 @@ static int arabeDesenha(TTF_Font *f) {
 // which reads as "the imported font does not apply" even though the face is
 // the chosen one (measured with hb_shape on IBM Plex Sans Arabic: LTR/UNKNOWN
 // gives isolated glyphs in cluster order, RTL/arab the joined visual order).
-// So every measure/render states the shaping for THIS piece: RTL + Arab for
-// logical Arabic in a GSUB-only face, and LTR + unknown otherwise (the
-// presentation-form text visualDe already put in visual order must not be
-// reversed again). Per-font state persists across lines, hence the reset on
+// So every measure/render states the shaping for THIS piece. The text that
+// reaches here is already in VISUAL order (visualDe/bidi.c did the bidi
+// reordering, Latin runs and numbers included), so the direction is ALWAYS
+// LTR: HarfBuzz does no bidi of its own, and shaping a mixed line as RTL
+// reverses the WHOLE run -- "Breaking Bad" and "2014" inside an Arabic line
+// came out backwards ("daB gnikaerB", "4102"), the report after Cairo
+// landed. What Arabic in a GSUB-only face needs is the SCRIPT: LTR + Arab
+// on the visual-order U+06xx letters yields the same joined glyph sequence
+// as RTL + Arab on the logical text (measured with hb_shape on Cairo:
+// identical glyph ids for words incl. lam-alef), while the Latin/digit
+// segments keep their order. Everything else: LTR + unknown, the SDL_ttf
+// default. Per-font state persists across lines, hence the reset on
 // every call, not only on the Arabic path. Guarded by NV_TTF_HARFBUZZ: only
 // the Android build (SDL_ttf 2.22) defines it, older SDL_ttf elsewhere may
 // not even have TTF_SetFontDirection/TTF_SetFontScriptName.
@@ -786,8 +794,8 @@ static void moldarFonte(TTF_Font *f, const char *s) {
 #if NV_TTF_HARFBUZZ
   if (!f || !s) return;
   if (bidi_tem_arabe(s) && !arabeJunta(f) && arabeBasico(f)) {
-    TTF_SetFontDirection(f, TTF_DIRECTION_RTL);
-    TTF_SetFontScriptName(f, "Arab");
+    TTF_SetFontDirection(f, TTF_DIRECTION_LTR);   // visual order: never reverse
+    TTF_SetFontScriptName(f, "Arab");             // GSUB joining for U+06xx
   } else {
     TTF_SetFontDirection(f, TTF_DIRECTION_LTR);
     TTF_SetFontScriptName(f, "Zzzz");   // HB_SCRIPT_UNKNOWN, the SDL_ttf default
@@ -941,6 +949,14 @@ static int marcaInvisivel(Uint32 cp) {
   return cp == 0x200C || cp == 0x200D || cp == 0x200E || cp == 0x200F || cp == 0x061C;
 }
 
+// tem_glifo for bidi.c when the face joins only through GSUB (Cairo): claim
+// NO presentation form, so bidi.c reorders the line but leaves the Arabic
+// letters as U+06xx (and lam-alef unsubstituted) for HarfBuzz to join.
+static int semFormaApresentacao(unsigned cp, void *ctx) {
+  (void)cp; (void)ctx;
+  return 0;
+}
+
 // RTL TEXT IN VISUAL ORDER, FOR EVERY LINE (TMDB, addons, subtitles). The SDL_ttf of the .tpk 4/5 (2.22, without HarfBuzz) draws one codepoint at a time from left to right: the synopsis, cast and meta in Arabic came out with the letters loose and backwards. Before, only the subtitle went through bidi.c; now linhaFamilia and the measure go through here, so every path (txt_linha, the ellipsis cut, txt_bloco) gets the same treatment. The wrapping and the cut stay on the LOGICAL text, line by line, as bidi.h asks.
 // Latin (no RTL letters) returns its own `s`, byte for byte identical.
 static const char *visualDe(TTF_Font *f, const char *s, char *dst, size_t tam) {
@@ -957,27 +973,34 @@ static const char *visualDe(TTF_Font *f, const char *s, char *dst, size_t tam) {
     p += n;
   }
   tmp[k] = 0;
+  // A font that joins only through GSUB (Cairo and friends) still goes
+  // through bidi.c for the ORDER (Latin runs, numbers and brackets land
+  // where the bidi algorithm puts them), but bidi.c must not substitute
+  // presentation forms: the U+06xx letters stay, in visual order, and
+  // moldarFonte shapes them LTR + Arab. Handing HarfBuzz the logical line
+  // as one RTL run instead reversed the Latin and the digits inside it.
+  // Fonts with presentation forms keep the old path, byte for byte.
+  int gsub = 0;
 #if NV_TTF_HARFBUZZ
-  // A font that joins only through GSUB (Cairo and friends) must get the
-  // LOGICAL text: HarfBuzz shapes and orders it. The presentation-form /
-  // visual-order rewrite below would feed it reversed U+06xx letters, which
-  // shape with the wrong joining forms. Fonts with presentation forms keep
-  // the old path, byte for byte.
-  if (f && bidi_tem_arabe(tmp) && !arabeJunta(f) && arabeBasico(f)) {
-    if (k >= tam) return s;
-    memcpy(dst, tmp, k + 1);
-    return dst;
-  }
+  gsub = f && bidi_tem_arabe(tmp) && !arabeJunta(f) && arabeBasico(f);
 #endif
-  arCtxDe(f, &c);
-  r = bidi_visual_utf8_ex(tmp, dst, tam, c.f ? arTemGlifo : NULL, &c);
+  if (gsub) {
+    r = bidi_visual_utf8_ex(tmp, dst, tam, semFormaApresentacao, NULL);
+  } else {
+    arCtxDe(f, &c);
+    r = bidi_visual_utf8_ex(tmp, dst, tam, c.f ? arTemGlifo : NULL, &c);
+  }
   if (r < 0) return s;
   // As marcas ja fizeram o seu trabalho (juncao, direcao); desenhadas, viram caixa.
+  // ZWJ/ZWNJ stay on the GSUB path: HarfBuzz still needs them to join (or
+  // not join) across, and drops them as default-ignorable itself.
   { char *w = dst; const unsigned char *q = (const unsigned char *)dst;
     while (*q) {
       int n = 1;
       Uint32 cp = decodifica(q, &n);
-      if (!marcaInvisivel(cp)) { memmove(w, q, (size_t)n); w += n; }
+      if (!marcaInvisivel(cp) || (gsub && (cp == 0x200C || cp == 0x200D))) {
+        memmove(w, q, (size_t)n); w += n;
+      }
       q += n;
     }
     *w = 0; }
