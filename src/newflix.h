@@ -6,24 +6,27 @@
 #include "text.h"
 #include "tex_cache.h"
 #include "rtl.h"
+#include "ajustes.h"   // nuvioX: ajustes_cor_interface
 #include <math.h>
 
 #define NFX_X          68.0f
 #define NFX_BAIXO     112.0f    // nothing of a page is drawn above this line: it is the bar's
 #define NFX_RAIO       12.0f
 #define NFX_ANEL        4.0f    // the white frame, 3 px off what it is around
-// Cino (nuvioX): hot pink/magenta accent #FF2E88 replaces the Netflix red everywhere in this
-// style: progress bars (nfxBarra) and the hero TOP 10 badge. NFX_VERMELHO stays as an alias so
-// the other Newflix pages (search, detail, player bar) turn magenta without touching them.
-#define NFX_MAGENTA   1.0f, 0.18f, 0.533f
+// Cino (nuvioX): the interface colour (Ajustes > Aparencia > Cor de destaque,
+// لون الواجهة; padrao magenta Cino #FF2E88) replaces the Netflix red everywhere
+// in this style: progress bars (nfxBarra) and the hero TOP 10 badge.
+#define NFX_MAGENTA   1.0f, 0.18f, 0.533f   // so compat: nao usar, ajustes_cor_interface e a fonte
 #define NFX_VERMELHO  NFX_MAGENTA
 
-// The thin magenta progress bar. `h` 6 on the cards.
+// The thin progress bar in the interface colour. `h` 6 on the cards.
 static inline void nfxBarra(float x, float y, float w, float h, float frac, float a) {
+  float cr, cg, cb;
   if (frac < 0.0f) frac = 0.0f;
   if (frac > 1.0f) frac = 1.0f;
   gfx_cor((GfxRect){ x, y, w, h }, 0.5f, 0.62f, 0.62f, 0.62f, 0.62f * a);
-  if (frac > 0.0f) gfx_cor((GfxRect){ rtl_ativo() ? x + w - fmaxf(w * frac, h) : x, y, fmaxf(w * frac, h), h }, 0.5f, NFX_VERMELHO, a);
+  ajustes_cor_interface(&cr, &cg, &cb);
+  if (frac > 0.0f) gfx_cor((GfxRect){ rtl_ativo() ? x + w - fmaxf(w * frac, h) : x, y, fmaxf(w * frac, h), h }, 0.5f, cr, cg, cb, a);
 }
 // Text centred on a line: the font's own box, so nothing depends on the letters of the word.
 static inline void nfxTxt(TxtLinha l, float x, float cy, float a) { txt_desenhar_alpha(l, x, floorf(cy - (float)l.h * 0.5f + 0.5f), a); }

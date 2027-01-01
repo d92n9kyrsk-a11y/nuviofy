@@ -1411,7 +1411,8 @@ void perfilsel_desenhar(Uint32 agora) {
     gfx_cor(tela, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f); }
   // Cino-like: brand top-center in hot pink/magenta #FF2E88 (was red 229,40,48);
   // black bg above, heading below via existing i18n ("Quem está assistindo?" -> "من يشاهد؟").
-  { TxtLinha marca = txt_linha(TXT_TITULO3, "nuvioX", 0xFF, 0x2E, 0x88, 255);
+  { int mr, mg, mb; ajustes_cor_interface255(&mr, &mg, &mb);   // nuvioX: cor da interface
+    TxtLinha marca = txt_linha(TXT_TITULO3, "nuvioX", mr, mg, mb, 255);
     txt_desenhar_alpha(marca, (NV_TELA_W - marca.w) * 0.5f, 72.0f + subida, aFora); }
 
   { TxtLinha t = txt_linha(TXT_TITULO1, "Quem está assistindo?", 255, 255, 255, 255);

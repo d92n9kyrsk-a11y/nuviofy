@@ -1739,9 +1739,7 @@ static int topoRtl(void) { return ajustes_idioma() == IDIOMA_AR; }
 // Cino-like Arabic bar marks the open page with a hot pink/magenta underline under its word,
 // not a grey capsule behind it. Only this style+language: every other bar keeps its capsule.
 // Cino accent #FF2E88 (was Netflix red #E50914): active underline + bell badge below.
-#define CINO_MAGENTA_R (0xFF / 255.0f)
-#define CINO_MAGENTA_G (0x2E / 255.0f)
-#define CINO_MAGENTA_B (0x88 / 255.0f)
+// nuvioX: cor da interface (ajustes_cor_interface), padrao magenta Cino #FF2E88
 #define TOPO_NFX_RTL (TOPO_NFX && topoRtl())
 static float topoAvatarX(void) {
   if (TOPO_NFX) return topoRtl() ? NV_TELA_W - TK(TOPO_NFX_X) - TK(TOPO_NFX_AV) : TK(TOPO_NFX_X);
@@ -1783,7 +1781,7 @@ static int topoLista(int *ordem) {
     for (i = 0; i < (int)(sizeof OPE / sizeof OPE[0]); i++) if (OPE[i] == MENU_AGENDA ? ajustes_menu_agenda_casa() : mostra(OPE[i])) ordem[n++] = OPE[i];
   } else
   if (TOPO_NFX) {   // Casa (2026-12-29): search first, as there; the rest are the pages this app has
-    static const int NFX[] = { MENU_BUSCAR, MENU_NOTIF, MENU_INICIO, MENU_EXPLORAR, MENU_SERIES, MENU_FILMES, MENU_GUIA, MENU_SPORT, MENU_BIBLIOTECA, MENU_AGENDA, MENU_AJUSTES };
+    static const int NFX[] = { MENU_INICIO, MENU_SERIES, MENU_FILMES, MENU_BIBLIOTECA, MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_AGENDA, MENU_NOTIF, MENU_BUSCAR, MENU_AJUSTES };   // Cino: home, series, movies, my space, then the rest, search at the end
     for (i = 0; i < (int)(sizeof NFX / sizeof NFX[0]); i++) if (mostra(NFX[i])) ordem[n++] = NFX[i];
   } else
   if (ajustes_home_nuviofy()) {
@@ -1830,6 +1828,11 @@ static void topoMover(int dir) {
 
 
 static const char *topoRotulo(int i) {
+  // Cino Arabic bar: الصفحة الرئيسية · مسلسلات · أفلام · مساحتي
+  if (TOPO_NFX_RTL && i == MENU_INICIO) return "الصفحة الرئيسية";
+  if (TOPO_NFX_RTL && i == MENU_SERIES) return "مسلسلات";
+  if (TOPO_NFX_RTL && i == MENU_FILMES) return "أفلام";
+  if (TOPO_NFX_RTL && i == MENU_BIBLIOTECA) return "مساحتي";
   // "Perfil e Stats" does not fit in the top pill in pt-BR; on the bar only "Perfil" is used.
   return i == MENU_PERFIL ? i18n("Perfil") : menu_rotulo(i);   // Casa (2026-12-11): Nuviofy names
 }
@@ -2117,7 +2120,7 @@ static void topoDesenharEm(void) {
       if (i == MENU_NOTIF && sininho_nao_lidas() > 0) {   // Cino magenta bell badge
         char num[8];
         float bd = TK(26.0f), bx = r.x + r.w - bd * 0.72f, by = y - bd * 0.28f;
-        gfx_cor((GfxRect){ bx, by, bd, bd }, 0.5f, CINO_MAGENTA_R, CINO_MAGENTA_G, CINO_MAGENTA_B, a);
+        { float cr, cg, cb; ajustes_cor_interface(&cr, &cg, &cb); gfx_cor((GfxRect){ bx, by, bd, bd }, 0.5f, cr, cg, cb, a); }
         snprintf(num, sizeof num, "%d", sininho_nao_lidas() > 9 ? 9 : sininho_nao_lidas());
         { TxtLinha bl = txt_linha(TXT_CAPTION2, num, 255, 255, 255, 255);
           txt_desenhar_alpha(bl, bx + (bd - (float)bl.w) * 0.5f, by + (bd - (float)bl.h) * 0.5f, a); }
@@ -2134,9 +2137,16 @@ static void topoDesenharEm(void) {
   // its width is the word's (the pill less its breathing room), never the whole pill. Drawn outside
   // the bar's clip, below the pill. The white focus pill above is untouched.
   if (TOPO_NFX_RTL && topoSel.w > 0.5f) {
+    float cr, cg, cb; ajustes_cor_interface(&cr, &cg, &cb);   // nuvioX: cor da interface
     const float uw = fmaxf(TK(28.0f), topoSel.w - 2.0f * t.pad);
     gfx_cor((GfxRect){ x0 + topoSel.x + (topoSel.w - uw) * 0.5f, y + TOPO_PILULA_H + TK(4.0f), uw, TK(5.0f) },
-            0.5f, CINO_MAGENTA_R, CINO_MAGENTA_G, CINO_MAGENTA_B, limita01(topoSel.a) * a);
+            0.5f, cr, cg, cb, limita01(topoSel.a) * a);
+  }
+  if (TOPO_NFX) {   // Cino: wordmark na cor da interface, opposite the profile (left in RTL)
+    int lr, lgc, lb; ajustes_cor_interface255(&lr, &lgc, &lb);
+    TxtLinha lg = txt_linha_crua(TXT_HEADLINE, "nuvioX", lr, lgc, lb, 255);
+    txt_desenhar_alpha(lg, topoRtl() ? TK(TOPO_NFX_X) : NV_TELA_W - TK(TOPO_NFX_X) - (float)lg.w,
+                       TOPO_CY - (float)lg.h * 0.5f, a);
   }
   // Casa (2026-12-19): the lens over the labels, outside the bar's clip (it swells past the pill as theirs does);
   // while it is still frosted, the labels in the capsule's dark ink over it, clipped to it (their uFront).
