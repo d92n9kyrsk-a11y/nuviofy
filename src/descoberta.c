@@ -7084,7 +7084,7 @@ static int arteDoAddon(const char *tipo, const char *id, char *logo, size_t nl,
 // it once per session (`doDisco`) so as not to freeze.
 // Casa (2026-12-15): 256 entries (was 64) and two more fields, the language poster and "no logo in the language":
 // the Top 10 rows of the home ask for them too now (desc_loc_arte), not only Continue Watching.
-#define LOC_N 256
+#define LOC_N 1024   // every poster of the Home asks now
 static struct { char chave[64]; char titulo[160]; char sinopse[900];
                 char logo[512]; char fundo[512]; char poster[160]; int semLogo;
                 int ok, doDisco; long quando; }
@@ -7551,6 +7551,18 @@ static void localizarJuntar(const int *idx, int n) {
   pthread_mutex_unlock(&locFilaTrava);
   if (pthread_create(&t, NULL, fioLocalizar, NULL) != 0) locVivo = 0;
   else pthread_detach(t);
+}
+
+// A card on screen asks for its title in the app language. Called from the drawing every frame, so the same
+// card only asks again after 5 s (the catalog may have been rebuilt with the add-on's titles meanwhile).
+void desc_localizar_visivel(int idx) {
+  static struct { int idx; Uint32 em; } v[256];
+  int s = idx & 255;
+  Uint32 agora = SDL_GetTicks();
+  if (idx < 0 || !locPrecisa()) return;
+  if (v[s].em && v[s].idx == idx && agora - v[s].em < 5000u) return;
+  v[s].idx = idx; v[s].em = agora ? agora : 1;
+  localizarJuntar(&idx, 1);
 }
 
 // Puts one title in the thread's queue, once.

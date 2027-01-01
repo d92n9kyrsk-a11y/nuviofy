@@ -2131,6 +2131,17 @@ static const char *arte_por_formato(const CatItem *item, int deitado) {
   // CUSTOM POSTER (posterprov.h): only the portrait poster of a card. Off (default), or
   // without an id that the provider understands, it returns item->poster as it came.
   { const char *p = posterprov_card_addon(item->origem, item->imdb, item->tmdb, item->tipo, item->poster);
+    // Poster in the app language (TMDB). A custom poster provider, when on, still wins.
+    if (!p || p == item->poster) {
+      static char loc[64][200];   // several cards per frame: each answer needs its own buffer
+      static int vez;
+      char pl[160];
+      if (desc_loc_arte(item, pl, sizeof pl, NULL, 0, NULL) && pl[0]) {
+        int k; for (k = 0; k < 64 && strcmp(loc[k], pl); k++) {}
+        if (k == 64) { k = vez; vez = (vez + 1) % 64; snprintf(loc[k], sizeof loc[k], "%s", pl); }
+        return loc[k];
+      }
+    }
     // Wide image in a portrait card (Top X with the printed rank): the real poster (artehero_poster_vertical).
     p = artehero_poster_vertical(item, p, p && p[0] ? tex_aspecto(p) : 0.0f);
     if (p && p[0]) return p; }
@@ -2245,6 +2256,7 @@ static int arteComTitulo(const CatItem *item, const char *arte) {
 }
 static const char *arte_por_identidade(int indice, int deitado) {
   const CatItem *item = cat_item_exato(indice);
+  if (item) desc_localizar_visivel(indice);
   const char *arte = (deitado == 2) ? arte_hero_do_item(item)
                    : (deitado == 3) ? arte_card_retomada(item)
                                     : arte_por_formato(item, deitado);

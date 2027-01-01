@@ -321,6 +321,7 @@ void desc_mesclar_episodios(CatEp *base, int nb, const CatEp *outro, int no,
 // metadata addon when the person prefers it, or TMDB in the configured language (#176). A cheap, repeatable call: what was
 // already resolved comes from the cache.
 void desc_localizar_indices(const int *idx, int n);
+void desc_localizar_visivel(int idx);
 // Casa (2026-12-15): language poster, localized title and "the language has no logo" from the localized cache, for the
 // drawing; an unknown title is queued for the network. 1 = known.
 int desc_loc_arte(const CatItem *c, char *poster, size_t np, char *titulo, size_t nt,

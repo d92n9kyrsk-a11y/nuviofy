@@ -21,6 +21,9 @@
 #define DN_MW      566.0f
 #define DN_MH       68.0f
 #define DN_ARTE_X  384.0f     // 1536 x 864, against the top right corner
+// Arabic: the title menu sits on the right and the picture on the left.
+static int dnDir(void) { return !strncmp(desc_tmdb_idioma(), "ar", 2); }
+#define DN_DX      880.0f
 #define DN_SIM    1000.0f     // the similar titles, under the menu: title, then posters
 #define DN_SIM_DESCE 660.0f   // how far the page goes for them
 #define DN_SIM_W   290.0f
@@ -512,6 +515,7 @@ static void dnCabeca(Uint32 agora, float dy, float a, float menu) {
   const int pct = polegarAberto();
   char b[300], curto[160];
   float k, x;
+  const float dx = dnDir() ? DN_DX * menu : 0.0f;
   if (strcmp(dn.logoDe, lg ? lg : "")) { snprintf(dn.logoDe, sizeof dn.logoDe, "%s", lg ? lg : ""); dn.logoEm = 0; dn.logoNome = -1; }
   // A logo on its way leaves its place empty: the name is written only when there is none.
   { const int espera = !t && (lg && lg[0] ? !tex_falhou(lg) : dnChegando() && agora - dn.em < 6000u);
@@ -520,9 +524,9 @@ static void dnCabeca(Uint32 agora, float dy, float a, float menu) {
     if (t && dn.logoNome < 0) dn.logoNome = mostrarNomeLogo(cat_item(idx), lg, 1, desc_tmdb_idioma());
     if (!espera && t && dn.logoNome > 0) {
       // The facts line stays where it is: the logo gives up the room of the name.
-      nfxLogo(NULL, lg, t, DN_X, DN_LOGO - 46.0f + dy, 480.0f, 124.0f, TXT_NF_44B, 52.0f, a * k);
-      nfxTxt(txt_linha_corta_crua(TXT_NF_28M, tituloDe(idx), 236, 236, 236, 255, 780.0f), DN_X, DN_LOGO - 14.0f + dy, a * k);
-    } else if (!espera) nfxLogo(tituloDe(idx), lg, t, DN_X, DN_LOGO + dy, 480.0f, 172.0f, TXT_NF_44B, 52.0f, a * k); }
+      nfxLogo(NULL, lg, t, (DN_X + dx), DN_LOGO - 46.0f + dy, 480.0f, 124.0f, TXT_NF_44B, 52.0f, a * k);
+      nfxTxt(txt_linha_corta_crua(TXT_NF_28M, tituloDe(idx), 236, 236, 236, 255, 780.0f), (DN_X + dx), DN_LOGO - 14.0f + dy, a * k);
+    } else if (!espera) nfxLogo(tituloDe(idx), lg, t, (DN_X + dx), DN_LOGO + dy, 480.0f, 172.0f, TXT_NF_44B, 52.0f, a * k); }
 
   // The two forms of the facts line, one over the other: the full one with the menu, the short one with the two columns.
   if (menu > 0.004f) {
@@ -530,11 +534,11 @@ static void dnCabeca(Uint32 agora, float dy, float a, float menu) {
     // What is already written only grows: a genre in another language, later, would push the rest.
     if (dn.dados[0] && strncmp(b, dn.dados, strlen(dn.dados))) snprintf(b, sizeof b, "%s", dn.dados);
     k = dnMuda(dn.dados, sizeof dn.dados, b, &dn.dadosEm, agora);
-    nfxTxt(txt_linha_corta_crua(TXT_NF_28M, dn.dados, 255, 255, 255, 255, 780.0f), DN_X, DN_DADOS + dy, a * menu * k);
+    nfxTxt(txt_linha_corta_crua(TXT_NF_28M, dn.dados, 255, 255, 255, 255, 780.0f), (DN_X + dx), DN_DADOS + dy, a * menu * k);
     k = dnMuda(dn.trama, sizeof dn.trama, s, &dn.tramaEm, agora);
-    if (k > 0.0f) txt_bloco_corta(TXT_NF_28, dn.trama, 236, 236, 236, DN_X, DN_TRAMA + dy, 780.0f, 42.0f, a * menu * k, 3);
+    if (k > 0.0f) txt_bloco_corta(TXT_NF_28, dn.trama, 236, 236, 236, (DN_X + dx), DN_TRAMA + dy, 780.0f, 42.0f, a * menu * k, 3);
     else if (dnChegando())
-      for (int i = 0; i < 3; i++) gfx_cor((GfxRect){ DN_X, DN_TRAMA + dy + 10.0f + 42.0f * (float)i, i == 2 ? 480.0f : 750.0f, 22.0f }, 0.3f, 1, 1, 1, 0.09f * a * menu);
+      for (int i = 0; i < 3; i++) gfx_cor((GfxRect){ (DN_X + dx), DN_TRAMA + dy + 10.0f + 42.0f * (float)i, i == 2 ? 480.0f : 750.0f, 22.0f }, 0.3f, 1, 1, 1, 0.09f * a * menu);
     { const char *n1, *pp, *ft;
       char tres[220] = "";
       size_t o = 0;
@@ -543,10 +547,10 @@ static void dnCabeca(Uint32 agora, float dy, float a, float menu) {
       if (tres[0]) snprintf(b, sizeof b, i18n("Com %s"), tres); else b[0] = 0;
       k = dnMuda(dn.cast, sizeof dn.cast, b, &dn.castEm, agora);
       // The file Play will open, for who asked for it, takes the place of the names: the page has no other free line.
-      if (arquivoH() > 0.0f) arquivoLinha(cat_item(idx), DN_X, DN_CAST + dy, 780.0f, TXT_NF_28, a * menu);
-      else if (k > 0.0f) nfxTxt(txt_linha_corta_crua(TXT_NF_28, dn.cast, 160, 160, 160, 255, 780.0f), DN_X, DN_CAST + dy, a * menu * k); }
+      if (arquivoH() > 0.0f) arquivoLinha(cat_item(idx), (DN_X + dx), DN_CAST + dy, 780.0f, TXT_NF_28, a * menu);
+      else if (k > 0.0f) nfxTxt(txt_linha_corta_crua(TXT_NF_28, dn.cast, 160, 160, 160, 255, 780.0f), (DN_X + dx), DN_CAST + dy, a * menu * k); }
     // The thumb, then the sources turned on in Settings.
-    x = DN_X;
+    x = (DN_X + dx);
     k = dnVem(&dn.pctEm, pct > 0, agora) * a * menu;
     if (pct > 0) {
       TxtLinha l;
@@ -566,7 +570,7 @@ static void dnCabeca(Uint32 agora, float dy, float a, float menu) {
         nf_texto(f, ns->cru[f], !idioma_ponto_decimal(ajustes_idioma()), 0, b, sizeof b);
         l = txt_linha_crua(TXT_NF_28, nf_nome(f), 190, 190, 190, 255);
         v = txt_linha_crua(TXT_NF_28B, b, 255, 255, 255, 255);
-        if (x + (float)l.w + 14.0f + (float)v.w > DN_X + 860.0f) break;
+        if (x + (float)l.w + 14.0f + (float)v.w > (DN_X + dx) + 860.0f) break;
         nfxTxt(l, x, DN_VOTO + dy, k); nfxTxt(v, x + (float)l.w + 14.0f, DN_VOTO + dy, k);
         x += (float)l.w + 14.0f + (float)v.w + 40.0f;
       } }
@@ -574,7 +578,7 @@ static void dnCabeca(Uint32 agora, float dy, float a, float menu) {
   if (menu < 0.996f) {
     const float q = a * (1.0f - menu);
     dnFatos(curto, sizeof curto, 1);
-    x = DN_X;
+    x = (DN_X + dx);
     if (pct > 0) {
       TxtLinha l;
       snprintf(b, sizeof b, "%d%%", pct);
@@ -584,16 +588,17 @@ static void dnCabeca(Uint32 agora, float dy, float a, float menu) {
       x += 40.0f + (float)l.w;
       if (curto[0]) { nfxTxt(txt_linha_crua(TXT_NF_28M, "\xc2\xb7", 160, 160, 160, 255), x + 11.0f, DN_DADOS + dy, q); x += 29.0f; }
     }
-    nfxTxt(txt_linha_corta_crua(TXT_NF_28M, curto, 255, 255, 255, 255, DN_PX + DN_LW - x), x, DN_DADOS + dy, q);
+    nfxTxt(txt_linha_corta_crua(TXT_NF_28M, curto, 255, 255, 255, 255, DN_PX + dx + DN_LW - x), x, DN_DADOS + dy, q);
   }
 }
 
 // ---------------------------------------------------------------- drawing: the menu
 static void dnPtrMenu(int a, int b) { (void)b; if (a >= 0 && a < dn.n) { nivel = 0; dn.i = a; } }
 static void dnDesenharMenu(float dy, float a, float u) {
+  const float dx = dnDir() ? DN_DX : 0.0f;
   const float py = DN_M0 + (dn.mi - dn.my) * DN_MP + dy;
   const float aP = a * (1.0f - dn.sim * 3.0f > 0.0f ? 1.0f - dn.sim * 3.0f : 0.0f);
-  const GfxRect p = { DN_PX, py - DN_MH * 0.5f, DN_MW, DN_MH };
+  const GfxRect p = { (DN_PX + dx), py - DN_MH * 0.5f, DN_MW, DN_MH };
   const float z = 1.0f - 0.02f * sinf(dn.okEm * 3.14159f);
   if (dnPag() == DN_MENU) {   // the thumbs and the "more" island come out of the pill, where it is going to rest
     const float ry = DN_M0 + (float)(dn.i > 1 ? 1 : dn.i) * DN_MP;
@@ -614,19 +619,19 @@ static void dnDesenharMenu(float dy, float a, float u) {
     q *= anim_clamp(1.0f + pos * 1.7f, 0.0f, 1.0f) * anim_clamp(5.0f - pos, 0.0f, 1.0f);
     q = a * (q + (1.0f - q) * f);
     if (q <= 0.004f) continue;
-    if (pos > -0.3f && pos < 4.6f) ponteiro_alvo(DN_PX, cy - DN_MH * 0.5f, DN_MW, DN_MH, dnPtrMenu, NULL, i, 0);
+    if (pos > -0.3f && pos < 4.6f) ponteiro_alvo((DN_PX + dx), cy - DN_MH * 0.5f, DN_MW, DN_MH, dnPtrMenu, NULL, i, 0);
     ink = 0.93f - 0.86f * f;
     dnRotulo(dn.m[i], rot, sizeof rot);
-    gfx_icone((GfxRect){ 105.0f, cy - 15.0f, 30.0f, 30.0f }, dnIcone(dn.m[i]), ink, ink, ink, q);
+    gfx_icone((GfxRect){ 105.0f + dx, cy - 15.0f, 30.0f, 30.0f }, dnIcone(dn.m[i]), ink, ink, ink, q);
     l = txt_linha_corta_crua(TXT_NF_28M, rot, 255, 255, 255, 255, DN_MW - 116.0f);
-    txt_desenhar_tom(l, 160.0f, floorf(cy - (float)l.h * 0.5f + 0.5f), ink, ink, ink, q);
+    txt_desenhar_tom(l, 160.0f + dx, floorf(cy - (float)l.h * 0.5f + 0.5f), ink, ink, ink, q);
     // How far it was, and how much is left, at the end of the main entry.
     if (dn.m[i] == DNM_PLAY && !primarioGuia) {
       const CatItem *ci = cat_item(idx);
       int t = 0, e = 0, de = 0;
       if (ci && ci->progresso > 0 && ci->progresso < ajustes_cw_concluido() && (!ehSerie() || (episodioAlvo(&t, &e, &de) && de == 2))) {
         char resta[40] = "";
-        float x = DN_PX + DN_MW - 32.0f;
+        float x = (DN_PX + dx) + DN_MW - 32.0f;
         int min = ci->restanteMin;
         if (min <= 0) {
           char ano[32], dur[64];
@@ -641,7 +646,7 @@ static void dnDesenharMenu(float dy, float a, float u) {
           txt_desenhar_tom(r, x, floorf(cy - (float)r.h * 0.5f + 0.5f), ink * 0.8f + 0.1f, ink * 0.8f + 0.1f, ink * 0.8f + 0.1f, q);
           x -= 18.0f;
         }
-        if (x - 110.0f > 160.0f + (float)l.w + 20.0f) nfxBarra(x - 110.0f, cy - 3.0f, 110.0f, 6.0f, ci->progresso / 100.0f, q);
+        if (x - 110.0f > 160.0f + dx + (float)l.w + 20.0f) nfxBarra(x - 110.0f, cy - 3.0f, 110.0f, 6.0f, ci->progresso / 100.0f, q);
       }
     }
   }
@@ -969,7 +974,7 @@ static void dnDesenharFontes(float a) {
 }
 
 // ---------------------------------------------------------------- the page
-static GfxRect dnArteRect(void) { return (GfxRect){ DN_ARTE_X, 0.0f, NV_TELA_W - DN_ARTE_X, 864.0f }; }
+static GfxRect dnArteRect(void) { return (GfxRect){ dnDir() ? 0.0f : DN_ARTE_X, 0.0f, NV_TELA_W - DN_ARTE_X, 864.0f }; }
 // The trailer that starts by itself plays inside the picture (in the layer's px).
 static GfxRect dnTrailerRect(void) {
   const float u = gfx_escala_txt();
@@ -990,7 +995,7 @@ static void dnDesenharArte(Uint32 agora, float dy, float a) {
   if (tr > 0.0f) gfx_furo_alfa(r, tr);
   if (t && k * (1.0f - tr) > 0.004f) gfx_arte_plena(r, t, tex_aspecto(arte), 0.0f, a * k * (1.0f - tr));
   // It ends in the black on the left, where the words are, and at the foot.
-  gfx_rect((GfxRect){ r.x - 1.0f, r.y, 1180.0f, r.h }, 0, GFX_VEU_CSS, 1.1f, 2.0f, 1.0f, 0.0f, 0, 0, 0, 1.0f);
+  gfx_rect((GfxRect){ dnDir() ? r.x + r.w - 1179.0f : r.x - 1.0f, r.y, 1180.0f, r.h }, 0, GFX_VEU_CSS, 1.1f, dnDir() ? 3.0f : 2.0f, 1.0f, 0.0f, 0, 0, 0, 1.0f);
   gfx_rect((GfxRect){ r.x - 1.0f, r.y + r.h - 420.0f, r.w + 1.0f, 421.0f }, 0, GFX_VEU_CSS, 1.4f, 0.0f, 1.0f, 0.0f, 0, 0, 0, 1.0f);
 }
 static void dnDesenhar(Uint32 agora, float s) {
