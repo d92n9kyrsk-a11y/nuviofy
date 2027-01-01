@@ -94,21 +94,23 @@ target_compile_definitions(SDL2_image PRIVATE
 target_link_libraries(SDL2_image PRIVATE SDL2::SDL2 webpdemux webp)
 target_compile_options(SDL2_image PRIVATE -w)
 
-# ---- SDL2_ttf: freetype embutido; harfbuzz embutido quando o tarball o traz ----
+# ---- SDL2_ttf: freetype + harfbuzz embutidos (external/ do tarball) ----
 # Modern Arabic fonts (Cairo/Almohanad/Thmanyah) join only through GSUB and
 # have no presentation forms, so without HarfBuzz the UI falls back to the
-# bundled Noto (src/text.c fonteDe). The vendored harfbuzz in the SDL2_ttf
-# release tarball shapes them; NV_TTF_HARFBUZZ tells text.c it may keep such
-# a font and hand it logical-order text. If a future tarball drops the
-# vendored copy, build as before instead of failing.
+# bundled Noto (src/text.c fonteDe). The SDL2_ttf-2.22.0 release tarball DOES
+# vendor harfbuzz (external/harfbuzz, verified against the release URL in
+# tools/android.sh), so a missing copy means a stale/partial source cache --
+# tools/android.sh only downloads when the directory is absent. Fail loudly
+# instead of silently shipping NV_TTF_HARFBUZZ=0, which is exactly how the
+# imported-font fix once tested as "still not applying".
 set(SDL2TTF_VENDORED ON CACHE BOOL "" FORCE)
-if(EXISTS "${TTF_DIR}/external/harfbuzz/CMakeLists.txt")
-  set(SDL2TTF_HARFBUZZ ON CACHE BOOL "" FORCE)
-  set(NV_TTF_HARFBUZZ 1)
-else()
-  set(SDL2TTF_HARFBUZZ OFF CACHE BOOL "" FORCE)
-  set(NV_TTF_HARFBUZZ 0)
+if(NOT EXISTS "${TTF_DIR}/external/harfbuzz/CMakeLists.txt")
+  message(FATAL_ERROR "SDL2_ttf sem harfbuzz embutido em ${TTF_DIR}/external/harfbuzz "
+    "(cache de fontes velho/parcial: apague ${TTF_DIR} e rode tools/android.sh)")
 endif()
+set(SDL2TTF_HARFBUZZ ON CACHE BOOL "" FORCE)
+set(NV_TTF_HARFBUZZ 1)
+message(STATUS "nuvio: SDL2_ttf com HarfBuzz embutido (NV_TTF_HARFBUZZ=1)")
 set(SDL2TTF_INSTALL OFF CACHE BOOL "" FORCE)
 set(SDL2TTF_SAMPLES OFF CACHE BOOL "" FORCE)
 # Com BUILD_SHARED_LIBS=OFF o SDL_ttf procura SDL2::SDL2-static; aqui o SDL e
@@ -116,6 +118,12 @@ set(SDL2TTF_SAMPLES OFF CACHE BOOL "" FORCE)
 add_library(SDL2::SDL2-static INTERFACE IMPORTED GLOBAL)
 target_link_libraries(SDL2::SDL2-static INTERFACE SDL2::SDL2)
 add_subdirectory("${TTF_DIR}" "${CMAKE_BINARY_DIR}/sdl2_ttf" EXCLUDE_FROM_ALL)
+# Proof, not hope: SDL_ttf only creates the harfbuzz target when it really
+# builds with TTF_USE_HARFBUZZ=1. NV_TTF_HARFBUZZ on `main` below (which
+# compiles src/text.c) must never claim shaping the library does not have.
+if(NOT TARGET harfbuzz)
+  message(FATAL_ERROR "SDL2_ttf configurou sem o alvo harfbuzz (SDL2TTF_HARFBUZZ=${SDL2TTF_HARFBUZZ})")
+endif()
 
 # O nucleo inclui <SDL2/SDL_image.h> e <SDL2/SDL_ttf.h>: monta um include/SDL2 com eles.
 file(COPY "${IMG_DIR}/include/SDL_image.h" "${TTF_DIR}/SDL_ttf.h" DESTINATION "${CMAKE_BINARY_DIR}/inc/SDL2")
