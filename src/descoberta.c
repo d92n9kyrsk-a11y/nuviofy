@@ -7042,7 +7042,10 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
   if (querPoster) {
     // The root poster_path is TMDB's default poster, not the one in the metadata
     // language; images.posters carries the language variants. Prefer the first
-    // poster in the language, root poster_path only as fallback.
+    // poster in the language. No root poster_path fallback: that is the
+    // default (usually English) poster, and caching it as the localized
+    // poster made cards flip Arabic<->English between fetches. Empty here
+    // means "no language poster"; the card keeps the add-on poster.
     const char *im = strstr(c, "\"images\"");
     const char *imObj = im ? strchr(im, '{') : NULL;
     const char *imFim = imObj ? js_fim(imObj) : NULL;
@@ -7057,7 +7060,6 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
         snprintf(pp, sizeof pp, "%s", fp);
       p = js_prox(f);
     }
-    if (!pp[0]) js_texto_raiz(c, "poster_path", pp, sizeof pp);
     if (pp[0] == '/' && !ehSvg(pp))
       snprintf(poster, np, "https://image.tmdb.org/t/p/w500%s", pp);
   }
@@ -7148,15 +7150,37 @@ static void locGuardar(const char *chave, const char *tit, const char *sin,
   pthread_mutex_lock(&locTrava);
   for (i = 0; i < LOC_N; i++)
     if (!strcmp(locCache[i].chave, chave)) { vaga = i; break; }
-  if (vaga < 0) { vaga = locProx; locProx = (locProx + 1) % LOC_N; }
+  if (vaga < 0) {
+    // Evict the least recently used entry (desc_loc_arte touches `quando`
+    // on a hit), not round-robin: visible titles keep their Arabic art
+    // instead of being evicted by off-screen rows and flipping to English.
+    vaga = 0;
+    for (i = 0; i < LOC_N; i++) {
+      if (!locCache[i].chave[0]) { vaga = i; break; }
+      if (locCache[i].quando < locCache[vaga].quando) vaga = i;
+    }
+    memset(&locCache[vaga], 0, sizeof locCache[vaga]);
+  }
+  // MERGE, never downgrade: a re-fetch that fails or returns empty fields
+  // (network hiccup, add-on timeout, TMDB without art this time) must not
+  // erase Arabic poster/logo/text already known for this title. That
+  // overwrite was the Arabic<->English flicker on cards and detail.
+  if (ok) {
+    if (tit && tit[0]) snprintf(locCache[vaga].titulo, sizeof locCache[vaga].titulo, "%s", tit);
+    if (sin && sin[0]) snprintf(locCache[vaga].sinopse, sizeof locCache[vaga].sinopse, "%s", sin);
+    if (logo && logo[0]) snprintf(locCache[vaga].logo, sizeof locCache[vaga].logo, "%s", logo);
+    if (fundo && fundo[0]) snprintf(locCache[vaga].fundo, sizeof locCache[vaga].fundo, "%s", fundo);
+    if (poster && poster[0]) snprintf(locCache[vaga].poster, sizeof locCache[vaga].poster, "%s", poster);
+    if (locCache[vaga].logo[0]) locCache[vaga].semLogo = 0;
+    else if (semLogo) locCache[vaga].semLogo = 1;
+    locCache[vaga].ok = 1;
+  } else if (!locCache[vaga].ok) {
+    locCache[vaga].titulo[0] = locCache[vaga].sinopse[0] = 0;
+    locCache[vaga].logo[0] = locCache[vaga].fundo[0] = locCache[vaga].poster[0] = 0;
+    locCache[vaga].semLogo = 0;
+    locCache[vaga].ok = 0;
+  }
   snprintf(locCache[vaga].chave, sizeof locCache[vaga].chave, "%s", chave);
-  snprintf(locCache[vaga].titulo, sizeof locCache[vaga].titulo, "%s", ok ? tit : "");
-  snprintf(locCache[vaga].sinopse, sizeof locCache[vaga].sinopse, "%s", ok ? sin : "");
-  snprintf(locCache[vaga].logo, sizeof locCache[vaga].logo, "%s", ok && logo ? logo : "");
-  snprintf(locCache[vaga].fundo, sizeof locCache[vaga].fundo, "%s", ok && fundo ? fundo : "");
-  snprintf(locCache[vaga].poster, sizeof locCache[vaga].poster, "%s", ok && poster ? poster : "");
-  locCache[vaga].semLogo = ok && semLogo;
-  locCache[vaga].ok = ok;
   locCache[vaga].doDisco = 0;
   locCache[vaga].quando = (long)time(NULL);
   pthread_mutex_unlock(&locTrava);
@@ -7360,7 +7384,10 @@ static int localizarTexto(const char *tipo, const char *id, char *tit, size_t nt
   }
   if (arteDoAddon(tipo, id, logo, nl, fundo, nf)) ok = 1;
   // Casa (2026-12-29): with the original titles the add-on's logo, in its own language, would say another name.
-  if (logoTmdb[0] && (!logo[0] || ajustes_titulo_original())) { snprintf(logo, nl, "%s", logoTmdb); ok = 1; }
+  // In a non-English language the TMDB logo is the language logo; the
+  // add-on logo is usually English and only sometimes answers, so letting
+  // it win made the detail logo alternate Arabic<->English between loads.
+  if (logoTmdb[0] && (!logo[0] || ajustes_titulo_original() || idiomaNaoIngles())) { snprintf(logo, nl, "%s", logoTmdb); ok = 1; }
   // Casa (2026-12-23): nobody has a title that can be drawn: none is kept, so it never replaces one the item already has.
   if (!nv_texto_legivel(tit)) tit[0] = 0;
   DESC_PUBLICAR(locGuardar(chave, tit, sin, logo, fundo, poster, semLogo, ok));
@@ -7630,7 +7657,9 @@ int desc_loc_arte(const CatItem *c, char *poster, size_t np, char *titulo, size_
       if (titulo && nt) snprintf(titulo, nt, "%s", locCache[i].titulo);
       if (semLogo) *semLogo = locCache[i].semLogo;
     }
-    if (locCache[i].doDisco && !locCache[i].poster[0]) pedir = 1;
+    if (locCache[i].ok && locCache[i].poster[0]) locCache[i].quando = (long)time(NULL);
+    if (!locCache[i].poster[0] &&
+        (locCache[i].doDisco || time(NULL) - locCache[i].quando > 600)) pedir = 1;
     break;
   }
   pthread_mutex_unlock(&locTrava);
