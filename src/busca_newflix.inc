@@ -179,7 +179,7 @@ static void nbTeclar(void) {
   } else if (nb.c == 0) {
     if (nConsulta > 0) campoAcrescentar(" ");
   } else if (nb.c == 1) campoApagar();
-  else { layoutCir = !layoutCir; pagSim = 0; kbMontar(); return; }
+  else { layoutAlt = !layoutAlt; pagSim = 0; kbMontar(); return; }   // عربي/EN toggle: focus stays on this wide key
   consulta[nConsulta] = 0;
   refiltrar();
 }
@@ -369,7 +369,7 @@ static void nbDesenharTeclas(Uint32 agora) {
       gfx_cor(q, 6.0f / q.h, g, g, g, 1.0f);
       if (r < 1 && c < 2) gfx_icone((GfxRect){ q.x + q.w * 0.5f - 16.0f, q.y + q.h * 0.5f - 16.0f, 32.0f, 32.0f }, c ? "aj_delete" : "aj_space", t, t, t, 1.0f);
       else {   // never translated: a lone letter can be a word of the tables
-        TxtLinha l = txt_linha_crua(r < 1 ? TXT_NF_25M : TXT_NF_28M, r < 1 ? (layoutCir ? "abc" : "\xd0\xb0\xd0\xb1\xd0\xb2") : kbTeclas[(r - 1) * BU_KB_COLS + c], 255, 255, 255, 255);
+        TxtLinha l = txt_linha_crua(r < 1 ? TXT_NF_25M : TXT_NF_28M, r < 1 ? kbRotuloLayout() : kbTeclas[(r - 1) * BU_KB_COLS + c], 255, 255, 255, 255);
         txt_desenhar_tom(l, floorf(q.x + (q.w - (float)l.w) * 0.5f + 0.5f), floorf(q.y + (q.h - (float)l.h) * 0.5f + 0.5f), t, t, t, 1.0f);
       }
     }
@@ -548,6 +548,7 @@ static void nbAquecer(void) {
 static void nbIniciar(void) {
   memset(nb.aT, 0, sizeof nb.aT); memset(nb.aL, 0, sizeof nb.aL); memset(nb.aB, 0, sizeof nb.aB);
   nb.r = 1; nb.c = nb.cMem = nb.l = nb.volta = nb.nSegni = nb.vai = 0;
+  if (layoutAlt && idiomaArabe()) nb.c = nb.cMem = BU_KB_COLS - 1;   // starts on ا, at the right
   nb.ly = nb.vly = 0.0f; nb.pEm = 0;
   ajustes_fonte_interface_conferir();
 }

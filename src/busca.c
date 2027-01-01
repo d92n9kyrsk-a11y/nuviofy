@@ -372,7 +372,19 @@ static const char LAYOUT_CIRILICO[] =
   "\xd1\x84" "\xd1\x85" "\xd1\x86" "\xd1\x87" "\xd1\x88" "\xd1\x89"   /* ф х ц ч ш щ */
   "\xd1\x8c" "\xd1\x8e" "\xd1\x8f" "\xd1\x8b" "\xd1\x8d" "\xd1\x8a"   /* ь ю я ы э ъ */
   "\xd1\x91";                                                              /* ё */
-static int  layoutCir = 0;                 // 0 latino, 1 cirilico
+// Arabic (36 keys, the same 6x6 as the Latin grid, so the page does not jump when switching):
+// the 28 letters + ة ى and the hamza forms. Each row is written in VISUAL left-to-right order,
+// i.e. reversed: the first letter of a row (ا, خ, ش...) stands at the RIGHT, where an Arabic
+// reader starts, and the next letters run leftwards. Digits stay on the English layout.
+static const char LAYOUT_ARABE[] =
+  "حجثتبا"   /* ا ب ت ث ج ح */
+  "سزرذدخ"   /* خ د ذ ر ز س */
+  "عظطضصش"   /* ش ص ض ط ظ ع */
+  "ملكقفغ"   /* غ ف ق ك ل م */
+  "ىةيوهن"   /* ن ه و ي ة ى */
+  "ئؤآإأء";  /* ء أ إ آ ؤ ئ */
+static int  layoutAlt = 0;                 // 0 latino/ingles, 1 layout alternativo (cirilico ou arabe)
+static int  layoutAltInit = 0;             // o padrao (arabe na interface arabe) so vale na 1a entrada; depois vale a escolha
 // Accents and signs page (key ?!#): the accents the catalog uses in titles ("Amélie") and the punctuation of "WALL·E" and
 // "Spider-Man: ...". Typing the accent goes in as UTF-8; buscanorm folds it to the base when matching.
 static const char SIMBOLOS[] =
@@ -414,6 +426,19 @@ static int idiomaCirilico(void) {
                !strncmp(l, "bg", 2) || !strncmp(l, "sr", 2) || !strncmp(l, "mk", 2));
 }
 
+// Arabic keyboard: offered when the interface is Arabic (rtl) or the metadata language is,
+// so searching an Arabic title never needs the TV's system keyboard.
+static int idiomaArabe(void) {
+  const char *l = desc_tmdb_idioma();
+  return rtl_ativo() || (l && !strncmp(l, "ar", 2));
+}
+
+// The toggle key names the layout it SWITCHES TO: عربي on the English grid, EN on the Arabic.
+static const char *kbRotuloLayout(void) {
+  if (idiomaArabe()) return layoutAlt ? "EN" : "عربي";
+  return layoutAlt ? "ABC" : "\xd0\x90\xd0\x91\xd0\x92";
+}
+
 // Splits `texto` (UTF-8) into keys of one cell each.
 static void kbCarregar(const char *texto) {
   const unsigned char *p = (const unsigned char *)texto;
@@ -431,10 +456,12 @@ static void kbCarregar(const char *texto) {
 // changed outside this screen).
 static void kbMontar(void) {
   int r, resto;
-  kbTemLayout = idiomaCirilico();
-  if (!kbTemLayout) layoutCir = 0;
+  kbTemLayout = idiomaCirilico() || idiomaArabe();
+  if (!kbTemLayout) layoutAlt = 0;
   if (ajustes_busca_grade()) pagSim = 0;   // Casa (2026-12-29): that page has no key for the signs, and its numbers end with 0
-  kbCarregar(pagSim ? SIMBOLOS : layoutCir ? LAYOUT_CIRILICO : ajustes_busca_grade() ? "abcdefghijklmnopqrstuvwxyz1234567890" : teclado_alfabeto());
+  kbCarregar(pagSim ? SIMBOLOS
+             : layoutAlt ? (idiomaArabe() ? LAYOUT_ARABE : LAYOUT_CIRILICO)
+             : ajustes_busca_grade() ? "abcdefghijklmnopqrstuvwxyz1234567890" : teclado_alfabeto());
   kbFil = (kbN + BU_KB_COLS - 1) / BU_KB_COLS;
   resto = kbN - (kbFil - 1) * BU_KB_COLS;
   for (r = 0; r < kbFil; r++) KB_COLUNAS[r] = (r == kbFil - 1) ? resto : BU_KB_COLS;
@@ -1736,9 +1763,9 @@ static void aplicarTecla(void) {
     registrarConsulta();
     nConsulta = 0;
   } else {
-    // Page switch (?!#/abc, column 3) or layout switch (Cyrillic, column 4): the switch key stays in the same place in the bottom row.
+    // Page switch (?!#/abc, column 3) or layout switch (Arabic/Cyrillic, column 4): the switch key stays in the same place in the bottom row.
     int col = focoKb.coluna;
-    if (col == 3) pagSim = !pagSim; else { layoutCir = !layoutCir; pagSim = 0; }
+    if (col == 3) pagSim = !pagSim; else { layoutAlt = !layoutAlt; pagSim = 0; }
     kbMontar();
     focus_iniciar(&focoKb, kbFil + 1, KB_COLUNAS);
     focoKb.fileira = kbFil; focoKb.coluna = col == 3 ? 3 : 4;
@@ -1763,7 +1790,7 @@ static int   fundoSinal(int c) { return (c == 1 && fundoSinais > 0) || (c == 0 &
 static float buKbFit(void) { return fminf(1.0f, (BU_COL_W - 2.0f * BU_KB_PAD) / BU_KB_W); }
 static const char *teclaFundo(int c) {
   return c == 0 ? i18n("espaço") : c == 1 ? i18n("apagar") : c == 2 ? i18n("limpar")
-       : c == 3 ? (pagSim ? "abc" : "?!#") : (layoutCir ? "ABC" : "\xd0\x90\xd0\x91\xd0\x92");
+       : c == 3 ? (pagSim ? "abc" : "?!#") : kbRotuloLayout();
 }
 
 static GfxRect retanguloTecla(int fileira, int coluna) {
@@ -1813,9 +1840,13 @@ int busca_iniciar(void) {
 #ifdef NV_TOUCH_UI
   toqueBuscaLimpar();
 #endif
-  layoutCir = pagSim = 0;
+  pagSim = 0;
+  // First entry in Arabic starts on the Arabic grid; after that the last layout chosen
+  // (عربي or EN) is kept across visits for the whole session.
+  if (!layoutAltInit) { layoutAltInit = 1; layoutAlt = idiomaArabe() && !idiomaCirilico(); }
   kbMontar();
   focus_iniciar(&focoKb, kbFil + 1, KB_COLUNAS);
+  if (layoutAlt && idiomaArabe()) focoKb.coluna = BU_KB_COLS - 1;   // starts on ا, at the right
   painel = 0; sair = 0; pedido = -1; pedidoPessoa = 0;
   sugestao = 0; nPess = 0; sugDesloc = 0.0f;
   nFil = 0; buMostrato = buFocoPend = buSagomaVista = popFerme = buRifai = genPosto = 0; buAzzeraVisti();   // Casa (2026-12-27)

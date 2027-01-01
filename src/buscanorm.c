@@ -39,6 +39,17 @@ static unsigned dobrarCp(unsigned cp) {
   if (cp >= 0x400 && cp <= 0x40F) return cp == 0x401 ? 0x435 : cp + 0x50;  /* Ѐ-Џ; Ё -> е */
   if (cp == 0x451) return 0x435;                          /* ё -> е */
   if (cp >= 0x490 && cp <= 0x4BF && !(cp & 1)) return cp + 1;  /* Ґ ґ ... */
+  // Arabic: fold the letter forms people type interchangeably, so a query typed on the
+  // on-screen Arabic keyboard matches titles however TMDB spelled them (both sides pass
+  // through here). آ أ إ ٱ -> ا, ة -> ه, ى -> ي, ؤ -> و, ئ -> ي; Arabic-Indic digits -> 0-9.
+  // Tatweel and vowel marks return 0 = dropped by busca_normalizar (a space would split the word).
+  if (cp == 0x640 || (cp >= 0x64B && cp <= 0x652) || cp == 0x670) return 0;
+  if (cp == 0x622 || cp == 0x623 || cp == 0x625 || cp == 0x671) return 0x627;
+  if (cp == 0x629) return 0x647;
+  if (cp == 0x649 || cp == 0x626) return 0x64A;
+  if (cp == 0x624) return 0x648;
+  if (cp >= 0x660 && cp <= 0x669) return (unsigned)('0' + (cp - 0x660));
+  if (cp >= 0x6F0 && cp <= 0x6F9) return (unsigned)('0' + (cp - 0x6F0));
   return cp;
 }
 
@@ -88,6 +99,7 @@ void busca_normalizar(const char *s, char *destino, size_t tam) {
     int n, g;
     unsigned cp = lerCp(p, resta, &n);
     cp = cp == 0xFFFFFFFFu ? ' ' : dobrarCp(cp);
+    if (!cp) { p += n; resta -= (size_t)n; continue; }   // dropped (Arabic vowel marks/tatweel)
     g = gravarCp(destino, k, tam, cp);
     if (!g) break;
     k += (size_t)g;
