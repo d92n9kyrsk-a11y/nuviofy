@@ -186,22 +186,24 @@ static void ass_plain_arabico_locked(const PlainAssStyle *p) {
     "{\\fnNoto Naskh Arabic\\b1\\fscx150\\fscy150}",
     "{\\fnNoto Naskh Arabic\\fscx150\\fscy150}"
   };
-  char tag[160];
+  char tag[160], tagBold[160];
   int usar = p->arabicCapable && p->font[0] && !strpbrk(p->font, "{}\\");
   if (!assTrack || plainEventosN != assTrack->n_events) return;
-  if (usar) snprintf(tag, sizeof tag, "{\\fn%s\\fscx100\\fscy100}", p->font);
+  if (usar) {
+    snprintf(tag, sizeof tag, "{\\fn%s\\fscx100\\fscy100}", p->font);
+    snprintf(tagBold, sizeof tagBold, "{\\fn%s\\b1\\fscx100\\fscy100}", p->font);
+  }
   for (int i = 0; i < assTrack->n_events; i++) {
     const char *orig = plainEventosOrig[i];
     char *novo;
     if (!usar) {
       novo = strdup(orig);
-    } else {
+    } else if (assTextoSimples) {
       size_t cap = strlen(orig) + 1, pos = 0;
       const char *q = orig;
-      /* Upper bound: each Noto tag becomes at most strlen(tag). */
       for (int k = 0; k < 2; k++) {
         const char *m = orig;
-        while ((m = strstr(m, noto[k])) != NULL) { cap += strlen(tag); m += strlen(noto[k]); }
+        while ((m = strstr(m, noto[k])) != NULL) { cap += strlen(tagBold); m += strlen(noto[k]); }
       }
       novo = malloc(cap);
       if (novo) {
@@ -210,8 +212,31 @@ static void ass_plain_arabico_locked(const PlainAssStyle *p) {
           for (k = 0; k < 2; k++)
             if (!strncmp(q, noto[k], strlen(noto[k]))) break;
           if (k < 2) {
-            size_t tl = strlen(tag);
-            memcpy(novo + pos, tag, tl); pos += tl; q += strlen(noto[k]);
+            const char *t = k == 0 ? tagBold : tag;
+            size_t tl = strlen(t);
+            memcpy(novo + pos, t, tl); pos += tl; q += strlen(noto[k]);
+          } else novo[pos++] = *q++;
+        }
+        novo[pos] = 0;
+      }
+    } else {
+      /* Authored ASS: an inline \fn<author font> beats the style font, so a
+       * selected Arabic-capable font never showed on lines carrying one
+       * (common in Arabic ASS). Point every non-empty \fn at the selected
+       * font; empty \fn (reset to style) stays, the style is overridden
+       * to the same font in ass_plain_style_locked. Other tags untouched. */
+      size_t cap = strlen(orig) + 1, pos = 0;
+      const char *q = orig;
+      for (const char *m = orig; (m = strstr(m, "\\fn")) != NULL; m += 3) cap += strlen(p->font);
+      novo = malloc(cap);
+      if (novo) {
+        while (*q) {
+          if (q[0] == '\\' && q[1] == 'f' && q[2] == 'n' && q[3] && q[3] != '\\' && q[3] != '}') {
+            const char *e = q + 3;
+            while (*e && *e != '\\' && *e != '}') e++;
+            memcpy(novo + pos, "\\fn", 3); pos += 3;
+            memcpy(novo + pos, p->font, strlen(p->font)); pos += strlen(p->font);
+            q = e;
           } else novo[pos++] = *q++;
         }
         novo[pos] = 0;
@@ -662,9 +687,10 @@ static void ass_plain_style_locked(const PlainAssStyle *p) {
         authoredStyleCount++;
       }
     }
+    ass_plain_arabico_locked(p);
     for (int i = 0; i < authoredStyleCount; i++) {
       ASS_Style *original = &authoredStyles[i];
-      char *font = strdup(p->overrides & PLAIN_ASS_FONT ? p->font : original->FontName);
+      char *font = strdup((p->overrides & PLAIN_ASS_FONT) || p->arabicCapable ? p->font : original->FontName);
       if (!font) return;
       s = &assTrack->styles[i];
       free(s->FontName); *s = *original; s->FontName = font;
@@ -970,7 +996,7 @@ static int ass_carregar(const char *corpo, size_t tamanho, unsigned geracao, int
   if (assTrack) ass_free_track(assTrack);
   assTrack = track;
   ass_trilha_tailandes(track);
-  if (simples) ass_plain_eventos_guardar(track);
+  ass_plain_eventos_guardar(track);
   plainTimingValid = 0;
   /* Authored ASS retains its own margins after a converted plain track. */
   ass_set_selective_style_override_enabled(assRenderer, 0);
