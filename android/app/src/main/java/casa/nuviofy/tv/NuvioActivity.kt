@@ -1360,7 +1360,7 @@ class NuvioActivity : SDLActivity() {
     @Volatile private var esperandoTela = false   // voz do sistema por cima
 
     // The installed package changes in debug; the alias class stays in the namespace.
-    private fun compIcone(i: String) = ComponentName(this, "casa.nuviofy.tv.Icone_$i")
+    private fun compIcone(i: String) = ComponentName(this, "$packageName.Icone_$i")
     private fun iconeLigado(i: String): Boolean {
         val st = packageManager.getComponentEnabledSetting(compIcone(i))
         // DEFAULT = what the manifest says: only the original is born on.
