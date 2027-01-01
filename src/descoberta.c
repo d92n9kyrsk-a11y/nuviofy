@@ -7093,8 +7093,12 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
   if (idT <= 0) return 0;
   { char incImg[128] = "";
     if (querLogo || querPoster || querFundo)
+      // ",null": the textless backdrops too. Most titles have no backdrop in
+      // the metadata language (Interstellar has none in Arabic), and without
+      // the textless ones the expanded card kept the add-on backdrop with
+      // the English title printed on it.
       snprintf(incImg, sizeof incImg,
-               "&append_to_response=images&include_image_language=%.2s%s",
+               "&append_to_response=images&include_image_language=%.2s,null%s",
                desc_tmdb_idioma(), tmdbLogoLinguas());
     snprintf(url, sizeof url, "%s/%s/%ld?api_key=%s&language=%s%s",
              TMDB, serie ? "tv" : "movie", idT, chave, desc_tmdb_idioma(), incImg); }
@@ -7155,22 +7159,19 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
       snprintf(poster, np, "https://image.tmdb.org/t/p/w500%s", pp);
   }
   if (querFundo) {
-    // Backdrop in the metadata language (images.backdrops): some backdrops
-    // carry the printed title, so the Arabic one beats the add-on's English
-    // one on the expanded card. No language backdrop = empty, add-on stays.
-    const char *im = strstr(c, "\"images\"");
-    const char *imObj = im ? strchr(im, '{') : NULL;
-    const char *imFim = imObj ? js_fim(imObj) : NULL;
-    const char *p = (imObj && imFim) ? js_array(imObj, imFim, "backdrops") : NULL;
-    while (p && !fundo[0]) {
-      const char *f = js_fim(p);
-      char iso[8] = "", fp[160] = "";
-      js_texto(p, f, "iso_639_1", iso, sizeof iso);
-      js_texto(p, f, "file_path", fp, sizeof fp);
-      if (!strncmp(iso, desc_tmdb_idioma(), 2) && fp[0] == '/' && !ehSvg(fp))
-        snprintf(fundo, nf, "https://image.tmdb.org/t/p/w1280%s", fp);
-      p = js_prox(f);
-    }
+    // Backdrop for the expanded card: the metadata language first, then the
+    // TEXTLESS one (iso_639_1 null), never another language. The previous
+    // rule took only the language backdrop; titles without one (most, in
+    // Arabic) fell back to the add-on backdrop, whose English title is
+    // printed on the picture (Interstellar) -- the portrait poster was
+    // Arabic and the expanded card English. af_tmdb_fundo_padrao is the
+    // same language > textless rule the hero/detail already use, and it
+    // rejects a root backdrop_path in a third language.
+    char raiz[160] = "", ok[160] = "";
+    js_texto_raiz(c, "backdrop_path", raiz, sizeof raiz);
+    if (af_tmdb_fundo_padrao(c, desc_tmdb_idioma(), raiz, ok, sizeof ok) &&
+        ok[0] == '/' && !ehSvg(ok))
+      snprintf(fundo, nf, "https://image.tmdb.org/t/p/w1280%s", ok);
   }
   free(c);
   return tit[0] || sin[0] || (logo && nl && logo[0]) || (poster && np && poster[0]) || (fundo && nf && fundo[0]);
@@ -7420,6 +7421,13 @@ static void locLerDisco(void) {
     descSinopseLingua(locCache[vaga].sinopse);
     p = locCampo(p, locCache[vaga].logo, sizeof locCache[vaga].logo);
     p = locCampo(p, locCache[vaga].fundo, sizeof locCache[vaga].fundo);
+    // Cache upgrade: entries saved before the textless-backdrop rule hold
+    // the add-on background (English title printed on it) as the localized
+    // fundo. Drop it; the doDisco refetch replaces it with the TMDB
+    // language/textless backdrop, and until then the catalog art stands.
+    if (idiomaNaoIngles() && locCache[vaga].fundo[0] &&
+        !strstr(locCache[vaga].fundo, "image.tmdb.org"))
+      locCache[vaga].fundo[0] = 0;
     // Casa (2026-12-15): poster and no-language-logo flag, absent in files written before.
     { char flag[4] = "";
       p = locCampo(p, locCache[vaga].poster, sizeof locCache[vaga].poster);
@@ -7500,6 +7508,15 @@ static int localizarTexto(const char *tipo, const char *id, char *tit, size_t nt
   if (logoTmdb[0] && (!logo[0] || ajustes_titulo_original() || idiomaNaoIngles())) { snprintf(logo, nl, "%s", logoTmdb); ok = 1; }
   // Arabic backdrop (printed title in the language) beats the add-on background.
   if (fundoTmdb[0] && idiomaNaoIngles()) { snprintf(fundo, nf, "%s", fundoTmdb); ok = 1; }
+  // In a non-English language the add-on background must not be cached as
+  // the localized one: it usually carries the English title printed on it,
+  // and once cached localizarTexto answered from the cache all session, so
+  // the expanded card stayed English even after TMDB could give a clean
+  // backdrop. Empty here leaves the catalog backdrop in place until the
+  // TMDB language/textless one arrives. A TMDB image from a localized
+  // add-on is kept.
+  else if (idiomaNaoIngles() && fundo[0] && !strstr(fundo, "image.tmdb.org"))
+    fundo[0] = 0;
   // Casa (2026-12-23): nobody has a title that can be drawn: none is kept, so it never replaces one the item already has.
   if (!nv_texto_legivel(tit)) tit[0] = 0;
   DESC_PUBLICAR(locGuardar(chave, tit, sin, logo, fundo, poster, semLogo, ok));
@@ -7778,6 +7795,41 @@ int desc_loc_arte(const CatItem *c, char *poster, size_t np, char *titulo, size_
   if (!achou) pedir = 1;
   if (pedir) locPedir(id, tipo);
   return achou;
+}
+
+// nuvioX: the localized backdrop for the expanded card, read straight from
+// the cache like desc_loc_arte reads the poster. The catalog item's own
+// backdrop is only upgraded when fioLocalizar applies the answer, and the
+// locPed queue (desc_loc_arte) never applies it at all -- so the expanded
+// card kept the add-on backdrop with the English title printed on it while
+// the portrait poster, read from this same cache, was already Arabic.
+// 1 = fundo filled (language or textless TMDB backdrop).
+int desc_loc_fundo(const CatItem *c, char *fundo, size_t nf, int *semLogo) {
+  char id[24], chave[64];
+  const char *tipo;
+  int i, pedir = 0, lido;
+  if (fundo && nf) fundo[0] = 0;
+  if (semLogo) *semLogo = 0;
+  if (!idiomaNaoIngles()) return 0;
+  if (!locChaveDoItem(c, id, sizeof id, &tipo)) return 0;
+  lido = __atomic_load_n(&locDiscoLido, __ATOMIC_ACQUIRE);
+  locChave(chave, sizeof chave, tipo, id);
+  pthread_mutex_lock(&locTrava);
+  for (i = 0; lido && i < LOC_N; i++) {
+    if (!locCache[i].chave[0] || strcmp(locCache[i].chave, chave)) continue;
+    if (locCache[i].ok) {
+      if (fundo && nf) snprintf(fundo, nf, "%s", locCache[i].fundo);
+      if (semLogo) *semLogo = locCache[i].semLogo;
+      if (locCache[i].fundo[0]) locCache[i].quando = (long)time(NULL);
+    }
+    if (!locCache[i].fundo[0] &&
+        (locCache[i].doDisco || time(NULL) - locCache[i].quando > 600)) pedir = 1;
+    break;
+  }
+  pthread_mutex_unlock(&locTrava);
+  if (i >= LOC_N || !lido) pedir = 1;
+  if (pedir) locPedir(id, tipo);
+  return fundo && nf && fundo[0];
 }
 
 // Casa (2026-12-23): a title of an ADD-ON in an alphabet without a font (AIOMetadata in Italian sends the Hindi name of
@@ -11688,7 +11740,15 @@ int desc_titulo_buscando(void) { return sobFioVivo; }
 
 // Language of the TMDB texts. It used to be only the interface language; now the account can choose another in Settings -> Integrations (tmdb_language), and
 // "Da interface" stays the default; see ajustes_tmdb_idioma().
-const char *desc_tmdb_idioma(void) { return ajustes_tmdb_idioma(); }
+const char *desc_tmdb_idioma(void) {
+  const char *l = ajustes_tmdb_idioma();
+  // nuvioX: an Arabic interface is Arabic metadata, even when a fresh
+  // side-by-side install or the account blob left the TMDB language on
+  // English -- that split (Arabic UI, English art/text) is exactly the
+  // expanded-card bug. Other interfaces keep their chosen TMDB language.
+  if (ajustes_idioma() == IDIOMA_AR && l && !strncmp(l, "en", 2)) return "ar-SA";
+  return l;
+}
 
 // The epoch was advanced before this hook. No network mutex or job join here.
 void desc_abrir_sessao(void) {

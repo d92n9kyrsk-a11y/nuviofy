@@ -326,6 +326,9 @@ void desc_localizar_visivel(int idx);
 // drawing; an unknown title is queued for the network. 1 = known.
 int desc_loc_arte(const CatItem *c, char *poster, size_t np, char *titulo, size_t nt,
                   int *semLogo);
+// nuvioX: localized backdrop (language, else textless) + semLogo, for the
+// expanded card drawing; an unknown title is queued. 1 = fundo filled.
+int desc_loc_fundo(const CatItem *c, char *fundo, size_t nf, int *semLogo);
 // Synopsis of the candidates for the highlight (catalog indices), requested from the same /meta as the detail, on its own
 // thread and one request at a time. Whoever fails stays without a synopsis, with the failure in the log. See the block in descoberta.c.
 void desc_sinopse_hero(const int *idx, int n);

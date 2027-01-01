@@ -2146,11 +2146,13 @@ static const char *arte_deitada(const CatItem *item, int *trocada) {
 // Casa (2026-12-24): `deitado` 4 (R40) is a 16:9 POSTER: the one the addon made comes first, else it is 1.
 static const char *arte_por_formato(const CatItem *item, int deitado) {
   if (!item) return NULL;
-  // nuvioX: in a non-English metadata language the add-on 16:9 poster has the
-  // English title printed on it, so the expanded card turned English while the
-  // portrait poster was Arabic. Skip it: the clean backdrop below is drawn and
-  // the card overlays the localized (Arabic) logo/title itself.
-  if (deitado == 4 && !strncmp(desc_tmdb_idioma(), "en", 2)) {
+  // nuvioX: Arabic UI (or any non-English metadata language) never takes
+  // title-printed landscape art. The gate is the UI too, not only
+  // desc_tmdb_idioma(): a fresh side-by-side install, or an account blob
+  // that set the TMDB language to English, left the expanded card English
+  // while the whole interface was Arabic.
+  const int semTituloImpresso = rtl_ativo() || strncmp(desc_tmdb_idioma(), "en", 2) != 0;
+  if (deitado == 4 && !semTituloImpresso) {
     const char *p = artehero_url_paisagem(item, ajustes_hero_fonte(), ajustes_hero_arte_diferente());
     float ap = p ? tex_aspecto(p) : 0.0f;
     if (p && !(ap > 0.0f && ap < 1.0f))   // a standing picture in this field is not a 16:9 poster
@@ -2164,7 +2166,28 @@ static const char *arte_por_formato(const CatItem *item, int deitado) {
   // when you return to home, without a restart.
   if (deitado) {
     int trocada;
-    const char *b = arte_deitada(item, &trocada);
+    const char *b;
+    if (semTituloImpresso) {
+      // The localized backdrop (Arabic, else textless) straight from the
+      // cache, like the portrait poster below: item->backdrop alone was
+      // the add-on picture with the English title printed on it, and it
+      // only changed if fioLocalizar happened to apply the answer to the
+      // catalog item. No poster-provider landscape either: its template
+      // renders the English title/rank into the picture.
+      static char locF[64][200];
+      static int vezF;
+      char fl[200];
+      if (desc_loc_fundo(item, fl, sizeof fl, NULL)) {
+        int k; for (k = 0; k < 64 && strcmp(locF[k], fl); k++) {}
+        if (k == 64) { k = vezF; vezF = (vezF + 1) % 64; snprintf(locF[k], sizeof locF[k], "%s", fl); }
+        return locF[k];
+      }
+      b = arte_deitada(item, &trocada);
+      // Never the add-on 16:9 poster itself, whatever field it arrived in.
+      if (b && item->paisagem[0] && !strcmp(b, item->paisagem)) b = NULL;
+      return b ? b : item->poster[0] ? item->poster : NULL;
+    }
+    b = arte_deitada(item, &trocada);
     if (trocada) return b;
     return posterprov_card_formato(item->origem, item->imdb, item->tmdb, item->tipo, b, 1);
   }
@@ -10609,7 +10632,12 @@ static void pintarCartaoCorpo(const CartaoFoco *k, float raio) {
               hcCartaoAberto(k, px, py, w, h, larguraFocoFinal(r, tipo), abre, hcSoDados);
             gfx_opacidade_grupo = ogCartao;
           } else
-          if (abre > 0.01f && cItem && cItem->logo[0] && aLogoTit > 0.004f) {
+          // nuvioX: TMDB has no Arabic logo for this title (semLogo) and the
+          // title is translated, so the catalog logo is English: do not
+          // paint it over the clean backdrop; the Arabic name label stands.
+          int semLogoAr = 0;
+          if (rtl_ativo() && cItem) desc_loc_fundo(cItem, NULL, 0, &semLogoAr);
+          if (abre > 0.01f && cItem && cItem->logo[0] && aLogoTit > 0.004f && !semLogoAr) {
             // The width is asked of the screen, not the generic ceiling of 640: the logo never goes beyond ~65% of the card, and decoding the whole file only to shrink it afterwards was cache and time thrown away.
             // Casa (2026-12-12): the width of the OPEN card, the same the home warms it at, not the growing one.
             const float wLogo = fmaxf(w, h * NV_EXP_ASPECTO) * 0.65f;
