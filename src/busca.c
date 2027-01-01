@@ -1942,7 +1942,7 @@ static int menuNoResultado(void) {
   if (!ci) return 0;
   // "Melhor resultado" mostra o backdrop deitado; o cartaz em pe usa o poster.
   arte = itemFoco.rect.w > itemFoco.rect.h ? itemFoco.arte
-       : posterprov_card_addon(ci->origem, ci->imdb, ci->tmdb, ci->tipo, ci->poster);
+       : buCartazArte(ci);   // portrait: same localized poster as the grid and the home rows
   if (!arte || !arte[0]) arte = itemFoco.arte;
   registrarConsulta();
   return ctxlista_abrir(idx, itemFoco.rect, arte);
@@ -3620,11 +3620,25 @@ static void desenhaOndaVoz(Uint32 agora) {
 }
 
 // Casa (2026-12-22): the poster a title is drawn with here (its own shape, an add-on's image included); NULL = none.
+// Same rule as the home rows (arte_por_formato): a custom poster provider wins; otherwise the poster in the
+// metadata language from TMDB (desc_loc_arte, which also queues the fetch for a title the cache does not know
+// yet, so visible results localize without a separate prefetch pass); the add-on poster is the fallback while
+// it arrives and when the language has no poster. The localized cache never downgrades, so no flicker back.
 static const char *buCartazArte(const CatItem *ci) {
   const char *arte = posterprov_card_addon(ci->origem, ci->imdb, ci->tmdb, ci->tipo, ci->poster);
+  if (!arte || arte == ci->poster) {
+    static char loc[64][200];   // several cards per frame: each answer needs its own buffer
+    static int vez;
+    char pl[160];
+    if (desc_loc_arte(ci, pl, sizeof pl, NULL, 0, NULL) && pl[0]) {
+      int k; for (k = 0; k < 64 && strcmp(loc[k], pl); k++) {}
+      if (k == 64) { k = vez; vez = (vez + 1) % 64; snprintf(loc[k], sizeof loc[k], "%s", pl); }
+      return loc[k];
+    }
+  }
   // Casa (07/12/2026): same rule as the home poster rows, so a Top X image with the printed rank is not squeezed into the portrait card.
-  if (arte[0]) arte = artehero_poster_vertical(ci, arte, tex_aspecto(arte));
-  if (!arte[0]) arte = ci->backdrop[0] ? ci->backdrop : NULL;
+  if (arte && arte[0]) arte = artehero_poster_vertical(ci, arte, tex_aspecto(arte));
+  if (!arte || !arte[0]) arte = ci->backdrop[0] ? ci->backdrop : NULL;
   return arte;
 }
 
