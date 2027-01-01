@@ -45,6 +45,7 @@ typedef struct {
   char nomeEp[120];
   char dataProx[12];
   char dataUlt[12];
+  int  ultTemporada, ultEpisodio;   // S/E of the last aired episode (bell)
   long long visto;        // time(NULL) of the record; 0 = never
   // The five from the same /tv/<id> body. See the note in agenda.h: they came in because the
   // Agenda screen needed more than title and day, and they came for free.
@@ -378,13 +379,14 @@ static void gravarCache(void) {
     limpo(fu, sizeof fu, cache[i].fundo);
     usado += (size_t)snprintf(txt + usado, cap - usado,
                               "%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\t%s\t%lld"
-                              "\t%s\t%s\t%s\t%d\t%d\t%s\t%s\n",
+                              "\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%d\t%d\n",
                               cache[i].imdb, t, po, cache[i].situacao,
                               cache[i].temporada, cache[i].episodio, ne,
                               cache[i].dataProx, cache[i].dataUlt,
                               cache[i].visto,
                               si, cache[i].tipoEp, re,
-                              cache[i].duracao, cache[i].temporadas, ge, fu);
+                              cache[i].duracao, cache[i].temporadas, ge, fu,
+                              cache[i].ultTemporada, cache[i].ultEpisodio);
     if (usado + AG_LINHA_BYTES >= cap) break;
   }
   dados_gravar_leve(arquivo("agenda"), txt);
@@ -420,6 +422,8 @@ static void lerCache(void) {
     q = campo(q, n, sizeof n); r.temporadas = atoi(n);
     q = campo(q, r.genero, sizeof r.genero);
     q = campo(q, r.fundo, sizeof r.fundo);
+    q = campo(q, n, sizeof n); r.ultTemporada = atoi(n);
+    q = campo(q, n, sizeof n); r.ultEpisodio = atoi(n);
     (void)q;
     if (r.imdb[0]) cache[nCache++] = r;
     while (*p && *p != '\n') p++;
@@ -616,6 +620,23 @@ void agenda_registrar_fundo(const char *imdb, const char *url) {
   pthread_mutex_unlock(&trava);
 }
 
+// S/E of the last aired episode, from the same /tv body (bell notifications).
+void agenda_registrar_ultimo(const char *imdb, int temporada, int episodio) {
+  char id[24];
+  AgReg *r;
+  if (temporada <= 0 || episodio <= 0) return;
+  serieDe(id, sizeof id, imdb);
+  if (!id[0]) return;
+  pthread_mutex_lock(&trava);
+  r = acharTrancado(id);
+  if (r && (r->ultTemporada != temporada || r->ultEpisodio != episodio)) {
+    r->ultTemporada = temporada; r->ultEpisodio = episodio;
+    cacheSujo = 1;
+    gravarCache();
+  }
+  pthread_mutex_unlock(&trava);
+}
+
 const AgItem *agenda_registro(const char *imdb) {
   static AgItem it;
   char id[24];
@@ -639,6 +660,7 @@ const AgItem *agenda_registro(const char *imdb) {
   snprintf(it.genero, sizeof it.genero, "%s", r->genero);
   snprintf(it.fundo, sizeof it.fundo, "%s", r->fundo);
   it.duracao = r->duracao; it.temporadas = r->temporadas;
+  it.ultTemporada = r->ultTemporada; it.ultEpisodio = r->ultEpisodio;
   pthread_mutex_unlock(&trava);
   it.lembrete = agenda_lembrete(id);
   return &it;
@@ -970,6 +992,7 @@ static void poe(const char *imdb, const char *titulo, const char *poster) {
     snprintf(it->genero, sizeof it->genero, "%s", r->genero);
     snprintf(it->fundo, sizeof it->fundo, "%s", r->fundo);
     it->duracao = r->duracao; it->temporadas = r->temporadas;
+    it->ultTemporada = r->ultTemporada; it->ultEpisodio = r->ultEpisodio;
     // The cache is the one with the good title when the catalog has not published yet: this is the case at first startup,
     // when the screen opens before discovery.
     if (!it->titulo[0] && r->titulo[0])
@@ -1121,6 +1144,7 @@ static char *metaGetAg(const char *url, int seg, int *st, void *ctx) {
 typedef struct {
   char titulo[160], poster[NV_ARTE_URL_MAX], status[32];
   int  temp, ep;
+  int  ultTemp, ultEp;
   char nomeEp[120], dataProx[16], dataUlt[16];
   char sinopse[400], tipoEp[24], rede[64], genero[48];
   char fundo[512];         // still do proximo episodio, senao backdrop
@@ -1175,6 +1199,8 @@ static int tmdbLer(AgBusca *b, const char *corpo) {
     if (o && (!nulo || nulo > o)) {
       const char *of = js_fim(o);
       js_texto(o, of, "air_date", b->dataUlt, sizeof b->dataUlt);
+      b->ultTemp = (int)js_num(o, of, "season_number", 0.0);
+      b->ultEp   = (int)js_num(o, of, "episode_number", 0.0);
       // SYNOPSIS OF THE LAST ONE only when there is no next one: an ended series and a series awaiting an announcement are the two lines of the
       // screen that would be left with only the name, and what can be said about them truthfully is the episode that HAS already aired.
       if (!b->sinopse[0]) js_texto(o, of, "overview", b->sinopse, sizeof b->sinopse);
@@ -1449,6 +1475,7 @@ static int gravarBusca(const char *imdb, const char *titulo, const AgBusca *b) {
   agenda_registrar_extra(imdb, b->sinopse, b->tipoEp, b->rede, b->genero,
                          b->duracao, b->temporadas);
   agenda_registrar_fundo(imdb, b->fundo);
+  agenda_registrar_ultimo(imdb, b->ultTemp, b->ultEp);
   return 1;
 }
 

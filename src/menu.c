@@ -28,6 +28,7 @@
 #include "ponteiro.h"
 #include "home.h"
 #include "colecoes.h"
+#include "sininho.h"   // bell badge count
 #define NV_ESCALA_TELA   // the whole file measures by the virtual screen (escala.h)
 #include "escala.h"
 #include <math.h>
@@ -131,7 +132,7 @@ static float menuEscala(void) {
 // "Inicio" without an accent was a Portuguese error ON SCREEN. And it is "Busca", not "Buscar":
 // the other three are nouns (Biblioteca, Ajustes) and the verb stood out.
 // Labels and order checked against the reference.
-static const char *ROTULOS[MENU_N] = { "Início", "Explorar", "Guia TV", "Busca", "Biblioteca", "Agenda", "Perfil e Stats", "Ajustes", "Filmes", "Séries", "Esportes" };   // Casa (2026-12-22): R38, "Esportes"
+static const char *ROTULOS[MENU_N] = { "Início", "Explorar", "Guia TV", "Busca", "Biblioteca", "Agenda", "Perfil e Stats", "Ajustes", "Filmes", "Séries", "Esportes", "Notificações" };   // Casa (2026-12-22): R38, "Esportes"
 
 // HIDDEN ITEM (#162): Explorar, Guia, Agenda and Perfil disappear from the bar when
 // turned off in Ajustes. Inicio, Busca and Ajustes always stay, since without Ajustes
@@ -189,7 +190,8 @@ static int   sobre   = 0, semRail = 0, escolheu = 0;
 static float desliza = 0.0f;
 static float expande = 0.0f, expandeV = 0.0f;
 static float animFoco[NV_MENU_FOCOS_TV];
-static int   pediuColecao = -1;   // col_folder of the folder chosen in the bar
+static int   pediuColecao = -1;
+static int   pediuSino = 0;   // bell chosen: app.c opens the panel   // col_folder of the folder chosen in the bar
 // HOLDING OK ON "BUSCAR" opens Spotlight (spotlight.h). This is the LG path,
 // where the Magic Remote's microphone is the system one and not every remote has the yellow button.
 // So OK on Buscar decides on RELEASE: a short tap = the Search screen, as always;
@@ -543,6 +545,12 @@ static void escolher(void) {
   // Casa (2026-12-27): R85. In the top bar the profile circle opens its small menu right under it (menu_perfil.inc); the
   // side menus still go to the choice screen.
   if (linha == MENU_RODAPE && topo()) { pfmAbrir(); return; }
+  if (linha == MENU_NOTIF) {   // the bell opens the panel; destination unchanged
+    pediuSino = 1;
+    aberto = 0;
+    linha = destino;
+    return;
+  }
   escolheu = 1;
   if (linha >= MENU_ST0) {
     // Streaming folder (Dinamica layout): opens the collection, without switching tab.
@@ -570,6 +578,7 @@ int menu_pediu_trocar(void) { int p = pediuTrocar; pediuTrocar = 0; return p; }
 // expected the profile chooser. Settings asks for it through the same request the side menu uses.
 void menu_pedir_trocar(void) { pediuTrocar = 1; }
 // Casa (2026-12-27): R85, what was chosen in the profile menu of the top bar.
+int menu_pediu_sino(void) { int v = pediuSino; pediuSino = 0; return v; }
 int menu_pediu_perfil(void) { int i = pediuPerfil; pediuPerfil = -1; return i; }
 int menu_pediu_ajustes_perfil(void) { int p = pediuPerfilAj; pediuPerfilAj = 0; return p; }
 int menu_pediu_colecao(void) { int c = pediuColecao; pediuColecao = -1; return c; }
@@ -724,7 +733,7 @@ static void novidadePilula(int d, GfxRect p, float margem, float tinta, float a)
 static void icone(int d, float cx, float cy, float s, float r, float g, float b, float a) {
   // `portal` is already an embedded SVG and reads as an entry to a discovery;
   // keeping the real icon avoids inventing an SDF glyph and duplicating the one for Busca.
-  static const char *nomes[MENU_N] = {"menu_home", "portal", "menu_guide", "menu_search", "menu_library", "menu_agenda", "menu_profile", "menu_settings", "aj_film", "aj_tv-minimal-play", "aj_trophy"};   // Casa (2026-12-22): R38, trophy
+  static const char *nomes[MENU_N] = {"menu_home", "portal", "menu_guide", "menu_search", "menu_library", "menu_agenda", "menu_profile", "menu_settings", "aj_film", "aj_tv-minimal-play", "aj_trophy", "sino"};
   if (d < 0 || d >= MENU_N) return;
   if (d == MENU_AJUSTES) a = novidadeIcone("menu_settings_nov", 0.8f, cx, cy, s, r, g, b, a);
   gfx_icone((GfxRect){cx-s*.5f, cy-s*.5f, s, s}, nomes[d], r, g, b, a);
@@ -734,7 +743,7 @@ static void icone(int d, float cx, float cy, float s, float r, float g, float b,
 // The icons of the CLASSIC bar: the line ones from the mockup (tools/icones-menu.sh).
 // The Dinamica still calls icone(), with the usual menu_*.png.
 static void iconeTraco(int d, float cx, float cy, float s, float r, float g, float b, float a) {
-  static const char *nomes[MENU_N] = {"mt_inicio", "mt_explorar", "mt_guia", "mt_busca", "mt_biblioteca", "mt_agenda", "mt_perfil", "mt_ajustes", "aj_film", "aj_tv-minimal-play", "aj_trophy"};   // Casa (2026-12-22): R38, trophy
+  static const char *nomes[MENU_N] = {"mt_inicio", "mt_explorar", "mt_guia", "mt_busca", "mt_biblioteca", "mt_agenda", "mt_perfil", "mt_ajustes", "aj_film", "aj_tv-minimal-play", "aj_trophy", "sino_traco"};
   if (d < 0 || d >= MENU_N) return;
   if (d == MENU_AJUSTES) a = novidadeIcone("mt_ajustes_nov", 1.0f, cx, cy, s, r, g, b, a);
   gfx_icone((GfxRect){cx-s*.5f, cy-s*.5f, s, s}, nomes[d], r, g, b, a);
@@ -1066,18 +1075,18 @@ static int tvAtivo(void) { return tvDinamica() || lat; }
 // Order of the original: Inicio, Busca, Explorar... (the rest follows the order of the app).
 static const int TV_ORDEM[MENU_N] = {
   MENU_INICIO, MENU_FILMES, MENU_SERIES, MENU_BUSCAR, MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_AGENDA,
-  MENU_BIBLIOTECA, MENU_PERFIL, MENU_AJUSTES   // Casa (2026-12-22): R38, Sport right after the TV guide it opens channels from
+  MENU_BIBLIOTECA, MENU_PERFIL, MENU_AJUSTES, MENU_NOTIF   // Casa (2026-12-22): R38, Sport right after the TV guide it opens channels from
 };
 // Casa (07/12/2026): the Nuviofy side menu follows Nuvio Arc: Scout, TV, Home, Movies,
 // Series, Search, Library, Settings. Agenda and Profile stay on the top bar only.
 static const int LAT_ORDEM[MENU_N] = {
   MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_INICIO, MENU_FILMES, MENU_SERIES, MENU_BUSCAR,
-  MENU_BIBLIOTECA, MENU_AJUSTES, MENU_AGENDA, MENU_PERFIL   // Casa (2026-12-22): R38, idem
+  MENU_BIBLIOTECA, MENU_AJUSTES, MENU_AGENDA, MENU_PERFIL, MENU_NOTIF   // Casa (2026-12-22): R38, idem
 };
 // Casa (2026-12-29): the same with Calendar, when it was asked for: under Library, not after Settings.
 static const int LAT_ORDEM_AG[MENU_N] = {
   MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_INICIO, MENU_FILMES, MENU_SERIES, MENU_BUSCAR,
-  MENU_BIBLIOTECA, MENU_AGENDA, MENU_AJUSTES, MENU_PERFIL
+  MENU_BIBLIOTECA, MENU_AGENDA, MENU_AJUSTES, MENU_PERFIL, MENU_NOTIF
 };
 static int tvOrd(int i) { return lat ? (ajustes_menu_agenda_casa() ? LAT_ORDEM_AG : LAT_ORDEM)[i] : TV_ORDEM[i]; }
 // Casa (2026-12-20): without the top bar the side panel is the only menu, so Profile (Opera's avatar in the bar) comes back
@@ -1727,6 +1736,9 @@ static void tvDesenhar(void) {
 // Arabic interface: the whole top bar mirrors (Home at the right, the rest
 // continuing leftwards; profile avatar to the opposite corner).
 static int topoRtl(void) { return ajustes_idioma() == IDIOMA_AR; }
+// Netflix's Arabic bar marks the open page with a red underline under its word, not a grey
+// capsule behind it. Only this style+language: every other bar keeps its capsule.
+#define TOPO_NFX_RTL (TOPO_NFX && topoRtl())
 static float topoAvatarX(void) {
   if (TOPO_NFX) return topoRtl() ? NV_TELA_W - TK(TOPO_NFX_X) - TK(TOPO_NFX_AV) : TK(TOPO_NFX_X);
   return topoRtl() ? TK(NV_CHROME_EDGE) : NV_TELA_W - TK(NV_CHROME_EDGE) - TOPO_H;
@@ -1762,22 +1774,23 @@ static int topoLista(int *ordem) {
     // Casa (2026-12-18): Opera, Debrid Stream's pill: search first, then the destinations, Settings as a gear
     // (the only way back to the settings). TV stays: the live channels have no other door.
     // Discover (Scout) too, after Home: it is reachable from nowhere else (review of 2026-12-18).
-    static const int OPE[] = { MENU_BUSCAR, MENU_INICIO, MENU_EXPLORAR, MENU_FILMES, MENU_SERIES, MENU_GUIA, MENU_SPORT, MENU_BIBLIOTECA, MENU_AGENDA, MENU_AJUSTES };   // Casa (2026-12-22): R38, Sport after TV
+    static const int OPE[] = { MENU_BUSCAR, MENU_NOTIF, MENU_INICIO, MENU_EXPLORAR, MENU_FILMES, MENU_SERIES, MENU_GUIA, MENU_SPORT, MENU_BIBLIOTECA, MENU_AGENDA, MENU_AJUSTES };   // Casa (2026-12-22): R38, Sport after TV
     // Casa (2026-12-29): Calendar only where it was asked for: Essenziale borrows this bar and keeps it in the side panel.
     for (i = 0; i < (int)(sizeof OPE / sizeof OPE[0]); i++) if (OPE[i] == MENU_AGENDA ? ajustes_menu_agenda_casa() : mostra(OPE[i])) ordem[n++] = OPE[i];
   } else
   if (TOPO_NFX) {   // Casa (2026-12-29): search first, as there; the rest are the pages this app has
-    static const int NFX[] = { MENU_BUSCAR, MENU_INICIO, MENU_EXPLORAR, MENU_SERIES, MENU_FILMES, MENU_GUIA, MENU_SPORT, MENU_BIBLIOTECA, MENU_AGENDA, MENU_AJUSTES };
+    static const int NFX[] = { MENU_BUSCAR, MENU_NOTIF, MENU_INICIO, MENU_EXPLORAR, MENU_SERIES, MENU_FILMES, MENU_GUIA, MENU_SPORT, MENU_BIBLIOTECA, MENU_AGENDA, MENU_AJUSTES };
     for (i = 0; i < (int)(sizeof NFX / sizeof NFX[0]); i++) if (mostra(NFX[i])) ordem[n++] = NFX[i];
   } else
   if (ajustes_home_nuviofy()) {
     // Casa (2026-12-11): Discover (the Scout page) joins the top bar, right after Home.
     // Casa (2026-12-12): and so does TV, which from the top of the home could not be reached at all.
-    static const int NUV[] = { MENU_INICIO, MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_FILMES, MENU_SERIES, MENU_AGENDA, MENU_BUSCAR, MENU_AJUSTES };   // Casa (2026-12-22): R38, Sport after TV
+    static const int NUV[] = { MENU_INICIO, MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_FILMES, MENU_SERIES, MENU_AGENDA, MENU_BUSCAR, MENU_NOTIF, MENU_AJUSTES };   // Casa (2026-12-22): R38, Sport after TV
     for (i = 0; i < (int)(sizeof NUV / sizeof NUV[0]); i++) if (mostra(NUV[i])) ordem[n++] = NUV[i];
   } else {
-    for (i = 0; i < MENU_N; i++) if (i != MENU_BUSCAR && mostra(i)) ordem[n++] = i;
+    for (i = 0; i < MENU_N; i++) if (i != MENU_BUSCAR && i != MENU_NOTIF && mostra(i)) ordem[n++] = i;
     if (mostra(MENU_BUSCAR)) ordem[n++] = MENU_BUSCAR;
+    ordem[n++] = MENU_NOTIF;
   }
   // RTL: drawn left-to-right, so reversing puts Home at the right and the
   // following destinations continuing leftwards (search/settings mirrored too).
@@ -1787,6 +1800,7 @@ static int topoLista(int *ordem) {
 // The Search pill is a square icon, except in the Nuviofy layout, where it is a word and
 // Settings is the only icon.
 static int topoBuscaIcone(int i) {
+  if (i == MENU_NOTIF) return 1;   // the bell is an icon in every layout
   if (ajustes_barra_opera() || TOPO_NFX) return i == MENU_AJUSTES || i == MENU_BUSCAR;   // Casa (2026-12-18): Opera, two icons
   return ajustes_home_nuviofy() ? i == MENU_AJUSTES : i == MENU_BUSCAR;
 }
@@ -2065,7 +2079,7 @@ static void topoDesenharEm(void) {
     // Casa (2026-12-24): the Pearl's chosen item is the board's white of 0.08.
     if (rs.w > 0.5f) gfx_cor(rs, 0.5f, 1.0f, 1.0f, 1.0f, (gfx_lg_perla() ? 0.08f : 0.14f) * limita01(topoSel.a) * (1.0f - cobre) * a);
   } else {
-    topoCapsula(&topoSel, x0, y, 0, a);
+    if (!TOPO_NFX_RTL) topoCapsula(&topoSel, x0, y, 0, a);   // there the red underline below the words marks it
     if (focos && !lente) topoCapsula(&focV, x0, y, 1, a);
   }
   for (k = 0; k < t.n; k++) {
@@ -2091,16 +2105,35 @@ static void topoDesenharEm(void) {
     if (TOPO_NFX) tr = tg = tb = 1.0f - fm;   // Casa (2026-12-29)
     // Casa (2026-12-24): the Pearl's board writes every tab in full white (engine.js, fillStyle '#fff'): the page one is
     // on is told by its capsule alone, and the words read better from the sofa.
-    ta = a * anim_mistura(gfx_lg_perla() || TOPO_NFX ? 1.0f : ajustes_vidro() && !gfx_efeitos_minimos() ? .74f : .80f, 1.0f, fmaxf(sm, fm));
+    // Arabic Newflix: the words not on the open page sit back, the open one (and the focus) at full white.
+    ta = a * anim_mistura(TOPO_NFX_RTL ? .72f : (gfx_lg_perla() || TOPO_NFX ? 1.0f : ajustes_vidro() && !gfx_efeitos_minimos() ? .74f : .80f), 1.0f, fmaxf(sm, fm));
     if (ponteiro_ativo() && a > 0.5f) ponteiro_alvo(r.x, r.y, r.w, r.h, ponteiroLinha, NULL, i, 0);
-    if (topoBuscaIcone(i)) iconeTraco(i, r.x + r.w * 0.5f, y + TOPO_PILULA_H * 0.5f, TOPO_ICONE, tr, tg, tb, ta);
-    else {
+    if (topoBuscaIcone(i)) {
+      iconeTraco(i, r.x + r.w * 0.5f, y + TOPO_PILULA_H * 0.5f, TOPO_ICONE, tr, tg, tb, ta);
+      if (i == MENU_NOTIF && sininho_nao_lidas() > 0) {   // Netflix red badge
+        char num[8];
+        float bd = TK(26.0f), bx = r.x + r.w - bd * 0.72f, by = y - bd * 0.28f;
+        gfx_cor((GfxRect){ bx, by, bd, bd }, 0.5f, 0xe5 / 255.0f, 0x09 / 255.0f, 0x14 / 255.0f, a);
+        snprintf(num, sizeof num, "%d", sininho_nao_lidas() > 9 ? 9 : sininho_nao_lidas());
+        { TxtLinha bl = txt_linha(TXT_CAPTION2, num, 255, 255, 255, 255);
+          txt_desenhar_alpha(bl, bx + (bd - (float)bl.w) * 0.5f, by + (bd - (float)bl.h) * 0.5f, a); }
+      }
+    } else {
       TxtLinha l = txt_linha_corta(TOPO_TXT, topoRotulo(i), 255, 255, 255, 255, t.rotMax);
       txt_desenhar_tom(l, r.x + (r.w - l.w) * 0.5f, y + (TOPO_PILULA_H - l.h) * 0.5f, tr, tg, tb, ta);
       novidadePilula(i, r, t.pad, tr, a);
     }
   }
   gfx_sem_recorte();
+  // Arabic Newflix: the red underline (#E50914) under the open page's word. It rides the selection
+  // capsule's own spring (topoSel), so it travels and fades exactly as the capsule it replaces did;
+  // its width is the word's (the pill less its breathing room), never the whole pill. Drawn outside
+  // the bar's clip, below the pill. The white focus pill above is untouched.
+  if (TOPO_NFX_RTL && topoSel.w > 0.5f) {
+    const float uw = fmaxf(TK(28.0f), topoSel.w - 2.0f * t.pad);
+    gfx_cor((GfxRect){ x0 + topoSel.x + (topoSel.w - uw) * 0.5f, y + TOPO_PILULA_H + TK(4.0f), uw, TK(5.0f) },
+            0.5f, 0xE5 / 255.0f, 0x09 / 255.0f, 0x14 / 255.0f, limita01(topoSel.a) * a);
+  }
   // Casa (2026-12-19): the lens over the labels, outside the bar's clip (it swells past the pill as theirs does);
   // while it is still frosted, the labels in the capsule's dark ink over it, clipped to it (their uFront).
   if (lente) {

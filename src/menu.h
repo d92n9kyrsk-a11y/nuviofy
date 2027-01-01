@@ -40,6 +40,10 @@ typedef enum {
   // Casa (2026-12-22): R38, the Sport hub (sportui.c). Off by default (Settings > Sidebar);
   // appended so that the values of the others do not change.
   MENU_SPORT,
+  // SININHO: the notifications bell, next to Search in the top bar. It is an
+  // ACTION, not a destination: escolher() sets menu_pediu_sino and the
+  // destination never becomes MENU_NOTIF. Appended so other values hold.
+  MENU_NOTIF,
   MENU_N
 } MenuDestino;
 
@@ -109,6 +113,9 @@ void menu_pedir_trocar(void);   // Casa (2026-12-15): Settings > Profile opens t
 // row lives there in this layout), once; -1 with no request. Whoever reads it opens the collection
 // (vertudo_colecao), like OK on the folder on the home.
 int  menu_pediu_colecao(void);
+// 1 only once, when the bell was chosen. Consumes the flag; app.c opens the
+// notifications panel (sininho_abrir).
+int  menu_pediu_sino(void);
 // OK SEGURADO em "Buscar": abrir o Spotlight. Consome a flag.
 int  menu_pediu_spotlight(void);
 

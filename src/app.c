@@ -105,6 +105,7 @@
 #include "sportgol.h"  // Casa (2026-12-22): R38, goal alerts from the clock
 #include "agenda.h"
 #include "agendaviso.h"
+#include "sininho.h"
 #include "perfil.h"
 #include "salvos.h"
 #include "contapend.h"
@@ -4608,6 +4609,7 @@ static void perfilAbrirSessao(int antes) {
   lst_abrir_sessao();
   prontas_iniciar();   // Casa (2026-12-22): before this profile's Home reconciles its rows
   agenda_iniciar();
+  sininho_iniciar();   // bell: load baseline, start TMDB check for new episodes
   atividade_iniciar();
   recomenda_abrir_sessao();
   biblioteca_abrir_sessao();
@@ -4706,6 +4708,7 @@ int app_iniciar(const char *dirArte) {
   prontas_iniciar();   // Casa (2026-12-22): same reason, the row of the ready-made collections keeps its place
   arranque_etapa("app_iniciar/agenda_iniciar");
   agenda_iniciar();
+  sininho_iniciar();
   // A FONTE LEMBRADA, do mesmo jeito e pelo mesmo motivo: ela e lida antes do
   // primeiro Reproduzir, que pode acontecer segundos depois do arranque quando
   // a pessoa abre direto no "Continuar assistindo".
@@ -5275,6 +5278,7 @@ void app_evento(const SDL_Event *e) {
   // deixar a tecla vazar para a home moveria o foco dela debaixo do cartao.
   if (recintro_aberto()) { recintro_evento(e); return; }
   if (atualizacao_aberta()) { atualizacao_evento(e); return; }
+  if (sininho_aberto()) { sininho_evento(e); return; }
   if (agendaviso_aberto()) {
     agendaviso_evento(e);
     AgItem aviso;
@@ -7941,6 +7945,15 @@ void app_atualizar(float dt, Uint32 agora) {
   QDPASSO("upd-detalhe");
   menu_ajustes_novidade(ajustes_novidades_icone());   // Casa (2026-12-27): blue dot on the Settings icon
   menu_atualizar(dt, agora);
+  if (menu_pediu_sino()) sininho_abrir();
+  sininho_atualizar(dt, agora);
+  if (!detail_aberto() && !player_aberto()) {
+    const char *alvoSino = sininho_pediu_abrir();
+    if (alvoSino && alvoSino[0]) {
+      int k = cat_indice_por_imdb(alvoSino);
+      if (k >= 0) abrirPorIndice(k); else desc_pedir_titulo(alvoSino);
+    }
+  }
   // PÓS-REPRODUÇÃO. O proximo episodio reabre a busca de fonte com o id novo;
   // o titulo relacionado sai do player e abre o detalhe, que e onde o dono
   // escolhe se quer mesmo assistir.
@@ -8579,6 +8592,8 @@ void app_desenhar(Uint32 agora) {
   if (!registro_aberto()) atualizacao_desenhar(agora);
   CAMADA_SE(agendaviso_aberto());
   if (!registro_aberto()) agendaviso_desenhar(agora);
+  CAMADA_SE(sininho_aberto());
+  if (!registro_aberto()) sininho_desenhar(agora);
   // A central so aparece com a pessoa DENTRO do app: no login e na escolha de
   // perfil nao ha para quem avisar, e o relogio do toast so comeca a contar
   // no primeiro quadro em que ele pode ser visto (ver avisos.c).

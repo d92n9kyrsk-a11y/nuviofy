@@ -78,6 +78,7 @@ typedef struct {
   char nomeEp[120];
   char dataProx[12];      // ISO "2026-09-18"; "" = nao ha data
   char dataUlt[12];       // ISO date of the last episode that aired
+  int  ultTemporada, ultEpisodio;   // S/E of that last aired episode; 0 = unknown (bell)
   int  lembrete;          // 1 = the owner asked to be reminded
   // --- WHAT CAME IN THE SAME BODY AND WAS THROWN AWAY -------------------------
   //
@@ -130,6 +131,8 @@ void agenda_registrar_extra(const char *imdb, const char *sinopse,
 // The landscape art (episode still or backdrop) in the SAME record.
 // Empty does not erase what was there; without a record it creates nothing.
 void agenda_registrar_fundo(const char *imdb, const char *url);
+// S/E of the last aired episode (bell notifications); 0/0 = unknown, ignored.
+void agenda_registrar_ultimo(const char *imdb, int temporada, int episodio);
 
 // Stored record, or NULL. The pointer is valid until the next write: copy it
 // if it is going to cross a frame.
