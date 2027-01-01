@@ -10050,8 +10050,14 @@ static void epTmdbPassar(EpTmdb *c, int alvoItem, const char *serie, const char 
   int neps, i, s, sujas = 0, mudou = 0, cheio = 0;
   // Synopsis always (#150). The NAME only in a language other than English (#176): in English Cinemeta's already is TMDB's. With the addon's text in the list, TMDB only
   // fills what was left empty.
-  int textos = ajustes_tmdb_basico() ? DESC_EPT_SINOPSE | (idiomaNaoIngles() ? DESC_EPT_NOME : 0) |
-               (epsDoAddon ? DESC_EPT_SO_VAZIO : 0) : 0;
+  // Arabic (any non-English TMDB language): TMDB episode text REPLACES the addon's.
+  // Addons/Cinemeta send full English names+synopses, so SO_VAZIO (fill-only-empty)
+  // meant the Arabic translation never landed and episodes stayed English on every
+  // profile. Fill-only-empty now applies only in English, where the addon's text is
+  // already in the chosen language. Empty/generic TMDB fields still keep the addon's.
+  int textos = (ajustes_tmdb_basico() || ajustes_tmdb_eps()) ?
+               DESC_EPT_SINOPSE | (idiomaNaoIngles() ? DESC_EPT_NOME : 0) |
+               (epsDoAddon && !idiomaNaoIngles() ? DESC_EPT_SO_VAZIO : 0) : 0;
   if (c->id <= 0 && !strncmp(serie, "tmdb:", 5)) c->id = strtol(serie + 5, NULL, 10);
   if (c->id <= 0 && !c->procurado && idbase_e_imdb(serie)) {
     char u2[400];
@@ -10266,11 +10272,12 @@ static void *buscarEps(void *u) {
     epsDoAddon = episodiosDoAddon(alvoItem, serie, it->titulo, corpo, nCine, aplicar, &tp);
   }
   // Casa (2026-12-27): from here on only TMDB's pass can still change a text (see epTextoVivo).
-  int tmdbEps = !ehFilme && (ajustes_tmdb_basico() || ajustes_nota_episodio(EX_TMDB)) && desc_chave_tmdb()[0] &&
+  int tmdbEps = !ehFilme && (ajustes_tmdb_basico() || ajustes_tmdb_eps() || ajustes_nota_episodio(EX_TMDB)) && desc_chave_tmdb()[0] &&
                 (idbase_e_imdb(serie) || !strncmp(serie, "tmdb:", 5));
   if (pedido) {
-    if (!tmdbEps || !ajustes_tmdb_basico()) epTextoConcluir(pedido->geracao);
-    else if (epsDoAddon && epAlvo(alvoItem) >= 0) epTextoSemBuracos(pedido->geracao, epAlvo(alvoItem));
+    if (!tmdbEps || !(ajustes_tmdb_basico() || ajustes_tmdb_eps())) epTextoConcluir(pedido->geracao);
+    // Non-English: addon text is not final even without holes; TMDB translation is coming.
+    else if (epsDoAddon && !idiomaNaoIngles() && epAlvo(alvoItem) >= 0) epTextoSemBuracos(pedido->geracao, epAlvo(alvoItem));
   }
   // THE WATCHED-EPISODES MAP IS NOT REQUESTED HERE, and this line exists to say why: extras.c ALREADY downloads /shows/<id>/progress/watched when the title opens,
   // and now feeds vistoep from there. A version of this file once requested it again: two identical requests per title, the second overwriting the first with the same data.
