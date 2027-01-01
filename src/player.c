@@ -3806,7 +3806,7 @@ static int nesteDados(NesteElenco *el, NesteEstado *st, int i, NesteLinhaDados *
   // the button is never an empty "no guest stars" window.
   if (nesteE <= 0 || *st == NESTE_VAZIO || *st == NESTE_ERRO) {
     n = ci ? ci->nElenco : 0;
-    if (n > NESTE_MAX) n = NESTE_MAX;
+    if (n > CAT_ELENCO_MAX) n = CAT_ELENCO_MAX;   // Casa (2027-01-01): the whole cast; the panel windows it
     if (d && i >= 0 && i < n)
       *d = (NesteLinhaDados){ ci->elenco[i].nome, ci->elenco[i].papel, ci->elenco[i].foto, ci->elenco[i].tmdb };
     return n;
@@ -3901,14 +3901,28 @@ static void corpoNeste(GfxRect r, float a, void *u) {
     return;
   }
   if (nesteFoco >= n) nesteFoco = n - 1;
+  // Casa (2027-01-01): dropdown list — NESTE_MAX rows on screen, the window
+  // follows the focus (Up/Down in nesteTecla), Back closes the panel.
+  static int nesteInicio;
+  if (nesteFoco <= 0) nesteInicio = 0;
+  if (nesteFoco < nesteInicio) nesteInicio = nesteFoco;
+  if (nesteFoco >= nesteInicio + NESTE_MAX) nesteInicio = nesteFoco - NESTE_MAX + 1;
+  if (nesteInicio > n - NESTE_MAX) nesteInicio = n - NESTE_MAX;
+  if (nesteInicio < 0) nesteInicio = 0;
   gfx_foco_grupo(GFX_FOCO_NESTE, x, y);   // Casa (2026-12-26): one liquid selection for the rows of "In this episode"
-  for (int i = 0; i < n; i++, y += NESTE_LINHA) {
+  for (int i = nesteInicio; i < n && i < nesteInicio + NESTE_MAX; i++, y += NESTE_LINHA) {
     NesteLinhaDados d = { "", "", "", 0 };
     nesteDados(&el, &st, i, &d);
     if (i == nesteFoco) plrui_linha_foco((GfxRect){ x - 16.0f, y - 2.0f, w + 32.0f, NESTE_LINHA }, 20.0f, a);
     nesteLinha(x, y, w, d.nome, d.papel, d.foto, a);
   }
   gfx_foco_grupo_fim();
+  if (n > NESTE_MAX) {   // scrollbar: there is more cast below/above
+    float th = NESTE_LINHA * NESTE_MAX, hh = th * (float)NESTE_MAX / (float)n;
+    float ty = r.y + 14.0f + (th - hh) * (float)nesteInicio / (float)(n - NESTE_MAX);
+    gfx_cor((GfxRect){ r.x + r.w - 14.0f, r.y + 14.0f, 4.0f, th }, 0.5f, 1, 1, 1, a * 0.18f);
+    gfx_cor((GfxRect){ r.x + r.w - 14.0f, ty, 4.0f, hh }, 0.5f, 1, 1, 1, a * 0.55f);
+  }
 }
 
 typedef struct { int id, habilitada; } PlrAcao;
@@ -3946,6 +3960,15 @@ static int transporteAcoes(PlrAcao a[PLR_NBTNS]) {
     int b = ajustes_plr_botao(p);
     if (b < 0 || !ajustes_plr_botao_visivel(b)) continue;
     for (i = 1; i < m; i++) if (tem[i].id == ID[b]) { a[n++] = tem[i]; break; }
+  }
+  // Casa (2027-01-01): the cast lives ONLY behind this button now (the pause
+  // sheet strip is gone), so it is always in the row, at the end beside the
+  // other icons, even if the button settings hid it.
+  for (i = 1; i < m; i++) if (tem[i].id == PLR_NESTE) {
+    int ja = 0;
+    for (p = 0; p < n; p++) if (a[p].id == PLR_NESTE) ja = 1;
+    if (!ja) a[n++] = tem[i];
+    break;
   }
   return n;
 }
@@ -6317,6 +6340,38 @@ static void seekrMiniatura(float bx, float bw, float frac, float yBarra, float a
 //
 // O icone e o rotulo de cada botao do OSD (os icones do mockup, pl_*). O
 // rotulo vai DENTRO da pilula de foco; o do Play diz o que o OK vai fazer.
+// Casa (2027-01-01): the cast button is a CIRCLE with the first actor's
+// photo (owner: "circular, on an actor, shows one photo; press it and a
+// dropdown list of the cast opens"), not the people icon. No photo yet:
+// the actor's initial on a dark disc, as in the panel rows. Returns 0 when
+// there is no cast at all, so the caller falls back to the people icon.
+static int desenhaFotoElenco(float cx, float cy, float d, float a) {
+  const CatItem *ci = item();
+  const char *foto, *nome;
+  GfxRect av;
+  GLuint tf;
+  if (!ci || ci->nElenco <= 0) return 0;
+  foto = ci->elenco[0].foto; nome = ci->elenco[0].nome;
+  if (!foto[0] && !nome[0]) return 0;
+  av = (GfxRect){ cx - d * 0.5f, cy - d * 0.5f, d, d };
+  gfx_cor((GfxRect){ av.x - 2.0f, av.y - 2.0f, av.w + 4.0f, av.h + 4.0f }, 0.5f, 1, 1, 1, a * 0.55f);
+  tf = foto[0] ? tex_obter_larg(foto, d) : 0;
+  if (tf) {
+    gfx_tex_aspect_atual = tex_aspecto(foto);
+    gfx_rect(av, tf, GFX_AVATAR, 0, 0, 0, 0.0f, 0, 0, 0, a);
+    gfx_tex_aspect_atual = 0.0f;
+  } else {
+    char ini[5] = {0};
+    gfx_cor(av, 0.5f, 0.133f, 0.133f, 0.133f, a);
+    for (int q = 0; q < 4 && nome[q] && (unsigned char)nome[q] >= 0x20; q++) {
+      ini[q] = nome[q];
+      if ((nome[q] & 0xC0) != 0x80 && q) { ini[q] = 0; break; }
+    }
+    { TxtLinha li = txt_linha(TXT_W20_24B, ini, 210, 212, 220, 255);
+      txt_desenhar_alpha(li, av.x + (av.w - li.w) * 0.5f, av.y + (av.h - li.h) * 0.5f, a * 0.9f); }
+  }
+  return 1;
+}
 static const char *iconeBotao(int i) {
   switch (i) {
     case PLR_PLAY:      return tocando ? "pl_pause-f" : "pl_play-f";
@@ -8688,7 +8743,8 @@ static void capsulaConteudo(const PlrAcao *acoes, int n, const float *x0, float 
     float f = acoes[j].habilitada ? focoB[i] : 0.0f, al = acoes[j].habilitada ? a : a * 0.4f;
     float ix = roundf(x0[j] + (CAPS_BH - CAPS_IC) * 0.5f * (1.0f - f) + CAPS_LADO * f);
     if (escuro && f <= 0.0f) continue;
-    gfx_icone((GfxRect){ ix, y + (CAPS_BH - CAPS_IC) * 0.5f, CAPS_IC, CAPS_IC }, iconeBotaoNetflix(i), k, k, k, al);
+    if (!(i == PLR_NESTE && desenhaFotoElenco(ix + CAPS_IC * 0.5f, y + CAPS_BH * 0.5f, 46.0f, al)))
+      gfx_icone((GfxRect){ ix, y + (CAPS_BH - CAPS_IC) * 0.5f, CAPS_IC, CAPS_IC }, iconeBotaoNetflix(i), k, k, k, al);
     if (f > 0.02f) {
       TxtLinha l = rotuloCabe(TXT_G28B, i, t, rotMax);
       float tx = ix + CAPS_IC + roundf(CAPS_VAO * f);
@@ -9093,8 +9149,9 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
                         habilitada ? ponteiroAtivarBotao : ponteiroBotaoInativo, i, 0);
         { float cyR = r.y + r.h * 0.5f;
           float ix = r.x + (bh - ic) * 0.5f + (22.0f - (bh - ic) * 0.5f) * f;
-          gfx_icone((GfxRect){ ix, cyR - ic * 0.5f, ic, ic }, iconeBotaoNetflix(i),
-                    k, k, k, alpha * (0.9f + 0.1f * f));
+          if (!(i == PLR_NESTE && desenhaFotoElenco(ix + ic * 0.5f, cyR, 46.0f, alpha)))
+            gfx_icone((GfxRect){ ix, cyR - ic * 0.5f, ic, ic }, iconeBotaoNetflix(i),
+                      k, k, k, alpha * (0.9f + 0.1f * f));
           if (f > 0.05f) {
             // One colour for the whole growth: the colour is part of the text cache key, and a gray that
             // followed the spring rasterised the label again on every frame. It fades in anyway.
@@ -9155,7 +9212,9 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
       { float tamanho = toque ? 64.0f / gfx_escala_ui() : 30.0f;
         float ix = transporteCurto ? r.x + (diametro - tamanho) * 0.5f :
           x + (PLR_BTN_D - 30.0f) * 0.5f + (22.0f - (PLR_BTN_D - 30.0f) * 0.5f) * f;
-        gfx_icone((GfxRect){ ix, cyB - tamanho * 0.5f, tamanho, tamanho }, ic, k, k, k, alpha * 0.96f);
+        if (!(i == PLR_NESTE && desenhaFotoElenco(ix + tamanho * 0.5f, cyB,
+                                                  toque ? tamanho : 44.0f, alpha)))
+          gfx_icone((GfxRect){ ix, cyB - tamanho * 0.5f, tamanho, tamanho }, ic, k, k, k, alpha * 0.96f);
         if (!transporteCurto && f > 0.05f) {
           TxtLinha l = txt_linha(TXT_G21B, rot, tinta, tinta, tinta, 255);
           const float tx = ix + 30.0f + 12.0f;

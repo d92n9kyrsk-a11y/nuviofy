@@ -510,7 +510,12 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
                            larg, PAUSAO_LD_SIN, 0.0f, PAUSAO_SIN_LINHAS);
     alt += 16.0f + hSin;
   }
-  temCast = folha.elenco && c->nElenco > 0 && ajustes_pausa_elenco();
+  // Casa (2027-01-01): NO cast strip on the pause sheet (owner: remove the
+  // actors' names/photos from here). The cast moved behind the circular
+  // actor-photo button in the controls bar (player.c PLR_NESTE), which opens
+  // the dropdown list. Title, meta, ratings and synopsis keep the sheet, and
+  // no height is reserved for the strip, so nothing sits where it was.
+  temCast = 0;
   nCom = comProntos && ajustes_social() ? pausacom_n() : 0;
   if (comLado && comW < 500.0f) nCom = 0;   // too narrow for the card
   if (cena && cena->semComentario) nCom = 0;   // Casa (2026-12-16): the cast panel covers that corner
