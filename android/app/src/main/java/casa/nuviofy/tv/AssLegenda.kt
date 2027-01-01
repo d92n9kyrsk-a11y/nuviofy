@@ -432,20 +432,28 @@ internal class AssLegenda {
         private fun fontePronta(): String {
             val e = escolha
             if (e === escolhaVista) return escolhaPronta
-            escolhaVista = e
             escolhaPronta = ""
-            if (e != null) try {
-                for (c in listOf(e.regular, e.negrito)) {
+            if (e != null) {
+                var regularOk = false
+                for ((idx, c) in listOf(e.regular, e.negrito).withIndex()) {
                     if (c.isEmpty()) continue
-                    val f = File(c)
-                    val k = "$c:${f.length()}"
-                    if (k in fontes) continue
-                    ass.addFont(f.name, f.readBytes())
-                    fontes[k] = emptySet()
-                    fontesVersao++
+                    try {
+                        val f = File(c)
+                        val k = "$c:${f.length()}"
+                        if (k !in fontes) {
+                            val bytes = f.readBytes()
+                            ass.addFont(f.name, bytes)
+                            fontes[k] = FonteAss.nomes(bytes)
+                            fontesVersao++
+                        }
+                        if (idx == 0) regularOk = true
+                        Log.i("nuvio", "[ass] chosen font file $c names=${fontes[k]}")
+                    } catch (t: Throwable) { Log.w("nuvio", "[ass] chosen font file not loaded $c: $t") }
                 }
-                escolhaPronta = e.nome
-            } catch (t: Throwable) { Log.w("nuvio", "[ass] chosen font not loaded: $t") }
+                // Only cache success: a transient/missing bold file must not
+                // disable the chosen font for the whole session.
+                if (regularOk) { escolhaVista = e; escolhaPronta = e.nome }
+            } else escolhaVista = null
             Log.i("nuvio", "[ass] chosen font: ${escolhaPronta.ifEmpty { "none" }}")
             return escolhaPronta
         }
