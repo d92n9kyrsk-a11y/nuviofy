@@ -37,7 +37,7 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "casa.nuviofy.tv"
+        applicationId = "casa.nuviox.tv"
         minSdk = 24
         targetSdk = 35
         versionCode = (vx * 10000 + vy * 100 + vz) * 100 + preCodigo
