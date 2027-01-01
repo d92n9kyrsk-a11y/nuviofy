@@ -6974,8 +6974,8 @@ static int tmdbTraduzido(const char *corpo, int serie) {
 // `logo` (may be NULL): with "Arte localizada" on, the TMDB logo IN THE LANGUAGE of the metadata, in the same request
 // (append_to_response=images). Only the one in that language: the no-language one and the English one are what Continue Watching
 // already has (metahub).
-// Casa (2026-12-15): `poster` (may be NULL) gets the root poster_path of the same localized response, the poster TMDB
-// picks for the language; `semLogo` is set when the language logo was looked for, none exists and the localized title
+// Casa (2026-12-15): `poster` (may be NULL) gets the poster in the metadata language from images.posters of the same
+// response (root poster_path, TMDB's default, only as fallback); `semLogo` is set when the language logo was looked for, none exists and the localized title
 // differs from the original one, i.e. any logo the catalog sends is written in another language ("Proxies" vs
 // "In nome di altri").
 static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
@@ -6984,6 +6984,7 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
   const char *chave = desc_chave_tmdb();
   int serie = !strcmp(tipo, "series");
   int querLogo = logo && nl && (ajustes_tmdb_arte() || ajustes_titulo_original());
+  int querPoster = poster && np;
   char url[520], *c;
   long idT = 0;
   int trocado = 0, original = 0;
@@ -7000,7 +7001,7 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
   free(c);
   if (idT <= 0) return 0;
   { char incImg[128] = "";
-    if (querLogo)
+    if (querLogo || querPoster)
       snprintf(incImg, sizeof incImg,
                "&append_to_response=images&include_image_language=%.2s%s",
                desc_tmdb_idioma(), tmdbLogoLinguas());
@@ -7038,9 +7039,26 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
     }
     if (!logo[0] && semLogo && !trocado && tmdbTraduzido(c, serie)) *semLogo = 1;   // an English title put in here is not a translation of the title
   }
-  if (poster && np) {
+  if (querPoster) {
+    // The root poster_path is TMDB's default poster, not the one in the metadata
+    // language; images.posters carries the language variants. Prefer the first
+    // poster in the language, root poster_path only as fallback.
+    const char *im = strstr(c, "\"images\"");
+    const char *imObj = im ? strchr(im, '{') : NULL;
+    const char *imFim = imObj ? js_fim(imObj) : NULL;
+    const char *p = (imObj && imFim) ? js_array(imObj, imFim, "posters") : NULL;
     char pp[160] = "";
-    if (js_texto_raiz(c, "poster_path", pp, sizeof pp) && pp[0] == '/' && !ehSvg(pp))
+    while (p && !pp[0]) {
+      const char *f = js_fim(p);
+      char iso[8] = "", fp[160] = "";
+      js_texto(p, f, "iso_639_1", iso, sizeof iso);
+      js_texto(p, f, "file_path", fp, sizeof fp);
+      if (!strncmp(iso, desc_tmdb_idioma(), 2) && fp[0] == '/' && !ehSvg(fp))
+        snprintf(pp, sizeof pp, "%s", fp);
+      p = js_prox(f);
+    }
+    if (!pp[0]) js_texto_raiz(c, "poster_path", pp, sizeof pp);
+    if (pp[0] == '/' && !ehSvg(pp))
       snprintf(poster, np, "https://image.tmdb.org/t/p/w500%s", pp);
   }
   free(c);
