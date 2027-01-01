@@ -238,13 +238,13 @@ class ArranqueVigia(private val act: NuvioActivity) {
             text = mensagem(motivo, null)
         }
         texto = corpo
-        // Casa (2026-12-19): Nuviofy builds have no log-upload service (NUVIO_REC_URL empty): "Send log" only
+        // Casa (2026-12-19): nuvioX builds have no log-upload service (NUVIO_REC_URL empty): "Send log" only
         // answered "upload unavailable in this build". Without a service the button is not shown; the
         // session stays in the file and the next "Report a problem" carries it (logrede.c, previous session).
         val podeEnviar = try { act.nativeRecUrl().isNotEmpty() } catch (_: Throwable) { false }
         val b = AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(if (motivo == "laco-parado" || motivo == "volta-parado") t("Nuviofy ha smesso di rispondere", "O Nuviofy parou de responder", "Nuviofy stopped responding")
-                      else t("Nuviofy non ha finito di aprirsi", "O Nuviofy não terminou de abrir", "Nuviofy didn't finish opening"))
+            .setTitle(if (motivo == "laco-parado" || motivo == "volta-parado") t("nuvioX ha smesso di rispondere", "O nuvioX parou de responder", "nuvioX stopped responding")
+                      else t("nuvioX non ha finito di aprirsi", "O nuvioX não terminou de abrir", "nuvioX didn't finish opening"))
             .setView(corpo)
         // Casa (2026-12-19): without that service the free slot publishes the report on GitHub (owner's choice):
         // the same upload as Settings > Report a problem, done by the C on its own thread (logpublica.c).
