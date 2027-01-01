@@ -250,6 +250,9 @@ typedef enum {
   // Casa (2026-12-28): asked by 7ax4 (Reddit), a modern Arabic font for the subtitles. Subtitles only: it lacks many
   // accented letters (Polish, Turkish, Czech, Romanian, Hungarian), so the menus stop at TXT_FAMILIA_UI_N.
   TXT_FAMILIA_PLEX_ARABE,
+  // Casa: Cairo, bundled whole (Arabic+Latin, OFL) and the main font of
+  // this build: interface and subtitles start on it (ajustes.c/player.c).
+  TXT_FAMILIA_CAIRO,
   TXT_FAMILIA_N,
   TXT_FAMILIA_UI_N = TXT_FAMILIA_N,   // Casa: Plex Arabic is a UI choice too (only bundled Arabic face)
   // Casa (2026-12-29): the font of the Newflix home style. Not one of the choices (the lists stop at TXT_FAMILIA_N): the

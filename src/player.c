@@ -1477,11 +1477,12 @@ static const char *prefsArquivo(void) {
 // ajustes.txt, que espelha as chaves de layout do app web. Padrao: tamanho 2
 // (o do aparelho), branco, sem fundo, posicao central, contorno.
 // -1 preserves the legacy outline preference until a border colour is chosen.
-static VideoLegendaEstilo legEstilo = { 120, 0, 0, 3, 1, 0, 0, TXT_FAMILIA_INTER, 0, -1 };
+static VideoLegendaEstilo legEstilo = { 120, 0, 0, 3, 1, 0, 0, TXT_FAMILIA_CAIRO, 0, -1 };   // Cairo: main subtitle font
 // Ver player_leg_estilo_tocou, em player.h: o que a pessoa mexeu vence o que o
 // arquivo ASS pede. Persistido junto com o resto — a preferencia nao pode
 // valer so ate desligar a TV.
 static int legTocado = PLR_LEG_NADA;
+static int cairoMigrado;   // one-time Inter -> Cairo subtitle default (prefsLer)
 #ifdef NV_ANDROID
 static void legendaFonteAss(void);
 #endif
@@ -1522,8 +1523,15 @@ static void prefsLer(void) {
     else if (!strcmp(chave, "leg_familia") && v >= 0 && v < TXT_FAMILIA_N) legEstilo.familia = v;
     else if (!strcmp(chave, "leg_negrito") && (v == 0 || v == 1)) legEstilo.negrito = v;
     else if (!strcmp(chave, "leg_tocado")  && v >= 0) legTocado = v;
+    else if (!strcmp(chave, "leg_cairo_migrado") && v == 1) cairoMigrado = 1;
   }
   fclose(f);
+  // One-time: the old subtitle default (Inter) becomes bundled Cairo. The
+  // marker is written by prefsGravar, so choosing Inter later sticks.
+  if (!cairoMigrado) {
+    cairoMigrado = 1;
+    if (legEstilo.familia == TXT_FAMILIA_INTER) legEstilo.familia = TXT_FAMILIA_CAIRO;
+  }
   // Older players wrote default Black even when no border colour was chosen.
   if (!bordaExplicita && legEstilo.corBorda == 0 && !(legTocado & PLR_LEG_COR_BORDA))
     legEstilo.corBorda = -1;
@@ -1570,6 +1578,7 @@ static int prefsGravar(void) {
   fprintf(f, "leg_familia %d\n", legEstilo.familia);
   fprintf(f, "leg_negrito %d\n", legEstilo.negrito);
   fprintf(f, "leg_tocado %d\n", legTocado);
+  fprintf(f, "leg_cairo_migrado %d\n", cairoMigrado);
   fprintf(f, "leg_cor_borda %d\n", legEstilo.corBorda);
   fprintf(f, "leg_cor_borda_explicita 1\n");
   int erro = ferror(f);
@@ -1587,7 +1596,7 @@ void player_leg_estilo_mudou(void) {
   if (prefsGravar()) sync_proteger_ajustes_locais();
 }
 const VideoLegendaEstilo *player_leg_estilo_padrao(void) {
-  static const VideoLegendaEstilo padrao = {120, 0, 0, 3, 1, 0, 0, TXT_FAMILIA_INTER, 0, -1};   // Casa (2026-12-26): -1, restoring gives the outline colour from Settings back
+  static const VideoLegendaEstilo padrao = {120, 0, 0, 3, 1, 0, 0, TXT_FAMILIA_CAIRO, 0, -1};   // Casa (2026-12-26): -1, restoring gives the outline colour from Settings back
   return &padrao;
 }
 static int estiloPreparar(const VideoLegendaEstilo *estilo, int tocou) {
@@ -6648,10 +6657,13 @@ static int legendaTeste(char *dst, size_t tam) {
 static void legendaFonteAss(void) {
   static const char *const familias[TXT_FAMILIA_N] = {
     "Inter Display", NULL, NULL, "Montserrat", "Roboto", "Atkinson Hyperlegible Next",
-    "JetBrains Sans", "IBM Plex Sans Arabic"
+    "JetBrains Sans", "IBM Plex Sans Arabic", "Cairo"
   };
   static unsigned revVista; static int famVista = -1;
   unsigned rev = legfontes_revisao();
+  // Cairo is the main font: it is sent to libass even untouched, so ASS
+  // subtitles wear it from the first play. Only an explicit Inter with no
+  // font touch keeps the old "send nothing" behaviour.
   int fam = (legTocado & PLR_LEG_FONTE) || legEstilo.familia != TXT_FAMILIA_INTER ? legEstilo.familia : TXT_FAMILIA_N;
   if (rev == revVista && fam == famVista) return;
   const char *arq = legfontes_caminho(0), *nome = "", *neg = "";
@@ -6705,7 +6717,7 @@ static void desenharLegendaPrincipal(float *topoPilha){
       static const char *const families[] = {
         "Inter Display", "LG Display", "Droid Sans",
         "Montserrat", "Roboto", "Atkinson Hyperlegible Next",
-        "JetBrains Sans", "IBM Plex Sans Arabic"
+        "JetBrains Sans", "IBM Plex Sans Arabic", "Cairo"
       };
       PlainAssStyle style = {0};
       int pct = legEstilo.tamanho, fam = legEstilo.familia;
@@ -6714,7 +6726,7 @@ static void desenharLegendaPrincipal(float *topoPilha){
       style.size = (pct / 10) * 4;
       if (fam < 0 || fam >= (int)(sizeof families / sizeof families[0])) fam = 0;
       snprintf(style.font, sizeof style.font, "%s", families[fam]);
-      style.arabicCapable = fam == TXT_FAMILIA_PLEX_ARABE;
+      style.arabicCapable = fam == TXT_FAMILIA_PLEX_ARABE || fam == TXT_FAMILIA_CAIRO;
       corLegenda(legEstilo.cor, &r, &g, &b);
       style.rgb = (r << 16) | (g << 8) | b;
       style.background = legEstilo.fundo >= 0 && legEstilo.fundo <= 4 ? legEstilo.fundo : 0;

@@ -1218,7 +1218,7 @@ static const char *V_FONTE_UI[]  = { "Inter", "LG Display", "Droid Sans",
                                      "Montserrat", "Roboto",
                                      "Atkinson Hyperlegible Next",
                                      "JetBrains Sans",
-                                     "IBM Plex Sans Arabic" };   // Casa (2026-12-28): subtitles only, see TXT_FAMILIA_UI_N
+                                     "IBM Plex Sans Arabic", "Cairo" };
 // A ORDEM IMPORTA: o indice 0 e o padrao (ver a lista de padroes, que e
 // posicional), e o padrao tem de ser 1080p. Numa TV que NAO concede a
 // superficie 4K a escolha nao faz nada, e numa que concede ela quadruplica o
@@ -1237,7 +1237,7 @@ static const char *V_LEG_FUNDO[] = { "Nenhum", "Escuro 25%", "Escuro 50%", "Escu
 static const char *V_LEG_BORDA[] = { "Nenhuma", "Contorno", "Sombra" };
 static const char *V_LEG_OPAC[] = { "100%", "75%", "50%", "25%" };
 static const char *V_LEG_POS[] = { "1", "2", "3", "4", "5", "6", "7", "8" };
-static const char *V_LEG2_FONTE[] = { "Igual à principal", "Inter", "LG Display", "Droid Sans", "Montserrat", "Roboto", "Atkinson Hyperlegible Next", "JetBrains Sans", "IBM Plex Sans Arabic" };
+static const char *V_LEG2_FONTE[] = { "Igual à principal", "Inter", "LG Display", "Droid Sans", "Montserrat", "Roboto", "Atkinson Hyperlegible Next", "JetBrains Sans", "IBM Plex Sans Arabic", "Cairo" };
 static const char *V_LEG2_OPAC[] = { "Igual à principal", "100%", "75%", "50%", "25%" };
 static const char *V_LEG2_COR_BORDA[] = { "Igual à principal", "Preto", "Branco", "Amarelo", "Verde", "Azul", "Vermelho" };
 static const char *V_LEG2_NEGRITO[] = { "Igual à principal", "Ligado", "Desligado" };
@@ -3052,8 +3052,15 @@ static int ajFonte(int op) { return op == AJ_LEG1_FONTE || op == AJ_LEG2_FONTE |
 static int ajFonteSlot(int op) { return op == AJ_FONTE_UI ? LEGFONTE_INTERFACE : op == AJ_LEG2_FONTE; }
 static void ajFonteInterfaceAplicar(void) {
 // Casa (2026-12-29): the default font wears Newflix's own while that home is on; one chosen by the user stays.
-  txt_definir_fonte_interface(legfontes_selecionada(LEGFONTE_INTERFACE) >= 0 ? TXT_FAMILIA_IMPORTADA_UI
-    : valor[AJ_FONTE_UI] == TXT_FAMILIA_INTER && ajustes_home_newflix() ? TXT_FAMILIA_NEWFLIX
+  // Cairo is the main font of this build: the old default (Inter, which the
+  // Newflix home used to dress in Wix) draws in Cairo from first launch. An
+  // explicit different bundled choice, or an Arabic-capable imported font,
+  // stays; an imported font without Arabic glyphs (the Latin-only Cairo
+  // subset) cannot be the interface font of an Arabic interface.
+  txt_definir_fonte_interface(
+    legfontes_selecionada(LEGFONTE_INTERFACE) >= 0 && legfontes_tem_arabico(LEGFONTE_INTERFACE)
+      ? TXT_FAMILIA_IMPORTADA_UI
+    : valor[AJ_FONTE_UI] == TXT_FAMILIA_INTER ? TXT_FAMILIA_CAIRO
     : (TxtFamilia)valor[AJ_FONTE_UI]);
 }
 void ajustes_fonte_interface_conferir(void) { ajFonteInterfaceAplicar(); }
@@ -12479,6 +12486,27 @@ static void eventoTela(const SDL_Event *e) {
 static void aj2Atualizar(float dt);
 void ajustes_fontes_atualizar(void) {
   const char *fonteStatus = legfontes_atualizar();
+  // Casa: one-time move to bundled Cairo as the main font. The old default
+  // (Inter) becomes Cairo in the interface row, and a selected imported
+  // font with no Arabic glyphs is deselected in both rows (the file stays
+  // imported) so it stops shadowing Cairo. Marker file: a later explicit
+  // choice of Inter or of that imported font is respected.
+  { static int cairoMigrou;
+    if (!cairoMigrou) { cairoMigrou = 1;
+      char *m = dados_ler("cairo-fonte-principal.txt");
+      if (m) free(m);
+      else {
+        if (valor[AJ_FONTE_UI] == TXT_FAMILIA_INTER) valor[AJ_FONTE_UI] = TXT_FAMILIA_CAIRO;
+        if (legfontes_selecionada(LEGFONTE_INTERFACE) >= 0 && !legfontes_tem_arabico(LEGFONTE_INTERFACE))
+          legfontes_escolher(LEGFONTE_INTERFACE, -1);
+        if (legfontes_selecionada(LEGFONTE_PRINCIPAL) >= 0 && !legfontes_tem_arabico(LEGFONTE_PRINCIPAL)) {
+          legfontes_escolher(LEGFONTE_PRINCIPAL, -1);
+          player_leg_estilo_tocou(PLR_LEG_FONTE);
+        }
+        dados_gravar("cairo-fonte-principal.txt", "1\n");
+        gravar();
+        printf("[font] Cairo bundled is now the main font\n");
+      } } }
   // Casa: one imported font picked for subtitles or interface applies to
   // both (users pick it in one row and expect both to change). Only fills
   // an empty slot, so an explicit different choice in the other row stays.

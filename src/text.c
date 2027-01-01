@@ -113,7 +113,7 @@ static unsigned char tentouLegendaLGCam[TXT_NCAM][TXT_LEG_N];
 #define tentouLegendaLG (tentouLegendaLGCam[camada])
 const char *const TXT_FAMILIAS_PT[TXT_FAMILIA_TODAS] = {
   "Inter", "LG Display", "Droid Sans", "Montserrat", "Roboto",
-  "Atkinson Hyperlegible Next", "JetBrains Sans", "IBM Plex Sans Arabic", "Wix Madefor Text"
+  "Atkinson Hyperlegible Next", "JetBrains Sans", "IBM Plex Sans Arabic", "Cairo", "Wix Madefor Text"
 };
 
 static Entrada cache[MAX_LINHAS];
@@ -1342,6 +1342,11 @@ int txt_iniciar(const char *dirRecursos, float escala) {
   snprintf(caminhoPeso[TXT_FAMILIA_PLEX_ARABE][0], 512, "%sfonts/IBMPlexSansArabic-Regular.ttf", base);
   snprintf(caminhoPeso[TXT_FAMILIA_PLEX_ARABE][1], 512, "%sfonts/IBMPlexSansArabic-Regular.ttf", base);
   snprintf(caminhoPeso[TXT_FAMILIA_PLEX_ARABE][2], 512, "%sfonts/IBMPlexSansArabic-Bold.ttf", base);
+  // Cairo whole, not a subset: the Latin-only Cairo-Regular.ttf the user had
+  // imported has no Arabic glyphs at all, which is why Arabic never changed.
+  snprintf(caminhoPeso[TXT_FAMILIA_CAIRO][0], 512, "%sfonts/Cairo-Regular.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_CAIRO][1], 512, "%sfonts/Cairo-Medium.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_CAIRO][2], 512, "%sfonts/Cairo-Bold.ttf", base);
   snprintf(caminhoMono[0], 512, "%sfonts/JetBrainsMonoNL-Regular.ttf", base);
   snprintf(caminhoMono[1], 512, "%sfonts/JetBrainsMonoNL-SemiBold.ttf", base);
   snprintf(caminhoMono[2], 512, "%sfonts/Montserrat-ExtraLight-Relogio.ttf", base);
@@ -1547,7 +1552,8 @@ static TTF_Font *arabeBoldFace(TTF_Font *regular) {
   if (faceImportada(regular)) return NULL;
   const char *family = TTF_FontFaceFamilyName(regular);
   // The bundled Plex has its own real Bold (fonteNegritoReal): Noto must not take its place.
-  if (family && !strcmp(family, TXT_FAMILIAS_PT[TXT_FAMILIA_PLEX_ARABE])) return NULL;
+  if (family && (!strcmp(family, TXT_FAMILIAS_PT[TXT_FAMILIA_PLEX_ARABE]) ||
+                 !strcmp(family, TXT_FAMILIAS_PT[TXT_FAMILIA_CAIRO]))) return NULL;
   const char *path = family && !strcmp(family, "Noto Sans Arabic") ? arabeBoldCaminho : naskhBoldCaminho;
   for (i = 0; i < ARABE_BOLD_N; i++) {
     if (arabeBoldCache[camada][i].corpo == arabeCorpo &&
