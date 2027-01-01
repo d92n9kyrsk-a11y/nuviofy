@@ -58,6 +58,22 @@ static unsigned long long doArquivo(const char *arq, const char *s) {
   SDL_FreeSurface(sf); TTF_CloseFont(f);
   return h;
 }
+#if NV_TTF_HARFBUZZ
+// The same line shaped by HarfBuzz itself: logical text, RTL + Arab script.
+// This is what a GSUB-only imported font (Cairo) must come out as; with
+// SDL_ttf's LTR/UNKNOWN defaults it came out isolated and reversed.
+static unsigned long long doArquivoHb(const char *arq, const char *s) {
+  TTF_Font *f = TTF_OpenFont(arq, (int)(corpoAtual(TXT_LEG_120) * ESC_T + 0.5f));
+  CHECK(f != NULL);
+  if (!f) return 0;
+  CHECK(TTF_SetFontDirection(f, TTF_DIRECTION_RTL) == 0);
+  CHECK(TTF_SetFontScriptName(f, "Arab") == 0);
+  SDL_Surface *sf = TTF_RenderUTF8_Blended(f, s, BRANCO);
+  unsigned long long h = pixels(sf);
+  SDL_FreeSurface(sf); TTF_CloseFont(f);
+  return h;
+}
+#endif
 
 int main(int argc, char **argv) {
   const char *linhas[] = { "مرحبا بالعالم", "كيانو ريفز في فيلم جديد", "لا، شكراً!", "أين أنت؟" };
@@ -76,9 +92,18 @@ int main(int argc, char **argv) {
     CHECK(daApp(TXT_FAMILIA_IMPORTADA1, s, TXT_ENF_NEGRITO) != padrao);
     // The bundled families keep their real Bold (#205, #335).
     CHECK(daApp(TXT_FAMILIA_INTER, s, 0) == padrao);
-    // 2. A font that joins only through GSUB, and one with no Arabic: the bundled font, joined as before.
+    // 2. A font that joins only through GSUB: without HarfBuzz the bundled
+    // font, joined as before; with it (Android) the font itself, shaped
+    // RTL/Arab, in the subtitle and interface slots. A font with no Arabic
+    // always leaves the line to the bundled one.
     importada = argv[2]; revisao++;
+#if NV_TTF_HARFBUZZ
+    CHECK(daApp(TXT_FAMILIA_IMPORTADA1, s, 0) == doArquivoHb(argv[2], s));
+    CHECK(daApp(TXT_FAMILIA_IMPORTADA_UI, s, 0) == doArquivoHb(argv[2], s));
+    CHECK(daApp(TXT_FAMILIA_IMPORTADA1, s, 0) != padrao);
+#else
     CHECK(daApp(TXT_FAMILIA_IMPORTADA1, s, 0) == padrao);
+#endif
     importada = "deploy/app/fonts/JetBrainsSans-Regular.ttf"; revisao++;
     CHECK(daApp(TXT_FAMILIA_IMPORTADA1, s, 0) == padrao);
   }
