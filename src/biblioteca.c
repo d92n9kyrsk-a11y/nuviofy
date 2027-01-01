@@ -282,13 +282,13 @@ static int bibTinta2(void) { return 205; }
 #define BIB_COLUNAS_MAX      7
 // Posters keep the real size (Text scale does not change them): k compensates
 // for the virtual screen of the text layer (gfx_poster_k, 1 at 100%).
-#define BIB_CARD_W       (220.0f * gfx_poster_k())
-#define BIB_POSTER_H     (330.0f * gfx_poster_k())
-#define BIB_CARD_GAP      26.0f
-#define BIB_TIT_GAP       10.0f
+#define BIB_CARD_W       (236.0f * gfx_poster_k())
+#define BIB_POSTER_H     (354.0f * gfx_poster_k())
+#define BIB_CARD_GAP      18.0f
+#define BIB_TIT_GAP       12.0f
 #define BIB_TIT_H        BIB_TV_OU(76.0f, 52.0f)   // Casa (2026-12-22): two title lines at 24 real px
 #define BIB_LINHA_PASSO  (BIB_POSTER_H * (1.0f + BIB_FOCO_ESCALA * 0.5f) + BIB_TIT_GAP + 14.0f + BIB_TIT_H + 2.8f)
-#define BIB_FOCO_ESCALA    0.08f
+#define BIB_FOCO_ESCALA    0.12f
 // Where the grid starts in each state: the same y, with or without an open list:
 // the list's actions take the band of the filters.
 #define BIB_GRADE_Y_ABERTA BIB_GRADE_Y
@@ -1569,12 +1569,12 @@ static void bibFoco(GfxRect r, float raio, float v) {
 static int pilula(GfxRect r, float raio, float f, int escolhida) {
   float ar, ag, ab, v = anim_clamp(f, 0.0f, 1.0f);
   ajustes_acento(&ar, &ag, &ab);
-  if (escolhida) gfx_cor(r, raio, ar, ag, ab, .22f * (1.0f - v));
-  else if (ajustes_vidro()) gfx_vidro_folha(r, raio, 1.0f - v);
-  else gfx_cor(r, raio, .082f, .086f, .102f, 1.0f - v);
+  (void)ar; (void)ag; (void)ab;
+  if (escolhida) gfx_cor(r, raio, .96f, .96f, .96f, 1.0f - v);
+  else gfx_cor(r, raio, .184f, .184f, .184f, 1.0f - v);   // Netflix #2f2f2f
   bibFoco(r, raio, v);
   if (v > 0.5f) return foco_comando_tinta();
-  return escolhida ? 250 : 245;
+  return escolhida ? 20 : 245;
 }
 
 // THE SURFACE OF ONE LINE OF THE LIST: at rest one step above the page (white at 5% in glass, 0.10/0.11/0.13
@@ -1598,14 +1598,14 @@ static int superficieLinha(GfxRect r, float raio, float f, float a) {
   }
   if (ajustes_foco_acento()) {
     if (ajustes_vidro()) gfx_cor(r, raio, 1, 1, 1, .05f * a);
-    else gfx_cor(r, raio, .10f, .11f, .13f, a);
+    else gfx_cor(r, raio, .122f, .122f, .122f, a);
     gfx_foco_placa(r, raio, v, a);
     return v > .5f ? bibTinta() : 235;
   }
   if (ajustes_vidro()) gfx_cor(r, raio, 1, 1, 1, (.05f + .07f * v) * a);
   else {
-    gfx_cor(r, raio, 0.10f, 0.11f, 0.13f, a);
-    if (v > 0.01f) gfx_cor(r, raio, .17f, .176f, .204f, v * a);
+    gfx_cor(r, raio, .122f, .122f, .122f, a);
+    if (v > 0.01f) gfx_cor(r, raio, .20f, .20f, .20f, v * a);
   }
   return v > 0.5f ? bibTinta() : 235;
 }
@@ -1753,8 +1753,7 @@ static void ponteiroCelula(int i, int b) {
 static void desenhaModos(void) {
   GfxRect c = { bibEspHdr(hdrX(), larguraSeletor()), BIB_FAIXA_Y, larguraSeletor(), BIB_SEG_H };
   float x = hdrX() + BIB_SEG_PAD;   // LTR layout; each item rect is mirrored
-  if (ajustes_vidro()) gfx_vidro_folha(c, 0.5f, 1.0f);
-  else gfx_cor(c, 0.5f, .113f, .118f, .137f, 1.0f);          // #1d1e23
+  (void)c;   // Netflix: tabs float on the black page, no container
   for (int a = 0; a < BIB_N_MODOS; a++) {
     float w = larguraModo(a), v = anim_clamp(animModo[a], 0.0f, 1.0f);
     GfxRect r = { bibEspHdr(x, w), c.y + BIB_SEG_PAD, w, BIB_SEG_H - BIB_SEG_PAD * 2.0f };
@@ -1762,15 +1761,13 @@ static void desenhaModos(void) {
     char num[16];
     TxtLinha l, ln;
     ponteiro_alvo(r.x, r.y, r.w, r.h, ponteiroModo, NULL, a, 0);
-    if (sel) {
-      if (ajustes_vidro()) gfx_cor(r, 0.5f, 1, 1, 1, .14f * (1.0f - v));
-      else gfx_cor(r, 0.5f, .204f, .212f, .243f, 1.0f - v);  // #34363e
-    }
+    if (sel) gfx_cor(r, 0.5f, .96f, .96f, .96f, 1.0f - v);   // Netflix selected tab: white pill
+    else gfx_cor(r, 0.5f, .184f, .184f, .184f, 1.0f - v);    // #2f2f2f
     // THE FOCUS IS INDEPENDENT OF THE CHOICE: the tab with the focus lights up even when it is not the chosen
     // one (the arrow only moves the focus; OK chooses).
     bibFoco(r, 0.5f, v);
-    t  = v > 0.5f ? foco_comando_tinta() : sel ? 255 : 140;
-    tn = v > 0.5f ? foco_comando_tinta2() : BIB_TV_OU(140, sel ? 118 : 93);   // Casa (2026-12-22): NV_R_TXT_A3
+    t  = v > 0.5f ? foco_comando_tinta() : sel ? 20 : 200;
+    tn = v > 0.5f ? foco_comando_tinta2() : sel ? 90 : 150;   // Casa (2026-12-22): NV_R_TXT_A3
     textoModo(a, num, sizeof num);
     ln = (TxtLinha){0};
     if (bibRetrato()) {
@@ -1859,8 +1856,7 @@ static void desenhaPicker(int p, float f) {
   float v = anim_clamp(f, 0.0f, 1.0f);
   ponteiro_alvo(r.x, r.y, r.w, r.h, ponteiroPicker, NULL, p, 0);
   // Rest uses the shared frosted sheet; solid mode keeps #15161a.
-  if (ajustes_vidro()) gfx_vidro_folha(r, 0.5f, 1.0f - v);
-  else gfx_cor(r, 0.5f, .082f, .086f, .102f, 1.0f - v);
+  gfx_cor(r, 0.5f, .184f, .184f, .184f, 1.0f - v);   // Netflix filter pill #2f2f2f
   bibFoco(r, 0.5f, v);
   { int valor = v > 0.5f ? foco_comando_tinta() : 245;
     int rotulo = v > 0.5f ? foco_comando_tinta2() : BIB_TV_OU(140, 117);
@@ -1982,6 +1978,7 @@ static void desenhaVazio(void) {
     TxtLinha t2 = txt_linha_corta(BIB_TV_OU(TXT_R_CORPO, TXT_CALLOUT), l2, 150, 153, 162, 255, bibW());
     float cx = bibX() + bibW() * 0.5f;
     float y = gradeY() + 190.0f;
+    gfx_cor((GfxRect){cx - 56.0f, y - 124.0f, 112.0f, 112.0f}, 0.5f, .184f, .184f, .184f, 1.0f);
     gfx_icone((GfxRect){cx - 32.0f, y - 100.0f, 64.0f, 64.0f},
                "menu_library", 0.70f, 0.70f, 0.72f, 1.0f);
     txt_desenhar_alpha(t1, cx - t1.w * 0.5f, y, 0.96f);
@@ -2002,7 +1999,7 @@ static void desenhaCartaz(const CatItem *ci, GfxRect base, float f, float a,
   float esc = 1.0f + BIB_FOCO_ESCALA * f;
   float bw = base.w * esc, bh = base.h * esc;
   GfxRect card = { base.x - (bw - base.w) * 0.5f, base.y - (bh - base.h) * 0.5f, bw, bh };
-  float raio = raioPx(1.4f * ajustes_raio_poster_px() * esc, card.w, card.h);
+  float raio = raioPx(6.0f * esc, card.w, card.h);   // Netflix posters: near-square corners
   const char *arte = ci ? arteCartao(ci) : NULL;
   if (arte && !arte[0]) arte = NULL;
   // The decoding ceiling comes from the requested width: the one of the poster IN FOCUS (238), so the art does not
@@ -2030,12 +2027,8 @@ static void desenhaCartaz(const CatItem *ci, GfxRect base, float f, float a,
       gfx_cor(card, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G,
               NV_COR_ESQUELETO_B, a);
   }
-  if (f > 0.01f && ajustes_borda_foco()) {
-    float ar, ag, ab;
-    ajustes_acento(&ar, &ag, &ab);
-    if (ajustes_vidro()) gfx_vidro_cartao(card, raio, f, a);
-    else gfx_anel(card, raio, NV_BIB_POSTER_BORDA, ar, ag, ab, f * a);
-  }
+  if (f > 0.01f)   // Netflix focus: crisp white ring around the scaled poster
+    gfx_anel(card, raio, 4.0f, 1.0f, 1.0f, 1.0f, f * a);
   // Watched badge: the one from the Home (badges_selo_visto), on the poster ALREADY SCALED, so it follows the focus of
   // 1.08. A local save outside the catalog arrives as a temporary CatItem with imdb/type: the history answers the same.
   if (ci && ajustes_selo_visto() && cat_visto(ci))
@@ -2045,7 +2038,7 @@ static void desenhaCartaz(const CatItem *ci, GfxRect base, float f, float a,
     if (!telefoneui_ativo()) {
       // Casa (2026-12-22): 24 REAL px, two lines and the same weight with and without the focus: only the colour
       // changes, so the title neither breaks differently nor opens a second line when the focus arrives.
-      int ct = f > 0.5f ? 255 : 156;
+      int ct = f > 0.5f ? 255 : 179;
       txt_bloco_corta_crua(TXT_R_APOIO, ci->titulo, ct, ct, ct, base.x, ty, base.w,
                       nv_r_medida(31.0f, gfx_escala()), a, 2);
     } else if (f > 0.5f) {
@@ -2530,6 +2523,9 @@ static void desenhaCabecalho(void) {
       txt_desenhar(t, rtl_ativo() ? hdrDir() - (float)t.w : hdrX(), BIB_TOPO);
     } }
 
+  // Netflix accent: short red bar at the start edge, under the title block.
+  gfx_cor((GfxRect){ rtl_ativo() ? hdrDir() - 64.0f : hdrX(), BIB_TOPO - 14.0f, 64.0f, 5.0f },
+          0.5f, .898f, .035f, .078f, 1.0f);   // #e50914
   // Origin badge, aligned to the right of the usable area. Spaced on purpose: on the web it has letter-spacing 4 and reads as a label,
   // not as a word.
   //
@@ -2710,6 +2706,8 @@ static void biblioteca_desenhar_(Uint32 agora) {
   // Same adjustment, same discipline as the home: the light rim of GFX_CARD is turned on here and RETURNED at the end, because the
   // variable is global and the other screens draw cards too.
   gfx_borda_foco_atual = ajustes_borda_foco() ? 1.0f : 0.0f;
+  // Netflix My List page: flat #141414 over whatever theme background was cleared.
+  gfx_cor((GfxRect){ 0.0f, 0.0f, NV_TELA_W, NV_TELA_H }, 0.0f, .078f, .078f, .078f, 1.0f);
   // The screen has already been cleared with the background color by glClearColor/glClear in main.c before app_desenhar. Painting over
   // it would be a full-screen layer thrown away per frame, and the dominant cost on this GPU is fill rate (gfx.c records that TWO
   // full-screen layers dropped the Mali-G71 to ~40 fps).
