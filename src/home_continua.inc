@@ -186,6 +186,8 @@ static void cwnDizer(const CwCarta *k, CwDizer *d) {
 static void cwnUnisci(char *dst, size_t cap, const char *a, const char *b) {
   snprintf(dst, cap, "%s%s%s", a, a[0] && b[0] ? NV_R_SEP : "", b);
 }
+// Cino (nuvioX): the watched part fills magenta #FF2E88 (was white glass / white bar).
+#define CWN_MAGENTA 1.0f, 0.18f, 0.533f
 // The glass capsule that fills up with the progress; `disco` = the play disc grown at its left end (0 = none).
 static void cwnCapsula(GfxRect q, float prog, float disco, float e, float a) {
   // Casa (2026-12-27): the soft front is a plain rectangle, so it only starts where the capsule is already straight (half its
@@ -203,33 +205,33 @@ static void cwnCapsula(GfxRect q, float prog, float disco, float e, float a) {
     if (rtl_ativo()) {
       const float taglio = q.x + q.w - (prog >= 0.995f ? q.w + 2.0f : morbida ? cheio - ponta : cheio);
       gfx_recorte_dentro((GfxRect){ taglio, q.y - 2.0f, NV_TELA_W - taglio, q.h + 4.0f }, antes);
-      gfx_cor(q, 0.5f, NV_R_CHEIO, NV_R_CHEIO_A * a);
+      gfx_cor(q, 0.5f, CWN_MAGENTA, 0.55f * a);   // Cino magenta fill (alpha up from the white glass 0.28 so the pink reads, text stays white on top)
       gfx_recorte_volta(antes);
       if (morbida) {
         gfx_recorte_dentro((GfxRect){ taglio - ponta - 2.0f, q.y - 2.0f, ponta + 2.0f, q.h + 4.0f }, antes);
-        gfx_rect((GfxRect){ taglio - ponta, q.y, ponta + 1.0f, q.h }, 0, GFX_VEU_CSS, 0.0f, 3.0f, 1.0f, 0.0f, NV_R_CHEIO, NV_R_CHEIO_A * a);
+        gfx_rect((GfxRect){ taglio - ponta, q.y, ponta + 1.0f, q.h }, 0, GFX_VEU_CSS, 0.0f, 3.0f, 1.0f, 0.0f, CWN_MAGENTA, 0.55f * a);
         gfx_recorte_volta(antes);
       }
     } else {
       const float taglio = q.x + (prog >= 0.995f ? q.w + 2.0f : morbida ? cheio - ponta : cheio);
       gfx_recorte_dentro((GfxRect){ 0.0f, q.y - 2.0f, taglio, q.h + 4.0f }, antes);
-      gfx_cor(q, 0.5f, NV_R_CHEIO, NV_R_CHEIO_A * a);
+      gfx_cor(q, 0.5f, CWN_MAGENTA, 0.55f * a);   // Cino magenta fill (alpha up from the white glass 0.28 so the pink reads, text stays white on top)
       gfx_recorte_volta(antes);
       if (morbida) {
         gfx_recorte_dentro((GfxRect){ taglio, q.y - 2.0f, ponta + 2.0f, q.h + 4.0f }, antes);
-        gfx_rect((GfxRect){ taglio - 1.0f, q.y, ponta + 1.0f, q.h }, 0, GFX_VEU_CSS, 0.0f, 2.0f, 1.0f, 0.0f, NV_R_CHEIO, NV_R_CHEIO_A * a);
+        gfx_rect((GfxRect){ taglio - 1.0f, q.y, ponta + 1.0f, q.h }, 0, GFX_VEU_CSS, 0.0f, 2.0f, 1.0f, 0.0f, CWN_MAGENTA, 0.55f * a);
         gfx_recorte_volta(antes);
       }
     }
   }
   cwnPlay(rtl_ativo() ? q.x + q.w - d * 0.5f : q.x + d * 0.5f, q.y + q.h * 0.5f, q.h * disco, a);   // from the start end, so it never touches the text
 }
-// The common progress: a white bar 6 tall with round ends over a faint track.
+// The common progress: a magenta bar 6 tall with round ends over a faint track (Cino).
 static void cwnBarra(float x, float y, float w, float e, float p, float a) {
   const float h = 6.0f * e;
   if (p <= 0.0f || a <= 0.004f || w < h) return;
   gfx_cor((GfxRect){ x, y, w, h }, 0.5f, NV_R_CHEIO, NV_R_CHEIO_A * a);
-  gfx_cor((GfxRect){ rtl_ativo() ? x + w - fmaxf(w * p, h) : x, y, fmaxf(w * p, h), h }, 0.5f, NV_R_FOCO_R, NV_R_FOCO_G, NV_R_FOCO_B, a);
+  gfx_cor((GfxRect){ rtl_ativo() ? x + w - fmaxf(w * p, h) : x, y, fmaxf(w * p, h), h }, 0.5f, CWN_MAGENTA, a);   // Cino magenta progress
 }
 // Casa (2026-12-27): the cards stand ON the row: one height, open or closed, so nothing here changes size. In Glass and Side the capsule
 // is 48 tall and its text 29 in both states; opening adds the play disc and the word "left".

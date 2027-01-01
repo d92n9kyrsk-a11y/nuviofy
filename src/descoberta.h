@@ -401,6 +401,9 @@ int desc_scout_temporadas_ler(unsigned bilhete, DescScoutTemp *t, int max);
 // app row). `desc_em_breve_data` writes the short release date ("12 fev", "12 FEV" with `maiusc`) of a title of that
 // row; 0 when the title is not in it. Cheap: a lock and a scan of 20, safe from the drawing thread.
 #define DESC_EM_BREVE_CHAVE "upcoming_movies"
+// nuvioX: weekly Top 10 rows (top10semana.inc), same app-row treatment.
+#define DESC_TOP10_SERIES_CHAVE "top10_series_week"
+#define DESC_TOP10_FILMES_CHAVE "top10_movies_week"
 int desc_em_breve_data(const char *imdb, int maiusc, char *dst, size_t cap);
 
 // THE FIRST UNWATCHED EPISODE ON THE TV (vistonao_primeira), set by app.c. Without it, the "next" of Continuar assistindo

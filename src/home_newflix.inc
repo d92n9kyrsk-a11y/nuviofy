@@ -6,6 +6,12 @@
 // home.c goes on running everything that is not drawing (rows, focus, highlight, trailers, OK, menus): here are only the
 // place of things and their movement. Numbers are REAL px of 1920x1080: the whole page is drawn at factor 1.
 //
+// Cino (nuvioX): black page, charcoal cards, white titles/play/focus ring, gray secondary text and a hot
+// pink/magenta accent (NFX_MAGENTA in newflix.h: progress bars + hero TOP 10 badge). The hero is a huge
+// wide rounded card with a thin light frame; under it a row of wide dark genre cards (cinoGeneros in
+// home.c, which also owns its focus step between hero and row 0 and opening a genre). Cairo, RTL Arabic,
+// portrait posters opening to landscape on focus, bell and library are untouched.
+//
 // The rule of the page: the frame never moves. The card in focus is always at NFX_X and the row runs under it; the row in
 // focus is always at the same height and the page runs under it. The poster under the frame opens to a wide picture, and
 // what it tells is written below it, in a place kept for it since the first frame.
@@ -13,7 +19,7 @@
 #define NFX_BB_Y      141.0f    // the billboard
 #define NFX_BB_W     1784.0f
 #define NFX_BB_H      765.0f
-#define NFX_BB_RAIO    26.0f
+#define NFX_BB_RAIO    32.0f    // Cino: generously rounded hero card
 #define NFX_CARD_W    311.0f
 #define NFX_CARD_H    502.0f
 #define NFX_ABERTO_W  892.0f    // 502 * 16 / 9
@@ -33,6 +39,13 @@
 #define NFX_TROCA       0.80f   // the poster is gone at this point of the opening
 #define NFX_CHEV       28.0f    // the row title's chevron, at the title's start edge (right edge in RTL)
 #define NFX_CHEV_VAO   10.0f
+// Cino genre cards under the hero: one row of six wide charcoal cards filling the hero's width.
+// Page y of their top; the first row's title is pushed down by CINO_GEN_PASSO to make room.
+#define CINO_GEN_Y     (NFX_BB_Y + NFX_BB_H + 24.0f)   // 930
+#define CINO_GEN_H     100.0f
+#define CINO_GEN_RAIO   18.0f
+#define CINO_GEN_PASSO 100.0f    // first title: 962 -> 1062 (genre cards 930..1030, title peeks below)
+#define CINO_GEN_SY    670.0f    // page scroll with the genre row in focus: cards at 260, row 0 under them
 
 static struct {
   float sy, vsy;                       // how far the page has gone
@@ -50,6 +63,7 @@ static struct {
   int txItem; float txA;               // what is written under the frame
   int bbDe, bbItem; Uint32 bbEm;       // billboard: the title that leaves, the one there, when it changed
   float bb, luz;                       // light of the focus on the billboard
+  float genRf, vGenRf;                 // Cino: how much of the focus the genre row has
 } nfx;
 
 static int nfxAtiva(void) { return ajustes_home_newflix() && !homeRetratoTelefone(); }
@@ -115,7 +129,7 @@ static void nfxAtualizar(float dt, Uint32 agora) {
   const float u = gfx_escala_txt();
   const int capa = ajustes_hero_ligado() && cat_n() > 0;
   int alvo, item = -1, salta = !nfx.pronto || nfx.comCapa != capa;
-  float y = capa ? NFX_TIT_CAPA : NFX_TIT_FOCO, s;
+  float y = capa ? NFX_TIT_CAPA + CINO_GEN_PASSO : NFX_TIT_FOCO, s;   // Cino: room for the genre cards
   ajustes_fonte_interface_conferir();
   for (int r = 0; r < nFileiras; r++) {
     // Here the Top 10 is a row like the others, with its numbers: never a pile to open first.
@@ -127,8 +141,11 @@ static void nfxAtualizar(float dt, Uint32 agora) {
     nfx.h[r] = nfxEspecial(r) ? alturaTotalFil(r) * u : NFX_CARD_H;
     y += nfxEspecial(r) ? NFX_TIT_CARD + nfx.h[r] + NFX_VAO_FIL : NFX_PASSO;
   }
-  alvo = focoHero && capa ? -1 : foco.fileira >= 0 && foco.fileira < nFileiras ? foco.fileira : capa ? -1 : 0;
-  s = alvo < 0 || nFileiras < 1 ? 0.0f : nfx.tit[alvo] - NFX_TIT_FOCO;
+  if (!capa) cinoGenFoco = 0;   // Cino: no hero, no genre row (it lives under the billboard)
+  // alvo -2 = the Cino genre row, a focus step of its own between the hero (-1) and row 0.
+  alvo = cinoGenFoco && capa ? -2 : focoHero && capa ? -1 : foco.fileira >= 0 && foco.fileira < nFileiras ? foco.fileira : capa ? -1 : 0;
+  s = alvo == -2 ? CINO_GEN_SY : alvo < 0 || nFileiras < 1 ? 0.0f : nfx.tit[alvo] - NFX_TIT_FOCO;
+  nfx.genRf = nfxMola(&nfx.vGenRf, nfx.genRf, alvo == -2 ? 1.0f : 0.0f, dt, NFX_OMEGA_AB, 0.002f);
   { // A row that arrives above the one in focus must not move the page: it is the page that takes the new place.
     const unsigned ch = alvo >= 0 ? nfxChave(alvo) : 0;
     int antes = -1;
@@ -272,15 +289,15 @@ static void nfxBotoes(const CatItem *ci, float x, float y, float a) {
     // translucent with white ink, focused or not. Focus is told by the white ring (and the dark
     // ones lightening), so moving the focus never swaps which button is the primary one.
     if (acts[k] == HB_RETOMAR) {
-      gfx_cor(b, 10.0f / H, 1.0f, 1.0f, 1.0f, a);
+      gfx_cor(b, 0.5f, 1.0f, 1.0f, 1.0f, a);   // Cino capsule: white play
       ink = 0.08f;
     } else {
       const float bg = 0.16f + 0.22f * f;
-      gfx_cor(b, 10.0f / H, bg, bg, bg, (0.62f + 0.23f * f) * a);
+      gfx_cor(b, 0.5f, bg, bg, bg, (0.62f + 0.23f * f) * a);   // Cino capsule: translucent gray
       ink = 1.0f;
     }
     if (foc && f > 0.01f)
-      gfx_anel((GfxRect){ b.x - 4.0f, b.y - 4.0f, b.w + 8.0f, b.h + 8.0f }, 14.0f / (H + 8.0f), 3.0f, 1.0f, 1.0f, 1.0f, 0.92f * f * a);
+      gfx_anel((GfxRect){ b.x - 4.0f, b.y - 4.0f, b.w + 8.0f, b.h + 8.0f }, 0.5f, 3.0f, 1.0f, 1.0f, 1.0f, 0.92f * f * a);
     tx = b.x + (b.w - ((float)l.w + (ic ? 42.0f : 0.0f))) * 0.5f;
     if (ic && rtl_ativo()) {
       txt_desenhar_tom(l, tx, floorf(b.y + (b.h - (float)l.h) * 0.5f + 0.5f), ink, ink, ink, a);
@@ -292,14 +309,14 @@ static void nfxBotoes(const CatItem *ci, float x, float y, float a) {
     x += (rtl_ativo() ? -1.0f : 1.0f) * (w + 20.0f);
   }
 }
-// The carousel dots, centred under the billboard: the title on show is the long white one, the
+// The carousel dots, centred inside the foot of the billboard (Cino): the title on show is the long white one, the
 // rest small and dim. In RTL the sequence runs right-to-left, as the carousel itself does.
 // Drawn inside nfxCapa's group opacity, so they fade with the billboard as the page scrolls.
 static void nfxPontos(GfxRect r, float a) {
   const int n = heroNLista();
   int pos = heroPosDe(heroAtual);
   const float passo = n > 24 ? 14.0f : 24.0f, d = n > 24 ? 7.0f : 10.0f, longa = n > 24 ? 18.0f : 28.0f;
-  const float total = longa + (float)(n - 1) * passo, y = r.y + r.h + 20.0f;
+  const float total = longa + (float)(n - 1) * passo, y = r.y + r.h - 34.0f;   // Cino: inside the hero's foot, genre cards own the strip below
   float x = r.x + (r.w - total) * 0.5f;
   if (n < 2 || a <= 0.004f) return;
   if (pos < 0) pos = 0;
@@ -309,6 +326,36 @@ static void nfxPontos(GfxRect r, float a) {
     gfx_cor((GfxRect){ x, y, w, d }, 0.5f, 1.0f, 1.0f, 1.0f, (i == pos ? 0.95f : 0.38f) * a);
     x += w + (passo - d);
   }
+}
+// Cino TOP 10 badge: only when the hero title really is in a Top 10 row (first ten columns, same
+// imdb+type); rank from that row. No data, no badge -- never invented.
+static int nfxTop10Rank(const CatItem *ci) {
+  if (!ci || !ci->imdb[0]) return 0;
+  for (int r = 0; r < nFileiras; r++) {
+    if (!nfxTop10(r)) continue;
+    for (int c = 0; c < fileiras[r].n && c < 10; c++) {
+      const CatItem *o = cat_item_exato(fileiraItemIndice(&fileiras[r], c));
+      if (o && !strcmp(o->imdb, ci->imdb) && !strcmp(o->tipo, ci->tipo)) return fileiraRanking(&fileiras[r], c);
+    }
+  }
+  return 0;
+}
+static void nfxSeloTop10(GfxRect r, const CatItem *ci, float a) {
+  const int rank = nfxTop10Rank(ci);
+  char s[24];
+  TxtLinha l;
+  float w;
+  const float h = 44.0f;
+  GfxRect b;
+  if (!rank || a <= 0.004f) return;
+  snprintf(s, sizeof s, "TOP 10");
+  l = txt_linha_crua(TXT_NF_28B, s, 255, 255, 255, 255);
+  w = (float)l.w + 36.0f;
+  // Bottom-left in RTL (the buttons are on the right there); mirrored in LTR so it never sits on them.
+  b = (GfxRect){ rtl_ativo() ? r.x + 28.0f : r.x + r.w - 28.0f - w, r.y + r.h - 28.0f - h, w, h };
+  gfx_cor(b, 10.0f / h, NFX_MAGENTA, a);
+  nfxTxt(l, b.x + (b.w - (float)l.w) * 0.5f, b.y + h * 0.5f, a);
+  (void)rank;
 }
 static void nfxCapa(Uint32 agora, float u, float saida) {
   GfxRect r = { NFX_X, NFX_BB_Y - nfx.sy, NFX_BB_W, NFX_BB_H };
@@ -343,7 +390,8 @@ static void nfxCapa(Uint32 agora, float u, float saida) {
       }
       gfx_moldura_fechar(); }
   }
-  if (nfx.luz > 0.01f) gfx_anel(r, NFX_BB_RAIO / r.h, 2.0f, 1.0f, 1.0f, 1.0f, 0.42f * nfx.luz);
+  // Cino: a thin light frame around the hero card at all times; focus only brightens it.
+  gfx_anel(r, NFX_BB_RAIO / r.h, 2.0f, 1.0f, 1.0f, 1.0f, 0.30f + 0.45f * nfx.luz);
   { const int troca = nfx.bbDe >= 0;
     const float aT = troca ? anim_suave(anim_clamp((nfx.bb - 0.45f) / 0.55f, 0.0f, 1.0f)) : 1.0f;
     const float aB = troca ? anim_suave(anim_clamp(1.0f - nfx.bb / 0.45f, 0.0f, 1.0f)) : 0.0f;
@@ -358,6 +406,7 @@ static void nfxCapa(Uint32 agora, float u, float saida) {
       if (c.trama && c.trama[0])
         txt_bloco_corta(TXT_NF_28, c.trama, 236, 236, 236, rtl_ativo() ? x - 780.0f : x, r.y + 445.0f, 780.0f, 42.0f, k * c.copia * c.luzTrama, 3);
       nfxBotoes(c.ci, x, r.y + 625.0f, k);
+      nfxSeloTop10(r, c.ci, k);   // Cino magenta TOP 10 badge, bottom-left in RTL
     } }
   nfxPontos(r, 1.0f - aTr);
   gfx_opacidade_grupo = og;
@@ -380,7 +429,7 @@ static void nfxCartao(int r, int c, GfxRect q, float o, int alvo, float u, Uint3
   const CatItem *ci = cat_item_exato(idx);
   const char *cv = arte_por_identidade(idx, 0), *ch = NULL;
   const float raio = NFX_RAIO / q.h;
-  const int comFoco = alvo && !focoHero && foco.fileira == r;
+  const int comFoco = alvo && !focoHero && !cinoGenFoco && foco.fileira == r;   // Cino: genre row holds the focus, no card does
   GLuint tv, th = 0;
   float aV, m = 0.0f, aTr = 0.0f, rgb[3];
   alvoCard(q.x / u, q.y / u, q.w / u, q.h / u, r, c);
@@ -448,12 +497,14 @@ static void nfxVerTudo(int r, int c, GfxRect q, float u) {
   nfxTxt(l, q.x + (q.w - (float)l.w) * 0.5f, cy + 40.0f, 1.0f);
 }
 // The numbers of a Top 10: grey, partly behind the poster.
-static void nfxNumero(int n, float px, float pw, float y, float h, float a) {
+static void nfxNumero(int n, float px, float pw, float y, float h, float a, int magenta) {
   char s[8];
   TxtLinha l;
   float nh, nw, e;
   snprintf(s, sizeof s, "%d", n);
-  l = txt_linha_crua(TXT_RANK_GRANDE, s, 96, 96, 96, 255);
+  // nuvioX/Cino: the weekly Top 10 numerals are hot magenta, other rankings grey.
+  l = magenta ? txt_linha_crua(TXT_RANK_GRANDE, s, 255, 45, 149, 255)
+              : txt_linha_crua(TXT_RANK_GRANDE, s, 96, 96, 96, 255);
   if (!l.tex || a <= 0.004f) return;
   e = fminf(1.75f, (NFX_NUM + 34.0f) / (float)l.w);
   nw = (float)l.w * e; nh = (float)l.h * e;
@@ -498,7 +549,8 @@ static void nfxFila(int r, float yT, float u, Uint32 agora) {
     if (x + w > -40.0f) {
       if (vis0 < 0) vis0 = k;
       vis1 = k;
-      if (top && k < f->n) nfxNumero(fileiraRanking(f, k), q.x, w, y, NFX_CARD_H, 1.0f - o);
+      if (top && k < f->n) nfxNumero(fileiraRanking(f, k), q.x, w, y, NFX_CARD_H, 1.0f - o,
+                                     !strncmp(f->chave, "top10_", 6));
       if (k < f->n) nfxCartao(r, k, q, o, k == alvo, u, agora);
       else nfxVerTudo(r, k, q, u);
     }
@@ -516,7 +568,7 @@ static void nfxFila(int r, float yT, float u, Uint32 agora) {
       if (pressaoNoCard(r, alvo)) { desenhaAnelPressao(q, NFX_RAIO, NFX_BAIXO); gfx_recorte(0.0f, NFX_BAIXO, NV_TELA_W, NV_TELA_H - NFX_BAIXO); }
     } }
   // Loading ahead: the wide pictures the next key would open, then the posters of the row from the frame outwards, then two more wide ones.
-  if (r == foco.fileira && !focoHero && f->n > 0) {
+  if (r == foco.fileira && !focoHero && !cinoGenFoco && f->n > 0) {
     static const int V[4] = { 1, -1, 2, -2 };
     int pediu = 0;
     const int lim = f->n <= NV_PRECARGA_FILA_MAX ? f->n : 14, calmo = fabsf(nfx.vp[r]) < 1.6f;
@@ -598,6 +650,32 @@ static void nfxTitulo(int r, float yT, float a) {
     }
   }
 }
+// Cino genre cards: wide charcoal rounded cards, white centred Arabic names, white focus ring.
+// Logical column 0 stands at the start edge (right in RTL); all six fit the hero's width, no scroll.
+static void nfxGeneros(float desce, float a) {
+  const float gap = 18.0f, w = (NFX_BB_W - gap * (float)(CINO_NGEN - 1)) / (float)CINO_NGEN;
+  const float y = CINO_GEN_Y - nfx.sy + desce;
+  if (!nfx.comCapa || a <= 0.004f || y + CINO_GEN_H < NFX_BAIXO || y > NV_TELA_H) return;
+  for (int c = 0; c < CINO_NGEN; c++) {
+    const float f = c == cinoGenCol ? nfx.genRf : 0.0f;
+    const float bg = 0.13f + 0.10f * f;   // charcoal, lightening under the focus
+    GfxRect q = { nfxEspX(NFX_X + (float)c * (w + gap), w), y, w, CINO_GEN_H };
+    const char *rot = rtl_ativo() ? cinoGeneros[c].ar : i18n(desc_genero_pt(cinoGeneros[c].en));
+    TxtLinha l;
+    if (f > 0.01f && okCliqueFil == -3 && okClique > 0.0f) {
+      const float z = 1.0f - 0.04f * sinf(okClique * 3.14159f);
+      q = (GfxRect){ q.x + q.w * (1 - z) * 0.5f, q.y + q.h * (1 - z) * 0.5f, q.w * z, q.h * z };
+    }
+    if (q.y >= NFX_BAIXO && q.y + q.h <= NV_TELA_H)   // only the fully visible card takes the pointer
+      ponteiro_alvo(q.x, q.y, q.w, q.h, ponteiroGenero, ponteiroGeneroAbrir, c, 0);
+    gfx_cor(q, CINO_GEN_RAIO / q.h, bg, bg, bg + 0.01f, a);
+    if (f > 0.01f)
+      gfx_anel((GfxRect){ q.x - 4.0f, q.y - 4.0f, q.w + 8.0f, q.h + 8.0f },
+               (CINO_GEN_RAIO + 4.0f) / (q.h + 8.0f), 3.0f, 1.0f, 1.0f, 1.0f, 0.92f * f * a);
+    l = txt_linha_corta_crua(TXT_NF_32B, rot, 255, 255, 255, 255, q.w - 32.0f);
+    nfxTxt(l, q.x + (q.w - (float)l.w) * 0.5f, q.y + q.h * 0.5f, a);
+  }
+}
 static void nfxDesenhar(Uint32 agora) {
   const float u = gfx_escala_txt(), pd = detail_progresso();
   const int vazio = homevazio_ativo(planoReais());
@@ -620,6 +698,13 @@ static void nfxDesenhar(Uint32 agora) {
       gfx_sem_recorte();
     }
     ESCALA_REAL_FIM(); }
+  if (!vazio && cinema < 0.996f) {   // Cino genre cards, scrolling with the page
+    ESCALA_REAL_INI();
+    gfx_recorte(0.0f, NFX_BAIXO, NV_TELA_W, NV_TELA_H - NFX_BAIXO);
+    nfxGeneros(desce, (1.0f - pd) * (1.0f - cinema));
+    gfx_sem_recorte();
+    ESCALA_REAL_FIM();
+  }
   if (pd >= 0.996f) { gfx_borda_foco_atual = 1.0f; return; }
   if (vazio) homevazio_desenhar(1.0f - pd);
   else if (nFileiras < 1) {

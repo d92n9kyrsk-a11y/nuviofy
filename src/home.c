@@ -76,6 +76,7 @@ static void heroTempoInicio(int indice) {
 #include "idadefiltro.h"   // Casa (2026-12-27): R81
 #include "diretor.h"
 #include "descoberta.h"
+#include "generocat.h"   // Cino: catalogs that declare genre options, for the genre cards
 #include "dados.h"
 #include "tendencia.h"
 #include <strings.h>
@@ -3507,6 +3508,74 @@ static int focoVertical(int dy) {
   return 1;
 }
 
+// ---------------------------------------------------------------- Cino genre cards (nuvioX)
+// A focus step of its own between the hero and row 0, only in the Newflix/Cino home with the hero on:
+// hero DOWN -> genre cards, genre DOWN -> first row, row 0 UP -> genre cards, genre UP -> hero.
+// Drawing lives in home_newflix.inc (nfxGeneros); the keys and the opening live here, with the rest of
+// home's navigation. `en`/`alt` are the values add-ons declare for the genre (Cinemeta-style English);
+// `ar` is the card's Arabic name (Cairo). Other languages read i18n(desc_genero_pt(en)).
+#define CINO_NGEN 6
+static const struct { const char *ar, *en, *alt; } cinoGeneros[CINO_NGEN] = {
+  { "إثارة",     "Thriller", "Suspense" },
+  { "جريمة",     "Crime",    NULL },
+  { "حربي",      "War",      NULL },
+  { "حركة",      "Action",   NULL },
+  { "خيال علمي", "Sci-Fi",   "Science Fiction" },
+  { "دراما",     "Drama",    NULL },
+};
+static int cinoGenFoco;   // 1 = the genre row holds the focus (focoHero is 0 then, foco stays on row 0)
+static int cinoGenCol;    // logical column, 0 at the start edge (right in RTL)
+static int nfxAtiva(void);   // home_newflix.inc, included below
+static int cinoGenerosAtivos(void) {
+  return nfxAtiva() && ajustes_hero_ligado() && cat_n() > 0;
+}
+// Opens the genre in the See All grid, filtered. First choice: a catalog that DECLARES this genre in
+// its manifest (generocat, the same list Search's genre pills browse), movies before series, asking
+// with the add-on's own option text. Fallback: the first catalog row on home, asked with the English
+// genre -- an add-on that does not declare a genre extra may ignore it and answer unfiltered, which
+// is why the declared catalog is preferred. No catalog at all: nothing opens, focus stays put.
+static void cinoGeneroAbrir(void) {
+  const int g = cinoGenCol < 0 ? 0 : cinoGenCol >= CINO_NGEN ? CINO_NGEN - 1 : cinoGenCol;
+  const char *titulo = rtl_ativo() ? cinoGeneros[g].ar : i18n(desc_genero_pt(cinoGeneros[g].en));
+  GencatVista vista = { 0 };
+  for (int a = 0, n = addons_n(); a < n; a++)
+    if (addons_ativo(a)) gencat_vista_addon(&vista, addons_base(a));
+  for (int tipo = 0; tipo < GENCAT_TIPOS; tipo++)
+    for (int i = 0; i < vista.n[tipo]; i++) {
+      const GencatItem *it = &vista.v[tipo][i];
+      int k = gencat_opcao_indice(it, cinoGeneros[g].en);
+      if (k < 0 && cinoGeneros[g].alt) k = gencat_opcao_indice(it, cinoGeneros[g].alt);
+      if (k < 0 || !it->base || !it->base[0]) continue;
+      { char base[NV_ADDON_URL_MAX], id[96], tp[8], valor[128];
+        snprintf(base, sizeof base, "%s", it->base ? it->base : "");
+        snprintf(id, sizeof id, "%s", it->id);
+        snprintf(tp, sizeof tp, "%s", it->tipo);
+        snprintf(valor, sizeof valor, "%s", gencat_opcao(it, k));
+        gencat_vista_soltar(&vista);
+        vertudo_abrir_genero(base, tp, id, titulo, valor); return;
+      }
+    }
+  gencat_vista_soltar(&vista);
+  for (int r = 0; r < nFileiras; r++) {
+    const Fileira *f = &fileiras[r];
+    if (!f->base[0] || !f->catId[0]) continue;
+    if (strcmp(f->catTipo, "movie") && strcmp(f->catTipo, "series")) continue;
+    vertudo_abrir_genero(f->base, f->catTipo, f->catId, titulo, cinoGeneros[g].en);
+    return;
+  }
+}
+static void ponteiroGenero(int col, int b) {
+  (void)b;
+  if (!cinoGenerosAtivos() || col < 0 || col >= CINO_NGEN) return;
+  cinoGenFoco = 1; cinoGenCol = col; focoHero = 0;
+  heroUltTecla = SDL_GetTicks();
+  sairPerguntadoEm = 0;
+}
+static void ponteiroGeneroAbrir(int col, int b) {
+  ponteiroGenero(col, b);
+  if (cinoGenFoco) cinoGeneroAbrir();
+}
+
 static void home_evento_(const SDL_Event *e) {
   if (e->type == SDL_QUIT) { sair = 1; return; }
   if (homevazio_ativo(planoReais())) {
@@ -3587,6 +3656,13 @@ static void home_evento_(const SDL_Event *e) {
         return;
       }
       Uint32 dur = ponteiro_ok_longo() ? NV_HOLD_MS : (okDesde ? SDL_GetTicks() - okDesde : 0);
+      // Cino: OK on a genre card opens that genre (short or long press, same thing).
+      if (cinoGenFoco && cinoGenerosAtivos()) {
+        if (dur < NV_HOLD_MS && !ajustes_animacoes_reduzidas()) { okClique = 1.0f; okCliqueEm = SDL_GetTicks(); okCliqueFil = -3; okCliqueCol = cinoGenCol; }
+        okDesde = 0; okPressionando = 0; okLongDisparado = 0; okHold = 0.0f;
+        cinoGeneroAbrir();
+        return;
+      }
       // THE HIGHLIGHT RESPONDS TO OK BEFORE THE ROWS. A short press opens the title's page; holding opens the poster's menu, as on
       // any card.
       if (focoHero) {
@@ -3691,6 +3767,10 @@ static void home_evento_(const SDL_Event *e) {
     // Casa (2026-12-17): asked on Reddit. Deep inside a row, the first Back goes to the start of the SAME row;
     // only the next one goes to the top. Jumping straight to the highlight lost the place in a long row.
     // Casa (2026-12-29): Newflix, as on Netflix: from anywhere in the page straight to the bar.
+    if (cinoGenFoco && cinoGenerosAtivos()) {   // Cino: Back from the genre cards returns to the hero
+      cinoGenFoco = 0; focoHero = 1; sairPerguntadoEm = 0;
+      return;
+    }
     if (!focoHero && ajustes_home_newflix()) {
       const int primeira = primeiraFileiraNavegavel();
       foco.fileira = primeira >= 0 ? primeira : 0; foco.coluna = foco.colunaLembrada[foco.fileira];
@@ -3738,6 +3818,25 @@ static void home_evento_(const SDL_Event *e) {
   if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) return;
   heroUltTecla = SDL_GetTicks();
   heroTrailerLiberado = 1;   // Casa (2026-12-14): see heroNuvParado
+  // Cino genre cards: sideways walks the six cards (visual arrows, mirrored in RTL), Up returns to
+  // the hero, Down lands on the first navigable row at its remembered column.
+  if (cinoGenFoco && !cinoGenerosAtivos()) cinoGenFoco = 0;   // layout/hero switched under it: rows take the keys again
+  if (cinoGenFoco) {
+    const int passoG = k == SDLK_RIGHT ? rtl_passo(1) : k == SDLK_LEFT ? rtl_passo(0) : 0;
+    if (passoG) {
+      const int nova = cinoGenCol + passoG;
+      if (nova >= 0 && nova < CINO_NGEN) cinoGenCol = nova;
+      return;
+    }
+    if (k == SDLK_UP) { cinoGenFoco = 0; focoHero = 1; return; }
+    if (k == SDLK_DOWN) {
+      const int primeira = primeiraFileiraNavegavel();
+      cinoGenFoco = 0; focoHero = 0;
+      if (primeira >= 0) { foco.fileira = primeira; foco.coluna = foco.colunaLembrada[primeira]; }
+      return;
+    }
+    return;   // no other key falls through to the rows while the genre cards hold the focus
+  }
   // THE HIGHLIGHT IS A STEP ABOVE ROW 0, and not a row of the vector: its arrows are handled here and do not reach focus_mover.
   if (focoHero) {
     // Casa (07/12/2026): with two buttons the arrows walk between them first; past the edge
@@ -3779,6 +3878,7 @@ static void home_evento_(const SDL_Event *e) {
       heroPasso(-1); return;
     }
     if (k == SDLK_DOWN) {
+      if (cinoGenerosAtivos()) { cinoGenFoco = 1; focoHero = 0; return; }   // Cino: genre cards under the hero
       if (foco.fileira < 0 || foco.fileira >= foco.nFileiras ||
           foco.nColunas[foco.fileira] < 1) {
         int primeira = primeiraFileiraNavegavel();
@@ -3842,7 +3942,8 @@ static void home_evento_(const SDL_Event *e) {
   }
   else if (k == SDLK_DOWN)  focoVertical(1);
   else if (k == SDLK_UP && !focoVertical(-1)) {
-    if (ajustes_hero_ligado() && cat_n() > 0) focoHero = 1;
+    if (cinoGenerosAtivos()) cinoGenFoco = 1;   // Cino: genre cards between row 0 and the hero
+    else if (ajustes_hero_ligado() && cat_n() > 0) focoHero = 1;
     else if (ajustes_menu_topo()) pedidoMenu = 1;
   }
 }
@@ -4140,7 +4241,10 @@ static void sincronizarFileiras(void) {
     // else is 2:3 poster.
     // `continueWatchingCardStyle`: "card" and "largo" draw landscape, "poster" uses the same 2:3 as the other rows. It is the
     // preference, not the row's type, that decides the shape.
-    fileiras[destino].tipo = (!strcmp(cf->chave, "continue_watching")
+    // nuvioX: the weekly Top 10 rows are numbered portrait posters, always.
+    if (!strcmp(cf->chave, "top10_series_week") || !strcmp(cf->chave, "top10_movies_week"))
+      fileiras[destino].tipo = FILEIRA_TOP10_NUM;
+    else fileiras[destino].tipo = (!strcmp(cf->chave, "continue_watching")
                               && (ajustes_cw_estilo() != 2 || homeNuv()))   // Casa (2026-12-26): the plain style belongs to the other Homes, where its row is
                            ? FILEIRA_CONTINUE : perfilCatalogo(cf->titulo);
     if (!strcmp(cf->chave, "continue_watching")) {
@@ -5038,7 +5142,7 @@ static void home_atualizar_(float dt, Uint32 agora) {
     // WITH THE HIGHLIGHT IN FOCUS, the art is chosen by it, by the arrow or by the carousel, and not by the card left behind in the rows.
     // Casa (2026-12-17): "Static highlight" (Reddit): the highlight keeps its title while the person walks
     // the rows, and does not rotate either until the focus goes back up to it.
-    if (!focoHero && !ajustes_hero_parado() && foco.fileira >= 0 && foco.fileira < nFileiras) {
+    if (!focoHero && !cinoGenFoco && !ajustes_hero_parado() && foco.fileira >= 0 && foco.fileira < nFileiras) {   // Cino: on the genre cards the hero keeps its carousel title
       int i = fileiraItemIndice(&fileiras[foco.fileira], foco.coluna);
       if (fileiras[foco.fileira].tipo == FILEIRA_CATALOGOS || fileiras[foco.fileira].tipo == FILEIRA_CANAIS)
         i = -1;

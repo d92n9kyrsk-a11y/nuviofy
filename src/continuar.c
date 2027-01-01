@@ -185,7 +185,7 @@ void continuar_desenhar_opera(const CatItem *ci, GfxRect r) {
       gfx_cor(vidro, .5f, .05f, .055f, .065f, .62f);
       gfx_cor((GfxRect){vidro.x + in, vidro.y + in, vidro.w - in * 2, vidro.h - in * 2}, .5f, 1, 1, 1, .18f);
       if (cheio < vidro.h - in * 2) cheio = vidro.h - in * 2;
-      gfx_cor((GfxRect){rtl_ativo() ? vidro.x + vidro.w - in - cheio : vidro.x + in, vidro.y + in, cheio, vidro.h - in * 2}, .5f, .97f, .97f, .98f, .96f);
+      gfx_cor((GfxRect){rtl_ativo() ? vidro.x + vidro.w - in - cheio : vidro.x + in, vidro.y + in, cheio, vidro.h - in * 2}, .5f, 1.0f, .18f, .533f, .96f);   // Cino magenta fill
     }
   }
 }
@@ -279,7 +279,7 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
       float cheio = largura * anim_clamp(prog / 100.f, 0, 1);
       if (cheio < barH) cheio = barH;
       gfx_cor((GfxRect){r.x + pad, barY, largura, barH}, .5f, 1.0f, 1.0f, 1.0f, .30f);
-      gfx_cor((GfxRect){rtl_ativo() ? r.x + r.w - pad - cheio : r.x + pad, barY, cheio, barH}, .5f, 0xE5 / 255.0f, 0x09 / 255.0f, 0x14 / 255.0f, 1.0f);
+      gfx_cor((GfxRect){rtl_ativo() ? r.x + r.w - pad - cheio : r.x + pad, barY, cheio, barH}, .5f, 1.0f, .18f, .533f, 1.0f);   // Cino magenta, was Netflix red #E50914
     }
     return;
   }
@@ -364,7 +364,7 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
     if (preenchido < h) preenchido = h;
     GfxRect barra = {rtl_ativo() ? r.x + r.w - pad - preenchido : r.x + pad,
                      r.y + r.h - NV_CW_BAR_BOTTOM*esc - h, preenchido, h};
-    gfx_cor(barra, .5f, .96f, .965f, .98f, .98f);
+    gfx_cor(barra, .5f, 1.0f, .18f, .533f, .98f);   // Cino magenta progress fill
   }
   }
 }

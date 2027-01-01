@@ -29,6 +29,12 @@ void vertudo_colecao(const ColFolder *folder);
 // Opens with the catalog of a home row.
 void vertudo_abrir(const char *base, const char *tipo, const char *catId,
                    const char *titulo);
+// Cino (nuvioX): same See All, but the catalog is asked with a genre filter
+// (desc_vertudo_filtro, the reader Search's genre pills use; pagination keeps the genre).
+// `genero` is the value as the add-on declares it (e.g. "Thriller"); `titulo` is kept as the
+// screen title instead of the collection's. Empty/NULL genre = vertudo_abrir.
+void vertudo_abrir_genero(const char *base, const char *tipo, const char *catId,
+                          const char *titulo, const char *genero);
 int  vertudo_aberta(void);
 const char *vertudo_perf_tag(void);
 // Perf-only navigation: first collection, then cycle without saving preferences.

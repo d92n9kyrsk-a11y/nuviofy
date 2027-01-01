@@ -653,8 +653,8 @@ void vertudo_colecao(const ColFolder *folder) {
   if(lay==VT_LAY_VITRINE)tabFocus=0;   // no tab bar: focus is born on the rows
 }
 
-void vertudo_abrir(const char *base, const char *tipo, const char *catId,
-                   const char *tit) {
+static void vertudoAbrir(const char *base, const char *tipo, const char *catId,
+                         const char *tit, const char *genero) {
   vitTudo = 0; vitTudoTecla = 0; devolver = pedTitulo = 0;
   menuCobre = 0.0f;   // Casa (2026-12-26): see vertudo_colecao
   vitCancelar();
@@ -673,7 +673,7 @@ void vertudo_abrir(const char *base, const char *tipo, const char *catId,
   if(layEscolha==VT_LAY_VITRINE)layEscolha=VT_LAY_AUTO;   // "Ver tudo" is a single row
   if(collection) {
     for(int i=0;i<collection->nSources;i++)if(!strcmp(collection->sources[i].catId,catId)&&!strcmp(collection->sources[i].type,tipo)){source=tabCursor=i;break;}
-    snprintf(titulo,sizeof titulo,"%s",collection->title);
+    if(!genero||!genero[0])snprintf(titulo,sizeof titulo,"%s",collection->title);   // Cino: a genre screen keeps the genre's name
   }
   snprintf(catalogId,sizeof catalogId,"%s",catId);
   snprintf(tipoPedido,sizeof tipoPedido,"%s",tipo?tipo:"");
@@ -681,7 +681,14 @@ void vertudo_abrir(const char *base, const char *tipo, const char *catId,
   armarOnda();
   // With no folder (the "Ver tudo" of a catalog row) the screen is the usual grid: the choice of display belongs to the collection.
   resolverLayout();
-  desc_vertudo_abrir(base, tipo, catId);
+  if(genero&&genero[0])desc_vertudo_filtro(base, tipo, catId, genero);
+  else desc_vertudo_abrir(base, tipo, catId);
+}
+void vertudo_abrir(const char *base, const char *tipo, const char *catId,
+                   const char *tit) { vertudoAbrir(base, tipo, catId, tit, NULL); }
+void vertudo_abrir_genero(const char *base, const char *tipo, const char *catId,
+                          const char *tit, const char *genero) {
+  vertudoAbrir(base, tipo, catId, tit, genero);
 }
 
 int vertudo_aberta(void) { return aberta; }

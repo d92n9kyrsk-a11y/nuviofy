@@ -12,9 +12,13 @@
 #define NFX_BAIXO     112.0f    // nothing of a page is drawn above this line: it is the bar's
 #define NFX_RAIO       12.0f
 #define NFX_ANEL        4.0f    // the white frame, 3 px off what it is around
-#define NFX_VERMELHO  0.898f, 0.035f, 0.078f   // #E50914, only for progress bars and only in this style
+// Cino (nuvioX): hot pink/magenta accent #FF2E88 replaces the Netflix red everywhere in this
+// style: progress bars (nfxBarra) and the hero TOP 10 badge. NFX_VERMELHO stays as an alias so
+// the other Newflix pages (search, detail, player bar) turn magenta without touching them.
+#define NFX_MAGENTA   1.0f, 0.18f, 0.533f
+#define NFX_VERMELHO  NFX_MAGENTA
 
-// The thin red bar. `h` 6 on the cards.
+// The thin magenta progress bar. `h` 6 on the cards.
 static inline void nfxBarra(float x, float y, float w, float h, float frac, float a) {
   if (frac < 0.0f) frac = 0.0f;
   if (frac > 1.0f) frac = 1.0f;

@@ -140,6 +140,15 @@ static int bibTinta2(void) { return 205; }
 // the tab pills (193 + 55 = 248).
 #define BIB_CLIP_SOBE  28.0f
 
+// Cino palette for this screen: pure-black page, charcoal #2f2f2f cards/pills,
+// white titles and focus ring, gray secondary text, hot-pink/magenta accent
+// #FF2E88 (accent bar, progress fill, FIXADA badge). Selected pills stay
+// white with dark text. Cairo/RTL/grid/focus behaviour are unchanged.
+#define BIB_CINO_R     1.000f   // #FF2E88: 255/255
+#define BIB_CINO_G     0.180f   //          46/255
+#define BIB_CINO_B     0.533f   //         136/255
+#define BIB_CINO_CARD  0.184f   // #2f2f2f: 47/255
+
 // COMPACT SELECTORS (21/09/2026, owner's photo of the Salvos tab in list
 // view: "aumentar o tamanho dos cards, diminuir a largura do botao, usar o
 // espaco para enriquecer com informacoes").
@@ -1571,7 +1580,7 @@ static int pilula(GfxRect r, float raio, float f, int escolhida) {
   ajustes_acento(&ar, &ag, &ab);
   (void)ar; (void)ag; (void)ab;
   if (escolhida) gfx_cor(r, raio, .96f, .96f, .96f, 1.0f - v);
-  else gfx_cor(r, raio, .184f, .184f, .184f, 1.0f - v);   // Netflix #2f2f2f
+  else gfx_cor(r, raio, BIB_CINO_CARD, BIB_CINO_CARD, BIB_CINO_CARD, 1.0f - v);   // Cino charcoal #2f2f2f
   bibFoco(r, raio, v);
   if (v > 0.5f) return foco_comando_tinta();
   return escolhida ? 20 : 245;
@@ -1598,14 +1607,14 @@ static int superficieLinha(GfxRect r, float raio, float f, float a) {
   }
   if (ajustes_foco_acento()) {
     if (ajustes_vidro()) gfx_cor(r, raio, 1, 1, 1, .05f * a);
-    else gfx_cor(r, raio, .122f, .122f, .122f, a);
+    else gfx_cor(r, raio, BIB_CINO_CARD, BIB_CINO_CARD, BIB_CINO_CARD, a);   // Cino #2f2f2f
     gfx_foco_placa(r, raio, v, a);
     return v > .5f ? bibTinta() : 235;
   }
   if (ajustes_vidro()) gfx_cor(r, raio, 1, 1, 1, (.05f + .07f * v) * a);
   else {
-    gfx_cor(r, raio, .122f, .122f, .122f, a);
-    if (v > 0.01f) gfx_cor(r, raio, .20f, .20f, .20f, v * a);
+    gfx_cor(r, raio, BIB_CINO_CARD, BIB_CINO_CARD, BIB_CINO_CARD, a);   // Cino #2f2f2f
+    if (v > 0.01f) gfx_cor(r, raio, .239f, .239f, .239f, v * a);   // focused: #3d3d3d
   }
   return v > 0.5f ? bibTinta() : 235;
 }
@@ -1761,8 +1770,8 @@ static void desenhaModos(void) {
     char num[16];
     TxtLinha l, ln;
     ponteiro_alvo(r.x, r.y, r.w, r.h, ponteiroModo, NULL, a, 0);
-    if (sel) gfx_cor(r, 0.5f, .96f, .96f, .96f, 1.0f - v);   // Netflix selected tab: white pill
-    else gfx_cor(r, 0.5f, .184f, .184f, .184f, 1.0f - v);    // #2f2f2f
+    if (sel) gfx_cor(r, 0.5f, .96f, .96f, .96f, 1.0f - v);   // Cino selected tab: white pill, dark text (unchanged)
+    else gfx_cor(r, 0.5f, BIB_CINO_CARD, BIB_CINO_CARD, BIB_CINO_CARD, 1.0f - v);    // #2f2f2f
     // THE FOCUS IS INDEPENDENT OF THE CHOICE: the tab with the focus lights up even when it is not the chosen
     // one (the arrow only moves the focus; OK chooses).
     bibFoco(r, 0.5f, v);
@@ -1856,7 +1865,7 @@ static void desenhaPicker(int p, float f) {
   float v = anim_clamp(f, 0.0f, 1.0f);
   ponteiro_alvo(r.x, r.y, r.w, r.h, ponteiroPicker, NULL, p, 0);
   // Rest uses the shared frosted sheet; solid mode keeps #15161a.
-  gfx_cor(r, 0.5f, .184f, .184f, .184f, 1.0f - v);   // Netflix filter pill #2f2f2f
+  gfx_cor(r, 0.5f, BIB_CINO_CARD, BIB_CINO_CARD, BIB_CINO_CARD, 1.0f - v);   // Cino filter pill #2f2f2f
   bibFoco(r, 0.5f, v);
   { int valor = v > 0.5f ? foco_comando_tinta() : 245;
     int rotulo = v > 0.5f ? foco_comando_tinta2() : BIB_TV_OU(140, 117);
@@ -1978,7 +1987,7 @@ static void desenhaVazio(void) {
     TxtLinha t2 = txt_linha_corta(BIB_TV_OU(TXT_R_CORPO, TXT_CALLOUT), l2, 150, 153, 162, 255, bibW());
     float cx = bibX() + bibW() * 0.5f;
     float y = gradeY() + 190.0f;
-    gfx_cor((GfxRect){cx - 56.0f, y - 124.0f, 112.0f, 112.0f}, 0.5f, .184f, .184f, .184f, 1.0f);
+    gfx_cor((GfxRect){cx - 56.0f, y - 124.0f, 112.0f, 112.0f}, 0.5f, BIB_CINO_CARD, BIB_CINO_CARD, BIB_CINO_CARD, 1.0f);
     gfx_icone((GfxRect){cx - 32.0f, y - 100.0f, 64.0f, 64.0f},
                "menu_library", 0.70f, 0.70f, 0.72f, 1.0f);
     txt_desenhar_alpha(t1, cx - t1.w * 0.5f, y, 0.96f);
@@ -2027,7 +2036,7 @@ static void desenhaCartaz(const CatItem *ci, GfxRect base, float f, float a,
       gfx_cor(card, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G,
               NV_COR_ESQUELETO_B, a);
   }
-  if (f > 0.01f)   // Netflix focus: crisp white ring around the scaled poster
+  if (f > 0.01f)   // Cino focus: crisp white ring around the scaled poster (unchanged)
     gfx_anel(card, raio, 4.0f, 1.0f, 1.0f, 1.0f, f * a);
   // Watched badge: the one from the Home (badges_selo_visto), on the poster ALREADY SCALED, so it follows the focus of
   // 1.08. A local save outside the catalog arrives as a temporary CatItem with imdb/type: the history answers the same.
@@ -2280,13 +2289,13 @@ static void desenhaLinhaTitulo(const CatItem *ci, float y, float f, float a, Uin
                       BIB_COL_PROG_W, BIB_COL_PROG_H };   // xProgDir is its right edge both ways
     GfxRect ativo = calha;
     float raioB = raioPx(BIB_COL_PROG_H * 0.5f, calha.w, calha.h);
-    float c = (float)cor / 255.0f;
     float t = (cor > 128) ? 0.26f : 0.62f;   // linha escura: trilho mais claro
     ativo.w = calha.w * (float)ci->progresso / 100.0f;
     if (ativo.w < BIB_COL_PROG_H) ativo.w = BIB_COL_PROG_H;
     if (rtl_ativo()) ativo.x = calha.x + calha.w - ativo.w;
     gfx_cor(calha, raioB, t, t, t * 1.04f, a * 0.9f);
-    gfx_cor(ativo, raioPx(BIB_COL_PROG_H * 0.5f, ativo.w, ativo.h), c, c, c, a);
+    gfx_cor(ativo, raioPx(BIB_COL_PROG_H * 0.5f, ativo.w, ativo.h),
+            BIB_CINO_R, BIB_CINO_G, BIB_CINO_B, a);   // Cino magenta progress
   }
 
   desenhaNota(ci, xNotaDir, yc, cor, f, a);
@@ -2375,7 +2384,7 @@ static void desenhaCartaoLista(const LstLista *l, GfxRect r, float f, float a) {
   subtituloLista(l, sub, sizeof sub);
   if (telefoneui_ativo()) {
     int fixada = lst_fixada(l);
-    TxtLinha fx = fixada ? txt_linha_corta(TXT_CAPTION2, i18n("FIXADA"), cor, cor, cor, 255, larg * .45f)
+    TxtLinha fx = fixada ? txt_linha_corta(TXT_CAPTION2, i18n("FIXADA"), 255, 46, 136, 255, larg * .45f)   /* Cino #FF2E88 */
                         : (TxtLinha){0};
     TxtLinha medida = txt_linha(TXT_CAPTION2, sub, sr, sg, sb, 255);
     float rodapeH = fmaxf(medida.h, fx.h), rodapeY = r.y + r.h - BIB_LC_PAD - rodapeH;
@@ -2404,7 +2413,7 @@ static void desenhaCartaoLista(const LstLista *l, GfxRect r, float f, float a) {
   // so the three never overlap. In the Fixadas tab every card is pinned, so the word is left out there.
   { int fixada = lst_fixada(l) && !gradeMista();
     TxtLinha ref = txt_linha(TXT_R_APOIO, "Hg", sr, sg, sb, 255);
-    TxtLinha fx = fixada ? txt_linha_corta(TXT_R_APOIO, i18n("FIXADA"), cor, cor, cor, 255, larg * 0.45f)
+    TxtLinha fx = fixada ? txt_linha_corta(TXT_R_APOIO, i18n("FIXADA"), 255, 46, 136, 255, larg * 0.45f)   /* Cino #FF2E88 */
                          : (TxtLinha){0};
     float yBase = r.y + r.h - BIB_LC_PAD - (float)ref.h;
     float x = r.x + BIB_LC_PAD, dir = r.x + r.w - BIB_LC_PAD, wMarca;
@@ -2457,7 +2466,7 @@ static void desenhaLinhaLista(const LstLista *l, float y, float f, float a) {
   { TxtLinha s2 = txt_linha_corta(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), sub, sr, sg, sb, 255, BIB_TV_OU(520.0f, 340.0f));
     float xDir = r.x + bibW() - 24.0f;
     if (telefoneui_ativo() && lst_fixada(l)) {
-      TxtLinha fx = txt_linha_corta(TXT_CAPTION2, i18n("FIXADA"), cor, cor, cor, 255, (xDir - tx) * .25f);
+      TxtLinha fx = txt_linha_corta(TXT_CAPTION2, i18n("FIXADA"), 255, 46, 136, 255, (xDir - tx) * .25f)   /* Cino #FF2E88 */;
       float fxX = xDir - s2.w - 24 - fx.w;
       TxtLinha t = txt_linha_corta_crua(TXT_CALLOUT, lst_nome(l), cor, cor, cor, 255, fxX - 24 - tx);
       txt_desenhar_alpha(t, tx, y + (BIB_LL_H - t.h) * .5f, a);
@@ -2468,7 +2477,7 @@ static void desenhaLinhaLista(const LstLista *l, float y, float f, float a) {
     // Casa (2026-12-22): the word FIXADA is measured BEFORE the title, which gives way to it; they used to overlap on a
     // long name.
     int fixada = lst_fixada(l);
-    TxtLinha fx = fixada ? txt_linha(TXT_R_APOIO, i18n("FIXADA"), cor, cor, cor, 255) : (TxtLinha){0};
+    TxtLinha fx = fixada ? txt_linha(TXT_R_APOIO, i18n("FIXADA"), 255, 46, 136, 255)   /* Cino #FF2E88 */ : (TxtLinha){0};
     TxtLinha t = txt_linha_corta_crua(TXT_R_CORPO, lst_nome(l), cor, cor, cor, 255,
                                  xDir - (float)s2.w - 60.0f - (fixada ? (float)fx.w + 32.0f : 0.0f) - tx - marcaW);
     if (rtl_ativo()) {
@@ -2523,9 +2532,9 @@ static void desenhaCabecalho(void) {
       txt_desenhar(t, rtl_ativo() ? hdrDir() - (float)t.w : hdrX(), BIB_TOPO);
     } }
 
-  // Netflix accent: short red bar at the start edge, under the title block.
+  // Cino accent: short magenta bar at the start edge, under the title block.
   gfx_cor((GfxRect){ rtl_ativo() ? hdrDir() - 64.0f : hdrX(), BIB_TOPO - 14.0f, 64.0f, 5.0f },
-          0.5f, .898f, .035f, .078f, 1.0f);   // #e50914
+          0.5f, BIB_CINO_R, BIB_CINO_G, BIB_CINO_B, 1.0f);   // #FF2E88
   // Origin badge, aligned to the right of the usable area. Spaced on purpose: on the web it has letter-spacing 4 and reads as a label,
   // not as a word.
   //
@@ -2706,8 +2715,8 @@ static void biblioteca_desenhar_(Uint32 agora) {
   // Same adjustment, same discipline as the home: the light rim of GFX_CARD is turned on here and RETURNED at the end, because the
   // variable is global and the other screens draw cards too.
   gfx_borda_foco_atual = ajustes_borda_foco() ? 1.0f : 0.0f;
-  // Netflix My List page: flat #141414 over whatever theme background was cleared.
-  gfx_cor((GfxRect){ 0.0f, 0.0f, NV_TELA_W, NV_TELA_H }, 0.0f, .078f, .078f, .078f, 1.0f);
+  // Cino library page: flat pure black #000 over whatever theme background was cleared.
+  gfx_cor((GfxRect){ 0.0f, 0.0f, NV_TELA_W, NV_TELA_H }, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
   // The screen has already been cleared with the background color by glClearColor/glClear in main.c before app_desenhar. Painting over
   // it would be a full-screen layer thrown away per frame, and the dominant cost on this GPU is fill rate (gfx.c records that TWO
   // full-screen layers dropped the Mali-G71 to ~40 fps).

@@ -5168,6 +5168,51 @@ static int scoutCopiar(CatItem *dst, int max);
 static void emBreveLargar(void);
 static int emBreveEsperando(void);
 static int emBreveCopiar(CatItem *dst, int max);
+// nuvioX: Top 10 series/movies of the week (top10semana.inc, included at the end of this file).
+#define TOP10S_MAX 10
+static void top10SemanaLargar(void);
+static int top10SemanaEsperando(void);
+static int top10SemanaCopiar(const char *tipo, CatItem *dst, int max);
+// Fallback without a TMDB key (or before its first answer): the catalogs' own
+// trending/popular rows, in their order, one title once, 10 of the kind.
+// Returns how many were copied into dst.
+static int top10Fallback(const CatItem *lote, const CatFileira *fils, int nFils,
+                         const char *tipo, CatItem *dst, int max) {
+  static const char *const sinais[] = { "trending", "popular", "em alta", "top 10", "top10",
+                                        "mais vist", "most watched", "tend\xc3\xaancia", "ranking" };
+  int n = 0, passe;
+  for (passe = 0; passe < 2 && n < max; passe++) {
+    int r, c, k;
+    for (r = 0; r < nFils && n < max; r++) {
+      const CatFileira *f = &fils[r];
+      int sinal = 0;
+      if (!f->base[0] || !strcmp(f->chave, "continue_watching")) continue;
+      for (k = 0; k < (int)(sizeof sinais / sizeof *sinais); k++) {
+        const char *t = f->titulo;
+        size_t m = strlen(sinais[k]);
+        for (; *t && !sinal; t++) {
+          size_t j;
+          for (j = 0; j < m && t[j] && tolower((unsigned char)t[j]) == (unsigned char)sinais[k][j]; j++) {}
+          if (j == m) sinal = 1;
+        }
+        if (sinal) break;
+      }
+      if ((passe == 0) != sinal) continue;
+      for (c = 0; c < f->n && n < max; c++) {
+        const CatItem *it = &lote[f->ini + c];
+        int ja = 0;
+        if (strcmp(it->tipo, tipo) || strncmp(it->imdb, "tt", 2)) continue;
+        for (k = 0; k < n; k++) if (!strcmp(dst[k].imdb, it->imdb)) ja = 1;
+        if (ja) continue;
+        dst[n] = *it;
+        dst[n].ranking = n + 1;
+        dst[n].progresso = 0; dst[n].temporada = 0; dst[n].episodio = 0;
+        n++;
+      }
+    }
+  }
+  return n;
+}
 static int emBrevePosicao(const CatFileira *f, int n) {
   int i, cat = 0;
   for (i = 0; i < n; i++) {
@@ -5266,6 +5311,7 @@ static void *montar(void *u) {
   social = socialLargar();
   scoutLargar();
   emBreveLargar();   // Casa (2026-12-15): in parallel with the catalogs, so it is usually ready when they are
+  top10SemanaLargar();   // nuvioX: weekly Top 10, same idea (7-day cache)
   // THE MANIFESTS START ARRIVING NOW, not six seconds from now. See the header of maniLargar: they do not depend
   // on Trakt, and they were the 7 s block right after it.
   versaoLargada = addons_versao();
@@ -6075,6 +6121,48 @@ static void *montar(void *u) {
         fe->ini = n; fe->n = nEb;
         n += nEb; nFilsLote++;
       }
+    }
+  }
+  // nuvioX: "Top 10 series/movies of the week" (top10semana.inc). TMDB
+  // /trending/<kind>/week when a key is configured, cached 7 days; without
+  // one, the catalogs' own trending/popular order (top10Fallback). Fixed
+  // rows (empty base): no slot of the catalog limit. Placed after Continue
+  // Watching and the first catalog row, series first; the person's own
+  // order (Settings > rows, fil_unir in home.c) still wins. The first list
+  // ever may still be on the network: it waits 3 s at most.
+  {
+    static const struct { const char *chave, *titulo, *tipo; } T10[2] = {
+      { DESC_TOP10_SERIES_CHAVE, "Top 10 s\xc3\xa9ries da semana", "series" },
+      { DESC_TOP10_FILMES_CHAVE, "Top 10 filmes da semana", "movie" },
+    };
+    Uint32 desde = SDL_GetTicks();
+    int pos = 0, cat = 0, ti;
+    while (top10SemanaEsperando() && SDL_GetTicks() - desde < 3000) {
+      if (CONDENADA("waiting for weekly top 10")) goto condenada;
+      SDL_Delay(20);
+    }
+    while (pos < nFilsLote && cat < 1) {
+      if (filsLote[pos].base[0]) cat++;
+      pos++;
+    }
+    for (ti = 0; ti < 2; ti++) {
+      int nT = 0;
+      CatFileira *fe;
+      if (fil_oculta(T10[ti].chave)) continue;
+      if (nFilsLote >= CAT_FIL_MAX - (nContinuar ? 0 : 1)) break;
+      GARANTE(TOP10S_MAX);
+      nT = TOP10S_MAX <= cap - n ? top10SemanaCopiar(T10[ti].tipo, lote + n, TOP10S_MAX) : 0;
+      if (nT < 1 && TOP10S_MAX <= cap - n)
+        nT = top10Fallback(lote, filsLote, nFilsLote, T10[ti].tipo, lote + n, TOP10S_MAX);
+      if (nT < 1) continue;
+      memmove(filsLote + pos + 1, filsLote + pos, sizeof(CatFileira) * (size_t)(nFilsLote - pos));
+      fe = &filsLote[pos];
+      memset(fe, 0, sizeof *fe);
+      snprintf(fe->chave, sizeof fe->chave, "%s", T10[ti].chave);
+      snprintf(fe->titulo, sizeof fe->titulo, "%s", T10[ti].titulo);
+      snprintf(fe->tipo, sizeof fe->tipo, "%s", T10[ti].tipo);
+      fe->ini = n; fe->n = nT;
+      n += nT; nFilsLote++; pos++;
     }
   }
   // PERSONAL SERVER ROWS (jellyfin.h). Copied from the module's snapshot, no
@@ -11639,3 +11727,4 @@ void desc_abrir_sessao(void) {
 
 #include "scout.inc"
 #include "embreve.inc"   // Casa (2026-12-15): upcoming movies row
+#include "top10semana.inc"   // nuvioX: weekly Top 10 rows

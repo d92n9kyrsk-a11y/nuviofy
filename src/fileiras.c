@@ -136,7 +136,10 @@ int fil_origem_de(const char *chave) {
       !strcmp(chave, "live_channels") ||
       // Casa (2026-12-15): "Filmes em breve" (DESC_EM_BREVE_CHAVE, embreve.inc) is built by the app from TMDB, not an
       // addon catalog: it must not take a slot of the catalog limit, queue or quota, which only count network catalogs.
-      !strcmp(chave, "upcoming_movies")) return FIL_ORIGEM_APP;
+      !strcmp(chave, "upcoming_movies") ||
+      // nuvioX: weekly Top 10 rows, built by the app from TMDB trending.
+      !strcmp(chave, "top10_series_week") ||
+      !strcmp(chave, "top10_movies_week")) return FIL_ORIGEM_APP;
   if (!strncmp(chave, "collection_", 11)) return FIL_ORIGEM_COLECAO;
   return FIL_ORIGEM_CATALOGO;
 }
