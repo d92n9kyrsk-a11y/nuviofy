@@ -94,9 +94,21 @@ target_compile_definitions(SDL2_image PRIVATE
 target_link_libraries(SDL2_image PRIVATE SDL2::SDL2 webpdemux webp)
 target_compile_options(SDL2_image PRIVATE -w)
 
-# ---- SDL2_ttf: freetype embutido, sem harfbuzz ----
+# ---- SDL2_ttf: freetype embutido; harfbuzz embutido quando o tarball o traz ----
+# Modern Arabic fonts (Cairo/Almohanad/Thmanyah) join only through GSUB and
+# have no presentation forms, so without HarfBuzz the UI falls back to the
+# bundled Noto (src/text.c fonteDe). The vendored harfbuzz in the SDL2_ttf
+# release tarball shapes them; NV_TTF_HARFBUZZ tells text.c it may keep such
+# a font and hand it logical-order text. If a future tarball drops the
+# vendored copy, build as before instead of failing.
 set(SDL2TTF_VENDORED ON CACHE BOOL "" FORCE)
-set(SDL2TTF_HARFBUZZ OFF CACHE BOOL "" FORCE)
+if(EXISTS "${TTF_DIR}/external/harfbuzz/CMakeLists.txt")
+  set(SDL2TTF_HARFBUZZ ON CACHE BOOL "" FORCE)
+  set(NV_TTF_HARFBUZZ 1)
+else()
+  set(SDL2TTF_HARFBUZZ OFF CACHE BOOL "" FORCE)
+  set(NV_TTF_HARFBUZZ 0)
+endif()
 set(SDL2TTF_INSTALL OFF CACHE BOOL "" FORCE)
 set(SDL2TTF_SAMPLES OFF CACHE BOOL "" FORCE)
 # Com BUILD_SHARED_LIBS=OFF o SDL_ttf procura SDL2::SDL2-static; aqui o SDL e
@@ -117,7 +129,7 @@ add_library(main SHARED ${NUVIO_SRC})
 target_compile_definitions(main PRIVATE NV_NUVIOFY=1 $<$<NOT:$<CONFIG:Debug>>:NV_AUTO_UPDATE>)
 
 target_include_directories(main PRIVATE "${NUVIO_RAIZ}/src" "${CMAKE_BINARY_DIR}/inc")
-target_compile_definitions(main PRIVATE NV_ANDROID NV_TOUCH_UI)
+target_compile_definitions(main PRIVATE NV_ANDROID NV_TOUCH_UI NV_TTF_HARFBUZZ=${NV_TTF_HARFBUZZ})
 option(NV_APK_LITE "Build Lite APK updater identity" OFF)
 if(NV_APK_LITE)
   target_compile_definitions(main PRIVATE NV_APK_LITE)
