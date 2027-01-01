@@ -43,15 +43,20 @@ static HcArteEst *hcArteEst(const char *arte) {
 // Where the picture sits in the card `v` (layout px).
 static GfxRect hcRetImg(GfxRect v) {
   const float w = hcMix(fminf(ANC(hcMix(1010.0f, 1130.0f, hcVal.nu)), v.w), v.w, hcVal.cv);
-  return (GfxRect){ v.x + v.w - w, v.y, w, v.h };
+  // RTL: the picture hangs on the left edge, the words on the right.
+  return (GfxRect){ rtl_ativo() ? v.x : v.x + v.w - w, v.y, w, v.h };
 }
 static float hcRaio(void) { return ANC(HC_RAIO) * (hcTela() ? 1.0f - hcVal.cv : 1.0f); }
 
 // The veil that joins picture and colour, on the left 44% of the picture: 65% of the colour at 16% of its width, none past 44%.
 static void hcVeu(GfxRect v, GfxRect im, const float rgb[3], float a) {
-  const float op = (1.0f - powf(hcVal.cv, 25.0f)) * anim_clamp((im.x - v.x) / ANC(36.0f), 0.0f, 1.0f) * a;
-  if (op > 0.004f)
-    gfx_rect((GfxRect){ im.x - 1.0f, v.y, im.w * 0.44f + 1.0f, v.h }, 0, GFX_VEU_CSS, 0.0f, 2.0f, 1.0f, 0.0f, rgb[0], rgb[1], rgb[2], op);
+  const int rtl = rtl_ativo();
+  const float folga = rtl ? (v.x + v.w) - (im.x + im.w) : im.x - v.x;
+  const float op = (1.0f - powf(hcVal.cv, 25.0f)) * anim_clamp(folga / ANC(36.0f), 0.0f, 1.0f) * a;
+  if (op > 0.004f)   // borda 2 = full at the left, 3 = full at the right (gfx.h)
+    gfx_rect(rtl ? (GfxRect){ im.x + im.w * 0.56f, v.y, im.w * 0.44f + 1.0f, v.h }
+                 : (GfxRect){ im.x - 1.0f, v.y, im.w * 0.44f + 1.0f, v.h },
+             0, GFX_VEU_CSS, 0.0f, rtl ? 3.0f : 2.0f, 1.0f, 0.0f, rgb[0], rgb[1], rgb[2], op);
 }
 
 // Colour, picture and veil. `dentro` = the caller has opened the card's rounded frame, so the corners are not drawn here.
@@ -78,7 +83,7 @@ static void hcArte(GfxRect v, const CatItem *item, const char *arte, int poster,
     if (ap <= 0.05f) ap = 2.0f / 3.0f;
     w = fminf(h * ap, im.w);
     gfx_tex_aspect_atual = ap;
-    gfx_rect((GfxRect){ v.x + v.w - w, v.y, w, h }, t, GFX_VITRINE, 0.0f, 0.5f, 0.0f, raio / h, 0.0f, 0, 0, a * aT);
+    gfx_rect((GfxRect){ rtl_ativo() ? v.x : v.x + v.w - w, v.y, w, h }, t, GFX_VITRINE, 0.0f, 0.5f, 0.0f, raio / h, 0.0f, 0, 0, a * aT);
     gfx_tex_aspect_atual = 0.0f;
     return;
   }
@@ -96,7 +101,11 @@ static float hcY(GfxRect v, float baixa, float capa) {
   return v.y + ANC(hcMix(baixa, capa + (hcTela() ? HC_PE_ESS : 0.0f), hcVal.cv));
 }
 static float hcBotoesY(void) { return hcTela() ? 654.0f : 644.0f; }
-static float hcX(GfxRect v) { return v.x + ANC(hcTela() ? hcMix(HC_PAD, 96.0f, hcVal.cv) : HC_PAD); }
+// The words' start edge: left in LTR, right in RTL.
+static float hcX(GfxRect v) {
+  const float pad = ANC(hcTela() ? hcMix(HC_PAD, 96.0f, hcVal.cv) : HC_PAD);
+  return rtl_ativo() ? v.x + v.w - pad : v.x + pad;
+}
 
 // The facts: [thumb 68%] · [when, or S1 E5 and its name] · year · genre · length. Whole parts leave from the end when they do not fit.
 static void hcDadosPartes(const CatItem *ci, char *dst, size_t n) {
@@ -136,9 +145,12 @@ static void hcDadosPartes(const CatItem *ci, char *dst, size_t n) {
     o += (size_t)k;
   }
 }
+// x is the start edge (left in LTR, right in RTL): the sequence
+// [thumb pct] . facts [age badge] runs in the reading direction.
 static void hcDadosDesenha(const HcCopia *c, float x, float y, float larg, float a) {
   char lin[420];
   float x0 = x, sW = 0.0f;
+  const float dir = (float)rtl_sinal();
   if (a <= 0.004f) return;
   snprintf(lin, sizeof lin, "%s", c->dados ? c->dados : "");
   if (c->pct > 0 || c->pctEspera) {
@@ -150,20 +162,20 @@ static void hcDadosDesenha(const HcCopia *c, float x, float y, float larg, float
     sW = ic + vao + (float)txt_largura(TXT_R_CORPO_B, c->pct >= 100 ? "100%" : "88%");
     if (c->pct > 0) {
       l = txt_linha(TXT_R_CORPO_B, pct, 46, 208, 122, 255);
-      gfx_icone((GfxRect){ x, y + ((float)l.h - ic) * 0.5f, ic, ic }, "pl_thumbs-up", NV_R_VERDE, a);
-      txt_desenhar_alpha(l, x + ic + vao, y, a);
+      gfx_icone((GfxRect){ dir > 0 ? x : x - ic, y + ((float)l.h - ic) * 0.5f, ic, ic }, "pl_thumbs-up", NV_R_VERDE, a);
+      txt_desenhar_alpha(l, dir > 0 ? x + ic + vao : x - ic - vao - (float)l.w, y, a);
     }
-    x += sW;
+    x += dir * sW;
     if (lin[0]) {
       // A line drops the spaces at its ends, so the gap around the dot is given here.
       l = txt_linha(TXT_R_CORPO, "\xc2\xb7", 235, 235, 238, 255);
-      txt_desenhar_alpha(l, x + ANC(14.0f), y, a);
-      x += (float)l.w + ANC(28.0f);
+      txt_desenhar_alpha(l, dir > 0 ? x + ANC(14.0f) : x - ANC(14.0f) - (float)l.w, y, a);
+      x += dir * ((float)l.w + ANC(28.0f));
     }
   }
   if (c->selo) larg -= badge_largura(c->selo) + ANC(16.0f);
   if (lin[0]) {
-    const float cabe = larg - (x - x0);
+    const float cabe = larg - fabsf(x - x0);
     char *u;
     while ((float)txt_largura(TXT_R_CORPO, lin) > cabe) {
       char *f = NULL;
@@ -172,15 +184,19 @@ static void hcDadosDesenha(const HcCopia *c, float x, float y, float larg, float
       *f = 0;
     }
     { TxtLinha l = txt_linha_corta(TXT_R_CORPO, lin, 235, 235, 238, 255, cabe);
-      txt_desenhar_alpha(l, x, y, a);
-      x += (float)l.w;
-      if (c->selo) (void)badge_desenhar(x + ANC(16.0f), y + ((float)l.h - BADGE_H) * 0.5f, c->selo, BADGE_NEUTRO, a); }
-  } else if (c->selo) (void)badge_desenhar(x + (x > x0 ? ANC(16.0f) : 0.0f), y + ANC(4.0f), c->selo, BADGE_NEUTRO, a);
+      txt_desenhar_alpha(l, dir > 0 ? x : x - (float)l.w, y, a);
+      x += dir * (float)l.w;
+      if (c->selo) (void)badge_desenhar(dir > 0 ? x + ANC(16.0f) : x - ANC(16.0f) - badge_largura(c->selo),
+                                        y + ((float)l.h - BADGE_H) * 0.5f, c->selo, BADGE_NEUTRO, a); }
+  } else if (c->selo) (void)badge_desenhar(x + dir * (fabsf(x - x0) > 0.0f ? ANC(16.0f) : 0.0f)
+                                            - (dir < 0 ? badge_largura(c->selo) : 0.0f), y + ANC(4.0f), c->selo, BADGE_NEUTRO, a);
 }
 
 // Everything written on the card `v`. aTit is the light of the logo, aCopia of the rest; cin 1 = cinema, the trailer alone with the logo.
 static void hcTexto(GfxRect v, const HcCopia *c, float aTit, float aCopia, float cin) {
-  const float cv = hcVal.cv, nu = hcVal.nu, x = hcX(v), larg = fminf(ANC(790.0f), v.w - 2.0f * (x - v.x));
+  const float cv = hcVal.cv, nu = hcVal.nu, x = hcX(v);
+  const float padX = rtl_ativo() ? (v.x + v.w) - x : x - v.x;
+  const float larg = fminf(ANC(790.0f), v.w - 2.0f * padX);
   // With the plot switched off the lines come down to the middle; a text that is there all the same (a director's "known for",
   // the friends line) keeps its place.
   const int temTrama = ajustes_hero_sinopse() || (c->trama && c->trama[0]);
@@ -189,7 +205,8 @@ static void hcTexto(GfxRect v, const HcCopia *c, float aTit, float aCopia, float
   const float altC = 170.0f * e;
   GfxRect b = { x, hcY(v, hcMix(34.0f, 78.0f, nu), 304.0f + 170.0f - altC) + semTrama * (1.0f - nu),
                 ANC(hcMix(hcMix(480.0f, 720.0f, nu), 460.0f, cv) * e), ANC(hcMix(hcMix(120.0f, 190.0f, nu), altC, cv)) };
-  b.w = fminf(b.w, hcMix(larg, v.w - 2.0f * (x - v.x), cv));   // in the low card never past the text's column: the faces start there
+  b.w = fminf(b.w, hcMix(larg, v.w - 2.0f * padX, cv));   // in the low card never past the text's column: the faces start there
+  if (rtl_ativo()) b.x = x - b.w;
   b.y += cin * ANC(hcMix(120.0f, 242.0f, cv));
   if (aTit > 0.004f) {
     const float ap = c->tlogo ? tex_aspecto(c->logo) : 0.0f;
@@ -199,7 +216,7 @@ static void hcTexto(GfxRect v, const HcCopia *c, float aTit, float aCopia, float
     if (c->ci) logotitulo_passo(c->ci, c->logo, heroLogoMaxW(layoutHome(), 1), c->tlogo && ap > 0.05f, &pNome, &pLogo);
     if (c->titulo && c->titulo[0] && pNome > 0.004f && (c->ci || (c->nome && !(c->tlogo && ap > 0.05f)))) {
       const float ld = ANC(62.0f), h = txt_bloco_corta_crua(TXT_R_PAGINA, c->titulo, 255, 255, 255, -1, 0, larg, ld, 0.0f, 2);
-      txt_bloco_corta_crua(TXT_R_PAGINA, c->titulo, 255, 255, 255, x, b.y + (b.h - h) * hcMix(0.5f, 1.0f, cv), larg, ld,
+      txt_bloco_corta_crua(TXT_R_PAGINA, c->titulo, 255, 255, 255, rtl_ativo() ? x - larg : x, b.y + (b.h - h) * hcMix(0.5f, 1.0f, cv), larg, ld,
                       aTit * pNome * (ajustes_esconder_logo_trailer() ? 1.0f - cin : 1.0f), 2);
     }
     if (c->tlogo && ap > 0.05f) {
@@ -207,7 +224,7 @@ static void hcTexto(GfxRect v, const HcCopia *c, float aTit, float aCopia, float
       if (w > b.w) { w = b.w; h = w / ap; }
       gfx_tex_aspect_atual = 0.0f;
       // On the cover a wide logo rests on the facts; in the low card it stands in the middle of its box, as drawn.
-      gfx_rect((GfxRect){ b.x, b.y + (b.h - h) * hcMix(0.5f, 1.0f, cv), w, h }, c->tlogo, tex_marca_escura(c->logo) ? GFX_MARCA : GFX_TEXTO,
+      gfx_rect((GfxRect){ rtl_ativo() ? b.x + b.w - w : b.x, b.y + (b.h - h) * hcMix(0.5f, 1.0f, cv), w, h }, c->tlogo, tex_marca_escura(c->logo) ? GFX_MARCA : GFX_TEXTO,
                0, 0, 0, 0.0f, 1, 1, 1, aTit * pLogo * (ajustes_esconder_logo_trailer() ? 1.0f - cin : 1.0f));
     }
   }
@@ -215,7 +232,7 @@ static void hcTexto(GfxRect v, const HcCopia *c, float aTit, float aCopia, float
   if (aCopia <= 0.004f) return;
   hcDadosDesenha(c, x, hcY(v, 176.0f, 500.0f) + semTrama, larg, aCopia);
   if (c->trama && c->trama[0])
-    txt_bloco_corta(TXT_R_CORPO, c->trama, 255, 255, 255, x, hcY(v, 224.0f, 548.0f), larg, ANC(40.0f), 0.88f * aCopia * (c->ci ? c->luzTrama : 1.0f), 2);
+    txt_bloco_corta(TXT_R_CORPO, c->trama, 255, 255, 255, rtl_ativo() ? x - larg : x, hcY(v, 224.0f, 548.0f), larg, ANC(40.0f), 0.88f * aCopia * (c->ci ? c->luzTrama : 1.0f), 2);
 }
 
 // While the next episode of a finished one is unknown the facts wait, then come in: "S1 E5" never flips to "S1 E6". `quem`: 0 the
@@ -358,8 +375,8 @@ static int hcOutro(float saida) {
       if (hcPastaArte(p)[0]) corviva_definir(hcPastaArte(p), CORVIVA_HOME);
       if (colOff == 0.0f) { hcPasta(r, col_folder(colSel), 0, a, aT); return 1; }
       gfx_moldura_abrir(r, hcRaio());
-      if (colAnt >= 0) { GfxRect v = r; v.x += d - (float)colPasso * (r.w + ANC(HC_GAP)); hcPasta(v, col_folder(colAnt), 1, a, aT); }
-      { GfxRect v = r; v.x += d; hcPasta(v, col_folder(colSel), 1, a, aT); }
+      if (colAnt >= 0) { GfxRect v = r; v.x += homeDir() * (d - (float)colPasso * (r.w + ANC(HC_GAP))); hcPasta(v, col_folder(colAnt), 1, a, aT); }
+      { GfxRect v = r; v.x += homeDir() * d; hcPasta(v, col_folder(colSel), 1, a, aT); }
       gfx_moldura_fechar();
       return 1;
     }
@@ -394,8 +411,13 @@ static void hcTrailer(GfxRect r, const float rgb[3], float aTrailer) {
     // Italian trailers carry the AGCOM pictograms on their lower left, right under the words: that side stays nearly opaque.
     const float a = 0.97f * aTrailer * cv, w = r.w * 0.30f;
     gfx_moldura_abrir(r, hcRaio());
-    gfx_cor((GfxRect){ r.x, r.y, w, r.h }, 0.0f, rgb[0], rgb[1], rgb[2], a);
-    gfx_rect((GfxRect){ r.x + w, r.y, r.w * 0.32f, r.h }, 0, GFX_VEU_CSS, 0.0f, 2.0f, 1.0f, 0.0f, rgb[0], rgb[1], rgb[2], a);
+    if (rtl_ativo()) {
+      gfx_cor((GfxRect){ r.x + r.w - w, r.y, w, r.h }, 0.0f, rgb[0], rgb[1], rgb[2], a);
+      gfx_rect((GfxRect){ r.x + r.w - w - r.w * 0.32f, r.y, r.w * 0.32f, r.h }, 0, GFX_VEU_CSS, 0.0f, 3.0f, 1.0f, 0.0f, rgb[0], rgb[1], rgb[2], a);
+    } else {
+      gfx_cor((GfxRect){ r.x, r.y, w, r.h }, 0.0f, rgb[0], rgb[1], rgb[2], a);
+      gfx_rect((GfxRect){ r.x + w, r.y, r.w * 0.32f, r.h }, 0, GFX_VEU_CSS, 0.0f, 2.0f, 1.0f, 0.0f, rgb[0], rgb[1], rgb[2], a);
+    }
     gfx_moldura_fechar();
   }
 }
@@ -425,10 +447,10 @@ static void hcDesenhaHero(float saida) {
   hcCopiaTitulo(&cp, heroAtual, 1, aTexto);
   if (a <= 0.004f) return;
   if (anda && heroVertDir) { vAtu.y += (float)heroVertDir * r.h * (1.0f - e); vAnt.y -= (float)heroVertDir * r.h * e; }
-  else if (anda) { vAtu.x += (float)heroDeslizaDir * pX * (1.0f - e); vAnt.x -= (float)heroDeslizaDir * pX * e; }
+  else if (anda) { vAtu.x += homeDir() * (float)heroDeslizaDir * pX * (1.0f - e); vAnt.x -= homeDir() * (float)heroDeslizaDir * pX * e; }
   if (comPasta) {   // the folder arrives as the next card and pushes the title out, and the other way round
     if (colVert) { yP = (float)colVert * r.h * (1.0f - kP); yT = -(float)colVert * r.h * kP; }
-    else { xP = (float)colDir * pX * (1.0f - kP); xT = -(float)colDir * pX * kP; }
+    else { xP = homeDir() * (float)colDir * pX * (1.0f - kP); xT = -homeDir() * (float)colDir * pX * kP; }
     vAtu.x += xT; vAtu.y += yT; vP.x += xP; vP.y += yP;
   }
 

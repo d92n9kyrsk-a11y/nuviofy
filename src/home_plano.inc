@@ -205,12 +205,12 @@ static void planoSagomas(int r, float y, float cardY) {
   const Fileira *f = &fileiras[r];
   const int cw = cwNuv(f->tipo);
   const float w = cw ? cwvMedida(CWV_W) * escalaFil(r) : larguraFil(r), h = alturaFil(r);
-  if (!f->titulo[0]) gfx_esqueleto((GfxRect){ homeConteudoX(), y + 6.0f, 280.0f, 28.0f }, 0.35f,
+  if (!f->titulo[0]) gfx_esqueleto((GfxRect){ rtl_ativo() ? homeConteudoDireita() - 280.0f : homeConteudoX(), y + 6.0f, 280.0f, 28.0f }, 0.35f,
                                    NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f);
   for (int c = 0; c < f->espera; c++) {
-    const float x = homeFileiraX(r, c) + xOffTipo(f->tipo);
-    if (x > NV_TELA_W) break;
-    if (x + w < 0.0f) continue;
+    const float x = homeFileiraX(r, c) + homeDir() * xOffTipo(f->tipo);
+    if (rtl_ativo() ? x + w < 0.0f : x > NV_TELA_W) break;
+    if (rtl_ativo() ? x > NV_TELA_W : x + w < 0.0f) continue;
     gfx_esqueleto((GfxRect){ x, cardY, w, h }, f->estiloCol == FILEIRA_REDONDA || f->tipo == FILEIRA_REDONDA || (f->tipo == FILEIRA_CANAIS && ajustes_canais_compactos()) ? 0.5f : raioDe(w, h),
                   NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f);
   }

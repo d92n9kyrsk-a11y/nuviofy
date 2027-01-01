@@ -5,6 +5,7 @@
 #include "gfx.h"
 #include "text.h"
 #include "tex_cache.h"
+#include "rtl.h"
 #include <math.h>
 
 #define NFX_X          68.0f
@@ -18,7 +19,7 @@ static inline void nfxBarra(float x, float y, float w, float h, float frac, floa
   if (frac < 0.0f) frac = 0.0f;
   if (frac > 1.0f) frac = 1.0f;
   gfx_cor((GfxRect){ x, y, w, h }, 0.5f, 0.62f, 0.62f, 0.62f, 0.62f * a);
-  if (frac > 0.0f) gfx_cor((GfxRect){ x, y, fmaxf(w * frac, h), h }, 0.5f, NFX_VERMELHO, a);
+  if (frac > 0.0f) gfx_cor((GfxRect){ rtl_ativo() ? x + w - fmaxf(w * frac, h) : x, y, fmaxf(w * frac, h), h }, 0.5f, NFX_VERMELHO, a);
 }
 // Text centred on a line: the font's own box, so nothing depends on the letters of the word.
 static inline void nfxTxt(TxtLinha l, float x, float cy, float a) { txt_desenhar_alpha(l, x, floorf(cy - (float)l.h * 0.5f + 0.5f), a); }
@@ -30,8 +31,9 @@ static inline void nfxAnel(GfxRect q, float raio, float z, float a) {
   gfx_anel((GfxRect){ q.x - e, q.y - e, q.w + 2.0f * e, q.h + 2.0f * e }, (raio + e) / (q.h + 2.0f * e), NFX_ANEL + z, 1.0f, 1.0f, 1.0f, 1.0f);
   gfx_opacidade_grupo = og;
 }
-// The logo in a box, resting on its lower left corner; without one, the title in bold, on at most two lines.
-static inline void nfxLogo(const char *titulo, const char *lg, GLuint t, float x, float base, float maxW, float maxH, TxtEstilo est, float leading, float a) {
+// The logo in a box, resting on its lower start corner (lower right when `rtl`,
+// with x as that corner); without one, the title in bold, on at most two lines.
+static inline void nfxLogoDir(const char *titulo, const char *lg, GLuint t, float x, float base, float maxW, float maxH, TxtEstilo est, float leading, float a, int rtl) {
   if (a <= 0.004f) return;
   if (t) {
     float ap = tex_aspecto(lg), w, h;
@@ -40,11 +42,14 @@ static inline void nfxLogo(const char *titulo, const char *lg, GLuint t, float x
     h = sqrtf(maxW * maxH * 0.42f / ap); w = h * ap;
     if (w > maxW) { w = maxW; h = w / ap; }
     if (h > maxH) { h = maxH; w = h * ap; }
-    gfx_rect((GfxRect){ x, base - h, w, h }, t, tex_marca_escura(lg) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, 1, 1, 1, a);   // a black logo turns white
+    gfx_rect((GfxRect){ rtl ? x - w : x, base - h, w, h }, t, tex_marca_escura(lg) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, 1, 1, a);   // a black logo turns white
     return;
   }
   if (!titulo || !titulo[0]) return;
   { const float h = txt_bloco_corta_crua(est, titulo, 255, 255, 255, -1, 0, maxW, leading, 0.0f, 2);
-    txt_bloco_corta_crua(est, titulo, 255, 255, 255, x, base - h, maxW, leading, a, 2); }
+    txt_bloco_corta_crua(est, titulo, 255, 255, 255, rtl ? x - maxW : x, base - h, maxW, leading, a, 2); }
+}
+static inline void nfxLogo(const char *titulo, const char *lg, GLuint t, float x, float base, float maxW, float maxH, TxtEstilo est, float leading, float a) {
+  nfxLogoDir(titulo, lg, t, x, base, maxW, maxH, est, leading, a, 0);
 }
 #endif

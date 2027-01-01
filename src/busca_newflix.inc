@@ -150,15 +150,19 @@ static void nbMontarLista(void) {
 }
 
 // ---------------------------------------------------------------- keys
+// RTL: the whole page mirrors in [NFX_X, NV_TELA_W - NFX_X] (keyboard and
+// list at the right, posters at the left, first poster at the right of them).
+static float nbEspX(float x, float w) { return rtl_ativo() ? NV_TELA_W - x - w : x; }
 static int nbLargas(void) { return kbTemLayout ? 3 : 2; }
 static int nbColunas(int r) { return r < 1 ? nbLargas() : r <= kbFil ? KB_COLUNAS[r - 1] : 0; }
 static GfxRect nbTecla(int r, int c) {
   if (r < 1) {
     const int n = nbLargas();
     const float w = floorf((NB_KB_W - 6.0f * (float)(n - 1)) / (float)n);
-    return (GfxRect){ NFX_X + (float)c * (w + 6.0f), NB_KB_Y, w, NB_TH - 2.0f };
+    // The block moves to the right; the letters keep their order inside it.
+    return (GfxRect){ nbEspX(NFX_X, NB_KB_W) + (float)c * (w + 6.0f), NB_KB_Y, w, NB_TH - 2.0f };
   }
-  return (GfxRect){ NFX_X + (float)c * NB_PX, NB_GR_Y + (float)(r - 1) * NB_PY, NB_TW, NB_TH };
+  return (GfxRect){ nbEspX(NFX_X, NB_KB_W) + (float)c * NB_PX, NB_GR_Y + (float)(r - 1) * NB_PY, NB_TW, NB_TH };
 }
 static float nbListaY(void) { return NB_GR_Y + (float)kbFil * NB_PY + 26.0f; }
 // The buttons at the end of the line over the posters, only where the TV has them: its keyboard, the voice, the phone.
@@ -236,16 +240,20 @@ static void nbEvento(SDL_Keycode k, int repete) {
   if (painel == 2) {
     if (k == SDLK_UP) { if (nb.l > 0) nb.l--; else { painel = 0; nb.r = kbFil; if (nb.c >= nbColunas(nb.r)) nb.c = nbColunas(nb.r) - 1; } }
     else if (k == SDLK_DOWN) { if (nb.l < nb.n - 1) nb.l++; }
-    else if (k == SDLK_RIGHT) { nb.volta = 2; (void)nbIrResultados(); }
+    else if (k == (rtl_ativo() ? SDLK_LEFT : SDLK_RIGHT)) { nb.volta = 2; (void)nbIrResultados(); }
     return;   // OK is decided on its release, by the caller
   }
   if (painel == 1) {
     switch (k) {
       case SDLK_LEFT:
-        if (focoRes.coluna > 0) focus_mover(&focoRes, -1, 0);
-        else painel = nb.volta == 2 && nb.n > 0 ? 2 : 0;
+      case SDLK_RIGHT: {
+        const int passo = rtl_passo(k == SDLK_RIGHT);
+        if (passo < 0) {
+          if (focoRes.coluna > 0) focus_mover(&focoRes, -1, 0);
+          else painel = nb.volta == 2 && nb.n > 0 ? 2 : 0;
+        } else focus_mover(&focoRes, 1, 0);
         break;
-      case SDLK_RIGHT: focus_mover(&focoRes, 1, 0); break;
+      }
       case SDLK_UP:
         if (!buVertical(-1)) {
           if (nbBotao(0, 1)) { painel = 0; campoFoco = nbBotao(0, 1); }
@@ -260,18 +268,25 @@ static void nbEvento(SDL_Keycode k, int repete) {
     return;
   }
   if (campoFoco) {
-    if (k == SDLK_LEFT) campoFoco = nbBotao(campoFoco, -1);
-    else if (k == SDLK_RIGHT) { const int b = nbBotao(campoFoco, 1); if (b) campoFoco = b; }
+    if (k == SDLK_LEFT || k == SDLK_RIGHT) {
+      const int dir = rtl_passo(k == SDLK_RIGHT);
+      const int b = nbBotao(campoFoco, dir);
+      if (b) campoFoco = b; else if (dir < 0) campoFoco = 0;
+    }
     else if (k == SDLK_UP) { if (ajustes_menu_topo()) sair = 1; }
     else if (k == SDLK_DOWN) { if (!nbIrResultados()) campoFoco = 0; }
     else if (ok) campoOk();
     return;
   }
   switch (k) {
-    case SDLK_LEFT: if (nb.c > 0) nb.c--; break;
+    case SDLK_LEFT:
+      // RTL: the posters are left of the keyboard; the bridge is here.
+      if (rtl_ativo() && nb.c == 0) { nb.volta = 0; (void)nbIrResultados(); }
+      else if (nb.c > 0) nb.c--;
+      break;
     case SDLK_RIGHT:
       if (nb.c < nbColunas(nb.r) - 1) nb.c++;
-      else { nb.volta = 0; (void)nbIrResultados(); }
+      else if (!rtl_ativo()) { nb.volta = 0; (void)nbIrResultados(); }
       break;
     case SDLK_UP:
       if (nb.r < 1) { if (ajustes_menu_topo()) sair = 1; }
@@ -363,27 +378,28 @@ static void nbDesenharTeclas(Uint32 agora) {
 }
 static void nbDesenharLista(void) {
   const float y0 = nbListaY(), h = NV_TELA_H - y0;
-  gfx_recorte(0.0f, y0 - 8.0f, NB_X - 20.0f, h + 8.0f);
+  if (rtl_ativo()) gfx_recorte(NV_TELA_W - (NB_X - 20.0f), y0 - 8.0f, NB_X - 20.0f, h + 8.0f);
+  else gfx_recorte(0.0f, y0 - 8.0f, NB_X - 20.0f, h + 8.0f);
   for (int i = 0; i < nb.n; i++) {
     const float y = y0 + ((float)i - nb.ly) * NB_LP, cy = y + NB_LH * 0.5f;
     // What is about to leave the page, above or below, fades.
     const float a = anim_clamp((y - y0 + NB_LP * 0.6f) / (NB_LP * 0.6f), 0.0f, 1.0f) * anim_clamp((NV_TELA_H - y) / NB_LP - 0.35f, 0.38f, 1.0f);
-    const GfxRect q = { NFX_X, y, NB_KB_W, NB_LH };
+    const GfxRect q = { nbEspX(NFX_X, NB_KB_W), y, NB_KB_W, NB_LH };
     float x = NB_LX, larg = NFX_X + NB_KB_W - NB_LX - 12.0f;
     TxtLinha l;
     if (y > NV_TELA_H || y + NB_LH < y0 - 8.0f) continue;
     ponteiro_alvo_faixa(q.x, q.y, q.w, q.h, y0, NV_TELA_H, nbPonteiroLista, NULL, i, 0);
     if (nb.v[i].tipo == NB_REC || nb.v[i].tipo == NB_PESSOA) {
-      gfx_icone((GfxRect){ x, cy - 14.0f, 28.0f, 28.0f }, nb.v[i].tipo == NB_REC ? "aj_rotate-ccw-clock" : "aj_user-round", 0.70f, 0.70f, 0.70f, a);
+      gfx_icone((GfxRect){ nbEspX(x, 28.0f), cy - 14.0f, 28.0f, 28.0f }, nb.v[i].tipo == NB_REC ? "aj_rotate-ccw-clock" : "aj_user-round", 0.70f, 0.70f, 0.70f, a);
       x += 42.0f; larg -= 42.0f;
     }
     if (nb.v[i].serie) {   // the same genre is there twice, for films and for series
       TxtLinha s = txt_linha(TXT_NF_25, "Séries", 150, 150, 150, 255);
-      nfxTxt(s, x + larg - (float)s.w, cy, a);
+      nfxTxt(s, rtl_ativo() ? NV_TELA_W - (x + larg) : x + larg - (float)s.w, cy, a);
       larg -= (float)s.w + 16.0f;
     }
     l = txt_linha_corta_crua(TXT_NF_28M, nb.v[i].nome, 255, 255, 255, 255, larg);
-    nfxTxt(l, x, cy, a * (0.90f + 0.10f * nb.aL[i]));
+    nfxTxt(l, rtl_ativo() ? NV_TELA_W - x - (float)l.w : x, cy, a * (0.90f + 0.10f * nb.aL[i]));
     nbAnelTecla(q, nb.aL[i]);
   }
   gfx_sem_recorte();
@@ -395,7 +411,7 @@ static void nbDesenharLinha(void) {
   for (int i = 3; i >= 1; i--) {
     static const char *const IC[4] = { "", "aj_keyboard", "aj_mic", "aj_smartphone" };
     if (!nbBotaoTem(i)) continue;
-    { const GfxRect q = { fim - 56.0f, NB_LINHA - 28.0f, 56.0f, 56.0f };
+    { const GfxRect q = { rtl_ativo() ? NV_TELA_W - fim : fim - 56.0f, NB_LINHA - 28.0f, 56.0f, 56.0f };
       const float f = i == 2 && vozBusca() ? 1.0f : nb.aB[i], t = 0.80f - 0.80f * f;
       ponteiro_alvo(q.x, q.y, q.w, q.h, focarCampoPonteiro, NULL, i, 0);
       gfx_cor(q, 0.5f, 0.165f + 0.835f * f, 0.165f + 0.835f * f, 0.165f + 0.835f * f, 1.0f);
@@ -404,8 +420,9 @@ static void nbDesenharLinha(void) {
   }
   fim -= 12.0f;
   if (vozBusca() || av[0]) {
-    gfx_icone((GfxRect){ NB_X + 32.0f - 14.0f, NB_LINHA - 14.0f, 28.0f, 28.0f }, "aj_mic", 0.80f, 0.80f, 0.80f, 1.0f);
-    nfxTxt(txt_linha_corta(TXT_NF_32M, vozBusca() ? "Ouvindo…" : av, 200, 200, 200, 255, fim - NB_X - 68.0f), NB_X + 68.0f, NB_LINHA, 1.0f);
+    gfx_icone((GfxRect){ nbEspX(NB_X + 32.0f - 14.0f, 28.0f), NB_LINHA - 14.0f, 28.0f, 28.0f }, "aj_mic", 0.80f, 0.80f, 0.80f, 1.0f);
+    { TxtLinha l = txt_linha_corta(TXT_NF_32M, vozBusca() ? "Ouvindo…" : av, 200, 200, 200, 255, fim - NB_X - 68.0f);
+      nfxTxt(l, rtl_ativo() ? NV_TELA_W - (NB_X + 68.0f) - (float)l.w : NB_X + 68.0f, NB_LINHA, 1.0f); }
   } else if (nConsulta > 0) {
     // A long text shows its end, where the letters are being added.
     static char de[BU_MAX_CONSULTA], out[BU_MAX_CONSULTA + 8];
@@ -421,17 +438,22 @@ static void nbDesenharLinha(void) {
         snprintf(out, sizeof out, "\xe2\x80\xa6%s", consulta + i);
       }
     }
-    gfx_icone((GfxRect){ NB_X + 32.0f - 14.0f, NB_LINHA - 14.0f, 28.0f, 28.0f }, "aj_search", 1.0f, 1.0f, 1.0f, 1.0f);
-    nfxTxt(txt_linha_crua(TXT_NF_32M, out, 255, 255, 255, 255), NB_X + 68.0f, NB_LINHA, 1.0f);
+    gfx_icone((GfxRect){ nbEspX(NB_X + 32.0f - 14.0f, 28.0f), NB_LINHA - 14.0f, 28.0f, 28.0f }, "aj_search", 1.0f, 1.0f, 1.0f, 1.0f);
+    { TxtLinha l = txt_linha_crua(TXT_NF_32M, out, 255, 255, 255, 255);
+      nfxTxt(l, rtl_ativo() ? NV_TELA_W - (NB_X + 68.0f) - (float)l.w : NB_X + 68.0f, NB_LINHA, 1.0f); }
   } else if (genAtivo) {
     TxtLinha l = txt_linha_corta_crua(TXT_NF_32B, nb.gNome, 255, 255, 255, 255, fim - NB_X - 180.0f);
-    nfxTxt(l, NB_X, NB_LINHA, 1.0f);
-    if (nb.gSerie) nfxTxt(txt_linha(TXT_NF_28, "Séries", 150, 150, 150, 255), NB_X + (float)l.w + 18.0f, NB_LINHA + 1.0f, 1.0f);
-  } else nfxTxt(txt_linha_corta(TXT_NF_32B, "Para você", 255, 255, 255, 255, fim - NB_X), NB_X, NB_LINHA, 1.0f);
+    nfxTxt(l, rtl_ativo() ? NV_TELA_W - NB_X - (float)l.w : NB_X, NB_LINHA, 1.0f);
+    if (nb.gSerie) { TxtLinha s = txt_linha(TXT_NF_28, "Séries", 150, 150, 150, 255);
+                     nfxTxt(s, rtl_ativo() ? NV_TELA_W - NB_X - (float)l.w - 18.0f - (float)s.w
+                                           : NB_X + (float)l.w + 18.0f, NB_LINHA + 1.0f, 1.0f); }
+  } else { TxtLinha l = txt_linha_corta(TXT_NF_32B, "Para você", 255, 255, 255, 255, fim - NB_X);
+           nfxTxt(l, rtl_ativo() ? NV_TELA_W - NB_X - (float)l.w : NB_X, NB_LINHA, 1.0f); }
 }
 static void nbSagoma(GfxRect q, float a) { gfx_esqueleto(q, 8.0f / q.h, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a); }
 static void nbDizer(const char *t1, const char *t2) {
-  const float cx = NB_X + (3.0f * NB_DX + NB_W) * 0.5f;
+  const float cx = rtl_ativo() ? NV_TELA_W - (NB_X + (3.0f * NB_DX + NB_W) * 0.5f)
+                               : NB_X + (3.0f * NB_DX + NB_W) * 0.5f;
   TxtLinha l = txt_linha_corta(TXT_NF_36B, t1, 255, 255, 255, 255, 1180.0f);
   nfxTxt(l, floorf(cx - (float)l.w * 0.5f), 470.0f, 1.0f);
   if (!t2) return;
@@ -447,7 +469,7 @@ static void nbDesenharGrade(Uint32 agora) {
     else if (gen && genMeu() && !desc_vertudo_carregando() && (desc_vertudo_fim() || genVazias >= 5)) nbDizer("Nenhum título nesta lista.", NULL);
     else if (gen || buAttende() || (sugestao && desc_montando())) {
       buSagomaVista = 1;
-      for (int i = 0; i < 3 * NB_COLS; i++) nbSagoma((GfxRect){ NB_X + (float)(i % NB_COLS) * NB_DX, NB_GR_Y + (float)(i / NB_COLS) * NB_DY, NB_W, NB_H }, 1.0f);
+      for (int i = 0; i < 3 * NB_COLS; i++) nbSagoma((GfxRect){ nbEspX(NB_X + (float)(i % NB_COLS) * NB_DX, NB_W), NB_GR_Y + (float)(i / NB_COLS) * NB_DY, NB_W, NB_H }, 1.0f);
     } else if (nConsulta >= 2) nbDizer("Nenhum título recebido", "Se não aparecerem, confira a conexão ou tente outro nome.");
     else nbDizer("O que vamos assistir?", "Digite ao menos 2 letras de um filme ou série.");
     return;
@@ -461,7 +483,7 @@ static void nbDesenharGrade(Uint32 agora) {
     if (filEntraEm[r] && revela_onda_fim(filEntraEm[r], agora)) filEntraEm[r] = 0;
     buVista(r);
     for (int c = 0; c < fil[r].n; c++) {
-      const GfxRect q = { NB_X + (float)c * NB_DX, y, NB_W, NB_H };
+      const GfxRect q = { nbEspX(NB_X + (float)c * NB_DX, NB_W), y, NB_W, NB_H };
       const CatItem *ci = buItem(fil[r].itens[c]);
       const char *arte = ci ? buCartazArte(ci) : NULL;
       GLuint t = arte ? tex_obter_larg(arte, NB_W) : 0;
@@ -486,7 +508,7 @@ static void nbDesenharGrade(Uint32 agora) {
   for (int r = 0; r < nFil; r++)
     for (int c = 0; c < fil[r].n; c++)
       if (animRes[r][c] > 0.01f) {
-        const GfxRect q = { NB_X + (float)c * NB_DX, NB_GR_Y + (float)r * NB_DY - scrollY, NB_W, NB_H };
+        const GfxRect q = { nbEspX(NB_X + (float)c * NB_DX, NB_W), NB_GR_Y + (float)r * NB_DY - scrollY, NB_W, NB_H };
         if (q.y < NV_TELA_H && q.y + q.h > NB_CIMA) nfxAnel(q, 8.0f, 0.0f, animRes[r][c]);
       }
   gfx_sem_recorte();

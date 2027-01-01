@@ -16,6 +16,7 @@
 #include "floppy.h"   // Casa (2026-12-12): floppy_e_a_seguir
 #include "cwordem.h"
 #include "descoberta.h"
+#include "rtl.h"
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -171,7 +172,8 @@ void continuar_desenhar_opera(const CatItem *ci, GfxRect r) {
   if (novo) {
     const char *selo = i18n(novo == 2 ? "Nova temporada" : "Novo episódio");
     if (badge_largura(selo) <= r.w - 24.0f)
-      badge_desenhar(r.x + 12.0f, r.y + 12.0f, selo, BADGE_REALCE_CHEIO, 1.0f);
+      badge_desenhar(rtl_ativo() ? r.x + r.w - 12.0f - badge_largura(selo) : r.x + 12.0f,
+                     r.y + 12.0f, selo, BADGE_REALCE_CHEIO, 1.0f);
   }
   if (ci->progresso > 0) {
     float prog = revela_progresso(ci->imdb, ci->temporada, ci->episodio,
@@ -183,7 +185,7 @@ void continuar_desenhar_opera(const CatItem *ci, GfxRect r) {
       gfx_cor(vidro, .5f, .05f, .055f, .065f, .62f);
       gfx_cor((GfxRect){vidro.x + in, vidro.y + in, vidro.w - in * 2, vidro.h - in * 2}, .5f, 1, 1, 1, .18f);
       if (cheio < vidro.h - in * 2) cheio = vidro.h - in * 2;
-      gfx_cor((GfxRect){vidro.x + in, vidro.y + in, cheio, vidro.h - in * 2}, .5f, .97f, .97f, .98f, .96f);
+      gfx_cor((GfxRect){rtl_ativo() ? vidro.x + vidro.w - in - cheio : vidro.x + in, vidro.y + in, cheio, vidro.h - in * 2}, .5f, .97f, .97f, .98f, .96f);
     }
   }
 }
@@ -224,7 +226,7 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
       if (h) snprintf(linha, sizeof linha, i18n("%dh %dmin"), h, min);
       else snprintf(linha, sizeof linha, i18n("%d min"), min);
       TxtLinha t = txt_linha(TXT_ILHA_SEG, linha, 214, 217, 224, 255);
-      txt_desenhar_alpha(t, r.x + r.w - pad - t.w, base - (chipH + t.h) * .5f, 1);
+      txt_desenhar_alpha(t, rtl_ativo() ? r.x + pad : r.x + r.w - pad - t.w, base - (chipH + t.h) * .5f, 1);
       livreL -= t.w + 14.0f * esc;
     }
     // A film has no capsule: its written name shares this line with the time left.
@@ -232,21 +234,23 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
     // Season and episode as one small capsule: the season on dark glass and the episode, which
     // is what changes every evening, on the white half. The episode name follows when known.
     if (!strcmp(ci->tipo, "series") && ci->temporada > 0 && ci->episodio > 0) {
-      float x = r.x + pad, y = base - chipH, folga = 11.0f * esc, aro = 3.0f * esc;
+      float y = base - chipH, folga = 11.0f * esc, aro = 3.0f * esc;
       TxtLinha s, e;
       snprintf(linha, sizeof linha, "S%d", ci->temporada);
       s = txt_linha(TXT_ILHA_SEG, linha, 240, 241, 245, 255);
       snprintf(linha, sizeof linha, "E%d", ci->episodio);
       e = txt_linha(TXT_ILHA_SEG, linha, 16, 17, 21, 255);
       float sw = folga + s.w + folga * .7f, ew = e.w + folga * 1.6f;
+      // RTL: the capsule hugs the right edge, season half first (right), episode half to its left.
+      float x = rtl_ativo() ? r.x + r.w - pad - (sw + ew + aro) : r.x + pad;
       gfx_cor((GfxRect){x, y, sw + ew + aro, chipH}, .5f, .07f, .075f, .09f, .78f);
-      gfx_cor((GfxRect){x + sw, y + aro, ew, chipH - aro * 2}, .5f, .96f, .965f, .98f, 1.0f);
-      txt_desenhar_alpha(s, x + folga, y + (chipH - s.h) * .5f, 1);
-      txt_desenhar_alpha(e, x + sw + (ew - e.w) * .5f, y + (chipH - e.h) * .5f, 1);
+      gfx_cor((GfxRect){rtl_ativo() ? x + aro : x + sw, y + aro, ew, chipH - aro * 2}, .5f, .96f, .965f, .98f, 1.0f);
+      txt_desenhar_alpha(s, rtl_ativo() ? x + ew + aro + folga : x + folga, y + (chipH - s.h) * .5f, 1);
+      txt_desenhar_alpha(e, rtl_ativo() ? x + aro + (ew - e.w) * .5f : x + sw + (ew - e.w) * .5f, y + (chipH - e.h) * .5f, 1);
       livreL -= sw + ew + aro + 12.0f * esc;
       if (ci->nomeEpisodio[0] && livreL > 60.0f * esc) {
         TxtLinha m = txt_linha_corta_crua(TXT_CW_META, ci->nomeEpisodio, 230, 232, 238, 255, livreL);
-        txt_desenhar_alpha(m, x + sw + ew + aro + 12.0f * esc, y + (chipH - m.h) * .5f, 1);
+        txt_desenhar_alpha(m, rtl_ativo() ? x - 12.0f * esc - m.w : x + sw + ew + aro + 12.0f * esc, y + (chipH - m.h) * .5f, 1);
       }
       base = y - 10.0f * esc;
       nomeL = largura;
@@ -261,13 +265,13 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
       logotitulo_passo(ci, u, NV_CW_LOGO_W, asp > 0.01f, &aNome, &aLogo);
       if (aNome > 0.0f) {
         TxtLinha t = txt_linha_corta_crua(TXT_CW_TITULO, ci->titulo, 247, 248, 250, 255, nomeL);
-        txt_desenhar_alpha(t, r.x + pad, base - t.h, aNome);
+        txt_desenhar_alpha(t, rtl_ativo() ? r.x + r.w - pad - t.w : r.x + pad, base - t.h, aNome);
       }
       if (asp > 0.01f) {
         float w = maxW, h = w / asp;
         if (h > maxH) { h = maxH; w = h * asp; }
         gfx_tex_aspect_atual = 0.0f;
-        gfx_rect((GfxRect){r.x + pad, base - h, w, h}, tex,
+        gfx_rect((GfxRect){rtl_ativo() ? r.x + r.w - pad - w : r.x + pad, base - h, w, h}, tex,
                  tex_marca_escura(u) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0.0f, 1, 1, 1, aLogo);
       }
     }
@@ -275,7 +279,7 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
       float cheio = largura * anim_clamp(prog / 100.f, 0, 1);
       if (cheio < barH) cheio = barH;
       gfx_cor((GfxRect){r.x + pad, barY, largura, barH}, .5f, 1.0f, 1.0f, 1.0f, .30f);
-      gfx_cor((GfxRect){r.x + pad, barY, cheio, barH}, .5f, 0xE5 / 255.0f, 0x09 / 255.0f, 0x14 / 255.0f, 1.0f);
+      gfx_cor((GfxRect){rtl_ativo() ? r.x + r.w - pad - cheio : r.x + pad, barY, cheio, barH}, .5f, 0xE5 / 255.0f, 0x09 / 255.0f, 0x14 / 255.0f, 1.0f);
     }
     return;
   }
@@ -303,7 +307,7 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
     else snprintf(selo, sizeof selo, i18n("%dmin Restantes"), m);
     float bw = badge_largura(selo);
     if (bw <= largura)
-      badge_desenhar(r.x + r.w - pad - bw, r.y + pad, selo,
+      badge_desenhar(rtl_ativo() ? r.x + pad : r.x + r.w - pad - bw, r.y + pad, selo,
                      BADGE_NEUTRO, 1.0f);
   }
 
@@ -327,14 +331,14 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
   if (serie && ci->nomeEpisodio[0]) {
     TxtLinha ep = txt_linha_corta_crua(TXT_CW_META, ci->nomeEpisodio, 230, 232, 238, 255, livre);
     base -= ep.h;
-    txt_desenhar_alpha(ep, r.x + pad, base, 1);
+    txt_desenhar_alpha(ep, rtl_ativo() ? r.x + r.w - pad - ep.w : r.x + pad, base, 1);
     base -= 4*esc;
   }
   if (seloLarg > 0)
-    badge_imdb(r.x + r.w - pad - seloLarg, base - BADGE_H, ci->nota, 0, 1.0f);
+    badge_imdb(rtl_ativo() ? r.x + pad : r.x + r.w - pad - seloLarg, base - BADGE_H, ci->nota, 0, 1.0f);
   TxtLinha titulo = txt_linha_corta_crua(TXT_CW_TITULO, ci->titulo, 247, 248, 250, 255, livre);
   base -= titulo.h;
-  txt_desenhar_alpha(titulo, r.x + pad, base, 1);
+  txt_desenhar_alpha(titulo, rtl_ativo() ? r.x + r.w - pad - titulo.w : r.x + pad, base, 1);
   if (serie) {
     // No "T1:E2" code: whoever sees the card does not know what T and E mean.
     // They are two ready keys of the table ("Temporada %d", "Episodio %d")
@@ -344,7 +348,7 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
     snprintf(tmpE, sizeof tmpE, i18n("Episódio %d"), ci->episodio);
     snprintf(te, sizeof te, "%s · %s", tmpT, tmpE);
     TxtLinha ep = txt_linha(TXT_CW_META, te, 230, 232, 238, 255);
-    txt_desenhar_alpha(ep, r.x + pad, base - ep.h - 4*esc, 1);
+    txt_desenhar_alpha(ep, rtl_ativo() ? r.x + r.w - pad - ep.w : r.x + pad, base - ep.h - 4*esc, 1);
   }
 
   // Thin line, set in from the frame. The empty part does not become a grey strip.
@@ -358,7 +362,8 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
     float h = NV_CW_BAR_H * esc;
     float preenchido = largura * anim_clamp(prog / 100.f, 0, 1);
     if (preenchido < h) preenchido = h;
-    GfxRect barra = {r.x + pad, r.y + r.h - NV_CW_BAR_BOTTOM*esc - h, preenchido, h};
+    GfxRect barra = {rtl_ativo() ? r.x + r.w - pad - preenchido : r.x + pad,
+                     r.y + r.h - NV_CW_BAR_BOTTOM*esc - h, preenchido, h};
     gfx_cor(barra, .5f, .96f, .965f, .98f, .98f);
   }
   }

@@ -22,6 +22,7 @@
 #include "psparede.h"
 #include "idadefiltro.h"   // Casa (2026-12-28): R81
 #include "psestilos.h"
+#include "rtl.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -579,7 +580,8 @@ static void montarCena(PSCena *c, int reduzida) {
   memcpy(c->luz, muralLuz, sizeof c->luz);
   { float d = diametro(m), vao = vaoDe(m, d), larg = (float)m * d + (float)(m - 1) * vao;
     c->xFoco = m > 0 ? (NV_TELA_W - larg) * 0.5f + (float)foco * (d + vao) + d * 0.5f
-                     : NV_TELA_W * 0.5f; }
+                     : NV_TELA_W * 0.5f;
+    if (rtl_ativo()) c->xFoco = NV_TELA_W - c->xFoco; }   // first profile at the right
   c->perfil = p ? p->indice : 0;
   c->semParede = p ? p->temPin : 1;
   for (i = 0; i < muralN && i < PS_MURAL_MAX; i++) muralUrls[i] = muralCapas[i].url;
@@ -1024,8 +1026,9 @@ void perfilsel_evento(const SDL_Event *e) {
   // sense: try again.
   if (m == 0 && sync_estado() == SYNC_FALHOU &&
       (k == SDLK_RETURN || k == SDLK_KP_ENTER)) { repetir = 1; return; }
-  if (k == SDLK_RIGHT) { if (foco < m - 1) foco++; }
-  else if (k == SDLK_LEFT) { if (foco > 0) foco--; }
+  // RTL: the row runs right-to-left, so LEFT is "next profile".
+  if (k == SDLK_RIGHT) { if (rtl_ativo()) { if (foco > 0) foco--; } else if (foco < m - 1) foco++; }
+  else if (k == SDLK_LEFT) { if (rtl_ativo()) { if (foco < m - 1) foco++; } else if (foco > 0) foco--; }
   else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) escolher(foco);
 }
 
@@ -1437,7 +1440,7 @@ void perfilsel_desenhar(Uint32 agora) {
     vao = vaoDe(3, d);
     x = (NV_TELA_W - (3.0f * d + 2.0f * vao)) * 0.5f;
     for (i = 0; i < 3; i++) {
-      float px = x + (float)i * (d + vao);
+      float px = x + (float)(rtl_ativo() ? m - 1 - i : i) * (d + vao);
       gfx_esqueleto((GfxRect){ px, PS_FILA_Y + subida, d, d }, PS_QUADRO_RAIO,
                     NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
       sagoma_linha(px + d * 0.2f, PS_FILA_Y + subida + d + PS_NOME_GAP, d * 0.6f, 40.0f, a);   // Casa (2026-12-27): the name

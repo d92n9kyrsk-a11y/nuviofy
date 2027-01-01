@@ -51,6 +51,11 @@ static struct {
 } nfx;
 
 static int nfxAtiva(void) { return ajustes_home_newflix() && !homeRetratoTelefone(); }
+// RTL: the frame stands at the right and the row runs under it right-to-left.
+// Positions are computed in the LTR layout and each rect mirrored in the band
+// [NFX_X, NV_TELA_W - NFX_X]; logical columns and springs are unchanged.
+static float nfxDirX(void) { return NV_TELA_W - NFX_X; }
+static float nfxEspX(float x, float w) { return rtl_ativo() ? NFX_X + nfxDirX() - x - w : x; }
 static int nfxEspecial(int r) {
   TipoFileira t = fileiras[r].tipo;
   return t == FILEIRA_SOCIAL || t == FILEIRA_CANAIS || t == FILEIRA_CATALOGOS;
@@ -181,7 +186,8 @@ static void nfxAtualizar(float dt, Uint32 agora) {
 // [thumb 83%] · 2024 · genre · length · 14. Whole parts leave from the end when they do not fit.
 static void nfxDados(const HcCopia *c, const char *antes, float x, float cy, float larg, float a) {
   char lin[460];
-  const float x0 = x;
+  const float x0 = x;   // x is the start edge: left in LTR, right in RTL
+  const float dir = rtl_ativo() ? -1.0f : 1.0f;
   if (a <= 0.004f) return;
   snprintf(lin, sizeof lin, "%s%s%s%s%s", antes ? antes : "", antes && antes[0] && c->dados && c->dados[0] ? NV_R_SEP : "",
            c->dados ? c->dados : "", c->selo && ((c->dados && c->dados[0]) || (antes && antes[0])) ? NV_R_SEP : "", c->selo ? c->selo : "");
@@ -189,21 +195,25 @@ static void nfxDados(const HcCopia *c, const char *antes, float x, float cy, flo
     char pct[16];
     const float vaga = 32.0f + 8.0f + (float)txt_largura(TXT_NF_28B, c->pct >= 100 ? "100%" : "88%");
     if (c->pct > 0) {
+      TxtLinha pl;
       snprintf(pct, sizeof pct, "%d%%", c->pct);
-      gfx_icone((GfxRect){ x, cy - 16.0f, 32.0f, 32.0f }, "pl_thumbs-up", 0.247f, 0.816f, 0.498f, a);
-      nfxTxt(txt_linha_crua(TXT_NF_28B, pct, 63, 208, 127, 255), x + 40.0f, cy, a);
+      pl = txt_linha_crua(TXT_NF_28B, pct, 63, 208, 127, 255);
+      gfx_icone((GfxRect){ rtl_ativo() ? x - 32.0f : x, cy - 16.0f, 32.0f, 32.0f }, "pl_thumbs-up", 0.247f, 0.816f, 0.498f, a);
+      nfxTxt(pl, rtl_ativo() ? x - 40.0f - (float)pl.w : x + 40.0f, cy, a);
     }
-    x += vaga;
-    if (lin[0]) { nfxTxt(txt_linha_crua(TXT_NF_28M, "\xc2\xb7", 205, 205, 205, 255), x + 11.0f, cy, a); x += 29.0f; }
+    x += dir * vaga;
+    if (lin[0]) { TxtLinha pt = txt_linha_crua(TXT_NF_28M, "\xc2\xb7", 205, 205, 205, 255);
+                  nfxTxt(pt, rtl_ativo() ? x - 11.0f - (float)pt.w : x + 11.0f, cy, a); x += dir * 29.0f; }
   }
   if (!lin[0]) return;
-  while ((float)txt_largura(TXT_NF_28M, lin) > larg - (x - x0)) {
+  while ((float)txt_largura(TXT_NF_28M, lin) > larg - fabsf(x - x0)) {
     char *f = NULL;
     for (char *q = lin; (q = strstr(q, NV_R_SEP)) != NULL; q += strlen(NV_R_SEP)) f = q;
     if (!f) break;
     *f = 0;
   }
-  nfxTxt(txt_linha_corta_crua(TXT_NF_28M, lin, 255, 255, 255, 255, larg - (x - x0)), x, cy, a);
+  { TxtLinha l = txt_linha_corta_crua(TXT_NF_28M, lin, 255, 255, 255, 255, larg - fabsf(x - x0));
+    nfxTxt(l, rtl_ativo() ? x - (float)l.w : x, cy, a); }
 }
 // ---------------------------------------------------------------- the billboard
 static void nfxArteBB(GfxRect r, int idx, float a) {
@@ -253,15 +263,20 @@ static void nfxBotoes(const CatItem *ci, float x, float y, float a) {
       static const char *const P[3] = { "Trailer", "Áudio", "Sem som" };
       for (int q = 0; q < 3; q++) w = fmaxf(w, (float)txt_largura(TXT_NF_28M, i18n(P[q])) + 76.0f);
     }
-    b = (GfxRect){ x, y, w, H };
-    if (foc && okCliqueFil == -2 && okClique > 0.0f) { const float z = 1.0f - 0.04f * sinf(okClique * 3.14159f); b = (GfxRect){ x + w * (1 - z) * 0.5f, y + H * (1 - z) * 0.5f, w * z, H * z }; }
+    b = (GfxRect){ rtl_ativo() ? x - w : x, y, w, H };   // x is the start edge
+    if (foc && okCliqueFil == -2 && okClique > 0.0f) { const float z = 1.0f - 0.04f * sinf(okClique * 3.14159f); b = (GfxRect){ b.x + w * (1 - z) * 0.5f, y + H * (1 - z) * 0.5f, w * z, H * z }; }
     ponteiro_alvo(b.x, b.y, b.w, b.h, ponteiroHero, NULL, 0, 0);
     gfx_cor(b, 0.5f, 0.43f + 0.57f * f, 0.43f + 0.57f * f, 0.43f + 0.57f * f, (0.70f + 0.30f * f) * a);
     ink = 1.0f - f;
     tx = b.x + (b.w - ((float)l.w + (ic ? 42.0f : 0.0f))) * 0.5f;
-    if (ic) { gfx_icone((GfxRect){ tx, b.y + b.h * 0.5f - 15.0f, 30.0f, 30.0f }, ic, ink, ink, ink, a); tx += 42.0f; }
-    txt_desenhar_tom(l, tx, floorf(b.y + (b.h - (float)l.h) * 0.5f + 0.5f), ink, ink, ink, a);
-    x += w + 20.0f;
+    if (ic && rtl_ativo()) {
+      txt_desenhar_tom(l, tx, floorf(b.y + (b.h - (float)l.h) * 0.5f + 0.5f), ink, ink, ink, a);
+      gfx_icone((GfxRect){ tx + (float)l.w + 12.0f, b.y + b.h * 0.5f - 15.0f, 30.0f, 30.0f }, ic, ink, ink, ink, a);
+    } else {
+      if (ic) { gfx_icone((GfxRect){ tx, b.y + b.h * 0.5f - 15.0f, 30.0f, 30.0f }, ic, ink, ink, ink, a); tx += 42.0f; }
+      txt_desenhar_tom(l, tx, floorf(b.y + (b.h - (float)l.h) * 0.5f + 0.5f), ink, ink, ink, a);
+    }
+    x += (rtl_ativo() ? -1.0f : 1.0f) * (w + 20.0f);
   }
 }
 static void nfxCapa(Uint32 agora, float u, float saida) {
@@ -288,24 +303,29 @@ static void nfxCapa(Uint32 agora, float u, float saida) {
     // (hcTrailer): a bright scene, or the trailer's own writing, must not cross them.
     { const float av = 0.90f * aTr, w = 620.0f;
       gfx_moldura_abrir(r, NFX_BB_RAIO);
-      gfx_cor((GfxRect){ r.x, r.y, w, r.h }, 0.0f, 0, 0, 0, av);
-      gfx_veu_css((GfxRect){ r.x + w, r.y, 620.0f, r.h }, 2, 0.0f, 1.0f, av);
+      if (rtl_ativo()) {
+        gfx_cor((GfxRect){ r.x + r.w - w, r.y, w, r.h }, 0.0f, 0, 0, 0, av);
+        gfx_veu_css((GfxRect){ r.x + r.w - w - 620.0f, r.y, 620.0f, r.h }, 3, 0.0f, 1.0f, av);
+      } else {
+        gfx_cor((GfxRect){ r.x, r.y, w, r.h }, 0.0f, 0, 0, 0, av);
+        gfx_veu_css((GfxRect){ r.x + w, r.y, 620.0f, r.h }, 2, 0.0f, 1.0f, av);
+      }
       gfx_moldura_fechar(); }
   }
   if (nfx.luz > 0.01f) gfx_anel(r, NFX_BB_RAIO / r.h, 2.0f, 1.0f, 1.0f, 1.0f, 0.42f * nfx.luz);
   { const int troca = nfx.bbDe >= 0;
     const float aT = troca ? anim_suave(anim_clamp((nfx.bb - 0.45f) / 0.55f, 0.0f, 1.0f)) : 1.0f;
     const float aB = troca ? anim_suave(anim_clamp(1.0f - nfx.bb / 0.45f, 0.0f, 1.0f)) : 0.0f;
-    const float x = r.x + 40.0f;
+    const float x = rtl_ativo() ? r.x + r.w - 40.0f : r.x + 40.0f;   // start edge
     for (int q = 0; q < 2; q++) {
       const float k = q ? aT : aB;
       if (k <= 0.004f || (!q && !troca)) continue;
       hcCopiaTitulo(&c, q ? heroAtual : nfx.bbDe, q, k);
       if (!c.ci) continue;
-      nfxLogo(c.ci->titulo, c.logo, c.tlogo, x, r.y + 352.0f, 520.0f, 210.0f, TXT_NF_60B, 72.0f, k);
+      nfxLogoDir(c.ci->titulo, c.logo, c.tlogo, x, r.y + 352.0f, 520.0f, 210.0f, TXT_NF_60B, 72.0f, k, rtl_ativo());
       nfxDados(&c, NULL, x, r.y + 408.0f, 900.0f, k * c.copia);
       if (c.trama && c.trama[0])
-        txt_bloco_corta(TXT_NF_28, c.trama, 236, 236, 236, x, r.y + 445.0f, 780.0f, 42.0f, k * c.copia * c.luzTrama, 3);
+        txt_bloco_corta(TXT_NF_28, c.trama, 236, 236, 236, rtl_ativo() ? x - 780.0f : x, r.y + 445.0f, 780.0f, 42.0f, k * c.copia * c.luzTrama, 3);
       nfxBotoes(c.ci, x, r.y + 625.0f, k);
     } }
   gfx_opacidade_grupo = og;
@@ -363,7 +383,7 @@ static void nfxCartao(int r, int c, GfxRect q, float o, int alvo, float u, Uint3
       GLuint tl = lg && lg[0] ? tex_obter_logo_larg_qualquer(lg, 420.0f) : 0;
       gfx_veu_base(q, raio, 0.55f, 0.62f * al);
       if (tl || !lg || !lg[0] || tex_falhou(lg))
-        nfxLogo(ci ? ci->titulo : NULL, lg, tl, q.x + 28.0f, q.y + q.h - (barra > 0.0f ? 52.0f : 32.0f), 400.0f, 170.0f, TXT_NF_44B, 52.0f, al);
+        nfxLogoDir(ci ? ci->titulo : NULL, lg, tl, rtl_ativo() ? q.x + q.w - 28.0f : q.x + 28.0f, q.y + q.h - (barra > 0.0f ? 52.0f : 32.0f), 400.0f, 170.0f, TXT_NF_44B, 52.0f, al, rtl_ativo());
     } else if (barra > 0.0f) gfx_veu_base(q, raio, 0.22f, 0.55f);
     if (barra > 0.0f) nfxBarra(q.x + 20.0f, q.y + q.h - 26.0f, q.w - 40.0f, 6.0f, pct / 100.0f, 1.0f);
     if (!cont && o < 0.5f && ajustes_selo_visto() && cat_visto(ci)) (void)badges_selo_visto(q.x, q.y, q.w, 1.0f - o * 2.0f); }
@@ -388,7 +408,7 @@ static void nfxCartao(int r, int c, GfxRect q, float o, int alvo, float u, Uint3
   }
 }
 static void nfxVerTudo(int r, int c, GfxRect q, float u) {
-  TxtLinha s = txt_linha_crua(TXT_NF_60B, "\xe2\x86\x92", 255, 255, 255, 255), l = txt_linha(TXT_NF_28M, "Ver tudo", 255, 255, 255, 255);
+  TxtLinha s = txt_linha_crua(TXT_NF_60B, rtl_ativo() ? "\xe2\x86\x90" : "\xe2\x86\x92", 255, 255, 255, 255), l = txt_linha(TXT_NF_28M, "Ver tudo", 255, 255, 255, 255);
   const float cy = q.y + q.h * 0.5f;
   alvoCard(q.x / u, q.y / u, q.w / u, q.h / u, r, c);
   gfx_cor(q, NFX_RAIO / q.h, 0.16f, 0.16f, 0.16f, 1.0f);
@@ -396,7 +416,7 @@ static void nfxVerTudo(int r, int c, GfxRect q, float u) {
   nfxTxt(l, q.x + (q.w - (float)l.w) * 0.5f, cy + 40.0f, 1.0f);
 }
 // The numbers of a Top 10: grey, partly behind the poster.
-static void nfxNumero(int n, float px, float y, float h, float a) {
+static void nfxNumero(int n, float px, float pw, float y, float h, float a) {
   char s[8];
   TxtLinha l;
   float nh, nw, e;
@@ -405,7 +425,7 @@ static void nfxNumero(int n, float px, float y, float h, float a) {
   if (!l.tex || a <= 0.004f) return;
   e = fminf(1.75f, (NFX_NUM + 34.0f) / (float)l.w);
   nw = (float)l.w * e; nh = (float)l.h * e;
-  gfx_rect((GfxRect){ px + 34.0f - nw, y + h - nh * 0.86f, nw, nh }, l.tex, GFX_TEXTO, 0, 0, 0, 0, 1, 1, 1, a);
+  gfx_rect((GfxRect){ rtl_ativo() ? px + pw - 34.0f : px + 34.0f - nw, y + h - nh * 0.86f, nw, nh }, l.tex, GFX_TEXTO, 0, 0, 0, 0, 1, 1, 1, a);
 }
 static float nfxAbre(int r, int c) {
   const float d = fabsf((float)c - nfx.p[r]);
@@ -426,8 +446,8 @@ static void nfxFila(int r, float yT, float u, Uint32 agora) {
   int k = (int)floorf(p), vis0 = -1, vis1 = -1;
   if (planoFalta(r) || n < 1) {   // its place from the first frame
     const float num = top ? NFX_NUM : 0.0f;   // the room of the big numbers
-    if (!f->titulo[0]) gfx_esqueleto((GfxRect){ NFX_X, yT - 14.0f, 280.0f, 28.0f }, 0.35f, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f);
-    for (int i = 0; i < 6; i++) gfx_esqueleto((GfxRect){ NFX_X + num + (float)i * (NFX_CARD_W + NFX_VAO + num), y, NFX_CARD_W, NFX_CARD_H }, NFX_RAIO / NFX_CARD_H,
+    if (!f->titulo[0]) gfx_esqueleto((GfxRect){ nfxEspX(NFX_X, 280.0f), yT - 14.0f, 280.0f, 28.0f }, 0.35f, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f);
+    for (int i = 0; i < 6; i++) gfx_esqueleto((GfxRect){ nfxEspX(NFX_X + num + (float)i * (NFX_CARD_W + NFX_VAO + num), NFX_CARD_W), y, NFX_CARD_W, NFX_CARD_H }, NFX_RAIO / NFX_CARD_H,
                                               NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f);
     return;
   }
@@ -442,11 +462,11 @@ static void nfxFila(int r, float yT, float u, Uint32 agora) {
   tex_grade_velocidade(nfx.vp[r] / 60.0f);
   for (float x = x0; k < n && x - NFX_NUM < NV_TELA_W; k++) {
     const float w = NFX_LARG(k), o = k < f->n ? nfxAbre(r, k) : 0.0f;
-    const GfxRect q = { x, y, w, NFX_CARD_H };
+    const GfxRect q = { nfxEspX(x, w), y, w, NFX_CARD_H };
     if (x + w > -40.0f) {
       if (vis0 < 0) vis0 = k;
       vis1 = k;
-      if (top && k < f->n) nfxNumero(fileiraRanking(f, k), x, y, NFX_CARD_H, 1.0f - o);
+      if (top && k < f->n) nfxNumero(fileiraRanking(f, k), q.x, w, y, NFX_CARD_H, 1.0f - o);
       if (k < f->n) nfxCartao(r, k, q, o, k == alvo, u, agora);
       else nfxVerTudo(r, k, q, u);
     }
@@ -457,7 +477,8 @@ static void nfxFila(int r, float yT, float u, Uint32 agora) {
   { const float a = nfx.rf[r];
     if (a > 0.01f) {
       const int k0 = (int)floorf(p);   // as wide as the two cards under it are open, the "see all" one never is
-      GfxRect q = { NFX_X, y, NFX_CARD_W + (NFX_ABERTO_W - NFX_CARD_W) * (nfxAbre(r, k0) + nfxAbre(r, k0 + 1)), NFX_CARD_H };
+      const float fw = NFX_CARD_W + (NFX_ABERTO_W - NFX_CARD_W) * (nfxAbre(r, k0) + nfxAbre(r, k0 + 1));
+      GfxRect q = { nfxEspX(NFX_X, fw), y, fw, NFX_CARD_H };
       const float z = okCliqueFil == r && okClique > 0.0f ? 3.0f * sinf(okClique * 3.14159f) : 0.0f;
       nfxAnel(q, NFX_RAIO, z, a);
       if (pressaoNoCard(r, alvo)) { desenhaAnelPressao(q, NFX_RAIO, NFX_BAIXO); gfx_recorte(0.0f, NFX_BAIXO, NV_TELA_W, NV_TELA_H - NFX_BAIXO); }
@@ -500,9 +521,9 @@ static void nfxConta(int r, float yT) {
     if (ci->restanteMin >= 60) snprintf(antes, sizeof antes, i18n("%d h %02d min restantes"), ci->restanteMin / 60, ci->restanteMin % 60);
     else snprintf(antes, sizeof antes, i18n("%d min restantes"), ci->restanteMin);
   }
-  nfxDados(&c, antes, NFX_X, y + NFX_META, NFX_ABERTO_W + 120.0f, a);
+  nfxDados(&c, antes, rtl_ativo() ? nfxDirX() : NFX_X, y + NFX_META, NFX_ABERTO_W + 120.0f, a);
   s = heroTrama(ci, &luz);
-  if (s[0]) txt_bloco_corta(TXT_NF_28, s, 188, 188, 188, NFX_X, y + NFX_TRAMA - 19.0f, NFX_ABERTO_W + 20.0f, NFX_TRAMA_L, a * luz, 2);
+  if (s[0]) txt_bloco_corta(TXT_NF_28, s, 188, 188, 188, rtl_ativo() ? nfxDirX() - (NFX_ABERTO_W + 20.0f) : NFX_X, y + NFX_TRAMA - 19.0f, NFX_ABERTO_W + 20.0f, NFX_TRAMA_L, a * luz, 2);
 }
 
 // ---------------------------------------------------------------- the page
@@ -531,7 +552,8 @@ static void nfxTitulo(int r, float yT, float a) {
       memcpy(sem, t, n); sem[n] = 0; t = sem;
     }
   }
-  if (t) nfxTxt(txt_linha_corta(TXT_NF_32B, t, 255, 255, 255, 255, NFX_BB_W), NFX_X, yT, a);
+  if (t) { TxtLinha l = txt_linha_corta(TXT_NF_32B, t, 255, 255, 255, 255, NFX_BB_W);
+           nfxTxt(l, rtl_ativo() ? nfxDirX() - (float)l.w : NFX_X, yT, a); }
 }
 static void nfxDesenhar(Uint32 agora) {
   const float u = gfx_escala_txt(), pd = detail_progresso();
@@ -561,7 +583,8 @@ static void nfxDesenhar(Uint32 agora) {
     const int tab = homeFiltroTipo();
     ESCALA_REAL_INI();
     const float y = nfx.comCapa ? NFX_TIT_CAPA : 420.0f;
-    nfxTxt(txt_linha(TXT_NF_32B, tab == 1 ? "Nenhuma fileira de filmes" : tab == 2 ? "Nenhuma fileira de séries" : "Nenhuma fileira ativa", 255, 255, 255, 255), NFX_X, y, 1.0f);
+    { TxtLinha l = txt_linha(TXT_NF_32B, tab == 1 ? "Nenhuma fileira de filmes" : tab == 2 ? "Nenhuma fileira de séries" : "Nenhuma fileira ativa", 255, 255, 255, 255);
+      nfxTxt(l, rtl_ativo() ? nfxDirX() - (float)l.w : NFX_X, y, 1.0f); }
     txt_bloco(TXT_NF_28, tab ? "Ative catálogos deste tipo em Ajustes, na categoria Fileiras da Home."
                              : "Ative fileiras em Ajustes, na categoria Fileiras da Home.", 188, 188, 188, NFX_X, y + 34.0f, NFX_BB_W, 40.0f, 1.0f, 2);
     ESCALA_REAL_FIM();
@@ -603,8 +626,10 @@ static void nfxDesenhar(Uint32 agora) {
       const float y = nfx.tit[r] - nfx.sy + desce + (nfxEspecial(r) ? NFX_TIT_CARD + nfx.h[r] + NFX_VAO_FIL : NFX_PASSO);
       char av[160];
       snprintf(av, sizeof av, fora == 1 ? i18n("Cabe %d fileira a mais aqui") : i18n("Cabem %d fileiras a mais aqui"), fora);
-      nfxTxt(txt_linha_crua(TXT_NF_28M, av, 200, 200, 200, 255), NFX_X, y, 1.0f - pd);
-      nfxTxt(txt_linha(TXT_NF_28, "Ajustes  ·  Fileiras da Home  ·  Limite de fileiras", 150, 150, 150, 255), NFX_X, y + 42.0f, 1.0f - pd);
+      { TxtLinha l1 = txt_linha_crua(TXT_NF_28M, av, 200, 200, 200, 255);
+        TxtLinha l2 = txt_linha(TXT_NF_28, "Ajustes  ·  Fileiras da Home  ·  Limite de fileiras", 150, 150, 150, 255);
+        nfxTxt(l1, rtl_ativo() ? nfxDirX() - (float)l1.w : NFX_X, y, 1.0f - pd);
+        nfxTxt(l2, rtl_ativo() ? nfxDirX() - (float)l2.w : NFX_X, y + 42.0f, 1.0f - pd); }
     }
     if (sairPerguntadoEm && SDL_GetTicks() - sairPerguntadoEm <= HOME_SAIR_MS) {
       TxtLinha t = txt_linha(TXT_NF_28M, "Aperte Voltar de novo para sair do aplicativo", 255, 255, 255, 255);

@@ -5,6 +5,7 @@
 #include "tex_cache.h"
 #include "ajustes.h"
 #include "idioma.h"
+#include "rtl.h"
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -447,10 +448,12 @@ static float seloEscritoEm(float mx, float my, float w, float a, int ancora_dir,
   ajustes_acento(&ar, &ag, &ab);
   gfx_cor((GfxRect){ mx, my + 3.0f, pw, h }, 0.5f, 0, 0, 0, 0.28f * a);
   gfx_vidro_ou_solido((GfxRect){ mx, my, pw, h }, 0.5f, GFX_VIDRO_DENS, a, 0.05f, 0.055f, 0.067f, 0.80f);
-  { float ix = compacto ? mx + (h - ic) * 0.5f : mx + h * 0.36f;
+  { float ix = compacto ? mx + (h - ic) * 0.5f
+                        : rtl_ativo() ? mx + pw - h * 0.36f - ic : mx + h * 0.36f;
     gfx_icone((GfxRect){ ix, my + (h - ic) * 0.5f, ic, ic }, "check", ar, ag, ab, a);
-    if (!compacto) txt_desenhar_alpha(t, ix + ic + 6.0f, my + (h - t.h) * 0.5f, a); }
-  return mx;
+    if (!compacto) txt_desenhar_alpha(t, rtl_ativo() ? ix - 6.0f - (float)t.w : ix + ic + 6.0f,
+                                      my + (h - t.h) * 0.5f, a); }
+  return rtl_ativo() ? mx + pw : mx;   // the edge facing the card's middle
 }
 
 // Check on the `card` (the poster or disc rectangle). Round: at 45 degrees on the bottom
@@ -462,23 +465,27 @@ float badges_check_cartao(GfxRect card, int redondo, float a) {
   if (m < 8.0f) m = 8.0f;
   if (m > 14.0f) m = 14.0f;
   if (ajustes_selo_visto_modo() == 2) {
-    if (redondo) {   // pill anchored to the right at the same point at 45 degrees
+    if (redondo) {   // pill anchored at the same point at 45 degrees (bottom left in RTL)
       float r = card.w * 0.5f, pw;
       cy = card.y + r + r * 0.7071f - d * 0.1f;
+      if (rtl_ativo())
+        return seloEscritoEm(card.x + r - r * 0.7071f - d * 0.4f, cy - d * 0.5f, card.w, a, 0, &pw);
       return seloEscritoEm(card.x + r + r * 0.7071f + d * 0.4f, cy - d * 0.5f, card.w, a, 1, &pw);
     }
+    if (rtl_ativo()) return seloEscritoEm(card.x + m, card.y + m, card.w, a, 0, NULL);
     return seloEscritoEm(card.x + card.w - m, card.y + m, card.w, a, 1, NULL);
   }
   if (redondo) {
     float r = card.w * 0.5f;
-    cx = card.x + r + r * 0.7071f - d * 0.1f;
+    cx = rtl_ativo() ? card.x + r - r * 0.7071f + d * 0.1f
+                     : card.x + r + r * 0.7071f - d * 0.1f;
     cy = card.y + r + r * 0.7071f - d * 0.1f;
   } else {
-    cx = card.x + card.w - m - d * 0.5f;
+    cx = rtl_ativo() ? card.x + m + d * 0.5f : card.x + card.w - m - d * 0.5f;
     cy = card.y + m + d * 0.5f;
   }
   badges_check_disco(cx, cy, d, a);
-  return cx - d * 0.5f;
+  return rtl_ativo() ? cx + d * 0.5f : cx - d * 0.5f;
 }
 
 // Casa (2026-12-15): release date pill for the "Upcoming movies" row ("12 Feb"). Top
@@ -494,10 +501,11 @@ float badges_data_cartao(GfxRect card, const char *txt, float a) {
   t = txt_linha(TXT_CAPTION, txt, 240, 240, 245, 255);
   pw = (float)t.w + h * 0.9f;
   if (pw > card.w - m * 2) pw = card.w - m * 2;
-  gfx_cor((GfxRect){ card.x + m, card.y + m + 3.0f, pw, h }, 0.5f, 0, 0, 0, 0.28f * a);
-  gfx_vidro_ou_solido((GfxRect){ card.x + m, card.y + m, pw, h }, 0.5f, GFX_VIDRO_DENS, a, 0.05f, 0.055f, 0.067f, 0.80f);
-  txt_desenhar_alpha(t, card.x + m + (pw - (float)t.w) * 0.5f, card.y + m + (h - t.h) * 0.5f, a);
-  return card.x + m + pw;
+  { const float px = rtl_ativo() ? card.x + card.w - m - pw : card.x + m;   // start corner
+    gfx_cor((GfxRect){ px, card.y + m + 3.0f, pw, h }, 0.5f, 0, 0, 0, 0.28f * a);
+    gfx_vidro_ou_solido((GfxRect){ px, card.y + m, pw, h }, 0.5f, GFX_VIDRO_DENS, a, 0.05f, 0.055f, 0.067f, 0.80f);
+    txt_desenhar_alpha(t, px + (pw - (float)t.w) * 0.5f, card.y + m + (h - t.h) * 0.5f, a);
+    return rtl_ativo() ? px : px + pw; }
 }
 
 // Barra fina de "Parou em": rente a base do cartao, trilha escura + acento.
@@ -510,7 +518,8 @@ void badges_progresso(GfxRect card, float frac, float a) {
   w = card.w - m * 2;
   ajustes_acento(&ar, &ag, &ab);
   gfx_cor((GfxRect){ card.x + m, card.y + card.h - m - h, w, h }, 0.5f, 0, 0, 0, 0.55f * a);
-  gfx_cor((GfxRect){ card.x + m, card.y + card.h - m - h, w * frac < h ? h : w * frac, h }, 0.5f, ar, ag, ab, a);
+  { const float cheio = w * frac < h ? h : w * frac;
+    gfx_cor((GfxRect){ rtl_ativo() ? card.x + m + w - cheio : card.x + m, card.y + card.h - m - h, cheio, h }, 0.5f, ar, ag, ab, a); }
 }
 
 // WATCHED SEAL of the poster (Home and Library): the same check. Returns its left edge

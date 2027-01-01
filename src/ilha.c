@@ -31,6 +31,7 @@
 #include "trailer.h"
 #include "idioma.h"
 #include "idiomacod.h"
+#include "rtl.h"
 #define NV_ESCALA_TELA   // the whole file is measured on the virtual screen (escala.h)
 #include "escala.h"
 #include "telefoneui.h"
@@ -2252,7 +2253,10 @@ static void vooArteEm(const char *url, GfxRect q, float raio, float a) {
 static GfxRect pipRect(void) {
   float y0 = ilha_topo() + ilha_altura() + PIP_VAO, y1 = pipBase / gfx_escala_ui() - PIP_H;
   if (y1 < y0) y1 = y0;
-  return (GfxRect){ NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt() - PIP_W, y0 + (y1 - y0) * pipM, PIP_W, PIP_H };
+  // RTL: the window sits at the left edge, past the end of the hero buttons.
+  return (GfxRect){ rtl_ativo() ? NV_ILHA_MARGEM_D / gfx_escala_txt()
+                                : NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt() - PIP_W,
+                    y0 + (y1 - y0) * pipM, PIP_W, PIP_H };
 }
 
 // phase 0 = the veil (it goes underneath the pill), 1 = the frame (on top of it).
@@ -2332,8 +2336,9 @@ static void pipDesenhar(float dt) {
     metaCartao(c, ILHA_VIVO, meta, sizeof meta);
     t = txt_linha_corta_crua(TXT_ILHA_FORTE, c->titulo, 240, 242, 246, 255, r.w - 32.0f);
     m = txt_linha_corta(TXT_CAPTION2, meta, 205, 208, 216, 255, r.w - 32.0f);
-    txt_desenhar_alpha(m, r.x + 16.0f, ty - (float)m.h, ta);
-    txt_desenhar_alpha(t, r.x + 16.0f, ty - (float)m.h - (float)t.h - 2.0f, ta);
+    txt_desenhar_alpha(m, rtl_ativo() ? r.x + r.w - 16.0f - (float)m.w : r.x + 16.0f, ty - (float)m.h, ta);
+    txt_desenhar_alpha(t, rtl_ativo() ? r.x + r.w - 16.0f - (float)t.w : r.x + 16.0f,
+                       ty - (float)m.h - (float)t.h - 2.0f, ta);
     gfx_cor((GfxRect){ r.x + (r.w - d) * 0.5f, r.y + 24.0f, d, d }, 0.5f, 0, 0, 0, 0.55f * ta);
     gfx_icone((GfxRect){ r.x + (r.w - 24.0f) * 0.5f + 1.0f, r.y + 24.0f + (d - 24.0f) * 0.5f, 24.0f, 24.0f }, "play", 1, 1, 1, ta);
   }
@@ -2341,6 +2346,7 @@ static void pipDesenhar(float dt) {
   pr = c->progresso < 0.0f ? 0.0f : c->progresso > 1.0f ? 1.0f : c->progresso;
   { GfxRect b = { r.x + 16.0f, r.y + r.h - 16.0f, r.w - 32.0f, 4.0f };
     gfx_cor(b, 0.5f, 1, 1, 1, 0.30f * a);
+    if (rtl_ativo()) { b.x += b.w * (1.0f - pr); }
     b.w *= pr;
     if (b.w > 4.0f) gfx_cor(b, 0.5f, 0xE5 / 255.0f, 0x09 / 255.0f, 0x14 / 255.0f, a); }
   if (pipF > 0.01f) gfx_anel_fora(r, raio, 3.0f, 3.0f, 1, 1, 1, pipF * a);

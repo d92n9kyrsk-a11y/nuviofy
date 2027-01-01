@@ -12,6 +12,7 @@
 #include "corviva.h"
 #include "gpunivel.h"
 #include "ajustes.h"
+#include "idiomacod.h"   // IDIOMA_AR: the reading veils flip side in Arabic (uRtl)
 #include "esmaecer.h"
 
 // THE BLEND, with its remembered state. gfx_rect turns blending off for an
@@ -36,7 +37,7 @@ static const char *const VID_NOMES[VID_NU] = {
 typedef struct {
   GLuint prog;
   GLint rect, tela, tex, foco, reflexo, par, raio, cor, asp, texAsp, forcarCover, veuTela, heroiVeu, borda, varre, veu, desl, fundo,
-        grad0, grad1, grad2, tempo, reg0, reg1, reg2, reg3, vaza, acento;
+        grad0, grad1, grad2, tempo, reg0, reg1, reg2, reg3, vaza, acento, rtl;
   GLint amb, ambOn;         // uAmb/uAmbOn: only the three art modes with a ramp
   GLint texB, texAspB, alfaB;   // camadas do destaque (gfx_hero_camadas)
   GLint alt;     // uAlt: height of the rect in target pixels (the 1 px ramp of the SDF)
@@ -360,6 +361,7 @@ static const char *FS_CABECA =
   "uniform float uVarre;\n"
   "uniform vec4  uVeu;     // GFX_CARD: dois veus da base (fracao, alfa)\n"
   "uniform float uDesliza;\n"
+  "uniform float uRtl;     // 1 = Arabic interface: reading veils hang on the right\n"
   "#if !defined(GL_ES) || defined(GL_FRAGMENT_PRECISION_HIGH)\n"
   "uniform highp vec2 uPar;\n"
   "#else\n"
@@ -723,12 +725,13 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "  float av = clamp((y-0.820)/0.072,0.0,1.0)*0.25\n"
   "           + clamp((y-0.892)/0.063,0.0,1.0)*0.40\n"
   "           + clamp((y-0.955)/0.045,0.0,1.0)*0.35;\n"
-  "  float t = vUv.x/0.45;\n"
+  "  float vx = uRtl > 0.5 ? 1.0 - vUv.x : vUv.x;\n"
+  "  float t = vx/0.45;\n"
   "  float ah = 1.0 - clamp(t/0.22,0.0,1.0)*0.14\n"
   "                 - clamp((t-0.22)/0.24,0.0,1.0)*0.30\n"
   "                 - clamp((t-0.46)/0.30,0.0,1.0)*0.40\n"
   "                 - clamp((t-0.76)/0.24,0.0,1.0)*0.16;\n"
-  "  ah *= step(vUv.x, 0.45);\n"
+  "  ah *= step(vx, 0.45);\n"
   // uPar.x > 0.5 = ONLY THE RAMPS, as a veil with alpha: over the trailer that plays
   // behind the canvas in place of the art (trailer.h). Same rule as GFX_DETALHE.
   "  if (uPar.x > 0.5) { vec3 vb = (uAmbOn > 0.5) ? texture2D(uAmb, vAmb).rgb : bg;\n"
@@ -745,9 +748,10 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "  float m = bordaR(vUv, uRaio, uAspect);\n"
   "  if (m <= 0.001) discard;\n"
   "  float gb = smoothstep(0.34, 1.0, vUv.y);\n"
-  "  float ge = smoothstep(0.62, 0.0, vUv.x) * 0.78;\n"
+  "  float vx = uRtl > 0.5 ? 1.0 - vUv.x : vUv.x;\n"
+  "  float ge = smoothstep(0.62, 0.0, vx) * 0.78;\n"
   // Hero A uses a tinted horizontal veil; other callers keep the original ramp.
-  "  float a = uPar.x > 0.5 ? 1.0-smoothstep(0.30,0.66,vUv.x) : clamp(gb+ge-gb*ge,0.0,1.0);\n"
+  "  float a = uPar.x > 0.5 ? 1.0-smoothstep(0.30,0.66,vx) : clamp(gb+ge-gb*ge,0.0,1.0);\n"
   "  gl_FragColor = nv_dither(uPar.x > 0.5 ? uCor.rgb : vec3(0.0), a*uCor.a*m);\n"
   "}\n",
 
@@ -902,7 +906,7 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "void main(){\n"
   "  vec3 c = texture2D(uTex, clamp(cover(vUv), 0.0, 1.0)).rgb;\n"
   "  vec3 bg = uFundo;\n"   // #0d0d0d fora do estilizado
-  "  float x = vUv.x;\n"
+  "  float x = uRtl > 0.5 ? 1.0 - vUv.x : vUv.x;\n"
   // SMOOTH CURVE IN PLACE OF THE RAMPS (owner, 29/09/2026: "o gradiente do detalhe
   // ainda esta duro"). The eight piecewise linear ramps of the web have slope corners
   // at each stop; on the TV, with 8 bits per channel, each corner turns into a visible
@@ -958,12 +962,13 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "  float av = clamp((y-0.640)/0.108,0.0,1.0)*0.35\n"
   "           + clamp((y-0.748)/0.108,0.0,1.0)*0.40\n"
   "           + clamp((y-0.856)/0.144,0.0,1.0)*0.25;\n"
-  "  float t = vUv.x/0.65;\n"
+  "  float vx = uRtl > 0.5 ? 1.0 - vUv.x : vUv.x;\n"
+  "  float t = vx/0.65;\n"
   "  float ah = 1.0 - clamp(t/0.22,0.0,1.0)*0.10\n"
   "                 - clamp((t-0.22)/0.24,0.0,1.0)*0.10\n"
   "                 - clamp((t-0.46)/0.30,0.0,1.0)*0.38\n"
   "                 - clamp((t-0.76)/0.24,0.0,1.0)*0.42;\n"
-  "  ah *= step(vUv.x, 0.65);\n"
+  "  ah *= step(vx, 0.65);\n"
   "  if (uPar.x > 0.5) { vec3 vb = (uAmbOn > 0.5) ? texture2D(uAmb, vAmb).rgb : bg;\n"
   "    gl_FragColor = nv_dither(vb, clamp(ah + av - ah*av, 0.0, 1.0) * uCor.a); return; }\n"
   "  if (uAmbOn > 0.5) { vec3 amb = texture2D(uAmb, vAmb).rgb;\n"
@@ -1428,7 +1433,7 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "    else          uv.x = (uv.x - 0.5) * ra + 0.5;\n"
   "  }\n"
   "  vec3 c = texture2D(uTex, clamp(uv, 0.0, 1.0)).rgb;\n"
-  "  float ge = smoothstep(0.62, 0.0, vUv.x) * 0.80 * uFoco;\n"
+  "  float ge = smoothstep(0.62, 0.0, uRtl > 0.5 ? 1.0 - vUv.x : vUv.x) * 0.80 * uFoco;\n"
   "  float gb = smoothstep(uCor.r > 0.0 ? uCor.r : 0.38, 1.0, vUv.y) * 0.72 * uFoco;\n"
   "  c *= 1.0 - clamp(ge + gb - ge * gb, 0.0, 1.0);\n"
   "  float d = smoothstep(0.66, 1.0, vUv.y);\n"
@@ -1472,12 +1477,13 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "  float av = clamp((y-0.820)/0.072,0.0,1.0)*0.25\n"
   "           + clamp((y-0.892)/0.063,0.0,1.0)*0.40\n"
   "           + clamp((y-0.955)/0.045,0.0,1.0)*0.35;\n"
-  "  float t = vUv.x/0.45;\n"
+  "  float vx = uRtl > 0.5 ? 1.0 - vUv.x : vUv.x;\n"
+  "  float t = vx/0.45;\n"
   "  float ah = 1.0 - clamp(t/0.22,0.0,1.0)*0.14\n"
   "                 - clamp((t-0.22)/0.24,0.0,1.0)*0.30\n"
   "                 - clamp((t-0.46)/0.30,0.0,1.0)*0.40\n"
   "                 - clamp((t-0.76)/0.24,0.0,1.0)*0.16;\n"
-  "  ah *= step(vUv.x, 0.45);\n"
+  "  ah *= step(vx, 0.45);\n"
   "  float rampa = clamp(ah + av - ah*av, 0.0, 1.0);\n"
   "  vec3 dst = (uAmbOn > 0.5) ? texture2D(uAmb, vAmb).rgb : bg;\n"
   "  vec3 cB = texture2D(uTexB, clamp(coverAsp(vec2(xd, vUv.y), uTexAspB), 0.0, 1.0)).rgb;\n"
@@ -1497,12 +1503,13 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "  float av = clamp((y-0.640)/0.108,0.0,1.0)*0.35\n"
   "           + clamp((y-0.748)/0.108,0.0,1.0)*0.40\n"
   "           + clamp((y-0.856)/0.144,0.0,1.0)*0.25;\n"
-  "  float t = vUv.x/0.65;\n"
+  "  float vx = uRtl > 0.5 ? 1.0 - vUv.x : vUv.x;\n"
+  "  float t = vx/0.65;\n"
   "  float ah = 1.0 - clamp(t/0.22,0.0,1.0)*0.10\n"
   "                 - clamp((t-0.22)/0.24,0.0,1.0)*0.10\n"
   "                 - clamp((t-0.46)/0.30,0.0,1.0)*0.38\n"
   "                 - clamp((t-0.76)/0.24,0.0,1.0)*0.42;\n"
-  "  ah *= step(vUv.x, 0.65);\n"
+  "  ah *= step(vx, 0.65);\n"
   "  float rampa = clamp(ah + av - ah*av, 0.0, 1.0);\n"
   "  vec3 dst = (uAmbOn > 0.5) ? texture2D(uAmb, vAmb).rgb : bg;\n"
   "  vec3 cB = texture2D(uTexB, clamp(coverAsp(vec2(xd, vUv.y), uTexAspB), 0.0, 1.0)).rgb;\n"
@@ -1526,11 +1533,12 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   // Uniform branch.
   "  float a;\n"
   "  if (uPar.y < 0.001) {\n"
-  "    float ac = (1.0 - smoothstep(0.18, 0.72, u.x)) * smoothstep(0.18, 0.68, u.y);\n"
+  "    float ux = uRtl > 0.5 ? 1.0 - u.x : u.x;\n"
+  "    float ac = (1.0 - smoothstep(0.18, 0.72, ux)) * smoothstep(0.18, 0.68, u.y);\n"
   "    float base = smoothstep(0.56, 1.0, u.y) * 0.60;\n"
   "    a = 1.0 - (1.0 - ac) * (1.0 - base);\n"
   "  } else if (uPar.y > 0.999) {\n"
-  "    a = 1.0 - smoothstep(0.0, 0.82, u.x);\n"
+  "    a = 1.0 - smoothstep(0.0, 0.82, uRtl > 0.5 ? 1.0 - u.x : u.x);\n"
   "    float ab = smoothstep(0.70, 1.0, u.y) * 0.92;\n"
   "    a = 1.0 - (1.0 - a) * (1.0 - ab);\n"
   "  } else {\n"
@@ -1788,7 +1796,7 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "    else          uv.x = (uv.x - 0.5) * ra + 0.5;\n"
   "  }\n"
   "  vec3 c = texture2D(uTex, clamp(uv, 0.0, 1.0)).rgb;\n"
-  "  float ge = smoothstep(0.62, 0.0, vUv.x) * 0.80 * uFoco;\n"
+  "  float ge = smoothstep(0.62, 0.0, uRtl > 0.5 ? 1.0 - vUv.x : vUv.x) * 0.80 * uFoco;\n"
   "  float gb = smoothstep(uCor.r > 0.0 ? uCor.r : 0.38, 1.0, vUv.y) * 0.72 * uFoco;\n"
   "  c *= 1.0 - clamp(ge + gb - ge * gb, 0.0, 1.0);\n"
   "  float d = smoothstep(0.66, 1.0, vUv.y);\n"
@@ -2041,6 +2049,7 @@ static int progMontar(int m) {
   progs[m].varre  = glGetUniformLocation(p, "uVarre");
   progs[m].veu    = glGetUniformLocation(p, "uVeu");
   progs[m].desl   = glGetUniformLocation(p, "uDesliza");
+  progs[m].rtl    = glGetUniformLocation(p, "uRtl");
   progs[m].fundo  = glGetUniformLocation(p, "uFundo");
   progs[m].acento = glGetUniformLocation(p, "uAcento");
   progs[m].lnA = glGetUniformLocation(p, "uLnA");   // Casa (2026-12-24): FS_TINTA (-1 in every other mode)
@@ -3081,6 +3090,7 @@ void gfx_rect(GfxRect r, GLuint tex, GfxModo modo, float foco,
     glUniform4fv(P->veu, 1, gfx_veu_na_arte ? zero : gfx_veu_card_atual);
   }
   if (P->desl >= 0)   glUniform1f(P->desl, gfx_desliza_atual);
+  if (P->rtl >= 0)    glUniform1f(P->rtl, ajustes_idioma() == IDIOMA_AR ? 1.0f : 0.0f);
   // Only the three ramp modes declare uFundo: it is one call per highlight or detail background
   // drawn, not per rectangle.
   if (P->fundo >= 0)  glUniform3f(P->fundo, NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B);

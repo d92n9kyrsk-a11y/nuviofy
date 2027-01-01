@@ -768,6 +768,34 @@ static int arabeBasico(TTF_Font *f) {
 static int arabeDesenha(TTF_Font *f) {
   return arabeJunta(f) || (NV_TTF_HARFBUZZ && arabeBasico(f));
 }
+// SDL_ttf shapes with HarfBuzz only as told: its defaults are direction LTR
+// and script UNKNOWN (SDL_ttf.c g_hb_direction/g_hb_script), and nobody here
+// ever set them. A GSUB-only font (Cairo) therefore got the LOGICAL text
+// visualDe hands it shaped LTR/UNKNOWN: isolated letters in logical order,
+// which reads as "the imported font does not apply" even though the face is
+// the chosen one (measured with hb_shape on IBM Plex Sans Arabic: LTR/UNKNOWN
+// gives isolated glyphs in cluster order, RTL/arab the joined visual order).
+// So every measure/render states the shaping for THIS piece: RTL + Arab for
+// logical Arabic in a GSUB-only face, and LTR + unknown otherwise (the
+// presentation-form text visualDe already put in visual order must not be
+// reversed again). Per-font state persists across lines, hence the reset on
+// every call, not only on the Arabic path. Guarded by NV_TTF_HARFBUZZ: only
+// the Android build (SDL_ttf 2.22) defines it, older SDL_ttf elsewhere may
+// not even have TTF_SetFontDirection/TTF_SetFontScriptName.
+static void moldarFonte(TTF_Font *f, const char *s) {
+#if NV_TTF_HARFBUZZ
+  if (!f || !s) return;
+  if (bidi_tem_arabe(s) && !arabeJunta(f) && arabeBasico(f)) {
+    TTF_SetFontDirection(f, TTF_DIRECTION_RTL);
+    TTF_SetFontScriptName(f, "Arab");
+  } else {
+    TTF_SetFontDirection(f, TTF_DIRECTION_LTR);
+    TTF_SetFontScriptName(f, "Zzzz");   // HB_SCRIPT_UNKNOWN, the SDL_ttf default
+  }
+#else
+  (void)f; (void)s;
+#endif
+}
 static TTF_Font *fonteDe(TxtFamilia familia, TxtEstilo estilo, const char *s) {
   TTF_Font *principal = NULL, *r;
   if (familiaImportada(familia)) {
@@ -775,6 +803,12 @@ static TTF_Font *fonteDe(TxtFamilia familia, TxtEstilo estilo, const char *s) {
     // Casa (2026-12-28): an added font that cannot join Arabic leaves the line to the bundled one, readable.
     // With HarfBuzz in SDL_ttf a modern GSUB font (Cairo) joins, so it stays.
     if (principal && bidi_tem_arabe(s) && !arabeDesenha(principal) && (r = reservaDe(ESC_ARABE, estilo, s))) return r;
+    // An Arabic line the chosen font can join stays in it even when a stray
+    // character is missing: fonteDeLento would hand the WHOLE line to the
+    // bundled Noto for one missing glyph, and the runs (corridasDe) already
+    // give such a character to Inter when Inter has it.
+    if (principal && bidi_tem_arabe(s) && arabeDesenha(principal) &&
+        faltantes(principal, s, NULL) <= 3) return principal;
     if (principal) return fonteDeLento(familia, estilo, s, principal);
   }
   if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_TODAS)
@@ -1559,7 +1593,7 @@ static int medirCorridas(TTF_Font *f, TTF_Font *a, TTF_Font *b, const char *s,
                          int extra, int *w) {
   Corrida c[TXT_CORR_MAX];
   int n = corridasDe(f, a, b, s, c, TXT_CORR_MAX), i, soma = 0;
-  if (n <= 1) { int h; return TTF_SizeUTF8(f, s, w, &h); }
+  if (n <= 1) { int h; moldarFonte(f, s); return TTF_SizeUTF8(f, s, w, &h); }
   for (i = 0; i < n; i++) {
     char pedaco[1600];
     int cw = 0, ch = 0, ant, len = c[i].fim - c[i].ini;
@@ -1571,6 +1605,7 @@ static int medirCorridas(TTF_Font *f, TTF_Font *a, TTF_Font *b, const char *s,
         if (bf) { g = bf; ex &= ~TTF_STYLE_BOLD; }
       }
       ant = estiloSoma(g, f, ex);
+      moldarFonte(g, pedaco);
       if (TTF_SizeUTF8(g, pedaco, &cw, &ch) == 0) soma += cw;
       estiloVolta(g, f, ant); }
   }
@@ -1584,7 +1619,7 @@ static SDL_Surface *renderCorridas(TTF_Font *f, TTF_Font *a, TTF_Font *b,
   SDL_Surface *sf[TXT_CORR_MAX], *out;
   TTF_Font *gf[TXT_CORR_MAX];
   int n = corridasDe(f, a, b, s, c, TXT_CORR_MAX), i, asc = 0, abaixo = 0, w = 0, x = 0;
-  if (n <= 1) return TTF_RenderUTF8_Blended(f, s, cor);
+  if (n <= 1) { moldarFonte(f, s); return TTF_RenderUTF8_Blended(f, s, cor); }
   for (i = 0; i < n; i++) {
     char pedaco[1600];
     int ant, len = c[i].fim - c[i].ini, as, ex = extra;
@@ -1598,6 +1633,7 @@ static SDL_Surface *renderCorridas(TTF_Font *f, TTF_Font *a, TTF_Font *b,
     }
     gf[i] = g; as = TTF_FontAscent(g);
     ant = estiloSoma(g, f, ex);
+    moldarFonte(g, pedaco);
     sf[i] = TTF_RenderUTF8_Blended(g, pedaco, cor);
     estiloVolta(g, f, ant);
     if (!sf[i]) continue;
