@@ -439,6 +439,10 @@ float txt_bloco_crua(TxtEstilo estilo, const char *s, int r, int g, int b,
 float txt_bloco_corta_crua(TxtEstilo estilo, const char *s, int r, int g, int b,
                            float x, float y, float larg, float leading,
                            float alpha, int maxLinhas);
+// The same, RIGHT-ALIGNED: each line ends at `xDir`.
+float txt_bloco_corta_crua_dir(TxtEstilo estilo, const char *s, int r, int g, int b,
+                               float xDir, float y, float larg, float leading,
+                               float alpha, int maxLinhas);
 
 // Same block, but RIGHT-ALIGNED: each line ends at `xDir`. The credits in the
 // bottom-right corner need this: left-aligned, they come out with a jagged edge

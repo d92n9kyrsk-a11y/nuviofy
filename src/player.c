@@ -120,6 +120,7 @@ extern int trakt_scrobble_alvo(int, const TraktScrobbleAlvo *, double, double,
 #include "visto.h"     /* fim de episodio/filme para Simkl e conta */
 #include "vistoep.h"   /* o check de "assistido" na lista de episodios (issue #100) */
 #include "pausao.h"
+#include "rtl.h"   // Arabic: OSD title block on the right
 #include "relogiofim.h"
 #include "aovivo.h"
 #include "segurar.h"
@@ -246,6 +247,7 @@ extern int trakt_scrobble_alvo(int, const TraktScrobbleAlvo *, double, double,
 enum { PLR_PLAY, PLR_CC, PLR_AUDIO, PLR_ASPECTO,
        PLR_FONTES, PLR_EPISODIOS, PLR_PROXIMO, PLR_REINICIAR, PLR_NESTE,
        PLR_VELOCIDADE,   // Casa (2026-12-22): R17 (Reddit): playback speed as a button of the bar
+       PLR_VOLTAR10, PLR_AVANCAR10,   // the 10 s circles beside play (Netflix style): real focus targets
        PLR_NBTNS };
 
 // Avanco em curso: enquanto vale, posSeg e do DONO e nao do pipeline.
@@ -3947,8 +3949,17 @@ static int transporteAcoes(PlrAcao a[PLR_NBTNS]) {
   }
   return n;
 }
+static int transporteCompacto(void);
+// The 10 s circles exist only where they are drawn: Netflix style, not
+// compact, never on a live channel (nothing to seek).
+static int salto10Disponivel(void) {
+  return !ehCanal() && ajustes_plr_estilo() == PLR_ESTILO_NETFLIX && !transporteCompacto();
+}
+static int ehSalto10(int id) { return id == PLR_VOLTAR10 || id == PLR_AVANCAR10; }
 static int transporteHabilitado(int id) {
-  PlrAcao a[PLR_NBTNS]; int n = transporteAcoes(a);
+  PlrAcao a[PLR_NBTNS]; int n;
+  if (ehSalto10(id)) return salto10Disponivel();
+  n = transporteAcoes(a);
   for (int i = 0; i < n; i++) if (a[i].id == id) return a[i].habilitada;
   return 0;
 }
@@ -4944,6 +4955,8 @@ static int ativarBotao(int i, int repetiu) {
       return 1;
     }
     case PLR_PLAY: alternarTocando(); break;
+    case PLR_VOLTAR10:  saltar(-1, repetiu); break;   // -10 s, focus stays on the circle
+    case PLR_AVANCAR10: saltar(1, repetiu); break;    // +10 s; OK again adds 10 more
     case PLR_ASPECTO: player_aspecto_ciclar(); break;
     case PLR_VELOCIDADE:
       // Casa (2026-12-22): one press, one step up the list, then back to the slowest. A held OK does not run on.
@@ -5305,7 +5318,7 @@ void player_evento(const SDL_Event *e) {
   // OK no meio de um avanco CONFIRMA o avanco, em vez de alternar play/pausa.
   // Quem aperta o centro com a barra correndo quer parar ali, e alternar o
   // estado deixaria o filme pausado no ponto novo — meio comando executado.
-  if (scrubbing && (barraFoco || skipFoco || botao != PLR_REINICIAR) &&
+  if (scrubbing && (barraFoco || skipFoco || (botao != PLR_REINICIAR && !ehSalto10(botao))) &&
       (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE)) {
     terminarSalto();
     acordar();
@@ -5351,19 +5364,23 @@ void player_evento(const SDL_Event *e) {
     return;
   }
   // ESTILO NETFLIX: o Play mora no MEIO da tela, com voltar/avancar 10 s dos
-  // lados. Dele, ESQUERDA/DIREITA buscam (o que os icones prometem) e o BAIXO
-  // desce para a fileira. Antes a DIREITA pulava para "Proximo episodio", no
-  // canto de baixo a esquerda (visto no Mi Box, 01/12).
+  // lados. Os circulos de 10 s sao alvos de foco de verdade: ESQUERDA/DIREITA
+  // do Play pousam neles, OK salta -10/+10 s (de novo, mais 10), e voltar
+  // para o meio devolve o foco ao Play. Antes eram so desenho e a seta do
+  // Play jogava o foco na barra: quem procurava os circulos nao achava nada
+  // para apertar e so buscava pela barra (relato do dono, 01/01).
+  // BAIXO desce para a fileira, de qualquer um dos tres.
   // Canal ao vivo: sem busca, mas o BAIXO tambem desce para a fileira.
-  if (!barraFoco && botao == PLR_PLAY &&
+  if (!barraFoco && (botao == PLR_PLAY || ehSalto10(botao)) &&
       ajustes_plr_estilo() == PLR_ESTILO_NETFLIX && !transporteCompacto()) {
     if ((k == SDLK_LEFT || k == SDLK_RIGHT) && !ehCanal()) {
-      barraFoco = 1;
-      saltar(k == SDLK_RIGHT ? 1 : -1, e->key.repeat);
+      if (botao == PLR_PLAY) botao = k == SDLK_LEFT ? PLR_VOLTAR10 : PLR_AVANCAR10;
+      else if (k == (botao == PLR_VOLTAR10 ? SDLK_RIGHT : SDLK_LEFT)) botao = PLR_PLAY;
+      // na ponta (esquerda do voltar, direita do avancar) o foco fica: sem volta
       acordar();
       return;
     }
-    if (k == SDLK_DOWN) { transporteMover(1); acordar(); return; }
+    if (k == SDLK_DOWN) { botao = PLR_PLAY; transporteMover(1); acordar(); return; }
   }
   if (barraFoco) {
     // Na barra, ESQUERDA e DIREITA procuram no filme em vez de trocar de botao.
@@ -6105,6 +6122,7 @@ void player_atualizar(float dt, Uint32 agora) {
     fileira = anim_mola(fileira, alvoF, dt, alvoF > fileira ? NV_MOLA_FOCO : NV_MOLA_DESFOCO); }
   PlrAcao acoes[PLR_NBTNS]; int nAcoes = transporteAcoes(acoes), habilitadas[PLR_NBTNS] = {0};
   for (int i = 0; i < nAcoes; i++) habilitadas[acoes[i].id] = acoes[i].habilitada;
+  if (salto10Disponivel()) habilitadas[PLR_VOLTAR10] = habilitadas[PLR_AVANCAR10] = 1;
   if (botao < 0 || botao >= PLR_NBTNS || !habilitadas[botao]) botao = PLR_PLAY;
   for (int i = 0; i < PLR_NBTNS; i++) {
     // Foco na barra: o botao fecha (antes ficava aberto sem texto).
@@ -6310,6 +6328,8 @@ static const char *iconeBotao(int i) {
     case PLR_PROXIMO:   return "pl_chevron-right";
     case PLR_REINICIAR: return "pl_rotate-ccw";
     case PLR_NESTE:     return "pl_users";
+    case PLR_VOLTAR10:  return "nf_back10";
+    case PLR_AVANCAR10: return "nf_fwd10";
     default:            return epE > 0 ? "pl_list-video" : "pl_film";
   }
 }
@@ -6326,6 +6346,8 @@ static const char *iconeBotaoNetflix(int i) {
     case PLR_PROXIMO:   return "nf_next";
     case PLR_REINICIAR: return "nf_replay";
     case PLR_NESTE:     return "nf_people";
+    case PLR_VOLTAR10:  return "nf_back10";
+    case PLR_AVANCAR10: return "nf_fwd10";
     default:            return epE > 0 ? "nf_episodes" : "nf_movie";
   }
 }
@@ -6348,6 +6370,8 @@ static const char *rotuloBotao(int i) {
     case PLR_PROXIMO:   return "Próximo episódio";
     case PLR_REINICIAR: return "Assistir do começo";
     case PLR_NESTE:     return epE > 0 ? "Neste episódio" : "Elenco";
+    case PLR_VOLTAR10:  return "Voltar 10 segundos";
+    case PLR_AVANCAR10: return "Avançar 10 segundos";
     default:            return ehCanal() ? "Guia" : epE > 0 ? "Epis\xc3\xb3""dios" : "Relacionados";
   }
 }
@@ -7501,9 +7525,14 @@ static float duracaoTela(void) {
   return cat > 1.0 ? (float)cat : 0.0f;
 }
 // What is left in clock time, for "ends at"; -1 hides it (a channel, or a length that is not known).
+// The REQUESTED speed, not the measured one (velMed.efetiva): the meter only
+// confirms after a 5 s playing window and never while paused, so "ends at"
+// stayed frozen when the speed was changed (owner, 01/01). If the pipeline
+// refuses the speed, video_velocidade_atual() falls back to 1x by itself and
+// the pill follows. The subtitle clock keeps the measured speed.
 static double faltaRelogio(void) {
   const float dur = duracaoTela();
-  return ehCanal() || dur <= 0.0f ? -1.0 : vel_tempo_real((double)(dur - posSeg), velMed.efetiva);
+  return ehCanal() || dur <= 0.0f ? -1.0 : vel_tempo_real((double)(dur - posSeg), video_velocidade_atual());
 }
 
 static void desenharPausao(Uint32 agora) {
@@ -8226,7 +8255,7 @@ void player_desenhar(Uint32 agora) {
   // #202: "termina as" em tempo de RELOGIO: a 1,5x o resto do arquivo passa
   // em 2/3 do tempo. A ilha tambem mostra a velocidade quando nao e 1x.
   plrilha_relogio(0.0f, faltaRelogio());
-  plrilha_velocidade(ehCanal() ? VEL_NORMAL : velMed.efetiva);
+  plrilha_velocidade(ehCanal() ? VEL_NORMAL : video_velocidade_atual());
   { const CatItem *ct = item(); plrilha_titulo(ct ? ct->titulo : NULL); }
   float a = anim * entrada;
   // FOLHA ABERTA, OSD APAGADO. A folha de Fontes e a de Legendas sao vidro
@@ -8723,7 +8752,7 @@ static void desenharCapsula(const PlrAcao *acoes, int n, float x, float y, float
 // comes back when it moves away; in the middle of the bar nothing changes. The left edge below mirrors the geometry
 // of seekrMiniatura / seekrStatus (the status pill is at least 360 px wide); the title's right edge is the one
 // measured on the previous frame (tituloDirX). Reviewed: no-key / no-preview states draw nothing, so they hide nothing.
-static float tituloDirX = 0.0f, tituloSob = 0.0f;
+static float tituloDirX = 0.0f, tituloEsqX = 1e9f, tituloSob = 0.0f;   // tituloEsqX: RTL mirror (leftmost edge)
 static unsigned tituloSobT;
 static float seekrEsquerda(float bx, float bw, float frac, float a) {
   float cur = bx + bw * frac, x0;
@@ -8830,13 +8859,19 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
   // a meta do catalogo com pontos entre os campos.
   // Casa (2026-12-14): the pause sheet has the same logo and episode line: this one gives way to it.
   const float acTodo = ac;
+  // Arabic (RTL): the title block stands on the RIGHT, every line ending at
+  // cx + cw; the Seekr thumbnail then hides it from the other side.
+  const int rtlTit = rtl_ativo();
+  const float xTitDir = cx + cw;
   if (pausaComControles()) ac *= 1.0f - pausao_anim();
   // hidden below 24 px of clearance, back only past 64 px: no flicker while the cursor creeps across the edge
   { float esq = seekrEsquerda(bx, bw, frac, a);
-    float alvoSob = esq < tituloDirX + 24.0f ? 1.0f : esq > tituloDirX + 64.0f ? 0.0f : (tituloSob > 0.5f ? 1.0f : 0.0f);
+    float alvoSob = rtlTit
+      ? (esq + 320.0f > tituloEsqX - 24.0f ? 1.0f : esq + 320.0f < tituloEsqX - 64.0f ? 0.0f : (tituloSob > 0.5f ? 1.0f : 0.0f))
+      : (esq < tituloDirX + 24.0f ? 1.0f : esq > tituloDirX + 64.0f ? 0.0f : (tituloSob > 0.5f ? 1.0f : 0.0f));
     tituloSob = a < 0.05f ? 0.0f : anim_rampa(tituloSob, alvoSob, anim_dt(&tituloSobT, agora), 180.0f);
     ac *= 1.0f - tituloSob;
-    tituloDirX = cx; }
+    tituloDirX = cx; tituloEsqX = xTitDir; }
   { float yBase = yBarra - 36.0f;
     const char *marca = (!canalSessao && c) ? artehero_logo_sessao(c) : NULL;
     GLuint logo = marca ? tex_obter_larg_qualquer(marca, 480) : 0;
@@ -8850,30 +8885,42 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
         TxtLinha l2 = sep ? txt_linha_corta_crua(TXT_G30M, sep + 1, 243, 242, 239, 153, cw * 0.6f - l1.w)
                           : (TxtLinha){ 0 };
         yBase -= (float)l1.h;
-        txt_desenhar_alpha(l1, cx, yBase, ac);
-        if (sep) txt_desenhar_alpha(l2, cx + l1.w + 8.0f, yBase, ac);
-        tituloDirX = fmaxf(tituloDirX, cx + l1.w + (sep ? 8.0f + l2.w : 0.0f));
+        if (rtlTit) {
+          txt_desenhar_alpha(l1, xTitDir - (float)l1.w, yBase, ac);
+          if (sep) txt_desenhar_alpha(l2, xTitDir - (float)l1.w - 8.0f - (float)l2.w, yBase, ac);
+          tituloEsqX = fminf(tituloEsqX, xTitDir - (float)l1.w - (sep ? 8.0f + (float)l2.w : 0.0f));
+        } else {
+          txt_desenhar_alpha(l1, cx, yBase, ac);
+          if (sep) txt_desenhar_alpha(l2, cx + l1.w + 8.0f, yBase, ac);
+          tituloDirX = fmaxf(tituloDirX, cx + l1.w + (sep ? 8.0f + l2.w : 0.0f));
+        }
         yBase -= 16.0f; }
     } else if (!canalSessao && c && c->meta[0]) {
       // "2026 · 2h 37min · Aventura": os campos do catalogo separados por um
       // ponto de 4 px a 40%, 21/400 a 66%.
       char m[sizeof c->meta];
       char *q = m, *fimp;
-      float x = cx, h = (float)txt_linha(TXT_CAPTION2, "Ag", 243, 242, 239, 168).h;
+      float usado = 0.0f, h = (float)txt_linha(TXT_CAPTION2, "Ag", 243, 242, 239, 168).h;
       int prim = 1;
       snprintf(m, sizeof m, "%s", c->meta);
       yBase -= h;
       while (q && *q) {
+        TxtLinha l;
         fimp = strstr(q, " \xc2\xb7 ");
         if (fimp) *fimp = 0;
         if (!*q) { q = fimp ? fimp + 4 : NULL; continue; }   // campo vazio: sem ponto solto
+        l = txt_linha(TXT_CAPTION2, q, 243, 242, 239, 168);
+        if (usado + (prim ? 0.0f : 24.0f) + l.w > cw * 0.6f) break;
         if (!prim) {
-          gfx_cor((GfxRect){ x + 10.0f, yBase + h * 0.5f - 2.0f, 4.0f, 4.0f }, 0.5f, 0.953f, 0.949f, 0.937f, 0.40f * ac);
-          x += 24.0f;
+          gfx_cor((GfxRect){ rtlTit ? xTitDir - usado - 14.0f : cx + usado + 10.0f,
+                             yBase + h * 0.5f - 2.0f, 4.0f, 4.0f },
+                  0.5f, 0.953f, 0.949f, 0.937f, 0.40f * ac);
+          usado += 24.0f;
         }
-        { TxtLinha l = txt_linha(TXT_CAPTION2, q, 243, 242, 239, 168);
-          if (x + l.w > cx + cw * 0.6f) break;
-          txt_desenhar_alpha(l, x, yBase, ac); x += l.w; tituloDirX = fmaxf(tituloDirX, x); }
+        txt_desenhar_alpha(l, rtlTit ? xTitDir - usado - (float)l.w : cx + usado, yBase, ac);
+        usado += l.w;
+        tituloDirX = fmaxf(tituloDirX, cx + usado);
+        tituloEsqX = fminf(tituloEsqX, xTitDir - usado);
         prim = 0;
         q = fimp ? fimp + 4 : NULL;
       }
@@ -8887,8 +8934,12 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
       if (ajustes_plr_formato_pos() == PLR_POS_ABAIXO && fileiraSagoma() > 0.0f &&
           fileiraVaga(agora, hfF > 0.0f, !comVideo || video_largura() <= 0)) {
         yBase -= fileiraSagoma();
-        if (osdEspera) { tituloDirX = fmaxf(tituloDirX, cx + FMT_SAGOMA_W); fileiraSagomaDesenhar(cx, yBase, ac); }
-        else if (hfF > 0.0f) { tituloDirX = fmaxf(tituloDirX, cx + lfF); fileiraFormato(agora, cx, yBase, ac, 0, NULL); }
+        if (osdEspera) { tituloDirX = fmaxf(tituloDirX, cx + FMT_SAGOMA_W);
+                         tituloEsqX = fminf(tituloEsqX, xTitDir - FMT_SAGOMA_W);
+                         fileiraSagomaDesenhar(rtlTit ? xTitDir - FMT_SAGOMA_W : cx, yBase, ac); }
+        else if (hfF > 0.0f) { tituloDirX = fmaxf(tituloDirX, cx + lfF);
+                               tituloEsqX = fminf(tituloEsqX, xTitDir - lfF);
+                               fileiraFormato(agora, rtlTit ? xTitDir - lfF : cx, yBase, ac, 0, NULL); }
         yBase -= 14.0f;
       } }
     // Casa (2026-12-27): G609, a logo on its way leaves its place empty, no name first (logoattesa.h).
@@ -8897,16 +8948,18 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
     if (logo) {
       float ar = tex_aspecto(marca), w = 480.0f, h = ar > 0.0f ? w / ar : 150.0f;
       if (h > 150.0f) { h = 150.0f; w = h * ar; }
-      gfx_rect((GfxRect){ cx, yBase - h, w, h }, logo,
+      gfx_rect((GfxRect){ rtlTit ? xTitDir - w : cx, yBase - h, w, h }, logo,
                tex_marca_escura(marca) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, .95f, .95f, .97f, ac * aLogo);
       tituloDirX = fmaxf(tituloDirX, cx + w);
+      tituloEsqX = fminf(tituloEsqX, xTitDir - w);
     }
     if (aNome > 0.0f) {
       const char *nome = canalSessao ? itemCanal.titulo : (c ? c->titulo : "");
       if (nome && nome[0]) {
         TxtLinha lt = txt_linha_corta_crua(TXT_PLR_TITULO, nome, 255, 255, 255, 255, cw * 0.62f);
-        txt_desenhar_alpha(lt, cx, yBase - (float)lt.h, ac * aNome);
+        txt_desenhar_alpha(lt, rtlTit ? xTitDir - (float)lt.w : cx, yBase - (float)lt.h, ac * aNome);
         tituloDirX = fmaxf(tituloDirX, cx + lt.w);
+        tituloEsqX = fminf(tituloEsqX, xTitDir - (float)lt.w);
       }
     } }
   ac = acTodo;
@@ -8962,16 +9015,33 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
                   kP, kP, kP, acP);
         if (vidroP) gfx_vidro_conteudo_fim(conteudoP);
         // Casa (2026-12-27): with the lens the two are of the same glass as play, in play's own proportion (72 in 128);
-        // they were bare icons beside it. They never take the focus: LEFT and RIGHT on play are what they say.
+        // they were bare icons beside it.
+        // Casa (2027-01-01): they take the focus like play does (LEFT/RIGHT from
+        // play, OK seeks -10/+10 s): the focused circle fills white and its
+        // icon and "10" go dark, the same language as the play disc.
         const int disco10 = gfx_lg_glisse() && gfx_lg_ok();
         if (disco10) lado = 60.0f;
         for (int s2 = -1; s2 <= 1 && !ehCanal(); s2 += 2) {   // ao vivo nao busca
           float sx = mx + s2 * 210.0f;
-          if (disco10) plrui_vidro_liquido((GfxRect){ sx - 53.0f, my - 53.0f, 106.0f, 106.0f }, 53.0f, acC);
-          TxtLinha l10 = txt_linha(TXT_G18M, "10", 243, 242, 239, 255);
-          gfx_icone((GfxRect){ sx - lado * 0.5f, my - lado * 0.5f, lado, lado },
-                    s2 < 0 ? "nf_back10" : "nf_fwd10", 1.0f, 1.0f, 1.0f, 0.86f * acC);
-          txt_desenhar_alpha(l10, sx - (float)l10.w * 0.5f, my + lado / 24.0f - (float)l10.h * 0.5f, 0.86f * acC);
+          int id10 = s2 < 0 ? PLR_VOLTAR10 : PLR_AVANCAR10;
+          float f10 = (!barraFoco && botao == id10) ? focoB[id10] : 0.0f;
+          float k10 = 1.0f - 0.92f * f10;
+          GfxRect d10 = { sx - 53.0f, my - 53.0f, 106.0f, 106.0f };
+          if (disco10) plrui_vidro_liquido(d10, 53.0f, acC);
+          else if (f10 > 0.02f) gfx_cor(d10, 0.5f, 0.0f, 0.0f, 0.0f, 0.38f * acC * (1.0f - f10));
+          if (f10 > 0.02f) {
+            if (disco10 && gfx_lg_ok()) gfx_vidro_botao_foco_cor(d10, 0.5f, f10, branco, acC);
+            else gfx_cor(d10, 0.5f, 1.0f, 1.0f, 1.0f, 0.97f * acC * f10);
+            if (gfx_lg_glisse()) k10 = 1.0f;   // lens: icon stays white, as play
+          }
+          if (ponteiroNoPlayer() && acC > 0.3f)
+            ponteiro_alvo(d10.x, d10.y, d10.w, d10.h, ponteiroBotao, ponteiroAtivarBotao, id10, 0);
+          { int tinta10 = (f10 > 0.5f && !gfx_lg_glisse()) ? 20 : 243;   // dark on the white disc, two inks only
+            TxtLinha l10 = txt_linha(TXT_G18M, "10", tinta10, tinta10, tinta10, 255);
+            gfx_icone((GfxRect){ sx - lado * 0.5f, my - lado * 0.5f, lado, lado },
+                      s2 < 0 ? "nf_back10" : "nf_fwd10", k10, k10, k10, (0.86f + 0.14f * f10) * acC);
+            txt_desenhar_alpha(l10, sx - (float)l10.w * 0.5f, my + lado / 24.0f - (float)l10.h * 0.5f,
+                               (0.86f + 0.14f * f10) * acC); }
         }
       }
     }

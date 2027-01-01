@@ -21,6 +21,7 @@
 #include "agendaui.h"
 #include "comentordem.h"
 #include "idiomacod.h"
+#include "rtl.h"   // Arabic: the sheet mirrors, text column on the right
 #include "tex_cache.h"
 #define NV_ESCALA_TELA   // the whole file is measured by the virtual screen (escala.h)
 #include "escala.h"
@@ -217,11 +218,13 @@ float pausao_selo(float x, float y, int direita, float a) {
 
 
 // The catalog meta fields with the 4 px dot between them (21/400 at 66%).
+// `x` is the START edge: the left edge in LTR, the right edge in RTL (Arabic),
+// where the first field sits rightmost and the row grows to the left.
 static float metaPontos(const char *meta, float x, float y, float maxW, float a) {
   char m[192];
   char *q = m, *f;
-  float x0 = x;
-  int prim = 1;
+  float usado = 0.0f;
+  int prim = 1, rtl = rtl_ativo();
   snprintf(m, sizeof m, "%s", meta);
   while (q && *q) {
     TxtLinha l;
@@ -229,13 +232,14 @@ static float metaPontos(const char *meta, float x, float y, float maxW, float a)
     if (f) *f = 0;
     if (!*q) { q = f ? f + 4 : NULL; continue; }   // campo vazio: sem ponto solto
     l = txt_linha(TXT_CAPTION2, q, 243, 242, 239, 168);
-    if (!prim) {
-      gfx_cor((GfxRect){ x + 10.0f, y + l.h * 0.5f - 2.0f, 4.0f, 4.0f }, 0.5f, 0.953f, 0.949f, 0.937f, 0.40f * a);
-      x += 24.0f;
-    }
-    if (x + l.w > x0 + maxW) break;
-    txt_desenhar_alpha(l, x, y, a);
-    x += l.w; prim = 0;
+    if (!prim) usado += 24.0f;
+    if (usado + l.w > maxW) break;
+    if (!prim)
+      gfx_cor((GfxRect){ rtl ? x - usado + 10.0f : x + usado - 14.0f,
+                         y + l.h * 0.5f - 2.0f, 4.0f, 4.0f },
+              0.5f, 0.953f, 0.949f, 0.937f, 0.40f * a);
+    txt_desenhar_alpha(l, rtl ? x - usado - (float)l.w : x + usado, y, a);
+    usado += l.w; prim = 0;
     q = f ? f + 4 : NULL;
   }
   return (float)txt_linha(TXT_CAPTION2, "Ag", 0, 0, 0, 255).h;
@@ -368,17 +372,26 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   // Casa (2026-12-14): with the controls on screen (see PausaoCena) the text column ends before the buttons in
   // the middle, the cast passes below them, and the comment moves to the free side on the right.
   int comControles = cena && cena->barraY > 0.0f;
+  // Arabic (RTL): the whole sheet mirrors. The text column stands on the
+  // RIGHT and every line ends at its right edge; the comment card takes the
+  // free side (the left), the cast row starts at the right.
+  const int rtl = rtl_ativo();
   float larg = PAUSAO_LARG, baseY = NV_TELA_H - PAUSAO_BASE;
   float comX = PAUSAO_X, comW = PAUSAO_LARG, comBase, elencoAte = NV_TELA_W;
+  float elencoDesde = 0.0f;   // RTL mirror of elencoAte: the cast stops here
   int comLado = 0;
   if (comControles) {
     baseY = cena->barraY - 36.0f;
     if (cena->vaoCentro > 0.0f) {
       float livre = NV_TELA_W * 0.5f - cena->vaoCentro - 24.0f - PAUSAO_X;
       larg = livre < 360.0f ? 360.0f : livre > PAUSAO_LARG ? PAUSAO_LARG : livre;
-      comLado = 1; comW = larg; comX = NV_TELA_W - PAUSAO_X - larg;
+      comLado = 1; comW = larg;
+      comX = rtl ? PAUSAO_X : NV_TELA_W - PAUSAO_X - larg;
     }
   }
+  const float xTxt = rtl ? NV_TELA_W - PAUSAO_X - larg : PAUSAO_X;
+  const float xDir = xTxt + larg;   // right edge of the text column
+  if (!comLado) comX = xTxt;
 
   comBase = baseY;
 
@@ -394,7 +407,7 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
 
   // --- VEILS: the left gradient (.78 -> 0 at 80%) and the light one from below, via the dithered shader. The art stays alive
   // on the right.
-  gfx_veu_css((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 2, 0.0f, 0.80f, 0.78f * a);
+  gfx_veu_css((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, rtl ? 3 : 2, 0.0f, 0.80f, 0.78f * a);
   if (!comControles) gfx_veu_css((GfxRect){ 0, NV_TELA_H - 300.0f, NV_TELA_W, 300.0f }, 0, 1.0f, 1.0f, 0.60f * a);
 
   // --- THE ISLAND'S PILL says "Pausado" (the time and "termina as" come from the player) ----
@@ -520,27 +533,34 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   // it then ends before them instead of running underneath.
   if (temCast && comControles && cena->raioCentro > 0.0f) {
     float topo = baseY - PAUSAO_CARTA_H(elencoRow.linhas, papeis) - 3.0f, meio = NV_TELA_H * 0.5f, r = cena->raioCentro;
-    if (topo < meio + r * 0.52f + 8.0f) elencoAte = PAUSAO_X + larg;
-    else if (topo < meio + r + 8.0f) elencoAte = NV_TELA_W * 0.5f - r - 16.0f;
+    if (topo < meio + r * 0.52f + 8.0f) { elencoAte = PAUSAO_X + larg; elencoDesde = NV_TELA_W - PAUSAO_X - larg; }
+    else if (topo < meio + r + 8.0f) { elencoAte = NV_TELA_W * 0.5f - r - 16.0f; elencoDesde = NV_TELA_W * 0.5f + r + 16.0f; }
   }
 
   // Sobe 24px entrando. E o unico movimento do painel.
   sobe = (1.0f - a) * 24.0f;
   y = baseY - alt + sobe;
 
-  plrui_kicker("Você está assistindo", PAUSAO_X, y, 243, 242, 239, a * 0.62f);
+  { float kw = plrui_kicker("Você está assistindo", -1.0f, y, 243, 242, 239, 0.0f);
+    plrui_kicker("Você está assistindo", rtl ? xDir - kw : xTxt, y, 243, 242, 239, a * 0.62f); }
   y += 18.0f + 18.0f + caixa - lh;
   if (logo)
-    gfx_rect((GfxRect){ PAUSAO_X, y, lw, lh }, logo,
+    gfx_rect((GfxRect){ rtl ? xDir - lw : xTxt, y, lw, lh }, logo,
              tex_marca_escura(marca) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, .95f, .95f, .97f, a * aLogo);
-  if (aNome > 0.0f) txt_desenhar_alpha(lNome, PAUSAO_X, y, a * aNome);
+  if (aNome > 0.0f) txt_desenhar_alpha(lNome, rtl ? xDir - (float)lNome.w : xTxt, y, a * aNome);
   y += lh;
-  if (temEp) { y += 20.0f; txt_desenhar_alpha(lEp, PAUSAO_X, y, a); y += lEp.h; }
-  if (hMeta > 0.0f) { y += 12.0f; metaPontos(c->meta, PAUSAO_X, y, larg, a); y += hMeta; }
+  if (temEp) { y += 20.0f; txt_desenhar_alpha(lEp, rtl ? xDir - (float)lEp.w : xTxt, y, a); y += lEp.h; }
+  if (hMeta > 0.0f) { y += 12.0f; metaPontos(c->meta, rtl ? xDir : xTxt, y, larg, a); y += hMeta; }
   if (folha.notas) {
-    float xn = PAUSAO_X;
+    // RTL: the thumb stands rightmost, the ratings to its left.
+    float wNotas = notas.n > 0 ? notasui_plano_largura(&notas, PAUSAO_NOTAS_VAO) : 0.0f;
+    float xn = xTxt;
     y += 14.0f;
-    if (wPol > 0.0f) { notasui_polegar(xn, y + PAUSAO_NOTAS_H * 0.5f, polegar, a);   // Casa (2026-12-18), 0 draws nothing
+    if (rtl) {
+      if (wPol > 0.0f) notasui_polegar(xDir - wPol, y + PAUSAO_NOTAS_H * 0.5f, polegar, a);
+      xn = xDir - (wPol > 0.0f ? wPol + PAUSAO_NOTAS_VAO : 0.0f) - wNotas;
+      if (xn < xTxt) xn = xTxt;
+    } else if (wPol > 0.0f) { notasui_polegar(xn, y + PAUSAO_NOTAS_H * 0.5f, polegar, a);   // Casa (2026-12-18), 0 draws nothing
                        xn += wPol + PAUSAO_NOTAS_VAO; }
     notasui_modo_icone(1);
     if (notas.n > 0) notasui_desenhar_linha_vao(&notas, xn, y + PAUSAO_NOTAS_H * 0.5f, PAUSAO_NOTAS_VAO, a);
@@ -549,7 +569,9 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   }
   if (hSin > 0.0f) {
     y += 16.0f;
-    sinopse_bloco_corta(TXT_DET_META2, sin, 243, 242, 239, PAUSAO_X, y, larg,
+    if (rtl) sinopse_bloco_corta_dir(TXT_DET_META2, sin, 243, 242, 239, xDir, y, larg,
+                    PAUSAO_LD_SIN, a * 0.78f, PAUSAO_SIN_LINHAS);
+    else sinopse_bloco_corta(TXT_DET_META2, sin, 243, 242, 239, xTxt, y, larg,
                     PAUSAO_LD_SIN, a * 0.78f, PAUSAO_SIN_LINHAS);
     y += hSin;
   }
@@ -618,22 +640,24 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   // CAST: the round avatar of the title page (GFX_AVATAR), name and role centred. With no photo, the initial over #222: never
   // a broken image.
   if (temCast) {
-    float x = PAUSAO_X;
+    float x = rtl ? NV_TELA_W - PAUSAO_X : PAUSAO_X;   // RTL: right edge, grows left
     // Casa (2026-12-15): the owner saw the second role line ("Kate Wyler", "Grace Penn") lying on the progress
     // bar: the estimate of the blocks above can fall short. The cast row is now also anchored from the bottom,
     // so its lowest line (photo, name, two role lines of 24 + one line height) always ends above baseY.
     { float cartaReal = PAUSAO_CARTA_H(elencoRow.linhas, papeis);
       y = fminf(y + 28.0f, baseY + sobe - 18.0f - 14.0f - cartaReal); }
-    plrui_kicker("Elenco", PAUSAO_X, y, 243, 242, 239, a * 0.45f);
+    { float kw = plrui_kicker("Elenco", -1.0f, y, 243, 242, 239, 0.0f);
+      plrui_kicker("Elenco", rtl ? NV_TELA_W - PAUSAO_X - kw : PAUSAO_X, y, 243, 242, 239, a * 0.45f); }
     y += 18.0f + 14.0f;
     for (i = 0; i < elencoRow.mostra; i++) {
       const char *nome = c->elenco[i].nome, *foto = c->elenco[i].foto;
       float cw = elencoRow.cw;
-      GfxRect av = { x + (cw - PAUSAO_FOTO) * 0.5f, y, PAUSAO_FOTO, PAUSAO_FOTO };
+      float cxCarta = rtl ? x - cw : x;
+      GfxRect av = { cxCarta + (cw - PAUSAO_FOTO) * 0.5f, y, PAUSAO_FOTO, PAUSAO_FOTO };
       GLuint tf;
       float ai = a;
       if (!nome[0]) continue;
-      if (av.x + av.w + 3.0f > elencoAte) break;   // Casa (2026-12-22): the play disc is in the way
+      if (rtl ? av.x - 3.0f < elencoDesde : av.x + av.w + 3.0f > elencoAte) break;   // Casa (2026-12-22): the play disc is in the way
       tf = foto[0] ? tex_obter_larg(foto, PAUSAO_FOTO) : 0;
       // Casa (11/12/2026): faces enter one after the other (90 ms apart) with a thin light ring, so the cast reads as
       // a row of circles and not as a list. Reduced motion: all at once.
@@ -657,12 +681,12 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
         { TxtLinha li = txt_linha(TXT_TITULO3, ini, 210, 212, 220, 255);
           txt_desenhar_alpha(li, av.x + (av.w - li.w) * 0.5f, av.y + (av.h - li.h) * 0.5f, ai * 0.9f); }
       }
-      elencoNome(&elencoRow.n[i], x, y + PAUSAO_FOTO + 10.0f, cw, ai);
+      elencoNome(&elencoRow.n[i], cxCarta, y + PAUSAO_FOTO + 10.0f, cw, ai);
       if (c->elenco[i].papel[0]) {
         // Casa (2026-12-13): long roles were cut to "Ambassador Kat..."; a second line has room.
-        pausaoPapel(c->elenco[i].papel, x, y + PAUSAO_FOTO + 10.0f + 26.0f + PAUSAO_NOME_LD * (float)(elencoRow.linhas - 1), cw, ai * 0.95f, papeis);
+        pausaoPapel(c->elenco[i].papel, cxCarta, y + PAUSAO_FOTO + 10.0f + 26.0f + PAUSAO_NOME_LD * (float)(elencoRow.linhas - 1), cw, ai * 0.95f, papeis);
       }
-      x += cw + 6.0f;
+      x += rtl ? -(cw + 6.0f) : cw + 6.0f;
     }
   }
 

@@ -16,6 +16,9 @@ float sinopse_bloco_corta(TxtEstilo original, const char *texto, int r, int g, i
 // The same with the text as it is, never looked up in the translations (see txt_linha_crua).
 float sinopse_bloco_corta_crua(TxtEstilo original, const char *texto, int r, int g, int b,
                                float x, float y, float larg, float leading, float alpha, int maxLinhas);
+// The same, RIGHT-ALIGNED: each line ends at `xDir` (Arabic pause sheet).
+float sinopse_bloco_corta_dir(TxtEstilo original, const char *texto, int r, int g, int b,
+                              float xDir, float y, float larg, float leading, float alpha, int maxLinhas);
 void sinopse_abrir(const char *titulo, const char *texto);
 void sinopse_comentario(const char *autor, const char *texto, const char *data,
                         int nota, int curtidas, int respostas, int spoiler,

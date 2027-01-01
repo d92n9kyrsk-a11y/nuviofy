@@ -83,6 +83,13 @@ float sinopse_bloco_corta_crua(TxtEstilo original, const char *texto, int r, int
   return txt_bloco_corta_crua(sinopse_estilo(original), texto, r, g, b, x, y, larg,
                               sinopse_entrelinha(original, leading), alpha, linhas);
 }
+float sinopse_bloco_corta_dir(TxtEstilo original, const char *texto, int r, int g, int b,
+                              float xDir, float y, float larg, float leading, float alpha, int maxLinhas) {
+  int linhas = sinopse_linhas(original, leading, maxLinhas);
+  if (maxLinhas > 0 && linhas <= 0) return 0;
+  return txt_bloco_corta_crua_dir(sinopse_estilo(original), texto, r, g, b, xDir, y, larg,
+                                  sinopse_entrelinha(original, leading), alpha, linhas);
+}
 float sinopse_bloco(TxtEstilo original, const char *texto, int r, int g, int b,
                     float x, float y, float larg, float leading, float alpha, int maxLinhas) {
   if (!ajustes_sinopse_tamanho())
