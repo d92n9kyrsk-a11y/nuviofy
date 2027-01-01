@@ -10681,7 +10681,7 @@ static void pintarCartaoCorpo(const CartaoFoco *k, float raio) {
             else if (cItem && abre > 0.01f && hcCartaoParla(r))
               hcCartaoAberto(k, px, py, w, h, larguraFocoFinal(r, tipo), abre, hcSoDados);
             gfx_opacidade_grupo = ogCartao;
-          } else
+          } else {
           // nuvioX: TMDB has no Arabic logo for this title (semLogo) and the
           // title is translated, so the catalog logo is English: do not
           // paint it over the clean backdrop; the Arabic name label stands.
@@ -10729,7 +10729,7 @@ static void pintarCartaoCorpo(const CartaoFoco *k, float raio) {
                 gfx_rect(rl, tl, m, 0, 0, 0, 0.0f, 1, 1, 1, abre * aLogoAb * aLogoTit);
                 }
             }
-          }
+          } }
   gfx_opacidade_grupo = ogCartao * (1.0f - k->trailer);
   if (editorial(tipo)) desenhaEditorialCard(cItem, tipo, pxP, py, w, h, raio);
   gfx_opacidade_grupo = ogCartao;
