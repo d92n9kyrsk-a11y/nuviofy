@@ -2463,7 +2463,8 @@ static void desenhaLinhaLista(const LstLista *l, float y, float f, float a) {
              : (float)txt_linha(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), rotuloFonte(l->fonte), sr, sg, sb, 255).w;
     if (marcaW > 0.0f) marcaW += 26.0f;
   }
-  { TxtLinha s2 = txt_linha_corta(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), sub, sr, sg, sb, 255, BIB_TV_OU(520.0f, 340.0f));
+  { int fr, fg, fb; ajustes_cor_interface255(&fr, &fg, &fb);
+    TxtLinha s2 = txt_linha_corta(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), sub, sr, sg, sb, 255, BIB_TV_OU(520.0f, 340.0f));
     float xDir = r.x + bibW() - 24.0f;
     if (telefoneui_ativo() && lst_fixada(l)) {
       TxtLinha fx = txt_linha_corta(TXT_CAPTION2, i18n("FIXADA"), fr, fg, fb, 255, (xDir - tx) * .25f)   /* Cino #FF2E88 */;
