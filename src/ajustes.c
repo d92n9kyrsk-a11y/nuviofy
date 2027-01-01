@@ -3991,7 +3991,7 @@ static int ajMuralEmUso(void) {
 }
 // Casa (2026-12-29): what the Newflix home draws in one way only, with its own measures: these lines would change nothing there.
 // The values stay as they are for the other homes.
-static int ajNewflixFixa(int op) {
+static int __attribute__((unused)) ajNewflixFixa(int op) {
   switch (op) {
     case AJ_FUNDO_NUV: case AJ_BARRA_TOPO: case AJ_LANDSCAPE: case AJ_HERO_ESTILO: case AJ_HERO_SCORRI: case AJ_HERO_TAMANHO:
     case AJ_HERO_SINOPSE: case AJ_HERO_SINOPSE_TAM: case AJ_HERO_CW: case AJ_HERO_DADOS: case AJ_HERO_TRANSICAO:
@@ -4044,11 +4044,8 @@ static int ajOpcaoDisponivel(int op) {
   // left; the rest are forced or absent in the Nuviofy home (no side rail,
   // full-screen hero and top menu always on). Values stay stored.
   if (op == AJ_GRAD_CLASSICO || op == AJ_NOME_ADDON || op == AJ_DET_TRAILER) return 0;
-  if (casaNuv() && op == AJ_HERO_CHEIO) return 0;
   // Casa (2026-12-26): the Essential home too (DINAMICA): its menu is a pill at the top that opens on the left, whatever
   // these four say. The row was there, grey, with "At the side" next to "the menu is already at the top" (seen on the TV).
-  if ((ajustes_home_nuviofy() || ajustes_home_layout() == HOME_LAYOUT_DINAMICA) &&
-      (op == AJ_RAIL || op == AJ_RAIL_MODERNA || op == AJ_RAIL_BLUR || op == AJ_MENU_TOPO)) return 0;
   // Casa (2026-12-20): "Top bar" is the Nuviofy/Opera homes' own switch; elsewhere "Menu position" does the job.
   if (op == AJ_BARRA_TOPO && !ajustes_home_nuviofy()) return 0;
   if (op == AJ_BARRA_ESSENCIAL && (ajustes_home_layout() != HOME_LAYOUT_DINAMICA || telefoneui_ativo())) return 0;   // Casa (2026-12-29): same name and place, Essenziale's own; the phone has no bar
@@ -4069,22 +4066,18 @@ static int ajOpcaoDisponivel(int op) {
   if ((op == AJ_MENU_FILMES || op == AJ_MENU_SERIES) && !ajustes_barra_casa()) return 0;   // Casa (2026-12-24): the two tabs only exist on the Nuviofy and Opera homes
   if (op == AJ_CW_VISUAL && ajustes_home_opera()) return 0;   // Casa (2026-12-22): Opera has its own line, AJ_CW_FORMA_OPERA
   // Casa (2026-12-26): "Titles under posters" was two rows, one always grey. Same name now, and only the one this home reads.
-  if (op == AJ_TITULOS_CARTAZ && (!casaNuv() || ajustes_home_opera())) return 0;
-  if (op == AJ_ROTULOS && casaNuv() && !ajustes_home_opera()) return 0;
   if (op == AJ_CW_FORMA_OPERA && !ajustes_home_opera()) return 0;   // Casa (2026-12-22)
   // Casa (2026-12-29): of each pair, only the line of the home in use. The phone draws its own pages, whatever they say.
   { const int nfx = ajustes_home_newflix();
     if ((op == AJ_EP_LISTA || op == AJ_DET_FORMA || op == AJ_BUSCA_ESTILO || op == AJ_HERO_TRAILER || op == AJ_FOCO_TRAILER) && nfx) return 0;
     if ((op == AJ_EP_LISTA_NFX || op == AJ_DET_FORMA_NFX || op == AJ_BUSCA_ESTILO_NFX || op == AJ_HERO_TRAILER_NFX || op == AJ_FOCO_TRAILER_NFX) && !nfx) return 0;
     if (telefoneui_ativo() && op >= AJ_EP_LISTA && op <= AJ_DET_FORMA_NFX) return 0;
-    if (nfx && ajNewflixFixa(op)) return 0; }
+    }  // nuvioX restore: all normal rows visible; only theme/player pickers hidden
   if (op >= AJ_GOL_AVISOS && op <= AJ_GOL_PLACAR && !lig(AJ_MENU_SPORT)) return 0;   // Casa (2026-12-22): R38, the alerts belong to the Sport hub: without it their seven rows do not exist
   // Casa (2026-12-13): no reader in the Nuviofy home either: its top bar has no Profile entry
   // and its Continue watching card has one fixed shape, without ratings.
   // Casa (2026-12-29): Calendar has its own switch there, off until asked for.
   if (op == AJ_MENU_AGENDA_CASA && !agendaCasa()) return 0;
-  if (ajustes_home_nuviofy() && (op == AJ_MENU_AGENDA || op == AJ_MENU_PERFIL)) return 0;
-  if (casaNuv() && (op == AJ_NOTAS_HOME || op == AJ_CW_ESTILO)) return 0;   // Casa (2026-12-27): Essential too, its rows are Nuviofy's now
   // Casa (11/12/2026): the DTS converter only exists on webOS/Tizen; elsewhere
   // the row was a permanently grey promise.
   if (op == AJ_DTS_AC3 && !dtsConversaoExiste()) return 0;
