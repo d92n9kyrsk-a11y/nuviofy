@@ -1790,7 +1790,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Perfil e Stats na barra lateral", V_LIGA, 2),   // local: menuPerfilLocal
   ESC("Trailer do cartaz em foco",       V_FOCO_TRAILER, 3),   // trailerCartazModo (conta: focusedPosterBackdropTrailerEnabled)
   ESC("Itens por fileira",               V_ITENS_FIL, 3), // local: itensFileiraLocal
-  ESC("Fonte da interface", V_FONTE_UI, TXT_FAMILIA_UI_N),
+  ESC("Fonte da interface", V_FONTE_UI, TXT_FAMILIA_N),
   ESC("Efeitos visuais", V_GPU_EF, 4),   // local: gpuEfeitosLocal; append values for compatibility
   ESC("Interface de vidro",              V_LIGA_AUTO, 3),   // local: vidroLocal
   // EXPERIMENTAL (p2p.h). Tocar torrent sem debrid, por um servidor de
@@ -3058,7 +3058,7 @@ static void ajFonteInterfaceAplicar(void) {
 }
 void ajustes_fonte_interface_conferir(void) { ajFonteInterfaceAplicar(); }
 // Casa (2026-12-28): the menus have one bundled font less than the subtitles.
-static int ajFonteBase(int op) { return op == AJ_FONTE_UI ? TXT_FAMILIA_UI_N : TXT_FAMILIA_N + (op == AJ_LEG2_FONTE); }
+static int ajFonteBase(int op) { return TXT_FAMILIA_N + (op == AJ_LEG2_FONTE); }
 static int ajFonteAtual(int op) {
   int i = legfontes_selecionada(ajFonteSlot(op));
   return i >= 0 ? ajFonteBase(op) + i : op == AJ_LEG1_FONTE ? player_leg_estilo()->familia : valor[op];
@@ -11718,6 +11718,11 @@ static int ajFonteAplicar(int op, int novo) {
   int anterior = legfontes_selecionada(slot);
   if (novo >= base && novo < base + n) {
     int ok = legfontes_escolher(slot, novo - base);
+    if (ok && slot == LEGFONTE_PRINCIPAL && legfontes_selecionada(LEGFONTE_INTERFACE) < 0)
+      legfontes_escolher(LEGFONTE_INTERFACE, novo - base);
+    if (ok && slot == LEGFONTE_INTERFACE && legfontes_selecionada(LEGFONTE_PRINCIPAL) < 0 &&
+        legfontes_escolher(LEGFONTE_PRINCIPAL, novo - base))
+      player_leg_estilo_tocou(PLR_LEG_FONTE);
     if (ok && !slot) player_leg_estilo_tocou(PLR_LEG_FONTE);
     if (ok && op == AJ_FONTE_UI) ajFonteInterfaceAplicar();
     return ok;
@@ -12474,7 +12479,21 @@ static void eventoTela(const SDL_Event *e) {
 static void aj2Atualizar(float dt);
 void ajustes_fontes_atualizar(void) {
   const char *fonteStatus = legfontes_atualizar();
+  // Casa: one imported font picked for subtitles or interface applies to
+  // both (users pick it in one row and expect both to change). Only fills
+  // an empty slot, so an explicit different choice in the other row stays.
+  { static int espelhou;
+    int leg = legfontes_selecionada(LEGFONTE_PRINCIPAL);
+    int ui = legfontes_selecionada(LEGFONTE_INTERFACE);
+    if (!espelhou && leg >= 0 && ui < 0) { espelhou = 1; legfontes_escolher(LEGFONTE_INTERFACE, leg); }
+    else if (!espelhou && ui >= 0 && leg < 0) { espelhou = 1;
+      if (legfontes_escolher(LEGFONTE_PRINCIPAL, ui)) player_leg_estilo_tocou(PLR_LEG_FONTE); } }
   ajFonteInterfaceAplicar();
+  { static int logou;
+    if (!logou) { logou = 1;
+      printf("[font] interface slot=%d subtitle slot=%d ui familia=%d\n",
+             legfontes_selecionada(LEGFONTE_INTERFACE),
+             legfontes_selecionada(LEGFONTE_PRINCIPAL), (int)valor[AJ_FONTE_UI]); } }
   if (fonteStatus) uxNotificar(fonteStatus);
 }
 void ajustes_atualizar(float dt, Uint32 agora) {
@@ -13841,7 +13860,7 @@ int ajustes_teste_quadro(const char *id) {
 void ajustes_teste_arte(int n) { ajArteFundoN = n; }
 
 void ajustes_teste_fonte_interface(int familia) {
-  if (familia < TXT_FAMILIA_INTER || familia > TXT_FAMILIA_JETBRAINS) return;
+  if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N) return;
   valor[AJ_FONTE_UI] = familia;
   txt_definir_fonte_interface((TxtFamilia)familia);
 }

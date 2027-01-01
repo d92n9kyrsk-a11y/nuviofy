@@ -807,8 +807,7 @@ static TTF_Font *fonteDe(TxtFamilia familia, TxtEstilo estilo, const char *s) {
     // character is missing: fonteDeLento would hand the WHOLE line to the
     // bundled Noto for one missing glyph, and the runs (corridasDe) already
     // give such a character to Inter when Inter has it.
-    if (principal && bidi_tem_arabe(s) && arabeDesenha(principal) &&
-        faltantes(principal, s, NULL) <= 3) return principal;
+    if (principal && bidi_tem_arabe(s) && arabeDesenha(principal)) return principal;
     if (principal) return fonteDeLento(familia, estilo, s, principal);
   }
   if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_TODAS)
@@ -832,6 +831,7 @@ static TTF_Font *fonteDe(TxtFamilia familia, TxtEstilo estilo, const char *s) {
   }
   principal = fontes[familia][estilo];
   if (!principal) return NULL;
+  if (bidi_tem_arabe(s) && arabeDesenha(principal)) return principal;
   unsigned long long h = 1469598103934665603ull;
   unsigned n = 0, slot;
   { const unsigned char *p = (const unsigned char *)s;

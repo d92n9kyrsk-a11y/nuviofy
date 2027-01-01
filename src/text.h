@@ -251,7 +251,7 @@ typedef enum {
   // accented letters (Polish, Turkish, Czech, Romanian, Hungarian), so the menus stop at TXT_FAMILIA_UI_N.
   TXT_FAMILIA_PLEX_ARABE,
   TXT_FAMILIA_N,
-  TXT_FAMILIA_UI_N = TXT_FAMILIA_PLEX_ARABE,
+  TXT_FAMILIA_UI_N = TXT_FAMILIA_N,   // Casa: Plex Arabic is a UI choice too (only bundled Arabic face)
   // Casa (2026-12-29): the font of the Newflix home style. Not one of the choices (the lists stop at TXT_FAMILIA_N): the
   // interface wears it on its own while that style is on and the font setting is the default one. Subtitles never do.
   TXT_FAMILIA_NEWFLIX = TXT_FAMILIA_N,
