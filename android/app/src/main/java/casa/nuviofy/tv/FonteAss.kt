@@ -85,7 +85,10 @@ internal object FonteAss {
 
     private fun troca(nome: String, doArquivo: Set<String>, fonte: String): Boolean {
         val n = chave(String(nome.toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8))
-        return n.isNotEmpty() && n != "0" && n != chave(fonte) && n !in doArquivo
+        // The chosen font wins even over fonts the file brings along: Arabic
+        // ASS usually attaches its own font, and exempting it meant the
+        // person's Cairo/Plex choice never showed. Only called with a choice.
+        return n.isNotEmpty() && n != "0" && n != chave(fonte)
     }
 
     // "@Name" is the same font for vertical text.
