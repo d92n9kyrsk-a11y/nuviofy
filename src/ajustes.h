@@ -425,6 +425,12 @@ int   ajustes_cw_visual(void);          // 0..4; clamped
 int   ajustes_cw_opera(void);           // Casa (2026-12-19): Continue watching drawn as Opera's (Opera home, or the Opera shape)
 int   ajustes_hero_cw(void);            // the hero follows "Continue watching" too (default on)
 int   ajustes_fundo_nuv(void);          // Nuviofy home with the page tinted by the hero's art (default on)
+int   ajustes_x_ocultar_streaming(void); // nuvioX: hide the Streaming Services row from Home
+int   ajustes_x_hero_velocidade(void);   // nuvioX: highlight rotation, 0 slow, 1 normal, 2 quick, 3 off
+int   ajustes_x_cartaz_tamanho(void);    // nuvioX: Newflix poster size, 0 small, 1 medium, 2 large
+float ajustes_x_cartaz_k(void);          // nuvioX: its geometry factor (0.82 / 1 / 1.18)
+int   ajustes_x_amoled(void);            // nuvioX: Cor de fundo = Preto AMOLED
+int   ajustes_x_ocultar_vistos(void);    // nuvioX: hide fully watched titles from Home catalog rows
 int   ajustes_amoled(void);             // Casa (2026-12-16): pure black page background (Nuviofy background = "Preto AMOLED")
 // LAYOUT DA HOME (local): a estrutura da tela inicial. Moderna e o desenho de
 // sempre; Padrao contem o destaque num banner; Dinamica e o estilo Apple TV.

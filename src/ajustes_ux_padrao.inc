@@ -458,3 +458,8 @@
   0, 0,     // Casa (2026-12-29): trailerDestaqueNewflixLocal, trailerCartazNewflixLocal: on
   0,        // Casa (2026-12-28): the films and series of the Xtream account: 0 = on (the real value is with the account)
   0, 0, 0,  // Casa (2026-12-29): the optional codes of a Stalker account: actions
+  1,        // nuvioX: xOcultarStreamingLocal: 1 = off, the streaming row stays (last)
+  1,        // nuvioX: xHeroVelocidadeLocal: 1 = Normal, the pace of always
+  1,        // nuvioX: xCartazTamLocal: 1 = medium, the size of always
+  0,        // nuvioX: xFundoLocal: 0 = dark, the background of always
+  1,        // nuvioX: xOcultarVistosLocal: 1 = off, watched titles stay

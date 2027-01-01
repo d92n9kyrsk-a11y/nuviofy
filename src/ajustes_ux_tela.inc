@@ -36,12 +36,14 @@ static const Item TELA[] = {
   // ---- CONFIGURAÇÕES X ----------------------------------------------------------------
   // nuvioX (2027-01-01): the owner's own section, right above Início
   // (الرئيسية), named "إعدادات X" in Arabic. Holds the interface accent
-  // colour only ("Cor de destaque" = لون الواجهة, AJ_TEMA), moved here from
-  // Aparência; the accent palette itself lives in ajustes.c. The focus plate
-  // (AJ_FOCO_ACENTO) stays in Aparência: X holds the interface colour alone.
-  SEC("Configurações X", "Cor da interface do nuvioX", "aj_sliders-horizontal", AJS_APARENCIA),
-    ROTA("Cores e vidro", AJS_APARENCIA, 9),
-      OPC(AJ_TEMA),
+  // colour ("Cor de destaque" = لون الواجهة, AJ_TEMA) and the five X options
+  // (AJ_X_* in ajustes.c: hide the streaming row, highlight speed, poster
+  // size, background colour, hide watched titles) — only these six. The
+  // focus plate (AJ_FOCO_ACENTO) stays in Aparência.
+  SEC("Configurações X", "Aparência e fileiras do nuvioX", "aj_sliders-horizontal", AJS_APARENCIA),
+    ROTA("Início", AJS_HOME, 12),
+      OPC(AJ_TEMA), OPC(AJ_X_FUNDO), OPC(AJ_X_CARTAZ_TAM), OPC(AJ_X_HERO_VELOCIDADE),
+      OPC(AJ_X_STREAMING_OCULTAR), OPC(AJ_X_OCULTAR_VISTOS),
 
   // ---- INÍCIO -----------------------------------------------------------------------
   SEC("Início", "Layout, destaque, cartazes, fileiras e menu", "aj_house", AJS_HOME),

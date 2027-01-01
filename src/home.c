@@ -234,6 +234,11 @@ static int fileiraItemIndice(const Fileira *f, int coluna) {
 // continuam inteiros; os indices visiveis conservam a ordem do provedor.
 static int filmeVistoOculto(const CatItem *item) {
   if (nv_idade_oculta(item)) return 1;   // Casa (2026-12-27): R81, not for the kids profile
+  // nuvioX (AJ_X_OCULTAR_VISTOS): fully watched titles of either kind leave
+  // the catalog rows and the highlight. cat_visto is the whole-title verdict
+  // (a series counts only when its history says every episode is watched; a
+  // series in progress stays, and Continue Watching is never filtered).
+  if (ajustes_x_ocultar_vistos() && item && cat_visto(item)) return 1;
   return ajustes_ocultar_filmes_vistos() && item &&
          !strcmp(item->tipo, "movie") && cat_visto(item);
 }
@@ -281,8 +286,12 @@ static void filtrarFilmesVistos(Fileira *f, const CatFileira *cf) {
   if (!f || !cf) return;
   // Casa (2026-12-27): R81: in a kids profile every row is filtered, the lists of Trakt too, which have no add-on behind them.
   // "Continue watching" has its own cut where the rows are built.
-  if (!(nv_idade_ativa() && strcmp(cf->chave, "continue_watching")) &&
-      (!ajustes_ocultar_filmes_vistos() || !cf->base[0] || !cf->catId[0])) return;
+  // nuvioX: AJ_X_OCULTAR_VISTOS filters the same catalog rows (base+catId);
+  // Continue Watching and its upcoming split are never touched by it.
+  if (!strcmp(cf->chave, "continue_watching") || !strcmp(cf->chave, "upcoming_section")) {
+    if (!nv_idade_ativa() || !strcmp(cf->chave, "continue_watching")) return;
+  } else if (!(nv_idade_ativa()) &&
+      ((!ajustes_ocultar_filmes_vistos() && !ajustes_x_ocultar_vistos()) || !cf->base[0] || !cf->catId[0])) return;
   int teto = f->n, visiveis = 0;
   for (int c = 0; c < cf->n && visiveis < teto && visiveis < MAX_CARDS; c++) {
     int indice = cf->ini + c;
@@ -625,9 +634,14 @@ static int heroAcaoIdx(const int *acts, int n) {
   return 0;
 }
 // The owner's choice: 15 s per title in the compact styles; everything else keeps its 7 s.
+// nuvioX (AJ_X_HERO_VELOCIDADE): slow waits twice as long, quick half, off
+// (3) never rotates by itself; normal (1, the default) is the pace above.
 static Uint32 heroIntervaloMs(void) {
-  return nuvCompacto() ? (Uint32)NV_NUV2_INTERVALO_MS : (Uint32)NV_HERO_INTERVALO_MS;
+  const Uint32 base = nuvCompacto() ? (Uint32)NV_NUV2_INTERVALO_MS : (Uint32)NV_HERO_INTERVALO_MS;
+  const int v = ajustes_x_hero_velocidade();
+  return v == 0 ? base * 2u : v == 2 ? base / 2u : base;
 }
+static int heroRotacaoLigada(void) { return ajustes_x_hero_velocidade() != 3; }   // nuvioX
 // GOING BACK ON HOME ASKS FOR CONFIRMATION. See home_evento; the warning is drawn
 // in home_desenhar while the window is open.
 #define HOME_SAIR_MS 3000
@@ -677,6 +691,12 @@ static int focoHero = 1;
 // trailer (#86: details plays, hero doesn't start).
 static Uint32 heroUltTecla;
 #define HOME_HERO_OCIO_MS 12000
+// nuvioX: the stillness the carousel waits for follows the same speed, or
+// "quick" would still be held by the 12 s of always with the focus up there.
+static Uint32 heroOcioMs(void) {
+  const int v = ajustes_x_hero_velocidade();
+  return v == 0 ? HOME_HERO_OCIO_MS * 2u : v == 2 ? HOME_HERO_OCIO_MS / 2u : HOME_HERO_OCIO_MS;
+}
 // How many titles the highlight goes through with the arrow. The automatic
 // carousel crossed the whole catalog (281 titles on the owner's account): invisible
 // while nobody counted, a lie as soon as a "3 / 281" appears on screen and the
@@ -1843,7 +1863,8 @@ static void heroMontarSet(void) {
 
 static void heroSetGarantir(void) {
   unsigned fr = fil_revisao();
-  int ocultar = (ajustes_ocultar_filmes_vistos() ? 1 : 0) | (nv_idade_ativa() ? 2 : 0);   // Casa (2026-12-27): R81
+  int ocultar = (ajustes_ocultar_filmes_vistos() ? 1 : 0) | (nv_idade_ativa() ? 2 : 0)
+              | (ajustes_x_ocultar_vistos() ? 4 : 0);   // Casa (2026-12-27): R81; nuvioX: watched out of the highlight too
   static unsigned heroSetIdadeRev;
   const unsigned idadeRev = nv_idade_revisao();
   // Casa (2026-12-15): also rebuilt when items are enriched, so a title whose logo or backdrop arrives late joins
@@ -4036,6 +4057,8 @@ static int assinaturaPrefs(void) {
        | (ajustes_canais_home() ? 1 << 22 : 0)   // Casa (2026-12-22): the Live TV row
        | (nv_idade_ativa() ? 1 << 23 : 0)   // Casa (2026-12-27): R81
        | (ajustes_home_newflix() ? 1 << 24 : 0)   // Casa (2026-12-29)
+       | (ajustes_x_ocultar_streaming() ? 1 << 25 : 0)   // nuvioX: the streaming row leaves/returns at once
+       | (ajustes_x_ocultar_vistos() ? 1 << 26 : 0)      // nuvioX: watched titles leave/return at once
        | (ajustes_cw_opera() ? 1 << 21 : 0);   // Casa (2026-12-19): Continue watching as Opera's changes that row's shape
 }
 
@@ -4175,7 +4198,7 @@ static void sincronizarFileiras(void) {
   static unsigned ultCatRev, ultFilRev, ultColRev, ultFilLim, ultCwoRev, ultOrdemRev, ultRetRev, ultItensRev, ultCurRev;
   static int ultRetomarLig = -1;   // Casa (2026-12-14): the "Retomar agora" switch, so flipping it rebuilds the rows
   unsigned catRev = cat_revisao(), filRev = fil_revisao();
-  unsigned itensRev = ajustes_ocultar_filmes_vistos() || ajustes_bib_home() ? cat_revisao_itens() : 0;
+  unsigned itensRev = ajustes_ocultar_filmes_vistos() || ajustes_x_ocultar_vistos() || ajustes_bib_home() ? cat_revisao_itens() : 0;
   itensRev += nv_idade_revisao() * 2654435761u;   // Casa (2026-12-27): R81: the titles just found to be fine enter their rows
   int filLim = fil_limite();
   // The CURATION of the Herói row goes into the guard: the recommendation arrives AFTER the catalog (and comes back every 30
@@ -4761,13 +4784,21 @@ static void sincronizarFileiras(void) {
     // Cino (Newflix): pass 0 = watch history first under hero/genre cards,
     // pass 1 = everything else, pass 2 = Streaming Services last. Other
     // homes keep their order with only the streaming row moved down.
+    // nuvioX (AJ_X_STREAMING_OCULTAR): with the switch on the streaming row
+    // is dropped here instead of moved last; the saved order is untouched,
+    // so turning it off brings the row back at the bottom. Focus/scroll are
+    // found again by key below, so a focus that stood on it lands safely.
+    const int semStreaming = ajustes_x_ocultar_streaming();
     for (passe = 0; passe < 3; passe++)
       for (q2 = 0; q2 < destino; q2++) {
-        const int faixa = fileiraStreamingServicos(&fileiras[q2]) ? 2
+        const int streaming = fileiraStreamingServicos(&fileiras[q2]);
+        const int faixa = streaming ? 2
                         : nfxAtiva() && fileiraHistoricoTopo(&fileiras[q2]) ? 0 : 1;
+        if (streaming && semStreaming) continue;
         if (faixa == passe) ordemFinal[w++] = fileiras[q2];
       }
-    memcpy(fileiras, ordemFinal, sizeof(Fileira) * (size_t)destino); }
+    memcpy(fileiras, ordemFinal, sizeof(Fileira) * (size_t)w);
+    destino = w; }
   nFileiras = destino;
   { int igual = nFileiras == nAntigas;
     for (r = 0; r < nFileiras && igual; r++) igual = !strcmp(fileiras[r].chave, antigas[r].chave);
@@ -5286,7 +5317,8 @@ static void home_atualizar_(float dt, Uint32 agora) {
                // there is nothing to rotate to, and announcing heroAtual as the wish would never be
                // cleared and would hold the hero trailer forever.
                heroNLista() > 1 &&
-               (!focoHero || agora - heroUltTecla >= HOME_HERO_OCIO_MS) &&
+               heroRotacaoLigada() &&
+               (!focoHero || agora - heroUltTecla >= heroOcioMs()) &&
                !heroAutoDesligado &&
                // With the trailer playing, preparing, or still inside the finite source window, the carousel waits. If the setting is turned off or
                // the deadline expires, heroTrailerSegurando releases the rotation in the same frame and home_trailer_passo closes the old element.
@@ -5328,8 +5360,8 @@ static void home_atualizar_(float dt, Uint32 agora) {
     { const int janela = agora + NV_HERO_PRE_MS >= heroTrocaEm;
       const int seg = heroTrailerSegurando(agora);
       const int tocando = heroTrailerTocando();
-      if (alvo < 0 && heroDesejado < 0 && !heroAutoDesligado && janela &&
-          (!focoHero || agora + NV_HERO_PRE_MS - heroUltTecla >= HOME_HERO_OCIO_MS) &&
+      if (alvo < 0 && heroDesejado < 0 && !heroAutoDesligado && heroRotacaoLigada() && janela &&
+          (!focoHero || agora + NV_HERO_PRE_MS - heroUltTecla >= heroOcioMs()) &&
           (!seg || !tocando)) {
         int total = heroNLista();
         int pos = heroPosDe(heroAtual);

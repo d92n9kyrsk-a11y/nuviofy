@@ -841,6 +841,19 @@ typedef enum {
   AJ_XTREAM_VOD,    // Casa (2026-12-28): R92, films and series of this Xtream account among the sources, as spare ones. V_LIGA, on by default (0). Stored with the account, as AJ_XTREAM_CONEXOES.
   // Casa (2026-12-29): Reddit LazzyEviil, optional codes of a Stalker account. Actions; the values are with the account (stalker.h).
   AJ_STALKER_DEVICE, AJ_STALKER_DEVICE2, AJ_STALKER_SERIAL,
+  // nuvioX (2027-01-01): "Configurações X" (إعدادات X) beyond the interface
+  // colour. The older rows for poster size / background / watched movies
+  // (AJ_CARTAZ_TAM, AJ_FUNDO_NUV, AJ_OCULTAR_FILMES_VISTOS) change nothing on
+  // the Cino/Newflix home (ajNewflixFixa hides them there: fixed NFX geometry,
+  // black page), so these are their own options, read by the Newflix drawing
+  // and the row assembly. All LOCAL (somenteDesteAparelho), per profile on
+  // this TV, defaults = the behaviour before they existed. Append-only:
+  // valor[]/CHAVE[]/OPCOES[] are positional.
+  AJ_X_STREAMING_OCULTAR, // V_LIGA, off by default (1): the row stays, last
+  AJ_X_HERO_VELOCIDADE,   // V_X_HERO_VEL: 0 slow, 1 normal (default), 2 quick, 3 off
+  AJ_X_CARTAZ_TAM,        // V_CARTAZ_TAM: 0 small, 1 medium (default), 2 large
+  AJ_X_FUNDO,             // V_X_FUNDO: 0 dark (default, as today), 1 AMOLED black
+  AJ_X_OCULTAR_VISTOS,    // V_LIGA, off by default (1): watched titles stay
   AJ_N
 } OpcaoId;
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -861,7 +874,9 @@ static const char *V_FALAS[] = { "Normal", "+3 dB", "+6 dB", "+9 dB" };         
 static const char *V_MPV[] = { "Desligado", "Só quando preciso", "Sempre" };        // Casa (2026-12-22): AJ_MPV (R15)
 static const char *V_GOL_ATRASO[] = { "Nenhum", "15 s", "30 s", "1 min", "2 min", "3 min", "5 min" };   // Casa (2026-12-22): AJ_GOL_ATRASO (R38); the seconds are in ajustes_gol_atraso_s
 static const char *V_CATALOGO_TAM[] = { "Pequenos", "Médios", "Grandes", "Muito grandes" };   // Casa (2026-12-29): AJ_CATALOGO_TAM
-static const char *V_CARTAZ_TAM[] = { "Pequenos", "Médios", "Grandes" };   // Casa (2026-12-17): AJ_CARTAZ_TAM
+static const char *V_CARTAZ_TAM[] = { "Pequenos", "Médios", "Grandes" };   // Casa (2026-12-17): AJ_CARTAZ_TAM; nuvioX: AJ_X_CARTAZ_TAM too
+static const char *V_X_HERO_VEL[] = { "Lenta", "Normal", "Rápida", "Desligada" };   // nuvioX: AJ_X_HERO_VELOCIDADE
+static const char *V_X_FUNDO[] = { "Escuro", "Preto AMOLED" };   // nuvioX: AJ_X_FUNDO
 static const char *V_TITULOS_CARTAZ[] = { "Nunca", "Só no cartaz em foco", "Todos" };   // Casa (2026-12-18): AJ_TITULOS_CARTAZ
 static const char *V_SELO_VISTO[] = { "Ícone", "Desligado", "Escrito" };
 // "Listas e guias por URL": so o TAMANHO importa (nenhuma + LTV_URLS_MAX); o texto
@@ -2210,6 +2225,11 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Trailer do cartaz em foco", V_LIGA, 2),              // local: trailerCartazNewflixLocal
   ESC("Filmes e séries desta conta", V_LIGA, 2),            // Casa (2026-12-28): with the Xtream account
   ACAO("Device ID"), ACAO("Device ID 2"), ACAO("Número de série"),   // Casa (2026-12-29): with the Stalker account
+  ESC("Ocultar serviços de streaming", V_LIGA, 2),   // nuvioX: local: xOcultarStreamingLocal
+  ESC("Velocidade do destaque", V_X_HERO_VEL, 4),    // nuvioX: local: xHeroVelocidadeLocal
+  ESC("Tamanho dos cartazes", V_CARTAZ_TAM, 3),       // nuvioX: local: xCartazTamLocal (the Newflix rows; AJ_CARTAZ_TAM is the other homes')
+  ESC("Cor de fundo", V_X_FUNDO, 2),                 // nuvioX: local: xFundoLocal
+  ESC("Ocultar títulos assistidos", V_LIGA, 2),      // nuvioX: local: xOcultarVistosLocal
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2642,6 +2662,8 @@ static const char *CHAVE[] = {
   "trailerDestaqueNewflixLocal", "trailerCartazNewflixLocal",   // Casa (2026-12-29): the trailers of the Newflix home
   "-xtreamFilmes",       // Casa (2026-12-28): kept with the Xtream account, never in ajustes.txt
   "-stalkerDevice", "-stalkerDevice2", "-stalkerSerial",   // Casa (2026-12-29): idem, with the Stalker account
+  "xOcultarStreamingLocal", "xHeroVelocidadeLocal", "xCartazTamLocal",   // nuvioX: Configurações X, this TV only
+  "xFundoLocal", "xOcultarVistosLocal",
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -4880,7 +4902,13 @@ int ajustes_cw_opera(void) {
 }
 int ajustes_hero_cw(void)             { return lig(AJ_HERO_CW); }
 int ajustes_fundo_nuv(void)           { return lig(AJ_FUNDO_NUV) && casaNuv(); }
-int ajustes_amoled(void)              { return valor[AJ_FUNDO_NUV] == 2 && casaNuv(); }   // Casa (2026-12-16)
+int ajustes_x_ocultar_streaming(void) { return lig(AJ_X_STREAMING_OCULTAR); }   // nuvioX
+int ajustes_x_hero_velocidade(void)   { int v = valor[AJ_X_HERO_VELOCIDADE]; return v >= 0 && v <= 3 ? v : 1; }   // nuvioX: 1 = normal
+int ajustes_x_cartaz_tamanho(void)    { int v = valor[AJ_X_CARTAZ_TAM]; return v >= 0 && v <= 2 ? v : 1; }   // nuvioX: 1 = medium
+float ajustes_x_cartaz_k(void)        { static const float k[3] = { 0.82f, 1.0f, 1.18f }; return k[ajustes_x_cartaz_tamanho()]; }   // nuvioX
+int ajustes_x_amoled(void)            { return valor[AJ_X_FUNDO] == 1; }   // nuvioX: 0 = dark, as today
+int ajustes_x_ocultar_vistos(void)    { return lig(AJ_X_OCULTAR_VISTOS); }   // nuvioX
+int ajustes_amoled(void)              { return ajustes_x_amoled() || (valor[AJ_FUNDO_NUV] == 2 && casaNuv()); }   // Casa (2026-12-16); nuvioX: Cor de fundo = Preto AMOLED too
 int ajustes_live_setas_lista(void)    { return valor[AJ_LIVE_SETAS] == 1; }   // Casa (2026-12-15)
 int ajustes_selo_oficial(void)        { return valor[AJ_SELO_ESTILO] == 1; }   // Casa (2026-12-15): item 52
 int ajustes_resumo_fontes(void)       { return lig(AJ_RESUMO_FONTES); }   // Casa (2026-12-18)
@@ -7425,6 +7453,8 @@ static int somenteDesteAparelho(int op) {
     case AJ_BARRA_ESSENCIAL:   /* Casa (2026-12-29): idem */
     case AJ_MENU_AGENDA_CASA:   /* Casa (2026-12-29): idem */
     case AJ_OPERA_CHEIA:   /* Casa (2026-12-29): idem */
+    case AJ_X_STREAMING_OCULTAR: case AJ_X_HERO_VELOCIDADE: case AJ_X_CARTAZ_TAM:   // nuvioX: Configurações X, this TV only
+    case AJ_X_FUNDO: case AJ_X_OCULTAR_VISTOS:
     case AJ_CANAL_TV:   /* Casa (2026-12-22): idem, a taste of this TV */
     case AJ_AVISOS_RELOGIO:   /* Casa (2026-12-22): idem, a taste of this TV */
     case AJ_HERO_RIQUADRO:   /* Casa (2026-12-22): idem, a taste of this TV */
@@ -9615,6 +9645,11 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_BIB_HOME: return "Mostra na Tela inicial uma fileira com os títulos salvos na Biblioteca, logo abaixo de Continuar assistindo.";
     case AJ_SELO_VISTO: return "Marca no pôster dos títulos que você já assistiu: um ícone de check ou a palavra Assistido. Desligado: nenhuma marca.";
     case AJ_OCULTAR_FILMES_VISTOS: return "Oculta filmes já assistidos nas fileiras de descoberta. Busca e Biblioteca continuam mostrando todos. Vale para este perfil neste aparelho.";
+    case AJ_X_STREAMING_OCULTAR: return "Ligado: a fileira de serviços de streaming sai da Home. Desligado (padrão): ela fica no fim da Home. Vale só nesta TV.";   // nuvioX
+    case AJ_X_HERO_VELOCIDADE: return "De quanto em quanto tempo o destaque troca de título sozinho. Normal (padrão) é o ritmo de sempre; Lenta espera o dobro, Rápida metade, Desligada não troca sozinho. Vale só nesta TV.";   // nuvioX
+    case AJ_X_CARTAZ_TAM: return "Médios (padrão): os cartazes das fileiras da Home no tamanho de sempre. Pequenos mostra mais títulos por fileira, Grandes mostra cartazes maiores. Vale só nesta TV.";   // nuvioX
+    case AJ_X_FUNDO: return "Escuro (padrão): o fundo de sempre. Preto AMOLED: preto puro em todas as telas, sem o brilho da arte do destaque, para TVs OLED. Vale só nesta TV.";   // nuvioX
+    case AJ_X_OCULTAR_VISTOS: return "Ligado: títulos já assistidos por inteiro saem das fileiras de catálogo da Home e do destaque. Continuar assistindo não muda. Desligado (padrão): tudo aparece. Vale só nesta TV.";   // nuvioX
     case AJ_ROTULOS: return "Escreve o nome do título abaixo do cartaz. A maior parte da arte já traz o nome impresso.";
     case AJ_NOME_ADDON: return "Acrescenta o nome do addon ao título da fileira, para separar dois catálogos com o mesmo nome.";
     case AJ_SUFIXO_TIPO: return "Acrescenta \"Filme\" ou \"Série\" ao título da fileira, para separar as duas versões do mesmo catálogo.";
@@ -13394,6 +13429,7 @@ static AjPreview familiaPreviaOpcao(int op) {
     case AJ_PS_FUNDO: case AJ_PS_CONTINUAR: case AJ_DESCOBRIR: case AJ_ROTULOS:
     case AJ_NOME_ADDON: case AJ_SUFIXO_TIPO: case AJ_OCULTAR_NLANC: case AJ_MURAL_TITULOS:
     case AJ_NOTAS_HOME: case AJ_GRAD_CLASSICO: case AJ_SELO_VISTO: case AJ_OCULTAR_FILMES_VISTOS: case AJ_BIB_HOME: case AJ_TITULO_FIL:
+    case AJ_X_STREAMING_OCULTAR: case AJ_X_HERO_VELOCIDADE: case AJ_X_CARTAZ_TAM: case AJ_X_FUNDO: case AJ_X_OCULTAR_VISTOS:   // nuvioX
       return AJPV_HOME;
     case AJ_CW_LIGADO: case AJ_CW_OK: case AJ_CW_FONTE:
     case AJ_CW_FORMA_OPERA:   // Casa (2026-12-22)

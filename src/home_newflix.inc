@@ -20,14 +20,18 @@
 #define NFX_BB_W     1784.0f
 #define NFX_BB_H      765.0f
 #define NFX_BB_RAIO    32.0f    // Cino: generously rounded hero card
-#define NFX_CARD_W    311.0f
-#define NFX_CARD_H    502.0f
-#define NFX_ABERTO_W  892.0f    // 502 * 16 / 9
+// nuvioX (AJ_X_CARTAZ_TAM): the poster size scales the whole card geometry
+// (width, height, the opened 16:9 width and the row pitch below), medium
+// (k=1) being the measures of always. Focus/columns are logical, so nothing
+// else moves: the frame stays at NFX_X and rows run under it as before.
+#define NFX_CARD_W    (311.0f * ajustes_x_cartaz_k())
+#define NFX_CARD_H    (502.0f * ajustes_x_cartaz_k())
+#define NFX_ABERTO_W  (892.0f * ajustes_x_cartaz_k())    // 502 * 16 / 9, scaled with the card
 #define NFX_VAO        18.0f
 #define NFX_TIT_FOCO  153.0f    // centre of the title of the row in focus
 #define NFX_TIT_CARD   35.0f    // from there to the cards
 #define NFX_TIT_CAPA  962.0f    // the first row's title under the billboard
-#define NFX_PASSO     793.0f    // from a row of posters to the next one
+#define NFX_PASSO     (793.0f + 502.0f * (ajustes_x_cartaz_k() - 1.0f))    // row pitch: the gap under a row is kept at every size
 #define NFX_VAO_FIL   104.0f    // under a row that is not of posters (friends, channels, collections)
 #define NFX_META       39.0f    // under the card: centre of the facts line, then of the two lines of the plot
 #define NFX_TRAMA      81.0f
@@ -682,7 +686,10 @@ static void nfxConta(int r, float yT) {
 // ---------------------------------------------------------------- the page
 static void nfxFundo(void) {
   const char *arte = arte_por_identidade(heroAtual, 2);
-  const float a = nfx.comCapa ? anim_clamp(1.0f - nfx.sy / 760.0f, 0.0f, 1.0f) : 0.0f;
+  // nuvioX (AJ_X_FUNDO): Preto AMOLED is pure black with no artwork glow;
+  // Escuro (the default) is this page as it always was.
+  const float a = ajustes_x_amoled() ? 0.0f
+                : nfx.comCapa ? anim_clamp(1.0f - nfx.sy / 760.0f, 0.0f, 1.0f) : 0.0f;
   gfx_ambiente(0.0f);
   gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
   if (a > 0.004f) {
