@@ -1713,7 +1713,6 @@ static void tvDesenhar(void) {
 #define TOPO_NFX       ajustes_home_newflix()
 #define TOPO_NFX_X     68.0f
 #define TOPO_NFX_AV    50.0f
-#define TOPO_X         (TOPO_NFX ? TK(TOPO_NFX_X) : NV_TELA_W - TK(NV_CHROME_EDGE) - TOPO_H)
 // Casa (2026-12-18): Opera's bar is Debrid Stream's 74 px line (profile circle and track), kept on the clock's
 // centre line (62) so the clock island stays aligned with it.
 #define TOPO_CHROME_H  (ajustes_barra_opera() || TOPO_NFX ? 74.0f : NV_CHROME_H)
@@ -1725,6 +1724,13 @@ static void tvDesenhar(void) {
 #define TOPO_ICONE     TK(TOPO_NFX ? 34.0f : 26.0f)    // a pilula da Busca e quadrada
 #define TOPO_H         (TOPO_PILULA_H + 2.0f * TOPO_TRILHA)
 #define TOPO_Y         (TOPO_CY - TOPO_H * 0.5f)
+// Arabic interface: the whole top bar mirrors (Home at the right, the rest
+// continuing leftwards; profile avatar to the opposite corner).
+static int topoRtl(void) { return ajustes_idioma() == IDIOMA_AR; }
+static float topoAvatarX(void) {
+  if (TOPO_NFX) return topoRtl() ? NV_TELA_W - TK(TOPO_NFX_X) - TK(TOPO_NFX_AV) : TK(TOPO_NFX_X);
+  return topoRtl() ? TK(NV_CHROME_EDGE) : NV_TELA_W - TK(NV_CHROME_EDGE) - TOPO_H;
+}
 // Without space up to the clock island, it tightens the gap first, then the breathing room;
 // only below both minimums would the label be cut off.
 #define TOPO_VAO_MIN   TOPO_VAO
@@ -1759,22 +1765,23 @@ static int topoLista(int *ordem) {
     static const int OPE[] = { MENU_BUSCAR, MENU_INICIO, MENU_EXPLORAR, MENU_FILMES, MENU_SERIES, MENU_GUIA, MENU_SPORT, MENU_BIBLIOTECA, MENU_AGENDA, MENU_AJUSTES };   // Casa (2026-12-22): R38, Sport after TV
     // Casa (2026-12-29): Calendar only where it was asked for: Essenziale borrows this bar and keeps it in the side panel.
     for (i = 0; i < (int)(sizeof OPE / sizeof OPE[0]); i++) if (OPE[i] == MENU_AGENDA ? ajustes_menu_agenda_casa() : mostra(OPE[i])) ordem[n++] = OPE[i];
-    return n;
-  }
+  } else
   if (TOPO_NFX) {   // Casa (2026-12-29): search first, as there; the rest are the pages this app has
     static const int NFX[] = { MENU_BUSCAR, MENU_INICIO, MENU_EXPLORAR, MENU_SERIES, MENU_FILMES, MENU_GUIA, MENU_SPORT, MENU_BIBLIOTECA, MENU_AGENDA, MENU_AJUSTES };
     for (i = 0; i < (int)(sizeof NFX / sizeof NFX[0]); i++) if (mostra(NFX[i])) ordem[n++] = NFX[i];
-    return n;
-  }
+  } else
   if (ajustes_home_nuviofy()) {
     // Casa (2026-12-11): Discover (the Scout page) joins the top bar, right after Home.
     // Casa (2026-12-12): and so does TV, which from the top of the home could not be reached at all.
     static const int NUV[] = { MENU_INICIO, MENU_EXPLORAR, MENU_GUIA, MENU_SPORT, MENU_FILMES, MENU_SERIES, MENU_AGENDA, MENU_BUSCAR, MENU_AJUSTES };   // Casa (2026-12-22): R38, Sport after TV
     for (i = 0; i < (int)(sizeof NUV / sizeof NUV[0]); i++) if (mostra(NUV[i])) ordem[n++] = NUV[i];
-    return n;
+  } else {
+    for (i = 0; i < MENU_N; i++) if (i != MENU_BUSCAR && mostra(i)) ordem[n++] = i;
+    if (mostra(MENU_BUSCAR)) ordem[n++] = MENU_BUSCAR;
   }
-  for (i = 0; i < MENU_N; i++) if (i != MENU_BUSCAR && mostra(i)) ordem[n++] = i;
-  if (mostra(MENU_BUSCAR)) ordem[n++] = MENU_BUSCAR;
+  // RTL: drawn left-to-right, so reversing puts Home at the right and the
+  // following destinations continuing leftwards (search/settings mirrored too).
+  if (topoRtl()) for (i = 0; i < n / 2; i++) { int tmp = ordem[i]; ordem[i] = ordem[n - 1 - i]; ordem[n - 1 - i] = tmp; }
   return n;
 }
 // The Search pill is a square icon, except in the Nuviofy layout, where it is a word and
@@ -1794,9 +1801,10 @@ static int topoIndice(const int *ordem, int n, int id) {
 // Casa (2026-12-27): R85, in every home: Nuviofy had no circle at all, and there the profile was only in the side panel.
 static void topoMover(int dir) {
   int ordem[NV_MENU_FOCOS + 2], n = 0, k, p = 0;
-  if (TOPO_NFX) ordem[n++] = MENU_RODAPE;   // Casa (2026-12-29): there it is the first on the left
+  // Profile at its visual end: NFX left in LTR / right in RTL, other layouts opposite.
+  if (TOPO_NFX != topoRtl()) ordem[n++] = MENU_RODAPE;
   n += topoLista(ordem + n);
-  if (!TOPO_NFX) ordem[n++] = MENU_RODAPE;
+  if (TOPO_NFX == topoRtl()) ordem[n++] = MENU_RODAPE;
   for (k = 0; k < n; k++) if (ordem[k] == linha) p = k;
   p += dir;
   if (p >= 0 && p < n) linha = ordem[p];
@@ -1923,7 +1931,7 @@ void menu_topo_geo(MenuTopoGeo *o) {
   }
   o->trilha[0] = (x0 - TOPO_TRILHA) * e; o->trilha[1] = TOPO_Y * e;
   o->trilha[2] = (t.larg + 2.0f * TOPO_TRILHA) * e; o->trilha[3] = TOPO_H * e;
-  o->avatar[0] = TOPO_X * e; o->avatar[1] = TOPO_Y * e; o->avatar[2] = o->avatar[3] = TOPO_H * e;
+  o->avatar[0] = topoAvatarX() * e; o->avatar[1] = TOPO_Y * e; o->avatar[2] = o->avatar[3] = TOPO_H * e;
   o->sel[0] = (x0 + topoSel.x) * e; o->sel[1] = topoSel.w * e; o->sel[2] = limita01(topoSel.a);
   o->foc[0] = (x0 + topoFoc.x) * e; o->foc[1] = topoFoc.w * e; o->foc[2] = limita01(topoFoc.a);
 }
@@ -1978,7 +1986,7 @@ static void topoDesenharEm(void) {
   x0 = topoX0(&t);   // compact and centered on the screen
   y = TOPO_CY - TOPO_PILULA_H * 0.5f;
   g.x = x0 - TOPO_TRILHA; g.y = TOPO_Y; g.w = t.larg + 2.0f * TOPO_TRILHA; g.h = TOPO_H; g.raio = TOPO_H * 0.5f;
-  gAv.x = TOPO_X; gAv.y = TOPO_Y; gAv.w = gAv.h = TOPO_H; gAv.raio = TOPO_H * 0.5f;
+  gAv.x = topoAvatarX(); gAv.y = TOPO_Y; gAv.w = gAv.h = TOPO_H; gAv.raio = TOPO_H * 0.5f;
   // Closed, the opacity the screen asked for applies (0 outside the home); when opening it is born on the veil ramp,
   // and when closing it goes back there.
   a = fmaxf(tvPilAlfa, anim_suave(desliza));
@@ -1986,7 +1994,7 @@ static void topoDesenharEm(void) {
     topoVistoEm = SDL_GetTicks(); topoVistoQ = gfx_quadro_n;
     topoVistoX = (x0 - TOPO_TRILHA) * NV_MENU_ESCALA;
     topoVistoAv = TOPO_NFX ? TOPO_NFX_X + TOPO_NFX_AV + 30.0f : NV_CHROME_EDGE;   // Casa (2026-12-27): R85, nothing to the left of the pill any more
-    topoVistoPf = TOPO_X * NV_MENU_ESCALA;
+    topoVistoPf = topoAvatarX() * NV_MENU_ESCALA;
     topoVistoXD = (g.x + g.w) * NV_MENU_ESCALA;   // Casa (2026-12-19): see menu_topo_direita
   }
   if (a <= 0.01f) {
@@ -2012,7 +2020,7 @@ static void topoDesenharEm(void) {
   fAv = focos ? animFoco[MENU_RODAPE] : 0.0f;
   if (TOPO_NFX) {
     // Casa (2026-12-29): a small square with a light frame on focus, and the little arrow that says it opens.
-    const float av = TK(TOPO_NFX_AV), e = TK(4.0f), sx = gAv.x + av + TK(17.0f);
+    const float av = TK(TOPO_NFX_AV), e = TK(4.0f), sx = topoRtl() ? gAv.x - TK(17.0f) : gAv.x + av + TK(17.0f);
     gAv = (MenuGeo){ .x = gAv.x, .y = TOPO_CY - av * 0.5f, .w = av, .h = av, .raio = TK(8.0f) };
     avatarForma = 8.0f / TOPO_NFX_AV;
     tvAvatar((GfxRect){ gAv.x, gAv.y, av, av }, a);

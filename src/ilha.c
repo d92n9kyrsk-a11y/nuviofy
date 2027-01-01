@@ -858,9 +858,16 @@ static float margemDir(void) {
 // The clock is ALWAYS in the top RIGHT corner, on every screen and state (owner, 03/10: it changed
 // sides depending on what was happening, and the side option was removed from Ajustes). `guia` is
 // kept only for compatibility with the callers.
+// Arabic + Newflix top bar: nav mirrors, so the clock takes the left corner
+// (profile avatar moves right). Other layouts keep the clock right, clear of
+// the mirrored avatar on the left.
+static int ilhaRtlTopo(void) {
+  return ajustes_idioma() == IDIOMA_AR && ajustes_home_newflix() && ajustes_menu_topo();
+}
 void ilha_posicionar(int guia) {
   (void)guia;
-  ilha_ancorar(NV_TELA_W - margemDir(), ilha_topo(), 1);
+  if (ilhaRtlTopo()) ilha_ancorar(NV_ILHA_MARGEM_D / gfx_escala_txt(), ilha_topo(), 0);
+  else ilha_ancorar(NV_TELA_W - margemDir(), ilha_topo(), 1);
 }
 // Casa (2026-12-22): seen on the Mi Box at 80 and 90 %: the top bar and the profile circle keep their place at every
 // interface size, the clock's top was scaled with it and the clock sat higher than they do. With the bar at the top the
@@ -2785,6 +2792,7 @@ static void ilha_desenharCorpo_(Uint32 agora) {
     modalFocoA[i] = anim_mola(modalFocoA[i], modalAberto && i == modalFoco ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
   // POSITION, at one point only (ilha_ancorar or the default, which is the right side).
   if (ancDef) { x = ancX; y = ancY; dir = ancDir; }
+  else if (ilhaRtlTopo()) { x = NV_ILHA_MARGEM_D / gfx_escala_txt(); y = ilha_topo(); dir = 0; }
   else { x = NV_TELA_W - margemDir(); y = ilha_topo(); dir = 1; }
   // Whoever anchors at another x (tests) slides instead of jumping; a side change or an island turned off settles
   // abruptly.
