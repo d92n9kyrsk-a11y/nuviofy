@@ -15,7 +15,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-typedef struct { char id[21], nome[96], nomeAss[96], caminho[768]; } Fonte;
+typedef struct { char id[21], nome[96], nomeAss[96], caminho[768]; int arabico; } Fonte;
 static Fonte fontes[LEGFONTES_MAX];
 static int nFontes, lidas, aplicada, importando = -1;
 static char pasta[640], prefs[700], escolha[LEGFONTES_SLOTS][21];
@@ -136,6 +136,20 @@ static int nomeFace(const void *b, size_t n, char *nome, size_t tam) {
   TTF_CloseFont(f);
   return ok;
 }
+static int faceArabico(const void *b, size_t n) {
+  /* Basic Arabic letters only: libass/HarfBuzz does the joining (GSUB), so
+   * modern fonts without presentation forms still count as Arabic-capable. */
+  static const unsigned short sondas[] = { 0x0627, 0x0628, 0x0644, 0x0645, 0x064A };
+  if (!TTF_WasInit() || !legfontes_sfnt_valido(b, n)) return 0;
+  SDL_RWops *rw = SDL_RWFromConstMem(b, (int)n);
+  TTF_Font *f = rw ? TTF_OpenFontRW(rw, 1, 24) : NULL;
+  if (!f) return 0;
+  int ok = 1;
+  for (size_t i = 0; i < sizeof sondas / sizeof sondas[0]; i++)
+    if (!TTF_GlyphIsProvided(f, sondas[i])) { ok = 0; break; }
+  TTF_CloseFont(f);
+  return ok;
+}
 static int entradaValida(const char *s);
 static int gravarEscolhas(const char novas[LEGFONTES_SLOTS][21]) {
   if (!prefs[0]) return 0;
@@ -211,7 +225,7 @@ static void carregar(void) {
     snprintf(f->caminho, sizeof f->caminho, "%s/%.20s", pasta, e->d_name);
     unsigned char *b = ler(f->caminho, &n);
     if (b && nomeFace(b, n, f->nome, sizeof f->nome) && legfontes_nome_sfnt(b, n, f->nomeAss, sizeof f->nomeAss)) {
-      memcpy(f->id, e->d_name, 21); nFontes++;
+      memcpy(f->id, e->d_name, 21); f->arabico = faceArabico(b, n); nFontes++;
     }
     free(b);
   }
@@ -233,6 +247,10 @@ const char *legfontes_caminho(int slot) {
 const char *legfontes_nome_ass(int slot) {
   int i = legfontes_selecionada(slot);
   return i >= 0 ? fontes[i].nomeAss : "";
+}
+int legfontes_tem_arabico(int slot) {
+  int i = legfontes_selecionada(slot);
+  return i >= 0 && fontes[i].arabico;
 }
 unsigned legfontes_revisao(void) { return revisao; }
 typedef struct {

@@ -22,6 +22,7 @@ int legfontes_escolher_transacao(int slot, int indice, int (*confirmar)(void *),
 int legfontes_remover(int indice);
 const char *legfontes_caminho(int slot);
 const char *legfontes_nome_ass(int slot);
+int legfontes_tem_arabico(int slot); /* selected imported font has basic Arabic glyphs */
 int legfontes_nome_sfnt(const void *dados, size_t n, char *out, size_t tam);
 unsigned legfontes_revisao(void);
 /* Pure bounded SFNT container validation; FreeType validates the face too. */

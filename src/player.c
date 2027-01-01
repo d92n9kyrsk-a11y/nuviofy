@@ -6714,6 +6714,7 @@ static void desenharLegendaPrincipal(float *topoPilha){
       style.size = (pct / 10) * 4;
       if (fam < 0 || fam >= (int)(sizeof families / sizeof families[0])) fam = 0;
       snprintf(style.font, sizeof style.font, "%s", families[fam]);
+      style.arabicCapable = fam == TXT_FAMILIA_PLEX_ARABE;
       corLegenda(legEstilo.cor, &r, &g, &b);
       style.rgb = (r << 16) | (g << 8) | b;
       style.background = legEstilo.fundo >= 0 && legEstilo.fundo <= 4 ? legEstilo.fundo : 0;
@@ -6723,6 +6724,7 @@ static void desenharLegendaPrincipal(float *topoPilha){
       if (assrender_fonte_local_ativa(legfontes_caminho(0))) {
         snprintf(style.font, sizeof style.font, "%s", legfontes_nome_ass(0));
         style.overrides |= PLAIN_ASS_FONT;
+        style.arabicCapable = legfontes_tem_arabico(0);
       }
       style.marginV = (int)(1080.f - base);
       assrender_definir_texto_estilo(&style);

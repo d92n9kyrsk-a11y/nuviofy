@@ -1210,6 +1210,7 @@ static void gifReset(void) {
   gif_parar();
 }
 
+#define PS_QUADRO_RAIO 0.12f   // rounded square avatars
 // The profile circle: a dark socket, the account color on top and, when there is one, the photo. Three
 // layers and not one, because the color has to DIM when not focused without turning into a black hole over
 // the background art: the socket is what guarantees the dimming is the same with and without art.
@@ -1223,10 +1224,10 @@ static void disco(GfxRect a, const ContaPerfil *p, float f, float alfa,
   corLegivel(&cr, &cg, &cb);
   foto = p->avatarUrl[0] ? tex_obter_larg(p->avatarUrl, a.w) : 0;
   rv = sagoma_revela(p->avatarUrl, foto != 0, SDL_GetTicks());
-  gfx_rect(a, 0, GFX_DISCO, 0, 0, 0, 0, 0.09f, 0.09f, 0.10f, alfa);
+  gfx_cor(a, PS_QUADRO_RAIO, 0.09f, 0.09f, 0.10f, alfa);
   // Casa (2026-12-27): colour and initial are for who has no photo; one that is coming gets the skeleton and fades in on it.
-  if (sagoma_vem(p->avatarUrl) && (!foto || rv < 0.995f)) sagoma_caixa(a, 0.5f, vivo * alfa);
-  else gfx_rect(a, 0, GFX_DISCO, 0, 0, 0, 0, cr, cg, cb, vivo * alfa);
+  if (sagoma_vem(p->avatarUrl) && (!foto || rv < 0.995f)) sagoma_caixa(a, PS_QUADRO_RAIO, vivo * alfa);
+  else gfx_cor(a, PS_QUADRO_RAIO, cr, cg, cb, vivo * alfa);
   // Static avatars also end the previous focus session (#660).
   if (focado && gifDono != p) { gifReset(); gifDono = p; }
   if (focado && gif_pode_animar() && !ajustes_animacoes_reduzidas()
@@ -1246,7 +1247,9 @@ static void disco(GfxRect a, const ContaPerfil *p, float f, float alfa,
   if (foto) {
     // Both decoders preserve the source aspect; share the static cover crop (#621).
     gfx_tex_aspect_atual = tex_aspecto(p->avatarUrl);
-    gfx_rect(a, foto, GFX_AVATAR, 0, 0, 0, 0, 1, 1, 1, vivo * alfa * (gifTex && foto == gifTex ? 1.0f : rv));
+    gfx_card_forcar_cover_atual = 1.0f;
+    gfx_rect(a, foto, GFX_CARD, 0, 0, 0, PS_QUADRO_RAIO, 1, 1, 1, vivo * alfa * (gifTex && foto == gifTex ? 1.0f : rv));
+    gfx_card_forcar_cover_atual = 0.0f;
     gfx_tex_aspect_atual = 0;
   } else if (!sagoma_vem(p->avatarUrl)) {
     char ini[8];
@@ -1261,7 +1264,7 @@ static void disco(GfxRect a, const ContaPerfil *p, float f, float alfa,
 // Glow of the profile color behind the focused circle. Concentric rings of low alpha instead of a gradient:
 // the shader does not have one, and the alternative (a large translucent disc) shows its own edge. With
 // PS_HALO_ALFA per ring, the step between one and the next stays below what can be seen on a TV.
-static void halo(GfxRect a, const ContaPerfil *p, float f) {
+static __attribute__((unused)) void halo(GfxRect a, const ContaPerfil *p, float f) {
   float cr = 0.12f, cg = 0.53f, cb = 0.90f;
   int i;
   if (f <= 0.02f) return;
@@ -1401,26 +1404,10 @@ void perfilsel_desenhar(Uint32 agora) {
   // Casa (2026-12-27): while the chosen profile opens, everything that is not it steps back.
   aFora = a * (1.0f - (1.0f - PS_PREPARO_APAGA) * animPreparo);
 
-  // The covers are context at low opacity; the profile row remains the first thing the eye finds and receives
-  // all the legibility. AJ_PS_FUNDO off: no mural. The setting existed and was not being read.
-  { int modo = modoFundo();
-    if (modo == PS_FUNDO_FILMES || modo == PS_FUNDO_LUZ || modo == PS_FUNDO_PROJETOR) {
-      PSCena cena;
-      montarCena(&cena, reduzida);
-      psestilos_desenhar(&cena, modo, a * (pinDe >= 0 ? 0.30f : 1.0f));
-    } else {
-      float cob = modo == PS_FUNDO_ARTE ? ambDesenhar(a) : 0.0f;
-      // "Profile art": where the art does not cover (no art and no avatar, or
-      // still downloading) the profile's colour light shows — never the movie
-      // wall, which made this option look identical to "Filmes" (#295).
-      if (modo == PS_FUNDO_ARTE && cob < 0.999f) {
-        PSCena cena;
-        montarCena(&cena, reduzida);
-        psestilos_desenhar(&cena, PS_FUNDO_LUZ,
-                           a * (1.0f - cob) * (pinDe >= 0 ? 0.30f : 1.0f));
-      } else if (modo != PS_FUNDO_LISTRAS && modo != PS_FUNDO_ARTE && cob < 0.999f)
-        muralDesenhar(a * (1.0f - cob) * (pinDe >= 0 ? 0.30f : 1.0f), reduzida);
-    } }
+  { GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
+    gfx_cor(tela, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f); }
+  { TxtLinha marca = txt_linha(TXT_TITULO3, "NUVIOFY", 229, 40, 48, 255);
+    txt_desenhar_alpha(marca, (NV_TELA_W - marca.w) * 0.5f, 72.0f + subida, aFora); }
 
   { TxtLinha t = txt_linha(TXT_TITULO1, "Quem está assistindo?", 255, 255, 255, 255);
     TxtLinha sombra = txt_linha(TXT_TITULO1, "Quem está assistindo?", 0, 0, 0, 230);
@@ -1451,7 +1438,7 @@ void perfilsel_desenhar(Uint32 agora) {
     x = (NV_TELA_W - (3.0f * d + 2.0f * vao)) * 0.5f;
     for (i = 0; i < 3; i++) {
       float px = x + (float)i * (d + vao);
-      gfx_esqueleto((GfxRect){ px, PS_FILA_Y + subida, d, d }, 0.5f,
+      gfx_esqueleto((GfxRect){ px, PS_FILA_Y + subida, d, d }, PS_QUADRO_RAIO,
                     NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, a);
       sagoma_linha(px + d * 0.2f, PS_FILA_Y + subida + d + PS_NOME_GAP, d * 0.6f, 40.0f, a);   // Casa (2026-12-27): the name
     }
@@ -1500,13 +1487,12 @@ void perfilsel_desenhar(Uint32 agora) {
     int c;
     if (!p) continue;
 
-    halo(av, p, f);
     // CONCENTRIC RING, not an outline painted over: a white disc behind, slightly larger. It is the pattern the home
     // already uses for the social avatar, and the only one that keeps the thickness uniform at any size.
     if (f > 0.02f) {
       float e = NV_ANEL_FOCO * f;
-      gfx_rect((GfxRect){ av.x - e, av.y - e, av.w + e * 2, av.h + e * 2 },
-               0, GFX_DISCO, 0, 0, 0, 0, 0.97f, 0.97f, 0.99f, f * ap);
+      gfx_cor((GfxRect){ av.x - e, av.y - e, av.w + e * 2, av.h + e * 2 },
+              PS_QUADRO_RAIO, 0.97f, 0.97f, 0.99f, f * ap);
     }
     // Only the focused avatar animates, and not while the PIN keypad is on top: gif.c holds one animation at a time,
     // and the two discs would fight over the texture.
@@ -1544,7 +1530,7 @@ void perfilsel_desenhar(Uint32 agora) {
     }
     // The "continue" block only exists for a profile without a PIN (perfilcont_de: what someone watched is the
     // profile's content). "Nothing to continue" only when the setting is on and the profile is opened.
-    if (!preparando && pinDe < 0 && contQuer) {
+    if (0) {   // clean login: no "continue watching" under the avatars
       float cy = y + d + PS_NOME_GAP + (float)nome.h + PS_CONT_NOME_GAP
                  - NV_FOCO_LIFT * f * 0.5f;
       contDesenhar(i, px + d * 0.5f, cy, f, a, d + vao, !p->temPin);

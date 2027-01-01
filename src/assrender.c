@@ -156,6 +156,70 @@ static PlainAssStyle plainPed, plainApl;
 static int plainPedValido, plainAplValido;
 static ASS_Style *authoredStyles;
 static int authoredStyleCount;
+/* Original plain-track event texts (with plainass's Noto Arabic tags), kept so
+ * a style change can re-derive them: selected Arabic-capable font, or Noto. */
+static char **plainEventosOrig;
+static int plainEventosN;
+static void ass_plain_eventos_free(void) {
+  for (int i = 0; i < plainEventosN; i++) free(plainEventosOrig[i]);
+  free(plainEventosOrig); plainEventosOrig = NULL; plainEventosN = 0;
+}
+static void ass_plain_eventos_guardar(ASS_Track *t) {
+  ass_plain_eventos_free();
+  if (!t || t->n_events <= 0) return;
+  plainEventosOrig = calloc((size_t)t->n_events, sizeof *plainEventosOrig);
+  if (!plainEventosOrig) return;
+  for (int i = 0; i < t->n_events; i++) {
+    plainEventosOrig[i] = strdup(t->events[i].Text ? t->events[i].Text : "");
+    if (!plainEventosOrig[i]) { ass_plain_eventos_free(); return; }
+  }
+  plainEventosN = t->n_events;
+}
+/* Plain Arabic runs carry {\fnNoto Naskh Arabic...\fscx150\fscy150} from
+ * plainass.c. When the user's selected subtitle font renders Arabic (an
+ * imported Almohanad/Thmanyah/Cairo, or bundled IBM Plex Sans Arabic), point
+ * those runs at it at the user's size instead; libass complex shaping joins
+ * modern GSUB fonts. Otherwise restore the original Noto tags. Rebuilt from
+ * the saved originals on every style change, so switching back is exact. */
+static void ass_plain_arabico_locked(const PlainAssStyle *p) {
+  static const char *const noto[] = {
+    "{\\fnNoto Naskh Arabic\\b1\\fscx150\\fscy150}",
+    "{\\fnNoto Naskh Arabic\\fscx150\\fscy150}"
+  };
+  char tag[160];
+  int usar = p->arabicCapable && p->font[0] && !strpbrk(p->font, "{}\\");
+  if (!assTrack || plainEventosN != assTrack->n_events) return;
+  if (usar) snprintf(tag, sizeof tag, "{\\fn%s\\fscx100\\fscy100}", p->font);
+  for (int i = 0; i < assTrack->n_events; i++) {
+    const char *orig = plainEventosOrig[i];
+    char *novo;
+    if (!usar) {
+      novo = strdup(orig);
+    } else {
+      size_t cap = strlen(orig) + 1, pos = 0;
+      const char *q = orig;
+      /* Upper bound: each Noto tag becomes at most strlen(tag). */
+      for (int k = 0; k < 2; k++) {
+        const char *m = orig;
+        while ((m = strstr(m, noto[k])) != NULL) { cap += strlen(tag); m += strlen(noto[k]); }
+      }
+      novo = malloc(cap);
+      if (novo) {
+        while (*q) {
+          int k;
+          for (k = 0; k < 2; k++)
+            if (!strncmp(q, noto[k], strlen(noto[k]))) break;
+          if (k < 2) {
+            size_t tl = strlen(tag);
+            memcpy(novo + pos, tag, tl); pos += tl; q += strlen(noto[k]);
+          } else novo[pos++] = *q++;
+        }
+        novo[pos] = 0;
+      }
+    }
+    if (novo) { free(assTrack->events[i].Text); assTrack->events[i].Text = novo; }
+  }
+}
 
 static void ass_authored_styles_free(void) {
   for (int i = 0; i < authoredStyleCount; i++) free(authoredStyles[i].FontName);
@@ -627,6 +691,7 @@ static void ass_plain_style_locked(const PlainAssStyle *p) {
     plainApl = *p; plainAplValido = 1;
     return;
   }
+  ass_plain_arabico_locked(p);
   s = &assTrack->styles[assTrack->default_style];
   if (!s->FontName || strcmp(s->FontName, p->font)) {
     char *name = strdup(p->font);
@@ -901,9 +966,11 @@ static int ass_carregar(const char *corpo, size_t tamanho, unsigned geracao, int
     pthread_mutex_unlock(&assTrava); return 0;
   }
   ass_authored_styles_free();
+  ass_plain_eventos_free();
   if (assTrack) ass_free_track(assTrack);
   assTrack = track;
   ass_trilha_tailandes(track);
+  if (simples) ass_plain_eventos_guardar(track);
   plainTimingValid = 0;
   /* Authored ASS retains its own margins after a converted plain track. */
   ass_set_selective_style_override_enabled(assRenderer, 0);
@@ -925,7 +992,7 @@ static int ass_carregar(const char *corpo, size_t tamanho, unsigned geracao, int
   pthread_mutex_unlock(&assTrava);
   if (!ass_worker_iniciar()) {
     pthread_mutex_lock(&assTrava);
-    if (assTrack == track) { ass_authored_styles_free(); ass_free_track(assTrack); assTrack = NULL; }
+    if (assTrack == track) { ass_authored_styles_free(); ass_plain_eventos_free(); ass_free_track(assTrack); assTrack = NULL; }
     assEventos = 0;
     __atomic_store_n(&assTrackAtivo, 0, __ATOMIC_RELEASE);
     ass_diag("libass: worker de render indisponivel");
@@ -1091,6 +1158,7 @@ int assrender_atualizar(const char *corpo, size_t tamanho, unsigned geracao) {
 void assrender_limpar(void) {
   pthread_mutex_lock(&assTrava);
   ass_authored_styles_free();
+  ass_plain_eventos_free();
   if (assTrack) { ass_free_track(assTrack); assTrack = NULL; }
   assEventos = 0;
   assCoberturaIni = assCoberturaFim = 0;
@@ -1111,6 +1179,7 @@ void assrender_limpar_fontes(void) {
   pthread_mutex_lock(&assTrava);
   ass_atuais_limpar_locked();
   ass_authored_styles_free();
+  ass_plain_eventos_free();
   if (assTrack) { ass_free_track(assTrack); assTrack = NULL; }
   assEventos = 0; assFontes = 0; assResolucaoFonte = 0;
   assCoberturaIni = assCoberturaFim = 0;
