@@ -42,7 +42,7 @@ static inline void nfxLogoDir(const char *titulo, const char *lg, GLuint t, floa
     h = sqrtf(maxW * maxH * 0.42f / ap); w = h * ap;
     if (w > maxW) { w = maxW; h = w / ap; }
     if (h > maxH) { h = maxH; w = h * ap; }
-    gfx_rect((GfxRect){ rtl ? x - w : x, base - h, w, h }, t, tex_marca_escura(lg) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, 1, 1, a);   // a black logo turns white
+    gfx_rect((GfxRect){ rtl ? x - w : x, base - h, w, h }, t, tex_marca_escura(lg) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, 1, 1, 1, a);   // a black logo turns white
     return;
   }
   if (!titulo || !titulo[0]) return;
