@@ -1111,7 +1111,13 @@ static const char *V_HOME_LAYOUT[] = { "Moderna", "Padrão", "Essencial", "Cinem
 // "Essenziale" (Essential). Moderna, Padrao and Cinema leave the list (their code stays, a stored 0/1/3 reads as
 // Nuviofy: see limita). nValores answers 3 for this option, a count of SCREEN POSITIONS, so every loop over the list
 // goes through ajOrdemValor; a stored value is checked against HOME_LAYOUT_N in limita, not against that count.
-static const int ORDEM_HOME_LAYOUT[] = { HOME_LAYOUT_NUVIOFY, HOME_LAYOUT_OPERA, HOME_LAYOUT_NEWFLIX, HOME_LAYOUT_DINAMICA };
+// nuvioX (2027-01-01): one interface only — the Cino/Newflix home. The other
+// layouts (Nuviofy, Opera, Essencial/Dinamica, Moderna, Padrao, Cinema) are
+// no longer selectable: the list has the single entry, limita() forces any
+// stored value to Newflix, and the picker row is hidden (ajOpcaoDisponivel).
+// Their drawing code stays compiled for now (shared with Newflix geometry);
+// deleting it is a later, separate pass.
+static const int ORDEM_HOME_LAYOUT[] = { HOME_LAYOUT_NEWFLIX };
 #define AJ_HOME_LAYOUT_VISIVEIS ((int)(sizeof ORDEM_HOME_LAYOUT / sizeof *ORDEM_HOME_LAYOUT))
 // Casa (2026-12-27): "Continue watching style" lists two shapes, Card and Poster: Wide drew the same picture as Card. The
 // numbers stay, they are the ones of the account (W_CW), and so does a stored 1: it reads as Card here and goes back to the
@@ -1121,14 +1127,14 @@ static const int ORDEM_CW_ESTILO[] = { 0, 2 };
 static int ajOrdemPropria(int op) { return op == AJ_HOME_LAYOUT || op == AJ_CW_ESTILO; }
 static int ajOrdemValor(int op, int pos) {
   if (op == AJ_CW_ESTILO) return ORDEM_CW_ESTILO[pos == 1];
-  if (op == AJ_HOME_LAYOUT) return pos >= 0 && pos < AJ_HOME_LAYOUT_VISIVEIS ? ORDEM_HOME_LAYOUT[pos] : HOME_LAYOUT_NUVIOFY;
+  if (op == AJ_HOME_LAYOUT) return pos >= 0 && pos < AJ_HOME_LAYOUT_VISIVEIS ? ORDEM_HOME_LAYOUT[pos] : HOME_LAYOUT_NEWFLIX;
   return pos;
 }
 static int ajOrdemPos(int op, int v) {
   if (op == AJ_CW_ESTILO) return v == 2;
   if (op == AJ_HOME_LAYOUT) {
     for (int k = 0; k < AJ_HOME_LAYOUT_VISIVEIS; k++) if (ORDEM_HOME_LAYOUT[k] == v) return k;
-    return 0;   // a hidden layout reads as the first position (Nuviofy)
+    return 0;   // a hidden layout reads as the first position (Newflix, the only one)
   }
   return v;
 }
@@ -3578,7 +3584,7 @@ unsigned ajustes_pausa_espera_ms(void) {
 }
 int ajustes_reacao_creditos(int serie) { (void)serie; return valor[AJ_REACAO_CREDITOS] != 1; }
 int ajustes_plr_codec(void)           { return lig(AJ_PLR_CODEC); }
-int ajustes_plr_estilo(void) { int v = valor[AJ_PLR_ESTILO]; return v >= 0 && v < PLR_ESTILO_N ? v : PLR_ESTILO_NETFLIX; }
+int ajustes_plr_estilo(void) { return PLR_ESTILO_NETFLIX; }   // nuvioX: Netflix player only
 int ajustes_plr_formato_pos(void)     { int v = valor[AJ_PLR_FORMATO_POS]; return v >= 0 && v < PLR_POS_N ? v : PLR_POS_CANTO; }
 int ajustes_plr_formato(void)         { int v = valor[AJ_PLR_FORMATO]; return v >= 0 && v < PLR_FMT_N ? v : PLR_FMT_MARCAS; }
 int ajustes_pular_abertura(void)      { return lig(AJ_PULAR_ABERTURA); }
@@ -3994,6 +4000,7 @@ static int ajOpcaoDisponivel(int op) {
   // Casa (2026-12-14): a build without the app's WeTrakr client id has nothing to sign in with.
   if (op == AJ_WETRAKR && !wetrakr_disponivel()) return 0;
   if (op == AJ_LOGO_APP) return 0;   // Casa (2026-12-14): one logo only, nothing to choose
+  if (op == AJ_HOME_LAYOUT || op == AJ_PLR_ESTILO) return 0;   // nuvioX: one interface (Cino/Newflix) and one player style (Netflix); no picker
   if (op == AJ_AMPLIAR_UI)
     return painel4k() && !telefoneui_ativo();
   if (op == AJ_ARTE_TOM) return valor[AJ_TEMA] == AJ_TEMA_DINAMICA;
@@ -4540,14 +4547,14 @@ int ajustes_hero_sinopse_grande(void) { return valor[AJ_HERO_SINOPSE_TAM] == 1 |
 float ajustes_hero_escala_logo(void) { static const float e[3] = { 1.0f, 1.25f, 1.5f }; return e[ajustes_hero_tamanho()]; }
 float ajustes_hero_escala_info(void) { static const float e[3] = { 1.0f, 1.15f, 1.3f }; return e[ajustes_hero_tamanho()]; }
 int ajustes_hero_tamanho(void) { int v = valor[AJ_HERO_TAMANHO]; return v >= 0 && v <= 2 ? v : 0; }
-int ajustes_home_layout(void) {
-  int v = valor[AJ_HOME_LAYOUT];
-  return v >= 0 && v < HOME_LAYOUT_N && v != HOME_LAYOUT_CINEMA && v != HOME_LAYOUT_NUVIOFY && v != HOME_LAYOUT_OPERA && v != HOME_LAYOUT_NEWFLIX ? v : HOME_LAYOUT_MODERNA;
-}
-int ajustes_home_cinema(void) { return valor[AJ_HOME_LAYOUT] == HOME_LAYOUT_CINEMA; }
-int ajustes_home_nuviofy(void) { return valor[AJ_HOME_LAYOUT] == HOME_LAYOUT_NUVIOFY || valor[AJ_HOME_LAYOUT] == HOME_LAYOUT_OPERA || valor[AJ_HOME_LAYOUT] == HOME_LAYOUT_NEWFLIX; }   // Casa (2026-12-18): Opera is a Nuviofy home
-int ajustes_home_opera(void) { return valor[AJ_HOME_LAYOUT] == HOME_LAYOUT_OPERA; }
-int ajustes_home_newflix(void) { return valor[AJ_HOME_LAYOUT] == HOME_LAYOUT_NEWFLIX; }   // Casa (2026-12-29)
+// nuvioX (2027-01-01): one interface only. Whatever a profile/account blob
+// stored, the app is the Cino/Newflix home: geometry reads as Moderna (as
+// Newflix always did), the Nuviofy-family behaviour is on, Cinema/Opera off.
+int ajustes_home_layout(void) { return HOME_LAYOUT_MODERNA; }
+int ajustes_home_cinema(void) { return 0; }
+int ajustes_home_nuviofy(void) { return 1; }
+int ajustes_home_opera(void) { return 0; }
+int ajustes_home_newflix(void) { return 1; }
 int ajustes_hero_arte_diferente(void) { return lig(AJ_HERO_ARTE_DIF); }
 int ajustes_hero_fonte(void) {
   int v = valor[AJ_HERO_FUNDO];
@@ -5214,8 +5221,10 @@ static const char *const *literaisDe(int op) {
 
 static int limita(int op, int v) {
   const Opcao *o = &OPCOES[op];
-  // Casa (2026-12-18): only the three listed layouts are valid; whoever had Moderna, Padrao or Cinema moves to Nuviofy.
-  if (op == AJ_HOME_LAYOUT) return ajOrdemPos(op, v) || v == ORDEM_HOME_LAYOUT[0] ? v : HOME_LAYOUT_NUVIOFY;
+  // nuvioX: the Cino/Newflix interface is the only one; any stored layout
+  // (Nuviofy, Opera, Essencial, Moderna, Padrao, Cinema) reads as Newflix.
+  if (op == AJ_HOME_LAYOUT) return HOME_LAYOUT_NEWFLIX;
+  if (op == AJ_PLR_ESTILO) return PLR_ESTILO_NETFLIX;   // nuvioX: Netflix player only, no Classic
   if (op == AJ_CW_ESTILO) return v >= 0 && v < o->n ? v : valor[op];   // Casa (2026-12-27): against its values, not its two rows
   if (o->tipo == OP_ESCOLHA) return (v >= 0 && v < nValores(op)) ? v : valor[op];
   if (o->tipo == OP_NUMERO)  return v < o->min ? o->min : (v > o->max ? o->max : v);

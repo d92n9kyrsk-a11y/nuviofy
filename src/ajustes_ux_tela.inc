@@ -36,11 +36,12 @@ static const Item TELA[] = {
   // ---- CONFIGURAÇÕES X ----------------------------------------------------------------
   // nuvioX (2027-01-01): the owner's own section, right above Início
   // (الرئيسية), named "إعدادات X" in Arabic. Holds the interface accent
-  // colour ("Cor de destaque" = لون الواجهة, AJ_TEMA) and its focus plate,
-  // moved here from Aparência; the accent palette itself lives in ajustes.c.
+  // colour only ("Cor de destaque" = لون الواجهة, AJ_TEMA), moved here from
+  // Aparência; the accent palette itself lives in ajustes.c. The focus plate
+  // (AJ_FOCO_ACENTO) stays in Aparência: X holds the interface colour alone.
   SEC("Configurações X", "Cor da interface do nuvioX", "aj_sliders-horizontal", AJS_APARENCIA),
     ROTA("Cores e vidro", AJS_APARENCIA, 9),
-      OPC(AJ_TEMA), OPC(AJ_FOCO_ACENTO),
+      OPC(AJ_TEMA),
 
   // ---- INÍCIO -----------------------------------------------------------------------
   SEC("Início", "Layout, destaque, cartazes, fileiras e menu", "aj_house", AJS_HOME),
@@ -95,7 +96,7 @@ static const Item TELA[] = {
   // ---- APARÊNCIA --------------------------------------------------------------------
   SEC("Aparência", "Cores, vidro, texto, relógio e animações", "aj_palette", AJS_APARENCIA),
     ROTA("Cores e vidro", AJS_APARENCIA, 9),
-      OPC(AJ_FUNDO), OPC(AJ_VIDRO), OPC(AJ_VIDRO_ESTILO), OPC(AJ_VIDRO_BOLHA) /* Casa (2026-12-27) */, OPC(AJ_VIDRO_CONTORNO),
+      OPC(AJ_FUNDO), OPC(AJ_VIDRO), OPC(AJ_VIDRO_ESTILO), OPC(AJ_VIDRO_BOLHA) /* Casa (2026-12-27) */, OPC(AJ_VIDRO_CONTORNO), OPC(AJ_FOCO_ACENTO),
     ROTA("Texto e tamanho", AJS_APARENCIA, 38),
       OPCA(AJ_TAMANHO_UI, AJS_HOME, 12), OPC(AJ_FONTE_UI), OPCA(AJ_ESCALA_TEXTO, AJS_HOME, 12), OPC(AJ_TAMANHO_AJUSTES),
 #if defined(NV_TECLADO_SIS)
