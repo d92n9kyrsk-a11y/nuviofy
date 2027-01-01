@@ -54,6 +54,17 @@ for u in https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/SDL2
   d="$CACHE/src/$(basename "$u" .tar.gz)"
   [ -d "$d" ] || curl -fsSL "$u" | tar xz -C "$CACHE/src"
 done
+# O SDL2_ttf precisa do harfbuzz/freetype embutidos (external/): sem eles o
+# CMake cai para NV_TTF_HARFBUZZ=0 e a fonte importada (Cairo) nao junta.
+# Um cache extraido de outra origem nao se corrige sozinho (o laco acima so
+# baixa quando a pasta falta), entao confere e rebaixa uma vez.
+TTF_SRC="$CACHE/src/SDL2_ttf-2.22.0"
+if [ ! -f "$TTF_SRC/external/harfbuzz/CMakeLists.txt" ] || [ ! -f "$TTF_SRC/external/freetype/CMakeLists.txt" ]; then
+  echo "  SDL2_ttf sem external/harfbuzz|freetype: rebaixando o tarball"
+  rm -rf "$TTF_SRC"
+  curl -fsSL https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.22.0/SDL2_ttf-2.22.0.tar.gz | tar xz -C "$CACHE/src"
+  [ -f "$TTF_SRC/external/harfbuzz/CMakeLists.txt" ] || { echo "android.sh: SDL2_ttf continua sem harfbuzz embutido" >&2; exit 1; }
+fi
 
 echo "[2/5] arte e fontes -> $EST/assets"
 rm -rf "$EST/assets"; mkdir -p "$EST/assets"
