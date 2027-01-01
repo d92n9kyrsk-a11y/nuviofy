@@ -144,9 +144,7 @@ static int bibTinta2(void) { return 205; }
 // white titles and focus ring, gray secondary text, hot-pink/magenta accent
 // #FF2E88 (accent bar, progress fill, FIXADA badge). Selected pills stay
 // white with dark text. Cairo/RTL/grid/focus behaviour are unchanged.
-#define BIB_CINO_R     1.000f   // #FF2E88: 255/255
-#define BIB_CINO_G     0.180f   //          46/255
-#define BIB_CINO_B     0.533f   //         136/255
+// nuvioX: acento Cino = cor da interface (ajustes_cor_interface), padrao #FF2E88
 #define BIB_CINO_CARD  0.184f   // #2f2f2f: 47/255
 
 // COMPACT SELECTORS (21/09/2026, owner's photo of the Salvos tab in list
@@ -2293,9 +2291,10 @@ static void desenhaLinhaTitulo(const CatItem *ci, float y, float f, float a, Uin
     ativo.w = calha.w * (float)ci->progresso / 100.0f;
     if (ativo.w < BIB_COL_PROG_H) ativo.w = BIB_COL_PROG_H;
     if (rtl_ativo()) ativo.x = calha.x + calha.w - ativo.w;
+    { float cr, cg, cb; ajustes_cor_interface(&cr, &cg, &cb);
     gfx_cor(calha, raioB, t, t, t * 1.04f, a * 0.9f);
     gfx_cor(ativo, raioPx(BIB_COL_PROG_H * 0.5f, ativo.w, ativo.h),
-            BIB_CINO_R, BIB_CINO_G, BIB_CINO_B, a);   // Cino magenta progress
+            cr, cg, cb, a); }   // cor da interface
   }
 
   desenhaNota(ci, xNotaDir, yc, cor, f, a);
@@ -2374,6 +2373,7 @@ static float seloFonte(const LstLista *l, float x, float y, float h,
 // LIST CARD. See the note on the measures at the top for what went and why. What is left answers the only question the grid asks,
 // "is this it?": the NAME, in up to two lines, and the size of the list with the owner.
 static void desenhaCartaoLista(const LstLista *l, GfxRect r, float f, float a) {
+  int fr, fg, fb; ajustes_cor_interface255(&fr, &fg, &fb);   // nuvioX: cor da interface (FIXADA)
   int cor = pilula(r, raioPx(BIB_TV_OU(NV_R_RAIO_CARD, 20.0f), r.w, r.h), f, 0);
   int sr, sg, sb;
   char sub[220];
@@ -2384,7 +2384,7 @@ static void desenhaCartaoLista(const LstLista *l, GfxRect r, float f, float a) {
   subtituloLista(l, sub, sizeof sub);
   if (telefoneui_ativo()) {
     int fixada = lst_fixada(l);
-    TxtLinha fx = fixada ? txt_linha_corta(TXT_CAPTION2, i18n("FIXADA"), 255, 46, 136, 255, larg * .45f)   /* Cino #FF2E88 */
+    TxtLinha fx = fixada ? txt_linha_corta(TXT_CAPTION2, i18n("FIXADA"), fr, fg, fb, 255, larg * .45f)   /* Cino #FF2E88 */
                         : (TxtLinha){0};
     TxtLinha medida = txt_linha(TXT_CAPTION2, sub, sr, sg, sb, 255);
     float rodapeH = fmaxf(medida.h, fx.h), rodapeY = r.y + r.h - BIB_LC_PAD - rodapeH;
@@ -2413,7 +2413,7 @@ static void desenhaCartaoLista(const LstLista *l, GfxRect r, float f, float a) {
   // so the three never overlap. In the Fixadas tab every card is pinned, so the word is left out there.
   { int fixada = lst_fixada(l) && !gradeMista();
     TxtLinha ref = txt_linha(TXT_R_APOIO, "Hg", sr, sg, sb, 255);
-    TxtLinha fx = fixada ? txt_linha_corta(TXT_R_APOIO, i18n("FIXADA"), 255, 46, 136, 255, larg * 0.45f)   /* Cino #FF2E88 */
+    TxtLinha fx = fixada ? txt_linha_corta(TXT_R_APOIO, i18n("FIXADA"), fr, fg, fb, 255, larg * 0.45f)   /* Cino #FF2E88 */
                          : (TxtLinha){0};
     float yBase = r.y + r.h - BIB_LC_PAD - (float)ref.h;
     float x = r.x + BIB_LC_PAD, dir = r.x + r.w - BIB_LC_PAD, wMarca;
@@ -2466,7 +2466,7 @@ static void desenhaLinhaLista(const LstLista *l, float y, float f, float a) {
   { TxtLinha s2 = txt_linha_corta(BIB_TV_OU(TXT_R_APOIO, TXT_CAPTION2), sub, sr, sg, sb, 255, BIB_TV_OU(520.0f, 340.0f));
     float xDir = r.x + bibW() - 24.0f;
     if (telefoneui_ativo() && lst_fixada(l)) {
-      TxtLinha fx = txt_linha_corta(TXT_CAPTION2, i18n("FIXADA"), 255, 46, 136, 255, (xDir - tx) * .25f)   /* Cino #FF2E88 */;
+      TxtLinha fx = txt_linha_corta(TXT_CAPTION2, i18n("FIXADA"), fr, fg, fb, 255, (xDir - tx) * .25f)   /* Cino #FF2E88 */;
       float fxX = xDir - s2.w - 24 - fx.w;
       TxtLinha t = txt_linha_corta_crua(TXT_CALLOUT, lst_nome(l), cor, cor, cor, 255, fxX - 24 - tx);
       txt_desenhar_alpha(t, tx, y + (BIB_LL_H - t.h) * .5f, a);
@@ -2477,7 +2477,7 @@ static void desenhaLinhaLista(const LstLista *l, float y, float f, float a) {
     // Casa (2026-12-22): the word FIXADA is measured BEFORE the title, which gives way to it; they used to overlap on a
     // long name.
     int fixada = lst_fixada(l);
-    TxtLinha fx = fixada ? txt_linha(TXT_R_APOIO, i18n("FIXADA"), 255, 46, 136, 255)   /* Cino #FF2E88 */ : (TxtLinha){0};
+    TxtLinha fx = fixada ? txt_linha(TXT_R_APOIO, i18n("FIXADA"), fr, fg, fb, 255)   /* Cino #FF2E88 */ : (TxtLinha){0};
     TxtLinha t = txt_linha_corta_crua(TXT_R_CORPO, lst_nome(l), cor, cor, cor, 255,
                                  xDir - (float)s2.w - 60.0f - (fixada ? (float)fx.w + 32.0f : 0.0f) - tx - marcaW);
     if (rtl_ativo()) {
@@ -2532,9 +2532,10 @@ static void desenhaCabecalho(void) {
       txt_desenhar(t, rtl_ativo() ? hdrDir() - (float)t.w : hdrX(), BIB_TOPO);
     } }
 
-  // Cino accent: short magenta bar at the start edge, under the title block.
-  gfx_cor((GfxRect){ rtl_ativo() ? hdrDir() - 64.0f : hdrX(), BIB_TOPO - 14.0f, 64.0f, 5.0f },
-          0.5f, BIB_CINO_R, BIB_CINO_G, BIB_CINO_B, 1.0f);   // #FF2E88
+  // Cino accent: short bar in the interface colour at the start edge, under the title block.
+  { float cr, cg, cb; ajustes_cor_interface(&cr, &cg, &cb);
+    gfx_cor((GfxRect){ rtl_ativo() ? hdrDir() - 64.0f : hdrX(), BIB_TOPO - 14.0f, 64.0f, 5.0f },
+            0.5f, cr, cg, cb, 1.0f); }
   // Origin badge, aligned to the right of the usable area. Spaced on purpose: on the web it has letter-spacing 4 and reads as a label,
   // not as a word.
   //

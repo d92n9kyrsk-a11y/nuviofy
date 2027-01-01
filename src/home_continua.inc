@@ -186,14 +186,14 @@ static void cwnDizer(const CwCarta *k, CwDizer *d) {
 static void cwnUnisci(char *dst, size_t cap, const char *a, const char *b) {
   snprintf(dst, cap, "%s%s%s", a, a[0] && b[0] ? NV_R_SEP : "", b);
 }
-// Cino (nuvioX): the watched part fills magenta #FF2E88 (was white glass / white bar).
-#define CWN_MAGENTA 1.0f, 0.18f, 0.533f
+// Cino (nuvioX): the watched part fills with the interface colour (padrao magenta #FF2E88).
 // The glass capsule that fills up with the progress; `disco` = the play disc grown at its left end (0 = none).
 static void cwnCapsula(GfxRect q, float prog, float disco, float e, float a) {
   // Casa (2026-12-27): the soft front is a plain rectangle, so it only starts where the capsule is already straight (half its
   // height): started inside the curve its corners stuck out by two pixels on a title barely begun. Hence the least filling.
   const float d = q.h * anim_clamp(disco, 0.0f, 1.0f), cheio = fmaxf(d + (q.w - d) * prog, q.h * 0.5f + fminf(12.0f * e, q.h * 0.27f));
   const float ponta = fminf(36.0f * e, cheio - q.h * 0.5f);
+  float cr, cg, cb; ajustes_cor_interface(&cr, &cg, &cb);
   if (a <= 0.004f) return;
   gfx_cor(q, 0.5f, NV_R_CAPSULA, NV_R_CAPSULA_A * a);
   if (prog > 0.0f) {
@@ -205,21 +205,21 @@ static void cwnCapsula(GfxRect q, float prog, float disco, float e, float a) {
     if (rtl_ativo()) {
       const float taglio = q.x + q.w - (prog >= 0.995f ? q.w + 2.0f : morbida ? cheio - ponta : cheio);
       gfx_recorte_dentro((GfxRect){ taglio, q.y - 2.0f, NV_TELA_W - taglio, q.h + 4.0f }, antes);
-      gfx_cor(q, 0.5f, CWN_MAGENTA, 0.55f * a);   // Cino magenta fill (alpha up from the white glass 0.28 so the pink reads, text stays white on top)
+      gfx_cor(q, 0.5f, cr, cg, cb, 0.55f * a);   // Cino magenta fill (alpha up from the white glass 0.28 so the pink reads, text stays white on top)
       gfx_recorte_volta(antes);
       if (morbida) {
         gfx_recorte_dentro((GfxRect){ taglio - ponta - 2.0f, q.y - 2.0f, ponta + 2.0f, q.h + 4.0f }, antes);
-        gfx_rect((GfxRect){ taglio - ponta, q.y, ponta + 1.0f, q.h }, 0, GFX_VEU_CSS, 0.0f, 3.0f, 1.0f, 0.0f, CWN_MAGENTA, 0.55f * a);
+        gfx_rect((GfxRect){ taglio - ponta, q.y, ponta + 1.0f, q.h }, 0, GFX_VEU_CSS, 0.0f, 3.0f, 1.0f, 0.0f, cr, cg, cb, 0.55f * a);
         gfx_recorte_volta(antes);
       }
     } else {
       const float taglio = q.x + (prog >= 0.995f ? q.w + 2.0f : morbida ? cheio - ponta : cheio);
       gfx_recorte_dentro((GfxRect){ 0.0f, q.y - 2.0f, taglio, q.h + 4.0f }, antes);
-      gfx_cor(q, 0.5f, CWN_MAGENTA, 0.55f * a);   // Cino magenta fill (alpha up from the white glass 0.28 so the pink reads, text stays white on top)
+      gfx_cor(q, 0.5f, cr, cg, cb, 0.55f * a);   // Cino magenta fill (alpha up from the white glass 0.28 so the pink reads, text stays white on top)
       gfx_recorte_volta(antes);
       if (morbida) {
         gfx_recorte_dentro((GfxRect){ taglio, q.y - 2.0f, ponta + 2.0f, q.h + 4.0f }, antes);
-        gfx_rect((GfxRect){ taglio - 1.0f, q.y, ponta + 1.0f, q.h }, 0, GFX_VEU_CSS, 0.0f, 2.0f, 1.0f, 0.0f, CWN_MAGENTA, 0.55f * a);
+        gfx_rect((GfxRect){ taglio - 1.0f, q.y, ponta + 1.0f, q.h }, 0, GFX_VEU_CSS, 0.0f, 2.0f, 1.0f, 0.0f, cr, cg, cb, 0.55f * a);
         gfx_recorte_volta(antes);
       }
     }
@@ -229,9 +229,10 @@ static void cwnCapsula(GfxRect q, float prog, float disco, float e, float a) {
 // The common progress: a magenta bar 6 tall with round ends over a faint track (Cino).
 static void cwnBarra(float x, float y, float w, float e, float p, float a) {
   const float h = 6.0f * e;
+  float cr, cg, cb; ajustes_cor_interface(&cr, &cg, &cb);
   if (p <= 0.0f || a <= 0.004f || w < h) return;
   gfx_cor((GfxRect){ x, y, w, h }, 0.5f, NV_R_CHEIO, NV_R_CHEIO_A * a);
-  gfx_cor((GfxRect){ rtl_ativo() ? x + w - fmaxf(w * p, h) : x, y, fmaxf(w * p, h), h }, 0.5f, CWN_MAGENTA, a);   // Cino magenta progress
+  gfx_cor((GfxRect){ rtl_ativo() ? x + w - fmaxf(w * p, h) : x, y, fmaxf(w * p, h), h }, 0.5f, cr, cg, cb, a);   // Cino magenta progress
 }
 // Casa (2026-12-27): the cards stand ON the row: one height, open or closed, so nothing here changes size. In Glass and Side the capsule
 // is 48 tall and its text 29 in both states; opening adds the play disc and the word "left".

@@ -429,7 +429,7 @@ static float fazer(const CatItem *ci, const CtxInfoEstado *st, float x, float y,
       if (desenhar) {
         gfx_cor((GfxRect){ cx + ICONE + 12.0f, y, cw - ICONE - 12.0f, 4.0f }, 0.5f, 1, 1, 1, .14f * ca);
         gfx_cor((GfxRect){ cx + ICONE + 12.0f, y, (cw - ICONE - 12.0f) * m.progFrac, 4.0f }, 0.5f,
-                nfx ? 0.898f : ar, nfx ? 0.035f : ag, nfx ? 0.078f : ab, ca);
+                ar, ag, ab, ca);   // nuvioX: cor da interface (= acento)
       }
       y += 10.0f;
     }

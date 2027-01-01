@@ -104,7 +104,7 @@
   // ultimo degrau e o ingles. Quem prefere outro troca em Ajustes -> Interface,
   // e a escolha fica gravada (e desliga o automatico).
   0, 2, 0,          /* language, animations Automatic, resolution Automatic */
-  0,                /* tema (cor de destaque): Casa (07/12/2026) white by default, as on Netflix; red and Da arte stay a choice */
+  24,               /* tema (cor da interface): nuvioX magenta Cino by default; other colours in Ajustes > Aparencia */
   0,                /* cor da logo (so com tema dinamico): ligada */
   // O COMENTARIO ANTIGO AQUI ESTAVA ERRADO, e o erro so nao machucou por sorte.
   // Ele dizia `0, 0, /* versao, espaco */` logo depois do idioma, mas esta

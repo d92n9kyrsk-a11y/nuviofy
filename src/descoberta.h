@@ -322,6 +322,10 @@ void desc_mesclar_episodios(CatEp *base, int nb, const CatEp *outro, int no,
 // already resolved comes from the cache.
 void desc_localizar_indices(const int *idx, int n);
 void desc_localizar_visivel(int idx);
+// nuvioX: priority of the localized-art requests (desc_loc_arte/fundo) made
+// on this thread until changed: visible draw 40, rows near the focus less,
+// far rows least. Re-asking a queued title promotes it.
+void desc_loc_prioridade(int prio);
 // Casa (2026-12-15): language poster, localized title and "the language has no logo" from the localized cache, for the
 // drawing; an unknown title is queued for the network. 1 = known.
 int desc_loc_arte(const CatItem *c, char *poster, size_t np, char *titulo, size_t nt,

@@ -416,6 +416,14 @@ static int fileiraStreamingServicos(const Fileira *f) {
       contemNome(f->catId, "streaming services")) return 1;
   return 0;
 }
+// Cino home: suggestions (hero) and right under them the watch history.
+// Continue Watching (+ upcoming episodes) is the first row under the
+// hero/genre cards, whatever order the account or the TV saved.
+static int fileiraHistoricoTopo(const Fileira *f) {
+  if (!f) return 0;
+  return f->tipo == FILEIRA_CONTINUE || f->tipo == FILEIRA_RETORNO ||
+         !strcmp(f->chave, "continue_watching") || !strcmp(f->chave, "upcoming_section");
+}
 static int editorial(TipoFileira t) {
   return t == FILEIRA_DESTAQUE || t == FILEIRA_DESTAQUE_QUADRADO
       || t == FILEIRA_COLECAO || t == FILEIRA_SERVICO
@@ -593,7 +601,12 @@ static int heroBotoesLista(const CatItem *ci, int out[4]) {
   int n = 0;
   // Casa (2026-12-18): Opera, as Debrid Stream: one white "Details" pill. While a trailer plays an
   // "Audio" button (fixed width, see HB_TRAILER) joins it, so the sound can still be turned on or off.
-  if (ajustes_home_newflix()) { out[n++] = HB_RETOMAR; out[n++] = HB_DETALHES; out[n++] = HB_TRAILER; return n; }   // Casa (2026-12-29): Play always first
+  if (ajustes_home_newflix()) {   // Cino hero: exactly two buttons, white play + more info
+    out[n++] = HB_RETOMAR; out[n++] = HB_DETALHES;
+    if (heroTrailerNoAr() && trailer_tocando()) out[n++] = HB_TRAILER;   // sound control only while it plays
+    else if (heroAcao == HB_TRAILER) heroAcao = HB_DETALHES;
+    return n;
+  }
   if (ajustes_home_opera() && !hcAtiva()) {
     out[n++] = HB_DETALHES;
     // Casa (2026-12-18): only while the trailer really plays (not while it opens or buffers at the start).
@@ -4745,10 +4758,15 @@ static void sincronizarFileiras(void) {
   // The saved order in Settings is not rewritten: this is a drawing rule.
   { static Fileira ordemFinal[MAX_FIL];
     int w = 0, passe, q2;
-    for (passe = 0; passe < 2; passe++)
-      for (q2 = 0; q2 < destino; q2++)
-        if (fileiraStreamingServicos(&fileiras[q2]) == passe)
-          ordemFinal[w++] = fileiras[q2];
+    // Cino (Newflix): pass 0 = watch history first under hero/genre cards,
+    // pass 1 = everything else, pass 2 = Streaming Services last. Other
+    // homes keep their order with only the streaming row moved down.
+    for (passe = 0; passe < 3; passe++)
+      for (q2 = 0; q2 < destino; q2++) {
+        const int faixa = fileiraStreamingServicos(&fileiras[q2]) ? 2
+                        : nfxAtiva() && fileiraHistoricoTopo(&fileiras[q2]) ? 0 : 1;
+        if (faixa == passe) ordemFinal[w++] = fileiras[q2];
+      }
     memcpy(fileiras, ordemFinal, sizeof(Fileira) * (size_t)destino); }
   nFileiras = destino;
   { int igual = nFileiras == nAntigas;
@@ -10908,7 +10926,20 @@ static void nfxResidencia(int r);
 static int nfxAtiva(void);
 static void homeResidencia(void) {
   tex_residencia_inicio(foco.fileira);
-  for (int r = 0; r < nFileiras; r++) {
+  // nuvioX: rows nearest the focus first, each with a matching localized-
+  // poster priority (desc_loc_prioridade). This loop asks desc_loc_arte for
+  // ~10 cards of EVERY row each frame; in plain top-down order the first
+  // rows flooded the localization queue and lower rows never turned Arabic.
+  // Near-first + priority means the visible and next rows localize first
+  // and the rest sweep in behind them; scrolling down promotes the rows
+  // that approach. The draw after this loop runs at priority 40 (visible).
+  const int baseFil = foco.fileira < 0 ? 0
+                    : foco.fileira >= nFileiras ? nFileiras - 1 : foco.fileira;
+  for (int dFil = 0; dFil < nFileiras; dFil++)
+  for (int sFil = 0; sFil < 2; sFil++) {
+    const int r = sFil == 0 ? baseFil + dFil : baseFil - dFil;
+    if (r < 0 || r >= nFileiras || (dFil == 0 && sFil == 1)) continue;
+    desc_loc_prioridade(30 - (dFil > 20 ? 20 : dFil));
     TipoFileira tipo = fileiras[r].tipo;
     if (tipo == FILEIRA_SOCIAL || fileiraEhCanal(&fileiras[r])) continue;
     if (nfxAtiva()) { nfxResidencia(r); continue; }   // Casa (2026-12-29)
@@ -10935,6 +10966,7 @@ static void homeResidencia(void) {
       if (!deitado && perto && !expZoom(r)) tex_residencia_marcar(arte_por_identidade(idx, formatoDeitado(tipo)), r);
     }
   }
+  desc_loc_prioridade(40);   // nuvioX: the visible draw that follows
 }
 
 // Casa (2026-12-15): HOLDING OK. A light leaves the middle of the bottom edge, climbs both sides and closes at

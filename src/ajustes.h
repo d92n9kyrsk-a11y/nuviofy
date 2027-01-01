@@ -299,6 +299,9 @@ void ajustes_log_vazar(void);   // imprime as rajadas de mudanca paradas (a cada
 // ajustes.c para o motivo de nao ser a paleta inteira. Branco e o padrao, que
 // e exatamente o anel que sempre existiu.
 void ajustes_acento(float *r, float *g, float *b);
+// nuvioX: cor da interface (lugares Cino antes fixos em magenta); = acento escolhido, padrao tema Cino.
+void ajustes_cor_interface(float *r, float *g, float *b);
+void ajustes_cor_interface255(int *r, int *g, int *b);
 // 0 = tema fixo; CORVIVA_SIMPLES ("Da arte"), _GRADIENTE, _IMERSIVA,
 // _TEXTURA ou _TEXTURA_SUTIL: o destaque segue a arte do titulo em cena
 // (corviva.h). Sao LOCAIS: nao sobem para a conta e a conta nao os desfaz (ver

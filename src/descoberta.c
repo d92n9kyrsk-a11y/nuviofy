@@ -7500,7 +7500,13 @@ static int localizarTexto(const char *tipo, const char *id, char *tit, size_t nt
     if (!tit[0] && !sin[0]) ok = textoDoAddon(tipo, id, tit, nt, sin, ns, NULL);
     else if (!sin[0] && idiomaNaoIngles() && sinopseDoAddon(tipo, id, sin, ns)) ok = 1;
   }
-  if (arteDoAddon(tipo, id, logo, nl, fundo, nf)) ok = 1;
+  // nuvioX: in a non-English language, when TMDB already gave the language
+  // logo and backdrop, the add-on /meta round-trip (one request per add-on,
+  // 15 s timeout each) buys nothing: its logo is overridden below and its
+  // backdrop discarded unless TMDB-hosted. Skipping it is what lets the
+  // poster queue sweep every home row instead of crawling two rows deep.
+  if (!(naoIng && logoTmdb[0] && fundoTmdb[0]) &&
+      arteDoAddon(tipo, id, logo, nl, fundo, nf)) ok = 1;
   // Casa (2026-12-29): with the original titles the add-on's logo, in its own language, would say another name.
   // In a non-English language the TMDB logo is the language logo; the
   // add-on logo is usually English and only sometimes answers, so letting
@@ -7586,12 +7592,69 @@ static int locIdx[LOC_LOTE], locNIdx;
 // Casa (2026-12-18): 1 = queued by the hero (localizarJuntar): only title and plot change, the art only fills an empty field.
 static unsigned char locSoTexto[LOC_LOTE];
 // Casa (2026-12-15): titles asked by id from the drawing (desc_loc_arte), outside the index list.
-#define LOC_PED_N 48
-static struct { char id[24]; char tipo[8]; } locPed[LOC_PED_N];
+// nuvioX: the queue was 48 FIFO entries drained by ONE thread, while
+// homeResidencia asks for ~10 cards of EVERY row each frame, top row first.
+// The first rows filled the 48, every lower row was silently dropped
+// (locPedir returned on full), and each title cost 2 TMDB requests plus an
+// add-on /meta round-trip on that single thread -- so posters turned Arabic
+// only in the first two rows and stayed English below. Now: room for the
+// whole home (1024), a priority per request (visible draw > near rows >
+// far rows, set with desc_loc_prioridade), re-asking promotes an entry
+// already queued, and LOC_FIOS workers drain it in parallel.
+#define LOC_PED_N 1024
+#define LOC_FIOS 4
+static struct { char id[24]; char tipo[8]; int prio; unsigned seq; int emCurso; }
+  locPed[LOC_PED_N];
 static int locPedN;
+static unsigned locPedSeq;
+static _Thread_local int locPrioPedido = 40;
+void desc_loc_prioridade(int prio) { locPrioPedido = prio; }
 static NvPerfilSessao locSessao;
 static volatile int locVivo, locDeNovo;
 static pthread_mutex_t locFilaTrava = PTHREAD_MUTEX_INITIALIZER;
+
+typedef struct { NvPerfilSessao sessao; int novos, pedidos; } LocDreno;
+// One worker of the locPed drain: claims the highest-priority unclaimed
+// entry (oldest first within a priority), resolves it, removes it. Exits
+// when nothing unclaimed is left; entries claimed by other workers stay
+// queued until their answer is in the cache, as before.
+static void locPedDrenar(LocDreno *dreno) {
+  for (;;) {
+    char pid[24], ptipo[8], tit[160], sin[900], logo[512], fundo[512];
+    int j, melhor = -1, ok;
+    pthread_mutex_lock(&locFilaTrava);
+    for (j = 0; j < locPedN; j++) {
+      if (locPed[j].emCurso) continue;
+      if (melhor < 0 || locPed[j].prio > locPed[melhor].prio ||
+          (locPed[j].prio == locPed[melhor].prio &&
+           locPed[j].seq < locPed[melhor].seq))
+        melhor = j;
+    }
+    if (melhor < 0) { pthread_mutex_unlock(&locFilaTrava); return; }
+    locPed[melhor].emCurso = 1;
+    snprintf(pid, sizeof pid, "%s", locPed[melhor].id);
+    snprintf(ptipo, sizeof ptipo, "%s", locPed[melhor].tipo);
+    pthread_mutex_unlock(&locFilaTrava);
+    ok = localizarTexto(ptipo, pid, tit, sizeof tit, sin, sizeof sin,
+                        logo, sizeof logo, fundo, sizeof fundo);
+    pthread_mutex_lock(&locFilaTrava);
+    if (ok) dreno->novos++;
+    dreno->pedidos++;
+    for (j = 0; j < locPedN; j++)
+      if (!strcmp(locPed[j].id, pid) && !strcmp(locPed[j].tipo, ptipo)) {
+        memmove(&locPed[j], &locPed[j + 1],
+                sizeof locPed[0] * (size_t)(locPedN - j - 1));
+        locPedN--;
+        break;
+      }
+    pthread_mutex_unlock(&locFilaTrava);
+  }
+}
+static void *fioLocPed(void *u) {
+  LocDreno *dreno = u;
+  if (descSessaoVincular(dreno->sessao)) locPedDrenar(dreno);
+  return NULL;
+}
 
 static void *fioLocalizar(void *u) {
   int novos = 0;
@@ -7612,25 +7675,23 @@ static void *fioLocalizar(void *u) {
     }
     // Casa (2026-12-15): the titles the drawing asked for by id. Each one leaves the list only after its answer is in the
     // cache, so the drawing does not queue it again meanwhile.
-    for (;;) {
-      char pid[24], ptipo[8], tit[160], sin[900], logo[512], fundo[512];
-      int j;
-      pthread_mutex_lock(&locFilaTrava);
-      if (!locPedN) { pthread_mutex_unlock(&locFilaTrava); break; }
-      snprintf(pid, sizeof pid, "%s", locPed[0].id);
-      snprintf(ptipo, sizeof ptipo, "%s", locPed[0].tipo);
-      pthread_mutex_unlock(&locFilaTrava);
-      if (localizarTexto(ptipo, pid, tit, sizeof tit, sin, sizeof sin,
-                         logo, sizeof logo, fundo, sizeof fundo)) novos++;
-      pedidos++;
-      pthread_mutex_lock(&locFilaTrava);
-      for (j = 0; j < locPedN; j++)
-        if (!strcmp(locPed[j].id, pid) && !strcmp(locPed[j].tipo, ptipo)) {
-          memmove(&locPed[j], &locPed[j + 1], sizeof locPed[0] * (size_t)(locPedN - j - 1));
-          locPedN--;
-          break;
-        }
-      pthread_mutex_unlock(&locFilaTrava);
+    // nuvioX: drained by LOC_FIOS workers claiming the highest-priority
+    // unclaimed entry (visible rows first), not one thread in FIFO order.
+    pthread_mutex_lock(&locFilaTrava);
+    pedidos = locPedN;
+    pthread_mutex_unlock(&locFilaTrava);
+    if (pedidos > 0) {
+      pthread_t ajudantes[LOC_FIOS - 1];
+      int nAjudantes = 0, j;
+      LocDreno dreno = { sessao, 0, 0 };
+      for (j = 0; j < LOC_FIOS - 1; j++)
+        if (pthread_create(&ajudantes[nAjudantes], NULL, fioLocPed, &dreno) == 0)
+          nAjudantes++;
+      pedidos = 0;
+      locPedDrenar(&dreno);
+      for (j = 0; j < nAjudantes; j++) pthread_join(ajudantes[j], NULL);
+      novos += dreno.novos;
+      pedidos += dreno.pedidos;
     }
     if (pedidos && __atomic_load_n(&tituloPendente, __ATOMIC_ACQUIRE)) tituloVarrer();   // Casa (2026-12-23)
     for (k = 0; k < n; k++) {
@@ -7739,15 +7800,47 @@ void desc_localizar_visivel(int idx) {
   localizarJuntar(&idx, 1);
 }
 
-// Puts one title in the thread's queue, once.
+// Puts one title in the thread's queue, once. Re-asking an already queued
+// title promotes it to the caller's priority (the row scrolled into view);
+// a full queue evicts its lowest-priority unclaimed entry instead of
+// silently dropping the visible title that just asked.
 static void locPedir(const char *id, const char *tipo) {
   pthread_t t;
   int j;
   pthread_mutex_lock(&locFilaTrava);
   for (j = 0; j < locPedN && (strcmp(locPed[j].id, id) || strcmp(locPed[j].tipo, tipo)); j++) {}
-  if (j < locPedN || locPedN >= LOC_PED_N) { pthread_mutex_unlock(&locFilaTrava); return; }
+  if (j < locPedN) {
+    if (locPrioPedido > locPed[j].prio) locPed[j].prio = locPrioPedido;
+    if (locVivo) {
+      locDeNovo = 1;
+      pthread_mutex_unlock(&locFilaTrava);
+      return;
+    }
+    // Queued but no thread (should not happen): start one below.
+    locSessao = nv_perfil_sessao_ler();
+    locVivo = 1;
+    pthread_mutex_unlock(&locFilaTrava);
+    if (pthread_create(&t, NULL, fioLocalizar, NULL) != 0) locVivo = 0;
+    else pthread_detach(t);
+    return;
+  }
+  if (locPedN >= LOC_PED_N) {
+    int v = -1;
+    for (j = 0; j < locPedN; j++)
+      if (!locPed[j].emCurso && (v < 0 || locPed[j].prio < locPed[v].prio)) v = j;
+    if (v < 0 || locPed[v].prio >= locPrioPedido) {
+      pthread_mutex_unlock(&locFilaTrava);
+      return;
+    }
+    memmove(&locPed[v], &locPed[v + 1],
+            sizeof locPed[0] * (size_t)(locPedN - v - 1));
+    locPedN--;
+  }
   snprintf(locPed[locPedN].id, sizeof locPed[0].id, "%s", id);
   snprintf(locPed[locPedN].tipo, sizeof locPed[0].tipo, "%s", tipo);
+  locPed[locPedN].prio = locPrioPedido;
+  locPed[locPedN].seq = locPedSeq++;
+  locPed[locPedN].emCurso = 0;
   locPedN++;
   if (locVivo) { locDeNovo = 1; pthread_mutex_unlock(&locFilaTrava); return; }
   locSessao = nv_perfil_sessao_ler();

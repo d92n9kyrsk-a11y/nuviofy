@@ -1437,6 +1437,7 @@ static const AcentoFixo TEMA_ACENTO[] = {
   { 0x6468d9, 0xbec6fe, 0xb0b4cd, 0x404488, 'p' },   // 21 Índigo
   { 0, 0, 0, 0, 0 },                                 // 22 Textura
   { 0, 0, 0, 0, 0 },                                 // 23 Textura sutil
+  { 0xff2e88, 0xfeafd1, 0xd1a8b7, 0x782f53, 'p' },   // 24 Cino (nuvioX): hot pink/magenta #FF2E88, o padrao desta build; local
 };
 #define AJ_N_TEMAS 12   // os da conta (W_TEMA)
 // OS DINAMICOS (cor viva, corviva.h) vem DEPOIS dos doze da conta, e a posicao
@@ -1452,7 +1453,8 @@ static const AcentoFixo TEMA_ACENTO[] = {
 #define AJ_TEMA_IMERSIVA    (AJ_N_TEMAS + 3)
 #define AJ_TEMA_TEXTURA     22
 #define AJ_TEMA_TEXTURA_SUTIL 23
-#define AJ_N_TEMAS_OPC      24
+#define AJ_TEMA_CINO        24   // nuvioX: magenta Cino, local como os dinamicos
+#define AJ_N_TEMAS_OPC      25
 _Static_assert(sizeof TEMA_ACENTO / sizeof *TEMA_ACENTO == AJ_N_TEMAS_OPC,
                "TEMA_ACENTO: uma linha por indice de V_TEMA");
 static const char *V_TEMA[] = {
@@ -1460,7 +1462,7 @@ static const char *V_TEMA[] = {
   "Rosa", "Dourado", "Jade", "Ouro rosé", "Azul ártico", "Grafite",
   "Da arte", "Dinâmica estilizada", "Gradiente", "Imersiva",
   "Champagne", "Sálvia", "Lavanda", "Vinho", "Petróleo", "Índigo",
-  "Textura", "Textura sutil"
+  "Textura", "Textura sutil", "Cino"
 };
 _Static_assert(sizeof V_TEMA / sizeof *V_TEMA == AJ_N_TEMAS_OPC,
                "V_TEMA: um nome por indice de TEMA_ACENTO");
@@ -1469,7 +1471,7 @@ _Static_assert(sizeof V_TEMA / sizeof *V_TEMA == AJ_N_TEMAS_OPC,
 // gravado continua o de V_TEMA.
 static const int REGUA_CLAROS[9]    = { 0, 16, 7, 9, 17, 8, 10, 18, 11 };
 static const int REGUA_PROFUNDOS[9] = { 1, 19, 6, 5, 4, 20, 2, 21, 3 };
-static const int REGUA_DIN[5]       = { AJ_TEMA_DINAMICA, AJ_TEMA_GRADIENTE, AJ_TEMA_IMERSIVA,
+static const int REGUA_DIN[6]       = { AJ_TEMA_CINO, AJ_TEMA_DINAMICA, AJ_TEMA_GRADIENTE, AJ_TEMA_IMERSIVA,
                                         AJ_TEMA_TEXTURA, AJ_TEMA_TEXTURA_SUTIL };
 static void corDeHex(unsigned h, float *r, float *g, float *b) {
   if (r) *r = ((h >> 16) & 255) / 255.0f;
@@ -2851,6 +2853,7 @@ static int performanceAutoVersao, vidroOpacVersao;
 // gravar() writes every value, so a file holding 5 s cannot tell a choice from the old default: 5 s moves to 3 s once,
 // any other value is a choice and stays. esperaVersao marks the files already seen.
 static int esperaVersao;
+static int corInterfaceVersao;   // nuvioX: magenta Cino vira o padrao uma vez (ver performanceAutoMigrar)
 // Casa (2026-12-27): THE PREFERRED AUDIO IS A REQUIREMENT (owner), so this setting is On from the factory. It was Off, and
 // every file holds that Off without saying if anybody chose it, in ajustes.txt and in each profile copy: the setting got
 // a new key and the old value is not read as an Off any more. The old key stays for one thing: who had turned it On with
@@ -2891,6 +2894,11 @@ static void performanceAutoMigrar(void) {
       printf("[ajustes] espera pelos add-ons: padrao antigo 5 s -> 3 s\n");
     }
     esperaVersao = 1;
+    gravar();
+  }
+  if (corInterfaceVersao < 1) {   // nuvioX: quem nunca escolheu cor (branco de fabrica) nasce no magenta Cino; outra escolha fica
+    if (valor[AJ_TEMA] == 0) valor[AJ_TEMA] = AJ_TEMA_CINO;
+    corInterfaceVersao = 1;
     gravar();
   }
   if (vidroOpacVersao < 1) {
@@ -4323,6 +4331,18 @@ void ajustes_acento(float *r, float *g, float *b) {
   else if (temaDinamico()) { corviva_acento(r, g, b); return; }
   if (i < 0 || i >= AJ_N_TEMAS_OPC || !TEMA_ACENTO[i].fam) i = 0;   // arquivo de outra versao: branco
   corDeHex(TEMA_ACENTO[i].fill, r, g, b);
+}
+// nuvioX "Cor da interface" (Ajustes > Aparencia > Cor de destaque / لون الواجهة):
+// a cor que os lugares Cino pintavam fixos em magenta #FF2E88 (sublinhado da
+// barra, selo TOP 10, logo, progresso, badge do sino). E o acento escolhido;
+// o padrao desta build e o tema Cino (24), entao sem escolha nada muda.
+void ajustes_cor_interface(float *r, float *g, float *b) { ajustes_acento(r, g, b); }
+void ajustes_cor_interface255(int *r, int *g, int *b) {
+  float fr, fg, fb;
+  ajustes_acento(&fr, &fg, &fb);
+  if (r) *r = (int)(fr * 255.0f + 0.5f);
+  if (g) *g = (int)(fg * 255.0f + 0.5f);
+  if (b) *b = (int)(fb * 255.0f + 0.5f);
 }
 // As cores derivadas de um acento DINAMICO (marca, HDR, luz, tinta) sairiam
 // de contas em OKLCH a cada chamada; o destaque so muda numa transicao, entao
@@ -5960,7 +5980,7 @@ void ajustes_dir(const char *dir) {
   int viuLingua[3] = { 0, 0, 0 };
   int escalaVersao = 0;
   ajDono = 0;   // Casa (2026-12-26): only what the file says
-  performanceAutoVersao = vidroOpacVersao = notaTituloVersao = esperaVersao = 0;
+  performanceAutoVersao = vidroOpacVersao = notaTituloVersao = esperaVersao = corInterfaceVersao = 0;
   idiomaReserva = 0;   // Casa (2026-12-27)
   hdrDeAntes = 0;
   for (unsigned i = 0; i < sizeof performanceAuto / sizeof *performanceAuto; i++)
@@ -6104,6 +6124,7 @@ void ajustes_dir(const char *dir) {
     if (!strcmp(chave, "fonteIdiomaAudioLocal")) { idiomaReserva = v == 0; continue; }   // Casa (2026-12-27)
     if (!strcmp(chave, "hdrDeAntesLocal")) { hdrDeAntes = v != 0; continue; }   // Casa (2026-12-27)
     if (!strcmp(chave, "esperaVersaoLocal")) { esperaVersao = v; continue; }   // Casa (2026-12-23)
+    if (!strcmp(chave, "corInterfaceVersaoLocal")) { corInterfaceVersao = v; continue; }   // nuvioX
     if (!strcmp(chave, "performanceAutoVersaoLocal")) { performanceAutoVersao = v; continue; }
     // "resolucao_ui" (ate a 2.0.1) virou "resolucaoUi" com Automatica na
     // frente: ver res_migrar. A chave nova, quando existe, vence.
@@ -6498,6 +6519,7 @@ static int gravar(void) {
   fprintf(f, "vidroOpacVersaoLocal %d\n", vidroOpacVersao);
   fprintf(f, "notaTituloVersaoLocal %d\n", notaTituloVersao);   // Casa (2026-12-18)
   fprintf(f, "esperaVersaoLocal %d\n", esperaVersao);   // Casa (2026-12-23)
+  fprintf(f, "corInterfaceVersaoLocal %d\n", corInterfaceVersao);   // nuvioX
   fprintf(f, "fonteIdiomaAudioLocal %d\n", !idiomaReserva);   // Casa (2026-12-27)
   fprintf(f, "hdrDeAntesLocal %d\n", hdrDeAntes);   // Casa (2026-12-27)
   fprintf(f, "performanceAutoVersaoLocal %d\n", performanceAutoVersao);
@@ -7602,7 +7624,7 @@ static int perfilGravarVetor(int perfil, const int *v) {
   free(anterior);
   // Casa (2026-12-12): audioContaLocal = this copy already went through the audio migration.
   // Casa (2026-12-18): notaTituloVersaoLocal = this copy already went through notaTituloMigrar.
-  p = (size_t)snprintf(buf, sizeof buf, "bibliotecaFonteEscolhidaLocal %d\naudioContaLocal 1\nnotaTituloVersaoLocal 1\n", fonteEscolhida);
+  p = (size_t)snprintf(buf, sizeof buf, "bibliotecaFonteEscolhidaLocal %d\naudioContaLocal 1\nnotaTituloVersaoLocal 1\ncorInterfaceVersaoLocal 1\n", fonteEscolhida);   // nuvioX
   for (i = 0; i < AJ_N; i++) {
     int k;
     if (!dePerfil(i)) continue;
@@ -7625,6 +7647,7 @@ static int perfilLerVetor(int perfil, int *v, char *tem) {
   if (!t) return 0;
   int audioMigrado = strstr(t, "audioContaLocal 1\n") != NULL;   // before the line cuts below
   int notasMigradas = strstr(t, "notaTituloVersaoLocal 1\n") != NULL;   // Casa (2026-12-18): see notaTituloMigrar
+  int corMigrada = strstr(t, "corInterfaceVersaoLocal 1\n") != NULL;   // nuvioX: magenta Cino padrao
   int focoAntigo = -1;
   int velho[AJ_N_VELHAS];   // Casa (2026-12-27): see AJ_VELHAS; without them a profile that was not in use lost its choice
   for (int k = 0; k < AJ_N_VELHAS; k++) velho[k] = -1;
@@ -7649,6 +7672,7 @@ static int perfilLerVetor(int perfil, int *v, char *tem) {
   }
   if (!audioMigrado && tem[AJ_AUD_LINGUA] && v[AJ_AUD_LINGUA] == LING_OPC_ORIGINAL) v[AJ_AUD_LINGUA] = 0;
   if (!notasMigradas) notaTituloMigrar(v, tem);
+  if (!corMigrada && tem[AJ_TEMA] && v[AJ_TEMA] == 0) v[AJ_TEMA] = AJ_TEMA_CINO;   // nuvioX
   if (!tem[AJ_FOCO_TRAILER] && focoAntigo >= 0) {
     v[AJ_FOCO_TRAILER] = focoTrailerMigrar(focoAntigo);
     tem[AJ_FOCO_TRAILER] = 1;

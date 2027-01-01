@@ -342,20 +342,66 @@ static int nfxTop10Rank(const CatItem *ci) {
 }
 static void nfxSeloTop10(GfxRect r, const CatItem *ci, float a) {
   const int rank = nfxTop10Rank(ci);
-  char s[24];
-  TxtLinha l;
-  float w;
-  const float h = 44.0f;
+  char s[64];
+  TxtLinha l, chip;
+  float w, cw;
+  const float h = 48.0f, pad = 14.0f, gap = 12.0f;
   GfxRect b;
   if (!rank || a <= 0.004f) return;
-  snprintf(s, sizeof s, "TOP 10");
+  if (rtl_ativo()) snprintf(s, sizeof s, "#%d ضمن الترتيب الأسبوعي", rank);
+  else snprintf(s, sizeof s, i18n("Nº %d no Top 10"), rank);
   l = txt_linha_crua(TXT_NF_28B, s, 255, 255, 255, 255);
-  w = (float)l.w + 36.0f;
+  chip = txt_linha_crua(TXT_NF_28B, "TOP 10", 255, 255, 255, 255);
+  cw = (float)chip.w + 24.0f;
+  w = cw + gap + (float)l.w + 2.0f * pad;
   // Bottom-left in RTL (the buttons are on the right there); mirrored in LTR so it never sits on them.
   b = (GfxRect){ rtl_ativo() ? r.x + 28.0f : r.x + r.w - 28.0f - w, r.y + r.h - 28.0f - h, w, h };
-  gfx_cor(b, 10.0f / h, NFX_MAGENTA, a);
-  nfxTxt(l, b.x + (b.w - (float)l.w) * 0.5f, b.y + h * 0.5f, a);
-  (void)rank;
+  gfx_cor(b, 12.0f / h, 0.05f, 0.05f, 0.06f, 0.82f * a);   // Cino dark pill
+  { float cr, cg, cb; ajustes_cor_interface(&cr, &cg, &cb);   // nuvioX: cor da interface
+    gfx_cor((GfxRect){ b.x + pad, b.y + 8.0f, cw, h - 16.0f }, 8.0f / (h - 16.0f), cr, cg, cb, a); }
+  nfxTxt(chip, b.x + pad + (cw - (float)chip.w) * 0.5f, b.y + h * 0.5f, a);
+  nfxTxt(l, b.x + pad + cw + gap, b.y + h * 0.5f, a);
+}
+// Cino hero facts: فيلم · حركة · رعب · 1959 · 2س · 7.5
+// (type, up to two genres, year, duration, rating x10). Empty when the
+// title is not a movie/series, so social/collection heroes keep c.dados.
+static int nfxDadosCino(const CatItem *ci, char *dst, size_t n) {
+  char ano[28] = "", dur[64] = "", gen[160];
+  const char *p[6];
+  char g1[64] = "", g2[64] = "", nota[16] = "";
+  int np = 0;
+  size_t o = 0;
+  if (!ci || (strcmp(ci->tipo, "movie") && strcmp(ci->tipo, "series"))) return 0;
+  p[np++] = rtl_ativo() ? (!strcmp(ci->tipo, "movie") ? "فيلم" : "مسلسل")
+                        : i18n(!strcmp(ci->tipo, "movie") ? "Filme" : "Série");
+  snprintf(gen, sizeof gen, "%s", ci->genero);
+  { char *q = gen;   // genero is "type · genre · genre": skip the type segment
+    for (int seg = 0; q && *q && np < 3; seg++) {
+      char *sep = strstr(q, NV_R_SEP);
+      if (sep) *sep = 0;
+      while (*q == ' ') q++;
+      if (seg > 0 && *q) {
+        char *g = np == 1 ? g1 : g2;
+        snprintf(g, 64, "%s", i18n(q));
+        p[np++] = g;
+      }
+      q = sep ? sep + strlen(NV_R_SEP) : NULL;
+    } }
+  if (ci->meta[0]) {
+    partirMeta(ci->meta, ano, sizeof ano, dur, sizeof dur);
+    if (ano[0] && !dur[0])
+      for (const char *c = ano; *c; c++) if (*c < '0' || *c > '9') { snprintf(dur, sizeof dur, "%s", ano); ano[0] = 0; break; }
+  }
+  if (ano[0]) p[np++] = ano;
+  if (dur[0]) p[np++] = dur;
+  if (ci->nota > 0 && ci->nota <= 100) { snprintf(nota, sizeof nota, "%d.%d", ci->nota / 10, ci->nota % 10); p[np++] = nota; }
+  dst[0] = 0;
+  for (int i = 0; i < np; i++) {
+    int k = snprintf(dst + o, n - o, "%s%s", o ? NV_R_SEP : "", p[i]);
+    if (k < 0 || (size_t)k >= n - o) break;
+    o += (size_t)k;
+  }
+  return dst[0] != 0;
 }
 static void nfxCapa(Uint32 agora, float u, float saida) {
   GfxRect r = { NFX_X, NFX_BB_Y - nfx.sy, NFX_BB_W, NFX_BB_H };
@@ -390,6 +436,18 @@ static void nfxCapa(Uint32 agora, float u, float saida) {
       }
       gfx_moldura_fechar(); }
   }
+  { // Cino: the text side of the backdrop is darkened so logo/meta/plot read over any art.
+    const float w = 980.0f, av = 0.62f;
+    gfx_moldura_abrir(r, NFX_BB_RAIO);
+    if (rtl_ativo()) {
+      gfx_cor((GfxRect){ r.x + r.w - 620.0f, r.y, 620.0f, r.h }, 0.0f, 0, 0, 0, av);
+      gfx_veu_css((GfxRect){ r.x + r.w - w, r.y, w - 620.0f, r.h }, 3, 0.0f, 1.0f, av);
+    } else {
+      gfx_cor((GfxRect){ r.x, r.y, 620.0f, r.h }, 0.0f, 0, 0, 0, av);
+      gfx_veu_css((GfxRect){ r.x + 620.0f, r.y, w - 620.0f, r.h }, 2, 0.0f, 1.0f, av);
+    }
+    gfx_moldura_fechar();
+  }
   // Cino: a thin light frame around the hero card at all times; focus only brightens it.
   gfx_anel(r, NFX_BB_RAIO / r.h, 2.0f, 1.0f, 1.0f, 1.0f, 0.30f + 0.45f * nfx.luz);
   { const int troca = nfx.bbDe >= 0;
@@ -402,9 +460,15 @@ static void nfxCapa(Uint32 agora, float u, float saida) {
       hcCopiaTitulo(&c, q ? heroAtual : nfx.bbDe, q, k);
       if (!c.ci) continue;
       nfxLogoDir(c.ci->titulo, c.logo, c.tlogo, x, r.y + 352.0f, 520.0f, 210.0f, TXT_NF_60B, 72.0f, k, rtl_ativo());
-      nfxDados(&c, NULL, x, r.y + 408.0f, 900.0f, k * c.copia);
-      if (c.trama && c.trama[0])
-        txt_bloco_corta(TXT_NF_28, c.trama, 236, 236, 236, rtl_ativo() ? x - 780.0f : x, r.y + 445.0f, 780.0f, 42.0f, k * c.copia * c.luzTrama, 3);
+      { char meta[420]; HcCopia cm = c;
+        if (nfxDadosCino(c.ci, meta, sizeof meta)) { cm.dados = meta; cm.pct = 0; cm.pctEspera = 0; cm.selo = NULL; }
+        nfxDados(&cm, NULL, x, r.y + 408.0f, 900.0f, k * c.copia); }
+      if (c.trama && c.trama[0]) {
+        if (rtl_ativo())   // each Arabic line ends at the right edge, as in Cino
+          txt_bloco_corta_crua_dir(TXT_NF_28, c.trama, 236, 236, 236, x, r.y + 445.0f, 780.0f, 42.0f, k * c.copia * c.luzTrama, 3);
+        else
+          txt_bloco_corta(TXT_NF_28, c.trama, 236, 236, 236, x, r.y + 445.0f, 780.0f, 42.0f, k * c.copia * c.luzTrama, 3);
+      }
       nfxBotoes(c.ci, x, r.y + 625.0f, k);
       nfxSeloTop10(r, c.ci, k);   // Cino magenta TOP 10 badge, bottom-left in RTL
     } }
@@ -607,7 +671,12 @@ static void nfxConta(int r, float yT) {
   }
   nfxDados(&c, antes, rtl_ativo() ? nfxDirX() : NFX_X, y + NFX_META, NFX_ABERTO_W + 120.0f, a);
   s = heroTrama(ci, &luz);
-  if (s[0]) txt_bloco_corta(TXT_NF_28, s, 188, 188, 188, rtl_ativo() ? nfxDirX() - (NFX_ABERTO_W + 20.0f) : NFX_X, y + NFX_TRAMA - 19.0f, NFX_ABERTO_W + 20.0f, NFX_TRAMA_L, a * luz, 2);
+  if (s[0]) {
+    if (rtl_ativo())
+      txt_bloco_corta_crua_dir(TXT_NF_28, s, 188, 188, 188, nfxDirX(), y + NFX_TRAMA - 19.0f, NFX_ABERTO_W + 20.0f, NFX_TRAMA_L, a * luz, 2);
+    else
+      txt_bloco_corta(TXT_NF_28, s, 188, 188, 188, NFX_X, y + NFX_TRAMA - 19.0f, NFX_ABERTO_W + 20.0f, NFX_TRAMA_L, a * luz, 2);
+  }
 }
 
 // ---------------------------------------------------------------- the page
@@ -669,9 +738,11 @@ static void nfxGeneros(float desce, float a) {
     if (q.y >= NFX_BAIXO && q.y + q.h <= NV_TELA_H)   // only the fully visible card takes the pointer
       ponteiro_alvo(q.x, q.y, q.w, q.h, ponteiroGenero, ponteiroGeneroAbrir, c, 0);
     gfx_cor(q, CINO_GEN_RAIO / q.h, bg, bg, bg + 0.01f, a);
-    if (f > 0.01f)
+    if (f > 0.01f) {   // nuvioX: anel de foco do chip na cor da interface
+      float cr, cg, cb; ajustes_cor_interface(&cr, &cg, &cb);
       gfx_anel((GfxRect){ q.x - 4.0f, q.y - 4.0f, q.w + 8.0f, q.h + 8.0f },
-               (CINO_GEN_RAIO + 4.0f) / (q.h + 8.0f), 3.0f, 1.0f, 1.0f, 1.0f, 0.92f * f * a);
+               (CINO_GEN_RAIO + 4.0f) / (q.h + 8.0f), 3.0f, cr, cg, cb, 0.92f * f * a);
+    }
     l = txt_linha_corta_crua(TXT_NF_32B, rot, 255, 255, 255, 255, q.w - 32.0f);
     nfxTxt(l, q.x + (q.w - (float)l.w) * 0.5f, q.y + q.h * 0.5f, a);
   }
