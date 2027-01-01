@@ -7068,16 +7068,19 @@ static int tmdbTraduzido(const char *corpo, int serie) {
 // "In nome di altri").
 static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
                        char *sin, size_t ns, char *logo, size_t nl,
-                       char *poster, size_t np, int *semLogo) {
+                       char *poster, size_t np, int *semLogo,
+                       char *fundo, size_t nf) {
   const char *chave = desc_chave_tmdb();
   int serie = !strcmp(tipo, "series");
-  int querLogo = logo && nl && (ajustes_tmdb_arte() || ajustes_titulo_original());
+  int querLogo = logo && nl && (ajustes_tmdb_arte() || ajustes_titulo_original() || idiomaNaoIngles());
   int querPoster = poster && np;
+  int querFundo = fundo && nf && idiomaNaoIngles();
   char url[520], *c;
   long idT = 0;
   int trocado = 0, original = 0;
   if (logo && nl) logo[0] = 0;
   if (poster && np) poster[0] = 0;
+  if (fundo && nf) fundo[0] = 0;
   if (semLogo) *semLogo = 0;
   if (!chave[0] || (!ajustes_tmdb_basico() && !querLogo)) return 0;
   snprintf(url, sizeof url, "%s/find/%s?api_key=%s&external_source=imdb_id",
@@ -7089,7 +7092,7 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
   free(c);
   if (idT <= 0) return 0;
   { char incImg[128] = "";
-    if (querLogo || querPoster)
+    if (querLogo || querPoster || querFundo)
       snprintf(incImg, sizeof incImg,
                "&append_to_response=images&include_image_language=%.2s%s",
                desc_tmdb_idioma(), tmdbLogoLinguas());
@@ -7103,7 +7106,7 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
     original = tmdbTitulo(c, serie, tit, nt);
     js_texto_raiz(c, "overview", sin, ns);
   }
-  if (querLogo && (original || ajustes_tmdb_arte())) {
+  if (querLogo && (original || ajustes_tmdb_arte() || idiomaNaoIngles())) {
     const char *im = strstr(c, "\"images\"");
     const char *imObj = im ? strchr(im, '{') : NULL;
     const char *imFim = imObj ? js_fim(imObj) : NULL;
@@ -7151,8 +7154,26 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
     if (pp[0] == '/' && !ehSvg(pp))
       snprintf(poster, np, "https://image.tmdb.org/t/p/w500%s", pp);
   }
+  if (querFundo) {
+    // Backdrop in the metadata language (images.backdrops): some backdrops
+    // carry the printed title, so the Arabic one beats the add-on's English
+    // one on the expanded card. No language backdrop = empty, add-on stays.
+    const char *im = strstr(c, "\"images\"");
+    const char *imObj = im ? strchr(im, '{') : NULL;
+    const char *imFim = imObj ? js_fim(imObj) : NULL;
+    const char *p = (imObj && imFim) ? js_array(imObj, imFim, "backdrops") : NULL;
+    while (p && !fundo[0]) {
+      const char *f = js_fim(p);
+      char iso[8] = "", fp[160] = "";
+      js_texto(p, f, "iso_639_1", iso, sizeof iso);
+      js_texto(p, f, "file_path", fp, sizeof fp);
+      if (!strncmp(iso, desc_tmdb_idioma(), 2) && fp[0] == '/' && !ehSvg(fp))
+        snprintf(fundo, nf, "https://image.tmdb.org/t/p/w1280%s", fp);
+      p = js_prox(f);
+    }
+  }
   free(c);
-  return tit[0] || sin[0] || (logo && nl && logo[0]) || (poster && np && poster[0]);
+  return tit[0] || sin[0] || (logo && nl && logo[0]) || (poster && np && poster[0]) || (fundo && nf && fundo[0]);
 }
 
 // Logo and background of the ROOT of the meta of the first metadata addon that knows `id` (#213). It is the addon the person chose with
@@ -7451,7 +7472,7 @@ static int locChaveDoItem(const CatItem *c, char *id, size_t nid, const char **t
 static int localizarTexto(const char *tipo, const char *id, char *tit, size_t nt,
                           char *sin, size_t ns, char *logo, size_t nl,
                           char *fundo, size_t nf) {
-  char chave[64], logoTmdb[512] = "", poster[160] = "";
+  char chave[64], logoTmdb[512] = "", poster[160] = "", fundoTmdb[512] = "";
   int ok = 0, externo = ajustes_meta_externo(), naoIng = locPrecisa(), lido, semLogo = 0;
   logo[0] = fundo[0] = 0;
   if (!externo && !naoIng) return 0;
@@ -7466,7 +7487,8 @@ static int localizarTexto(const char *tipo, const char *id, char *tit, size_t nt
   } else {
     ok = textoDoTmdb(tipo, id, tit, nt, sin, ns,
                      naoIng ? logoTmdb : NULL, sizeof logoTmdb,
-                     naoIng ? poster : NULL, sizeof poster, &semLogo);
+                     naoIng ? poster : NULL, sizeof poster, &semLogo,
+                     naoIng ? fundoTmdb : NULL, sizeof fundoTmdb);
     if (!tit[0] && !sin[0]) ok = textoDoAddon(tipo, id, tit, nt, sin, ns, NULL);
     else if (!sin[0] && idiomaNaoIngles() && sinopseDoAddon(tipo, id, sin, ns)) ok = 1;
   }
@@ -7476,6 +7498,8 @@ static int localizarTexto(const char *tipo, const char *id, char *tit, size_t nt
   // add-on logo is usually English and only sometimes answers, so letting
   // it win made the detail logo alternate Arabic<->English between loads.
   if (logoTmdb[0] && (!logo[0] || ajustes_titulo_original() || idiomaNaoIngles())) { snprintf(logo, nl, "%s", logoTmdb); ok = 1; }
+  // Arabic backdrop (printed title in the language) beats the add-on background.
+  if (fundoTmdb[0] && idiomaNaoIngles()) { snprintf(fundo, nf, "%s", fundoTmdb); ok = 1; }
   // Casa (2026-12-23): nobody has a title that can be drawn: none is kept, so it never replaces one the item already has.
   if (!nv_texto_legivel(tit)) tit[0] = 0;
   DESC_PUBLICAR(locGuardar(chave, tit, sin, logo, fundo, poster, semLogo, ok));

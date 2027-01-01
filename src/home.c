@@ -396,6 +396,26 @@ static TipoFileira perfilCatalogo(const char *nome) {
     if (contemNome(nome, servicos[i])) return FILEIRA_SERVICO;
   return FILEIRA_NORMAL;
 }
+// nuvioX: the "Streaming Services" row (service-logo cards: Netflix, Apple TV,
+// Hulu, Prime Video, Paramount+...) belongs at the very BOTTOM of Home, not in
+// the person's face at the top. It arrives either as a collection group (title
+// is the group name, key "collection_<group>") or as an add-on catalog named
+// for the services; both are recognised by name, never by URL. A per-service
+// title catalog (streaming_netflix_movies and kin) is NOT this row: its cards
+// are titles, and it keeps the place the order gave it.
+static int fileiraStreamingServicos(const Fileira *f) {
+  if (!f) return 0;
+  if (!strcmp(f->chave, "continue_watching") ||
+      !strcmp(f->chave, "top10_series_week") ||
+      !strcmp(f->chave, "top10_movies_week")) return 0;
+  if (contemNome(f->titulo, "streaming")) return 1;
+  if (contemNome(f->titulo, "خدمات البث")) return 1;
+  if (!strncmp(f->chave, "collection_", 11) && contemNome(f->chave, "streaming")) return 1;
+  if (contemNome(f->catId, "streaming_service") ||
+      contemNome(f->catId, "streaming-service") ||
+      contemNome(f->catId, "streaming services")) return 1;
+  return 0;
+}
 static int editorial(TipoFileira t) {
   return t == FILEIRA_DESTAQUE || t == FILEIRA_DESTAQUE_QUADRADO
       || t == FILEIRA_COLECAO || t == FILEIRA_SERVICO
@@ -2126,7 +2146,11 @@ static const char *arte_deitada(const CatItem *item, int *trocada) {
 // Casa (2026-12-24): `deitado` 4 (R40) is a 16:9 POSTER: the one the addon made comes first, else it is 1.
 static const char *arte_por_formato(const CatItem *item, int deitado) {
   if (!item) return NULL;
-  if (deitado == 4) {
+  // nuvioX: in a non-English metadata language the add-on 16:9 poster has the
+  // English title printed on it, so the expanded card turned English while the
+  // portrait poster was Arabic. Skip it: the clean backdrop below is drawn and
+  // the card overlays the localized (Arabic) logo/title itself.
+  if (deitado == 4 && !strncmp(desc_tmdb_idioma(), "en", 2)) {
     const char *p = artehero_url_paisagem(item, ajustes_hero_fonte(), ajustes_hero_arte_diferente());
     float ap = p ? tex_aspecto(p) : 0.0f;
     if (p && !(ap > 0.0f && ap < 1.0f))   // a standing picture in this field is not a 16:9 poster
@@ -4688,6 +4712,21 @@ static void sincronizarFileiras(void) {
   destino = planoReservar(fileiras, destino);
   destino = planoAdiar(fileiras, destino, antigas, nAntigas, planoNovo || assin != prefsAplicadas, SDL_GetTicks());
   planoNovo = 0;
+  // nuvioX: "Streaming Services" goes LAST, after every other row. This runs
+  // after the account order, the local TV order, the hidden/limit cut and the
+  // loading placeholders (planoReservar can reserve it at its old top slot),
+  // so nothing above can put it back in the person's face; a row the person
+  // hid was already cut above and stays hidden. Stable partition: every other
+  // row (Continue Watching, the weekly Top 10 included) keeps its relative
+  // order, and focus/scroll are found again by key below, never by index.
+  // The saved order in Settings is not rewritten: this is a drawing rule.
+  { static Fileira ordemFinal[MAX_FIL];
+    int w = 0, passe, q2;
+    for (passe = 0; passe < 2; passe++)
+      for (q2 = 0; q2 < destino; q2++)
+        if (fileiraStreamingServicos(&fileiras[q2]) == passe)
+          ordemFinal[w++] = fileiras[q2];
+    memcpy(fileiras, ordemFinal, sizeof(Fileira) * (size_t)destino); }
   nFileiras = destino;
   { int igual = nFileiras == nAntigas;
     for (r = 0; r < nFileiras && igual; r++) igual = !strcmp(fileiras[r].chave, antigas[r].chave);
