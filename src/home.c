@@ -637,9 +637,9 @@ static int heroAcaoIdx(const int *acts, int n) {
 // nuvioX (AJ_X_HERO_VELOCIDADE): slow waits twice as long, quick half, off
 // (3) never rotates by itself; normal (1, the default) is the pace above.
 static Uint32 heroIntervaloMs(void) {
-  const Uint32 base = nuvCompacto() ? (Uint32)NV_NUV2_INTERVALO_MS : (Uint32)NV_HERO_INTERVALO_MS;
+  // nuvioX: suggestions rotate every ~8 s (slow 16 s, quick 4 s, off never).
   const int v = ajustes_x_hero_velocidade();
-  return v == 0 ? base * 2u : v == 2 ? base / 2u : base;
+  return v == 0 ? 16000u : v == 2 ? 4000u : 8000u;
 }
 static int heroRotacaoLigada(void) { return ajustes_x_hero_velocidade() != 3; }   // nuvioX
 // GOING BACK ON HOME ASKS FOR CONFIRMATION. See home_evento; the warning is drawn
@@ -694,8 +694,10 @@ static Uint32 heroUltTecla;
 // nuvioX: the stillness the carousel waits for follows the same speed, or
 // "quick" would still be held by the 12 s of always with the focus up there.
 static Uint32 heroOcioMs(void) {
+  // nuvioX: pause only briefly after a key; the 12 s stillness plus the
+  // interval made the hero look frozen. heroTrocaEm is rearmed on keys too.
   const int v = ajustes_x_hero_velocidade();
-  return v == 0 ? HOME_HERO_OCIO_MS * 2u : v == 2 ? HOME_HERO_OCIO_MS / 2u : HOME_HERO_OCIO_MS;
+  return v == 0 ? 6000u : v == 2 ? 1500u : 3000u;
 }
 // How many titles the highlight goes through with the arrow. The automatic
 // carousel crossed the whole catalog (281 titles on the owner's account): invisible
@@ -1783,6 +1785,21 @@ static void heroMontarSetBase(void) {
 // end up with ONE title because the backdrops found for shallow items were thrown away (fixed in cat_completar_basico)
 // and only 10 candidates were looked at: now up to HOME_HERO_CAP candidates are gathered and enriched, the ones with
 // art are kept, and the list in use is cut to HOME_HERO_LISTA.
+// nuvioX: the hero shows suggestions, never continue-watching titles: an item
+// in progress (or the same title in progress in another row) stays out.
+static int heroEhContinuar(const CatItem *it) {
+  int i;
+  if (!it) return 0;
+  if (it->progresso > 0 || it->restanteMin > 0) return 1;
+  if (!it->imdb[0]) return 0;
+  for (i = 0; i < cat_n(); i++) {
+    const CatItem *o = cat_item(i);
+    if (o && o != it && o->imdb[0] && !strcmp(o->imdb, it->imdb) &&
+        !strcmp(o->tipo, it->tipo) && (o->progresso > 0 || o->restanteMin > 0))
+      return 1;
+  }
+  return 0;
+}
 static int heroTemArte(const CatItem *it) {
   return it && it->logo[0] &&
          ((it->backdrop[0] && strcmp(it->backdrop, it->poster)) || it->backdropCatalogo[0] ||
@@ -1811,13 +1828,13 @@ static void heroFiltrarArte(const char *tipo) {
   // early on, when it was among the few with art, the carousel slid from Le Iene to Le Iene (owner, Mi Box).
   { int temAtual = 0;
     const CatItem *atual = NULL;
-    for (i = 0; i < heroSetN; i++) if (heroSet[i] == heroAtual) { temAtual = 1; break; }
+    for (i = 0; i < heroSetN; i++) if (heroSet[i] == heroAtual && !heroEhContinuar(cat_item(heroAtual))) { temAtual = 1; break; }   // nuvioX: CW title leaves the hero
     if (temAtual) atual = cat_item(heroAtual);
     for (i = 0; i < heroSetN && w < lim; i++) {
-      if (heroSet[i] == heroAtual) { heroSet[w++] = heroSet[i]; temAtual = 0; continue; }
+      if (heroSet[i] == heroAtual && temAtual) { heroSet[w++] = heroSet[i]; temAtual = 0; continue; }   // nuvioX
       if (heroTitRepetido(heroSet, w, heroSet[i]) ||
           (atual && heroMesmoTitulo(atual, cat_item(heroSet[i])))) continue;
-      if (heroTemArte(cat_item(heroSet[i])) && w < lim - temAtual) heroSet[w++] = heroSet[i];
+      if (heroTemArte(cat_item(heroSet[i])) && !heroEhContinuar(cat_item(heroSet[i])) && w < lim - temAtual) heroSet[w++] = heroSet[i];   // nuvioX: no CW
     } }
   // Casa (2026-12-15): fewer than half the list has art (the source's titles are still bare): top it up with other
   // catalog titles that already have a logo and a backdrop, of the tab's kind, so the hero is never down to one.
@@ -1826,7 +1843,7 @@ static void heroFiltrarArte(const char *tipo) {
     for (i = 0; i < total && w < lim; i++) {
       const CatItem *it = cat_item(i);
       int rep = 0;
-      if (!heroTemArte(it) || filmeVistoOculto(it) || (tipo && strcmp(it->tipo, tipo))) continue;
+      if (!heroTemArte(it) || heroEhContinuar(it) || filmeVistoOculto(it) || (tipo && strcmp(it->tipo, tipo))) continue;   // nuvioX: no CW
       for (k = 0; k < w; k++) if (heroSet[k] == i || heroMesmoTitulo(cat_item(heroSet[k]), it)) { rep = 1; break; }
       if (!rep) heroSet[w++] = i;
     }
@@ -5312,13 +5329,13 @@ static void home_atualizar_(float dt, Uint32 agora) {
           heroDirVDesejado = nuvDesFil < 0 ? -1 : nuvCtxFil < 0 ? 1 : nuvDesFil > nuvCtxFil ? 1 : -1;
       }
     } else if (alvo < 0 && agora >= heroTrocaEm &&
-               (focoHero || (!nuvCompacto() && !ajustes_hero_parado())) &&   // Casa (2026-12-14): compact styles rotate only with the focus up there; 2026-12-17: static highlight neither
+               (focoHero || cinoGenFoco || (!nuvCompacto() && !ajustes_hero_parado())) &&   // nuvioX: genre chips keep the suggestions rotating
                // Casa (07/12/2026): with a single title (a Movies/Series tab can leave just one)
                // there is nothing to rotate to, and announcing heroAtual as the wish would never be
                // cleared and would hold the hero trailer forever.
                heroNLista() > 1 &&
                heroRotacaoLigada() &&
-               (!focoHero || agora - heroUltTecla >= heroOcioMs()) &&
+               (agora - heroUltTecla >= heroOcioMs()) &&   // nuvioX: pause briefly after any key
                !heroAutoDesligado &&
                // With the trailer playing, preparing, or still inside the finite source window, the carousel waits. If the setting is turned off or
                // the deadline expires, heroTrailerSegurando releases the rotation in the same frame and home_trailer_passo closes the old element.
@@ -5361,7 +5378,7 @@ static void home_atualizar_(float dt, Uint32 agora) {
       const int seg = heroTrailerSegurando(agora);
       const int tocando = heroTrailerTocando();
       if (alvo < 0 && heroDesejado < 0 && !heroAutoDesligado && heroRotacaoLigada() && janela &&
-          (!focoHero || agora + NV_HERO_PRE_MS - heroUltTecla >= heroOcioMs()) &&
+          (agora + NV_HERO_PRE_MS - heroUltTecla >= heroOcioMs()) &&   // nuvioX
           (!seg || !tocando)) {
         int total = heroNLista();
         int pos = heroPosDe(heroAtual);
