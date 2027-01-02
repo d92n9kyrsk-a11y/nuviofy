@@ -1486,7 +1486,7 @@ static const char *V_TEMA[] = {
   "Rosa", "Dourado", "Jade", "Ouro rosé", "Azul ártico", "Grafite",
   "Da arte", "Dinâmica estilizada", "Gradiente", "Imersiva",
   "Champagne", "Sálvia", "Lavanda", "Vinho", "Petróleo", "Índigo",
-  "Textura", "Textura sutil", "Cino", "Personalizada"
+  "Textura", "Textura sutil", "Rosa", "Personalizada"   // nuvioX: o magenta chama-se Rosa (وردي) na grade
 };
 _Static_assert(sizeof V_TEMA / sizeof *V_TEMA == AJ_N_TEMAS_OPC,
                "V_TEMA: um nome por indice de TEMA_ACENTO");

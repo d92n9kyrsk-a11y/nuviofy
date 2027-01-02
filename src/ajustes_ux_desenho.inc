@@ -580,6 +580,7 @@ static void ajToqueBotoes(float direita, float yc, float a) {
 // mais larga que a do mockup das cores).
 #define AJ_REGUA_FILA 72.0f
 #define AJ_REGUA_H (4.0f * AJ_REGUA_FILA + 4.0f)
+#define AJ_X_GRADE_H (3.0f * 126.0f + 8.0f)   // nuvioX: grade de cores nomeadas (3x3)
 #define AJ2_FUNDO_BAIXO 237.75f   // 4 + cartao (10 + 150,75 + 10 + 29 + 10) + 24
 static int aj2FocoNaLista(int i) { return i == focoItem && !focoIndice && !uxCabLayout && uxIndice >= 2; }
 // A REGUA EM FILEIRAS: a ordem da TELA (ajustes.c, REGUA_*); o valor gravado
@@ -595,6 +596,14 @@ static const int *ajReguaFila(int op, int f, int *n) {
         if (FUNDO_DIN_TEMA[v] == temas[k]) cores[(*n)++] = v;
     return cores;
   }
+  if (op == AJ_TEMA) {   // nuvioX: oito cores nomeadas, como a foto do dono
+    static const int G0[3] = { 1, 0, AJ_TEMA_PERSONALIZADA };          // Carmesim, Branco, Personalizada
+    static const int G1[3] = { 4, 3, 2 };                               // Esmeralda, Violeta, Oceano
+    static const int G2[2] = { AJ_TEMA_CINO, 5 };                       // Rosa (magenta), Ambar
+    if (f == 0) { *n = 3; return G0; }
+    if (f == 1) { *n = 3; return G1; }
+    *n = 2; return G2;
+  }
   static const int TX[2] = { AJ_TEMA_TEXTURA, AJ_TEMA_TEXTURA_SUTIL };
   switch (f) {
     case 0:  *n = 9; return REGUA_CLAROS;
@@ -605,7 +614,7 @@ static const int *ajReguaFila(int op, int f, int *n) {
 }
 static int ajReguaOnde(int op, int v, int *col) {
   int f, k, n;
-  for (f = 0; f < (op == AJ_FUNDO_DIN_COR ? 2 : 4); f++) {
+  for (f = 0; f < (op == AJ_FUNDO_DIN_COR ? 2 : op == AJ_TEMA ? 3 : 4); f++) {
     const int *L = ajReguaFila(op, f, &n);
     for (k = 0; k < n; k++) if (L[k] == v) { *col = k; return f; }
   }
@@ -613,7 +622,8 @@ static int ajReguaOnde(int op, int v, int *col) {
 }
 static int ajReguaMover(int op, int v, int dx, int dy) {
   int col, f = ajReguaOnde(op, v, &col), n;
-  int ultima = op == AJ_FUNDO_DIN_COR ? 1 : 3;
+  int ultima = op == AJ_FUNDO_DIN_COR ? 1 : op == AJ_TEMA ? 2 : 3;
+  if (op == AJ_TEMA && ajustes_idioma() == IDIOMA_AR) dx = -dx;   // nuvioX: grade da direita para a esquerda
   const int *L;
   f += dy;
   if (f < 0) f = 0;
@@ -653,7 +663,44 @@ static void aj2CorDin(int v, const char *url, float c1[3], float c2[3]) {
   memcpy(c1, nv_acento_viva, sizeof nv_acento_viva);
   memcpy(c2, v == AJ_TEMA_GRADIENTE ? nv_grad_viva[2] : nv_acento_viva, sizeof nv_acento_viva);
 }
+
+// nuvioX: a grade de cores nomeadas de Configuracoes X — circulos grandes
+// com o nome embaixo e o visto na escolhida, como a foto do dono. Em arabe
+// a primeira cor fica a direita. Personalizada e o circulo lima com lapis;
+// escolhida ela, as linhas R/G/B logo abaixo sao os deslizantes.
+static void aj2GradeCores(GfxRect ln, float y, float a) {
+  int sel = valor[AJ_TEMA], alvo = uxPendente, rtl = ajustes_idioma() == IDIOMA_AR;
+  float cel = (ln.w - 60.0f) / 3.0f;
+  if (cel > 250.0f) cel = 250.0f;
+  float x0 = ln.x + (ln.w - cel * 3.0f) * 0.5f;
+  for (int f = 0; f < 3; f++) {
+    int n; const int *L = ajReguaFila(AJ_TEMA, f, &n);
+    for (int k = 0; k < n; k++) {
+      int v = L[k], foc = v == alvo, grav = v == sel;
+      float cx = x0 + ((rtl ? 2 - k : k) + 0.5f) * cel;
+      float cy = y + f * 126.0f + 46.0f, d = foc ? 84.0f : 76.0f, r, g, b;
+      if (v == AJ_TEMA_PERSONALIZADA) { r = 0.78f; g = 0.91f; b = 0.42f; }
+      else corDeHex(TEMA_ACENTO[v].fill, &r, &g, &b);
+#ifdef NV_TOUCH_UI
+      ajToqueEscolhaAlvo((GfxRect){ cx - cel * 0.5f, cy - 46.0f, cel, 126.0f }, v, AJ_TEMA, AJ_TOPO, AJ_BASE);
+#endif
+      if (foc) {   // anel na propria cor, como a foto
+        gfx_cor((GfxRect){ cx - d * 0.5f - 7, cy - d * 0.5f - 7, d + 14, d + 14 }, 0.5f, r, g, b, a);
+        gfx_cor((GfxRect){ cx - d * 0.5f - 3.5f, cy - d * 0.5f - 3.5f, d + 7, d + 7 }, 0.5f, 0.055f, 0.059f, 0.071f, a);
+      }
+      gfx_cor((GfxRect){ cx - d * 0.5f, cy - d * 0.5f, d, d }, 0.5f, r, g, b, a);
+      if (grav) {
+        float kk = (v == AJ_TEMA_PERSONALIZADA || TEMA_ACENTO[v].fam == 'c') ? 18.0f / 255.0f : 1.0f;
+        gfx_icone((GfxRect){ cx - 15, cy - 15, 30, 30 }, "aj_check", kk, kk, kk, a);
+      } else if (v == AJ_TEMA_PERSONALIZADA)
+        gfx_icone((GfxRect){ cx - 14, cy - 14, 28, 28 }, "aj_pencil", 0.07f, 0.07f, 0.07f, a);
+      { TxtLinha t = ajTxt(TXT_V2_SEG, V_TEMA[v]);
+        txt_desenhar_alpha(t, cx - t.w * 0.5f, cy + 52.0f, (foc || grav ? 1.0f : 0.78f) * a); }
+    }
+  }
+}
 static void aj2Regua(int op, GfxRect ln, float y, float a) {
+  if (op == AJ_TEMA) { aj2GradeCores(ln, y, a); return; }   // nuvioX
   static const char *const KICK[4][2] = {
     { "Claros", "Tinta escura" }, { "Profundos", "Tinta branca" },
     { "Dinâmicas", "Só nesta TV" }, { "Textura", "Do título" } };
@@ -665,7 +712,7 @@ static void aj2Regua(int op, GfxRect ln, float y, float a) {
   if (kcol > 176.0f) kcol = 176.0f;
   if (kcol < 150.0f) kcol = 150.0f;
   bx = kx + kcol;
-  for (f = 0; f < (op == AJ_FUNDO_DIN_COR ? 2 : 4); f++) {
+  for (f = 0; f < (op == AJ_FUNDO_DIN_COR ? 2 : op == AJ_TEMA ? 3 : 4); f++) {
     const int *L = ajReguaFila(op, f, &n);
     float cy = y + f * AJ_REGUA_FILA + 32.0f, px = bx;
     // Em ingles/Montserrat "ONLY ON THIS TV" passava dos 150 da coluna e
@@ -894,7 +941,7 @@ static float ajLinhaH(int i) {
   // A regua de cores abre NA LINHA, com e sem inspetor: o inspetor mostra a
   // previa viva e as medidas da cor (aj2PreviaCor).
   if (ajPaleta(op) && ajEditandoLinha(op) && aj2FocoNaLista(i))
-    baixo += op == AJ_FUNDO_DIN_COR ? 2 * AJ_REGUA_FILA + 4 : AJ_REGUA_H;
+    baixo += op == AJ_FUNDO_DIN_COR ? 2 * AJ_REGUA_FILA + 4 : op == AJ_TEMA ? AJ_X_GRADE_H : AJ_REGUA_H;
   if (op == AJ_FUNDO && aj2FocoNaLista(i)) baixo += AJ2_FUNDO_BAIXO;
   if (baixo > 0) return AJ2_LN_LINHA1 + 20.0f + baixo;
   if (!aj2TemInsp() && aj2FocoNaLista(i) && op != AJ_GUIA) return AJ2_LN_LINHA1 - 6.0f + ajAjudaLinhaH(op) + 18.0f;
