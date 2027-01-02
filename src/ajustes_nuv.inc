@@ -1176,6 +1176,28 @@ static void ajNuvReiniciar(void) {
   memset(uxUltimoItem, 0, sizeof uxUltimoItem);
 }
 
+// nuvioX: OK na cor de destaque abre a grade de circulos nomeados por cima
+// da tela. Antes, nesta lista, editar a cor era so ciclar com as setas na
+// linha (a grade so existia na lista v2) — o dono nao via as cores.
+static void nuvDesenharGradeCores(void) {
+  float w = 900.0f, h = 40.0f + 44.0f + 26.0f + AJ_X_GRADE_H + 28.0f + 56.0f;
+  float x = (NV_VTELA_W - w) * 0.5f, y = (NV_VTELA_H - h) * 0.5f;
+  GfxRect r = { x, y, w, h };
+  gfx_cor((GfxRect){ 0, 0, NV_VTELA_W, NV_VTELA_H }, 0, 0, 0, 0, 0.45f);
+  gfx_cor(r, 32.0f / h, 0.05f, 0.05f, 0.06f, 0.78f);
+  gfx_vidro_camada = 1;
+  gfx_vidro_material(r, 32.0f / h, 0.58f, 1.0f);
+  gfx_vidro_camada = 0;
+  if (ajustes_vidro_contorno()) gfx_anel(r, 32.0f / h, 1.0f, 1.0f, 1.0f, 1.0f, 0.16f);
+  txt_bloco(TXT_LOG_T34, i18n(rotuloOpcao(AJ_TEMA)), 248, 248, 250, x + 48.0f, y + 40.0f, w - 96.0f, 44.0f, 1.0f, 1);
+  aj2GradeCores((GfxRect){ x + 24.0f, y + 110.0f, w - 48.0f, AJ_X_GRADE_H }, y + 110.0f, 1.0f);
+  { char b[160];
+    snprintf(b, sizeof b, "\xE2\x86\x90 \xE2\x86\x91 \xE2\x86\x93 \xE2\x86\x92 %s  \xC2\xB7  OK %s  \xC2\xB7  %s",
+             i18n("Escolher"), i18n("Confirmar"), i18n("Voltar"));
+    TxtLinha k = txt_linha(TXT_V3_SUB, b, 180, 182, 190, 255);
+    txt_desenhar_alpha(k, x + (w - k.w) * 0.5f, y + h - 30.0f - k.h * 0.5f, 1.0f); }
+}
+
 static void ajNuvDesenhar(void) {
   int s = nuvSecao();
   if (!focoIndice) nuvGuia = 0;   // Casa (2026-12-22): a shortcut or the search took the focus elsewhere
@@ -1220,6 +1242,7 @@ static void ajNuvDesenhar(void) {
   if (nuvGuia) nuvGuiaLista(); else if (nuvTema >= 0) nuvDesenharLista(s); else nuvDesenharTemas(s);
   if (nuvEntra < 1.0f) { gfx_sem_transformar(); gfx_opacidade_grupo = 1.0f; }
   if (NUV_PRV_TEM) nuvDesenharPrevia(s);
+  if (ajEditandoLinha(AJ_TEMA)) nuvDesenharGradeCores();   // nuvioX
 }
 
 // Casa (2026-12-27): the "yes" of the group's reset (confirma.h).
