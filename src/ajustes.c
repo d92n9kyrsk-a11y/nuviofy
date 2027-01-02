@@ -3750,7 +3750,7 @@ int ajustes_fonte_repor(void) {
 // de antes desta chave (ou de alguem que escolheu): nao ha como distinguir, e
 // mudar a lingua de quem ja estava lendo em uma seria a pior surpresa possivel,
 // entao conta como MANUAL. So nasce automatico quem nunca gravou um "idioma".
-static int idiomaEfetivo = IDIOMA_EN;   // o resolvido; so vale com valor[AJ_IDIOMA] == 0
+static int idiomaEfetivo = IDIOMA_AR;   // nuvioX: Arabic from first launch   // o resolvido; so vale com valor[AJ_IDIOMA] == 0
 static int idiomaPosArranque;           // 1 depois de ajustes_idioma_auto_iniciar
 static int idiomaUltimaFonte = -1;      // a ultima decisao logada (nao repetir a linha)
 static int idiomaFonteGravada = IDA_PADRAO;  // idiomaFonteLocal: de onde veio o gravado
@@ -3763,7 +3763,7 @@ static char sistemaLoc[32];         // locale da TV ("pt-BR"), "" = desconhecido
 int ajustes_idioma(void) {
   if (valor[AJ_IDIOMA] == 0) return idiomaEfetivo;
   { int v = valor[AJ_IDIOMA] - 1;
-    return v >= 0 && v < IDIOMA_N ? v : IDIOMA_PT; }
+    return v >= 0 && v < IDIOMA_N ? v : IDIOMA_AR; }
 }
 int ajustes_idioma_ingles(void)       { return ajustes_idioma() == IDIOMA_EN; }
 
@@ -6107,8 +6107,14 @@ void ajustes_dir(const char *dir) {
     for (unsigned k = 0; k < sizeof FEITAS / sizeof *FEITAS; k++) dados_gravar(FEITAS[k], "1\n");
     memcpy(notaFontes, NOTAS, sizeof notaFontes);
     efeitos720Migrar(0);
-    // Nunca gravou nada: o idioma nasce automatico (o padrao de valor[]).
-    valor[AJ_IDIOMA] = 0;
+    // nuvioX: a fresh install is born in Arabic (manual choice, changeable
+    // later in Settings > language) with Cairo as the interface font, so the
+    // login screen itself is Arabic/Cairo. The marker stops the one-time
+    // migration below from ever overriding a later explicit change.
+    valor[AJ_IDIOMA] = 1 + IDIOMA_AR;
+    idiomaEfetivo = IDIOMA_AR;
+    valor[AJ_FONTE_UI] = TXT_FAMILIA_CAIRO;
+    dados_gravar("arabe-padrao-x.txt", "1\n");
     performanceAutoMigrar();
 #ifdef NV_TEX_MB_FIXO
     memoriaMigrar();
@@ -6329,6 +6335,20 @@ void ajustes_dir(const char *dir) {
   }
   }
   fclose(f);
+  // nuvioX one-time migration: installs that came up in Portuguese/English
+  // (automatic resolution or the account blob) move to Arabic + Cairo once.
+  // Marker-guarded: any language/font change made afterwards is respected.
+  { char *m = dados_ler("arabe-padrao-x.txt");
+    if (m) free(m);
+    else {
+      valor[AJ_IDIOMA] = 1 + IDIOMA_AR;
+      idiomaEfetivo = IDIOMA_AR;
+      if (valor[AJ_FONTE_UI] == TXT_FAMILIA_INTER) valor[AJ_FONTE_UI] = TXT_FAMILIA_CAIRO;
+      dados_gravar("arabe-padrao-x.txt", "1\n");
+      gravar();
+      printf("[idioma] nuvioX: arabe + Cairo por padrao (migracao unica)\n");
+      fflush(stdout);
+    } }
   efeitos720Migrar(1);
   if (escalaVersao < 1) gravar();
   // "DINAMICA ESTILIZADA" SAIU (03/10/2026): a base tingida virou o Fundo
@@ -6967,6 +6987,7 @@ static void idiomaResolver(int notificar) {
 #ifdef NV_NUVIOFY
   /* Como o sistema: segue o locale da TV, nao a lingua da conta. */
   novo = idiomaauto_resolver(NULL, NULL, sistemaLoc, &fonte);
+  if (fonte == IDA_PADRAO) novo = IDIOMA_AR;   /* nuvioX: no system locale -> Arabic, not English */
 #else
   novo = idiomaauto_resolver(contaTmdbLing, contaLegLing, sistemaLoc, &fonte);
 #endif
@@ -7000,7 +7021,7 @@ static void idiomaEscolhido(void) {
   // ser calculado de novo.
   idiomaEfetivo = -1;
   idiomaResolver(0);
-  if (idiomaEfetivo < 0) idiomaEfetivo = IDIOMA_EN;   // a TV ainda nao respondeu (webOS)
+  if (idiomaEfetivo < 0) idiomaEfetivo = IDIOMA_AR;   // nuvioX: TV has not answered yet -> Arabic
 }
 
 // O LOCALE DA TV.
@@ -7389,6 +7410,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_LOG_REDE:       /* pagina de registro na rede desta casa */
     case AJ_SEGNALA:        /* Casa (2026-12-15): the report comes from this TV's log */
     case AJ_ANIM:           /* animacoes reduzidas: acessibilidade nesta TV */
+    case AJ_IDIOMA:         /* nuvioX: UI language is this TV's choice; the account blob (pt) must not undo Arabic */
     case AJ_FIL_LIMITE:     /* fileiras da home: por aparelho (fileirasui-p<N>.txt) */
     case AJ_FIL_ORDEM:
     case AJ_BORDA_FOCO:
