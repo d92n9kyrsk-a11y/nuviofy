@@ -463,3 +463,4 @@
   1,        // nuvioX: xCartazTamLocal: 1 = medium, the size of always
   0,        // nuvioX: xFundoLocal: 0 = dark, the background of always
   1,        // nuvioX: xOcultarVistosLocal: 1 = off, watched titles stay
+  255, 46, 136,   // nuvioX: xCorRLocal/xCorGLocal/xCorBLocal: starts at the Cino magenta #FF2E88

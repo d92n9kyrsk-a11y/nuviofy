@@ -41,8 +41,9 @@ static const Item TELA[] = {
   // size, background colour, hide watched titles) — only these six. The
   // focus plate (AJ_FOCO_ACENTO) stays in Aparência.
   SEC("Configurações X", "Aparência e fileiras do nuvioX", "aj_sliders-horizontal", AJS_APARENCIA),
-    ROTA("Início", AJS_HOME, 12),
-      OPC(AJ_TEMA), OPC(AJ_X_FUNDO), OPC(AJ_X_CARTAZ_TAM), OPC(AJ_X_HERO_VELOCIDADE),
+    ROTA("Configurações X", AJS_HOME, 12),
+      OPC(AJ_TEMA), OPC(AJ_X_COR_R), OPC(AJ_X_COR_G), OPC(AJ_X_COR_B),
+      OPC(AJ_X_FUNDO), OPC(AJ_X_CARTAZ_TAM), OPC(AJ_X_HERO_VELOCIDADE),
       OPC(AJ_X_STREAMING_OCULTAR), OPC(AJ_X_OCULTAR_VISTOS),
 
   // ---- INÍCIO -----------------------------------------------------------------------

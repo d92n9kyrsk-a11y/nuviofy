@@ -854,6 +854,7 @@ typedef enum {
   AJ_X_CARTAZ_TAM,        // V_CARTAZ_TAM: 0 small, 1 medium (default), 2 large
   AJ_X_FUNDO,             // V_X_FUNDO: 0 dark (default, as today), 1 AMOLED black
   AJ_X_OCULTAR_VISTOS,    // V_LIGA, off by default (1): watched titles stay
+  AJ_X_COR_R, AJ_X_COR_G, AJ_X_COR_B,   // nuvioX: custom interface colour, 0-255 each; used when AJ_TEMA = Personalizada
   AJ_N
 } OpcaoId;
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -1459,6 +1460,7 @@ static const AcentoFixo TEMA_ACENTO[] = {
   { 0, 0, 0, 0, 0 },                                 // 22 Textura
   { 0, 0, 0, 0, 0 },                                 // 23 Textura sutil
   { 0xff2e88, 0xfeafd1, 0xd1a8b7, 0x782f53, 'p' },   // 24 Cino (nuvioX): hot pink/magenta #FF2E88, o padrao desta build; local
+  { 0xff2e88, 0xfeafd1, 0xd1a8b7, 0x782f53, 'p' },   // 25 Personalizada (nuvioX): placeholder; the real colour is AJ_X_COR_R/G/B
 };
 #define AJ_N_TEMAS 12   // os da conta (W_TEMA)
 // OS DINAMICOS (cor viva, corviva.h) vem DEPOIS dos doze da conta, e a posicao
@@ -1475,7 +1477,8 @@ static const AcentoFixo TEMA_ACENTO[] = {
 #define AJ_TEMA_TEXTURA     22
 #define AJ_TEMA_TEXTURA_SUTIL 23
 #define AJ_TEMA_CINO        24   // nuvioX: magenta Cino, local como os dinamicos
-#define AJ_N_TEMAS_OPC      25
+#define AJ_TEMA_PERSONALIZADA 25   // nuvioX: custom RGB (AJ_X_COR_R/G/B), local
+#define AJ_N_TEMAS_OPC      26
 _Static_assert(sizeof TEMA_ACENTO / sizeof *TEMA_ACENTO == AJ_N_TEMAS_OPC,
                "TEMA_ACENTO: uma linha por indice de V_TEMA");
 static const char *V_TEMA[] = {
@@ -1483,7 +1486,7 @@ static const char *V_TEMA[] = {
   "Rosa", "Dourado", "Jade", "Ouro rosé", "Azul ártico", "Grafite",
   "Da arte", "Dinâmica estilizada", "Gradiente", "Imersiva",
   "Champagne", "Sálvia", "Lavanda", "Vinho", "Petróleo", "Índigo",
-  "Textura", "Textura sutil", "Cino"
+  "Textura", "Textura sutil", "Cino", "Personalizada"
 };
 _Static_assert(sizeof V_TEMA / sizeof *V_TEMA == AJ_N_TEMAS_OPC,
                "V_TEMA: um nome por indice de TEMA_ACENTO");
@@ -1492,7 +1495,7 @@ _Static_assert(sizeof V_TEMA / sizeof *V_TEMA == AJ_N_TEMAS_OPC,
 // gravado continua o de V_TEMA.
 static const int REGUA_CLAROS[9]    = { 0, 16, 7, 9, 17, 8, 10, 18, 11 };
 static const int REGUA_PROFUNDOS[9] = { 1, 19, 6, 5, 4, 20, 2, 21, 3 };
-static const int REGUA_DIN[6]       = { AJ_TEMA_CINO, AJ_TEMA_DINAMICA, AJ_TEMA_GRADIENTE, AJ_TEMA_IMERSIVA,
+static const int REGUA_DIN[7]       = { AJ_TEMA_CINO, AJ_TEMA_PERSONALIZADA, AJ_TEMA_DINAMICA, AJ_TEMA_GRADIENTE, AJ_TEMA_IMERSIVA,
                                         AJ_TEMA_TEXTURA, AJ_TEMA_TEXTURA_SUTIL };
 static void corDeHex(unsigned h, float *r, float *g, float *b) {
   if (r) *r = ((h >> 16) & 255) / 255.0f;
@@ -2230,6 +2233,9 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Tamanho dos cartazes", V_CARTAZ_TAM, 3),       // nuvioX: local: xCartazTamLocal (the Newflix rows; AJ_CARTAZ_TAM is the other homes')
   ESC("Cor de fundo", V_X_FUNDO, 2),                 // nuvioX: local: xFundoLocal
   ESC("Ocultar títulos assistidos", V_LIGA, 2),      // nuvioX: local: xOcultarVistosLocal
+  NUM("Cor personalizada (vermelho)", 0, 255, 5, NULL),   // nuvioX: local: xCorRLocal
+  NUM("Cor personalizada (verde)", 0, 255, 5, NULL),      // nuvioX: local: xCorGLocal
+  NUM("Cor personalizada (azul)", 0, 255, 5, NULL),       // nuvioX: local: xCorBLocal
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2664,6 +2670,7 @@ static const char *CHAVE[] = {
   "-stalkerDevice", "-stalkerDevice2", "-stalkerSerial",   // Casa (2026-12-29): idem, with the Stalker account
   "xOcultarStreamingLocal", "xHeroVelocidadeLocal", "xCartazTamLocal",   // nuvioX: Configurações X, this TV only
   "xFundoLocal", "xOcultarVistosLocal",
+  "xCorRLocal", "xCorGLocal", "xCorBLocal",   // nuvioX: custom interface colour
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -4347,8 +4354,18 @@ void ajustes_definir_p2p_ligado(int ligado) { int a = valor[AJ_P2P_LIGADO]; valo
 // Com o tema dinamico, a cor e a que corviva_quadro ja calculou para ESTE
 // quadro (o laco principal anima uma vez; aqui so se copia). ~43 arquivos
 // chamam esta funcao, varias vezes por quadro: nenhuma conta mora aqui.
+// nuvioX: custom interface colour (Configurações X > Cor de destaque >
+// Personalizada, then the R/G/B sliders under it). Derived marca/hdr/luz are
+// lightened/darkened mixes of the chosen colour; tinta by luminance.
+static void corPersonalizada(float *r, float *g, float *b) {
+  if (r) *r = valor[AJ_X_COR_R] / 255.0f;
+  if (g) *g = valor[AJ_X_COR_G] / 255.0f;
+  if (b) *b = valor[AJ_X_COR_B] / 255.0f;
+}
+static int temaPersonalizado(void) { return temaVisto() == AJ_TEMA_PERSONALIZADA; }
 void ajustes_acento(float *r, float *g, float *b) {
   int i = temaVisto();
+  if (temaPersonalizado()) { corPersonalizada(r, g, b); return; }
   if (SEGURO && temaDinamico()) i = 0;    // sem cor viva, o realce fixo padrao
   else if (temaDinamico()) { corviva_acento(r, g, b); return; }
   if (i < 0 || i >= AJ_N_TEMAS_OPC || !TEMA_ACENTO[i].fam) i = 0;   // arquivo de outra versao: branco
@@ -4416,6 +4433,10 @@ void ajustes_texturas_dir(const char *dirArte) {
 float ajustes_acento_tinta(float *r, float *g, float *b) {
   int i = temaFixoAtual();
   ajustes_acento(r, g, b);
+  if (temaPersonalizado()) {
+    float cr, cg, cb; corPersonalizada(&cr, &cg, &cb);
+    return (0.2126f * cr + 0.7152f * cg + 0.0722f * cb) > 0.55f ? AJ_TINTA_ESCURA : 1.0f;
+  }
   // TINTA ESCURA NOS CLAROS (dono, 03/10/2026), no lugar da regra de 21/09 ("se
   // nao for branco o accent, a cor de texto tem que ser branca"), que punha
   // branco a 1,4:1 no Dourado. A familia de cada fixo esta na tabela; a de um
@@ -4430,6 +4451,13 @@ int ajustes_tinta_foco(void)  { return ajustes_acento_tinta(NULL, NULL, NULL) > 
 int ajustes_tinta_foco2(void) { return ajustes_acento_tinta(NULL, NULL, NULL) > 0.5f ? 238 : 60; }
 void ajustes_acento_marca(float *r, float *g, float *b) {
   int i = temaFixoAtual();
+  if (temaPersonalizado()) {
+    float cr, cg, cb, m = 0.55f; corPersonalizada(&cr, &cg, &cb);
+    if (r) *r = m > 0 ? cr + (1.0f - cr) * m : cr * (1.0f + m);
+    if (g) *g = m > 0 ? cg + (1.0f - cg) * m : cg * (1.0f + m);
+    if (b) *b = m > 0 ? cb + (1.0f - cb) * m : cb * (1.0f + m);
+    return;
+  }
   if (i >= 0) { corDeHex(TEMA_ACENTO[i].marca, r, g, b); return; }
   { const CorvivaTokens *t = tokensVivos();
     if (r) *r = t->marca[0];
@@ -4438,6 +4466,13 @@ void ajustes_acento_marca(float *r, float *g, float *b) {
 }
 void ajustes_acento_hdr(float *r, float *g, float *b) {
   int i = temaFixoAtual();
+  if (temaPersonalizado()) {
+    float cr, cg, cb, m = 0.35f; corPersonalizada(&cr, &cg, &cb);
+    if (r) *r = m > 0 ? cr + (1.0f - cr) * m : cr * (1.0f + m);
+    if (g) *g = m > 0 ? cg + (1.0f - cg) * m : cg * (1.0f + m);
+    if (b) *b = m > 0 ? cb + (1.0f - cb) * m : cb * (1.0f + m);
+    return;
+  }
   if (i >= 0) { corDeHex(TEMA_ACENTO[i].hdr, r, g, b); return; }
   { const CorvivaTokens *t = tokensVivos();
     if (r) *r = t->hdr[0];
@@ -4446,6 +4481,13 @@ void ajustes_acento_hdr(float *r, float *g, float *b) {
 }
 void ajustes_acento_luz(float *r, float *g, float *b) {
   int i = temaFixoAtual();
+  if (temaPersonalizado()) {
+    float cr, cg, cb, m = -0.55f; corPersonalizada(&cr, &cg, &cb);
+    if (r) *r = m > 0 ? cr + (1.0f - cr) * m : cr * (1.0f + m);
+    if (g) *g = m > 0 ? cg + (1.0f - cg) * m : cg * (1.0f + m);
+    if (b) *b = m > 0 ? cb + (1.0f - cb) * m : cb * (1.0f + m);
+    return;
+  }
   if (i >= 0) { corDeHex(TEMA_ACENTO[i].luz, r, g, b); return; }
   { const CorvivaTokens *t = tokensVivos();
     if (r) *r = t->luz[0];
@@ -4550,7 +4592,7 @@ int ajustes_rail_recolhida(void) {
   return ajustes_rail_moderna() ? 0 : lig(AJ_RAIL);
 }
 int ajustes_rail_moderna_blur(void)   { return lig(AJ_RAIL_BLUR); }
-int ajustes_hero_ligado(void)         { return lig(AJ_HERO); }
+int ajustes_hero_ligado(void)         { return 1; }   // nuvioX/Cino: suggestions hero always at top (account blob may carry AJ_HERO off; genre chips + CW live under it)
 int ajustes_hero_genero(void) { return lig(AJ_HERO_GENERO); }
 int ajustes_hero_sinopse(void) { return lig(AJ_HERO_SINOPSE); }
 int ajustes_hero_notas(void)   { return lig(AJ_HERO_NOTAS); }
@@ -5315,7 +5357,7 @@ static int tmdbChaveDefinir(const char *txt) {
 static const char *tmdbChaveMascarada(void) {
   static char m[24];
   size_t n = strlen(tmdbChaveTela);
-  if (!n) return desc_chave_tmdb_reserva()[0] ? i18n("Da conta") : i18n("Não configurado");
+  if (!n) return desc_chave_tmdb_reserva()[0] ? i18n("Da conta") : i18n("Não configurado: sem pôsteres em árabe");   // nuvioX: side-by-side install starts without the key
   snprintf(m, sizeof m, "····%s", tmdbChaveTela + n - 4);
   return m;
 }
@@ -7448,6 +7490,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_OPERA_CHEIA:   /* Casa (2026-12-29): idem */
     case AJ_X_STREAMING_OCULTAR: case AJ_X_HERO_VELOCIDADE: case AJ_X_CARTAZ_TAM:   // nuvioX: Configurações X, this TV only
     case AJ_X_FUNDO: case AJ_X_OCULTAR_VISTOS:
+    case AJ_X_COR_R: case AJ_X_COR_G: case AJ_X_COR_B:
     case AJ_CANAL_TV:   /* Casa (2026-12-22): idem, a taste of this TV */
     case AJ_AVISOS_RELOGIO:   /* Casa (2026-12-22): idem, a taste of this TV */
     case AJ_HERO_RIQUADRO:   /* Casa (2026-12-22): idem, a taste of this TV */
@@ -9643,6 +9686,7 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_X_CARTAZ_TAM: return "Médios (padrão): os cartazes das fileiras da Home no tamanho de sempre. Pequenos mostra mais títulos por fileira, Grandes mostra cartazes maiores. Vale só nesta TV.";   // nuvioX
     case AJ_X_FUNDO: return "Escuro (padrão): o fundo de sempre. Preto AMOLED: preto puro em todas as telas, sem o brilho da arte do destaque, para TVs OLED. Vale só nesta TV.";   // nuvioX
     case AJ_X_OCULTAR_VISTOS: return "Ligado: títulos já assistidos por inteiro saem das fileiras de catálogo da Home e do destaque. Continuar assistindo não muda. Desligado (padrão): tudo aparece. Vale só nesta TV.";   // nuvioX
+    case AJ_X_COR_R: case AJ_X_COR_G: case AJ_X_COR_B: return "A cor da interface feita por você: escolha Personalizada em Cor de destaque e ajuste vermelho, verde e azul (0 a 255). Vale só nesta TV.";   // nuvioX
     case AJ_ROTULOS: return "Escreve o nome do título abaixo do cartaz. A maior parte da arte já traz o nome impresso.";
     case AJ_NOME_ADDON: return "Acrescenta o nome do addon ao título da fileira, para separar dois catálogos com o mesmo nome.";
     case AJ_SUFIXO_TIPO: return "Acrescenta \"Filme\" ou \"Série\" ao título da fileira, para separar as duas versões do mesmo catálogo.";
@@ -13423,6 +13467,7 @@ static AjPreview familiaPreviaOpcao(int op) {
     case AJ_NOME_ADDON: case AJ_SUFIXO_TIPO: case AJ_OCULTAR_NLANC: case AJ_MURAL_TITULOS:
     case AJ_NOTAS_HOME: case AJ_GRAD_CLASSICO: case AJ_SELO_VISTO: case AJ_OCULTAR_FILMES_VISTOS: case AJ_BIB_HOME: case AJ_TITULO_FIL:
     case AJ_X_STREAMING_OCULTAR: case AJ_X_HERO_VELOCIDADE: case AJ_X_CARTAZ_TAM: case AJ_X_FUNDO: case AJ_X_OCULTAR_VISTOS:   // nuvioX
+    case AJ_X_COR_R: case AJ_X_COR_G: case AJ_X_COR_B:
       return AJPV_HOME;
     case AJ_CW_LIGADO: case AJ_CW_OK: case AJ_CW_FONTE:
     case AJ_CW_FORMA_OPERA:   // Casa (2026-12-22)

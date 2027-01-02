@@ -599,7 +599,7 @@ static const int *ajReguaFila(int op, int f, int *n) {
   switch (f) {
     case 0:  *n = 9; return REGUA_CLAROS;
     case 1:  *n = 9; return REGUA_PROFUNDOS;
-    case 2:  *n = 4; return REGUA_DIN;   // nuvioX: Cino + dinamicas
+    case 2:  *n = 5; return REGUA_DIN;   // nuvioX: Cino + Personalizada + dinamicas
     default: *n = 2; return TX;
   }
 }
@@ -715,7 +715,8 @@ static void aj2Regua(int op, GfxRect ln, float y, float a) {
           gfx_cor(p, 0.5f, 1, 1, 1, 0.16f * a);
           gfx_anel_fora(p, 28.0f / 56.0f, 2.0f, 3.0f, 0.953f, 0.949f, 0.937f, 0.92f * a);
         } else ajNeutro(p, 28, 0.07f, AJ_CHIP_SOL, a);
-        if (TEMA_ACENTO[v].fam) { corDeHex(TEMA_ACENTO[v].fill, &c1[0], &c1[1], &c1[2]); memcpy(c2, c1, sizeof c1); }   // nuvioX: Cino e fixo
+        if (v == AJ_TEMA_PERSONALIZADA) { c1[0] = valor[AJ_X_COR_R] / 255.0f; c1[1] = valor[AJ_X_COR_G] / 255.0f; c1[2] = valor[AJ_X_COR_B] / 255.0f; memcpy(c2, c1, sizeof c1); }   // nuvioX: amostra da cor personalizada
+        else if (TEMA_ACENTO[v].fam) { corDeHex(TEMA_ACENTO[v].fill, &c1[0], &c1[1], &c1[2]); memcpy(c2, c1, sizeof c1); }   // nuvioX: Cino e fixo
         else aj2CorDin(v, url, c1, c2);
         gfx_cor((GfxRect){ px + 7, cy - 21, 42, 42 }, 0.5f, 0.055f, 0.059f, 0.071f, 0.85f * a); // vidro-ok: knob disc
         if (v == sel && !foc) gfx_icone((GfxRect){ px + 16, cy - 12, 24, 24 }, "aj_check", 1, 1, 1, a);
