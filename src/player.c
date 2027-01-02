@@ -5379,8 +5379,21 @@ void player_evento(const SDL_Event *e) {
   // Audio e Legendas ficam nos botoes deles. O unico alvo acima da barra e o
   // "Pular abertura", quando existe — e esse esta mesmo em cima dela.
   if (k == SDLK_UP) {
+    // Casa (2027-01-02): no estilo Netflix o Play mora no MEIO da tela, ACIMA
+    // da barra — entao CIMA da barra sobe para ele (relato do dono: na barra
+    // nao havia como chegar a caixa de reproducao). O topo de verdade passa a
+    // ser o Play central: CIMA dele vai ao "Pular abertura" ou tira a
+    // interface da frente, como antes acontecia na barra. Fora do Netflix
+    // (sem Play central) nada muda.
+    if (!barraFoco && salto10Disponivel() && (botao == PLR_PLAY || ehSalto10(botao))) {
+      if (trechoPulavel(NULL)) { skipFoco = 1; barraFoco = 1; }
+      else if (!pausadoNoFilme()) { esconderControles(); return; }   // #305
+      acordar();
+      return;
+    }
     if (!barraFoco && transporteMoverLinha(-1)) { acordar(); return; }
     if (!barraFoco) barraFoco = 1;
+    else if (salto10Disponivel()) { barraFoco = 0; botao = PLR_PLAY; }
     else if (trechoPulavel(NULL)) skipFoco = 1;
     else if (!pausadoNoFilme()) { esconderControles(); return; }   // #305: CIMA no topo tira a interface da frente
     acordar();

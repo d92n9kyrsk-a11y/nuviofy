@@ -1204,6 +1204,22 @@ static void okNaCelula(int i) {
 // title's real poster (artehero_poster_vertical).
 static const char *arteCartao(const CatItem *ci) {
   const char *a = posterprov_card_addon(ci->origem, ci->imdb, ci->tmdb, ci->tipo, ci->poster);
+  // nuvioX: same rule as home/search — Arabic (metadata-language) poster from
+  // TMDB via desc_loc_arte, which also queues the fetch for titles the cache
+  // does not know yet, so visible library cards localize in place. A custom
+  // poster provider, when on, still wins; the add-on poster is the fallback
+  // while it arrives and when TMDB has no Arabic poster. The localized cache
+  // never downgrades, so no flicker back to English.
+  if (!a || a == ci->poster) {
+    static char loc[64][200];   // several cards per frame: each answer needs its own buffer
+    static int vez;
+    char pl[160];
+    if (desc_loc_arte(ci, pl, sizeof pl, NULL, 0, NULL) && pl[0]) {
+      int k; for (k = 0; k < 64 && strcmp(loc[k], pl); k++) {}
+      if (k == 64) { k = vez; vez = (vez + 1) % 64; snprintf(loc[k], sizeof loc[k], "%s", pl); }
+      return loc[k];
+    }
+  }
   if (a && a[0]) a = artehero_poster_vertical(ci, a, tex_aspecto(a));
   return a;
 }

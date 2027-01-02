@@ -5,6 +5,7 @@
 #include "marcastream.h"
 #include "posterprov.h"
 #include "idioma.h"
+#include "rtl.h"
 #include "badges.h"
 #include "descoberta.h"
 #include "catalogo.h"
@@ -93,6 +94,82 @@ static ToqueRolagem toqueAbas;
 static int toqueNasAbas;
 #endif
 static char  titulo[96];
+// nuvioX (See all): same localization rule as home/search/library. The grid,
+// the side panel and the cards used the add-on art/title/synopsis raw, so this
+// screen stayed English while the home was Arabic. desc_loc_arte also queues
+// the TMDB fetch for titles the cache does not know yet, so visible cards
+// localize in place; a custom poster provider, when on, still wins, and the
+// add-on art is the fallback while it arrives / when TMDB has no Arabic art.
+extern int desc_loc_fundo(const CatItem *, char *, size_t, int *) __attribute__((weak));
+static const char *vtLocPoster(const CatItem *it) {
+  const char *pp = posterprov_card_addon(it->origem, it->imdb, it->tmdb, it->tipo, it->poster);
+  if (!pp || pp == it->poster) {
+    static char loc[64][200];   // several cards per frame: each answer needs its own buffer
+    static int vez;
+    char pl[160];
+    if (desc_loc_arte(it, pl, sizeof pl, NULL, 0, NULL) && pl[0]) {
+      int k; for (k = 0; k < 64 && strcmp(loc[k], pl); k++) {}
+      if (k == 64) { k = vez; vez = (vez + 1) % 64; snprintf(loc[k], sizeof loc[k], "%s", pl); }
+      return loc[k];
+    }
+  }
+  return pp && pp[0] ? pp : it->backdrop;
+}
+static const char *vtLocFundo(const CatItem *it) {
+  // Landscape card: Arabic (else textless) TMDB backdrop, never the add-on
+  // 16:9 poster with the English title printed on it (same as the home).
+  if (desc_loc_fundo) {
+    static char loc[64][200];
+    static int vez;
+    char fl[160];
+    if (desc_loc_fundo(it, fl, sizeof fl, NULL) && fl[0]) {
+      int k; for (k = 0; k < 64 && strcmp(loc[k], fl); k++) {}
+      if (k == 64) { k = vez; vez = (vez + 1) % 64; snprintf(loc[k], sizeof loc[k], "%s", fl); }
+      return loc[k];
+    }
+  }
+  return posterprov_card_formato(it->origem, it->imdb, it->tmdb, it->tipo,
+                                 it->backdrop[0] ? it->backdrop : it->poster, 1);
+}
+static const char *vtLocTitulo(const CatItem *it) {
+  static char loc[64][160];
+  static int vez;
+  char tl[160];
+  if (desc_loc_arte(it, NULL, 0, tl, sizeof tl, NULL) && tl[0]) {
+    int k; for (k = 0; k < 64 && strcmp(loc[k], tl); k++) {}
+    if (k == 64) { k = vez; vez = (vez + 1) % 64; snprintf(loc[k], sizeof loc[k], "%s", tl); }
+    return loc[k];
+  }
+  return it->titulo;
+}
+static const char *vtLocSinopse(const CatItem *it) {
+  static char buf[900];
+  if (desc_trama(it, buf, sizeof buf) && buf[0]) return buf;
+  if (buf[0]) return buf;   // best so far while the Arabic plot arrives
+  return it->sinopse;
+}
+// Screen title: row/catalog names arrive raw ("Trending Series" from the
+// add-on). Portuguese keys go through i18n; the common English catalog names
+// get their Arabic name in the Arabic interface.
+static const char *vtTituloTela(void) {
+  static const struct { const char *en, *ar; } M[] = {
+    { "Trending Series", "المسلسلات الرائجة" }, { "Trending Movies", "الأفلام الرائجة" },
+    { "Trending", "الرائج" }, { "Popular Series", "المسلسلات الشائعة" },
+    { "Popular Movies", "الأفلام الشائعة" }, { "Popular", "الشائع" },
+    { "Latest Series", "أحدث المسلسلات" }, { "Latest Movies", "أحدث الأفلام" },
+    { "New Releases", "إصدارات جديدة" }, { "Top Rated", "الأعلى تقييمًا" },
+    { "Top Rated Series", "المسلسلات الأعلى تقييمًا" },
+    { "Top Rated Movies", "الأفلام الأعلى تقييمًا" },
+    { "Recommended", "موصى به" }, { "Featured", "المميز" },
+  };
+  const char *t = i18n(titulo);
+  if (t != titulo) return t;
+  if (rtl_ativo())
+    for (size_t i = 0; i < sizeof M / sizeof M[0]; i++)
+      if (!strcasecmp(titulo, M[i].en)) return M[i].ar;
+  return titulo;
+}
+
 static const ColFolder *collection;
 static int devolver, pedTitulo;          // see vertudo_devolver_ao_titulo
 static void fecharVoltando(void);
@@ -829,12 +906,10 @@ static GfxRect celulaRect(int i, const CatItem *it, const char **arte) {
   float cx = x0 + celX[i], cy = VT_TOPO + celY[i] - scrollY;
   if (lay == VT_LAY_FILEIRAS) cx -= filDesl(i);   // Casa (2026-12-18): the row's own horizontal scroll
   if (lay == VT_LAY_LINHA) {
-    *arte = posterprov_card_formato(it->origem, it->imdb, it->tmdb, it->tipo,
-                                   it->backdrop[0] ? it->backdrop : it->poster, 1);
+    *arte = vtLocFundo(it);
     return vtTimelineArte(vtTimelineCard(cy));
   }
-  { const char *pp = posterprov_card_addon(it->origem, it->imdb, it->tmdb, it->tipo, it->poster);
-    *arte = pp[0] ? pp : it->backdrop; }
+  *arte = vtLocPoster(it);
   if (lay == VT_LAY_GRADE || lay == VT_LAY_FILEIRAS) *arte = posterNitido(*arte, celW[i]);   // the file cartazGrade drew
   if (lay == VT_LAY_FLUXO) return fluxoRect(i, x0, NULL);
   return (GfxRect){ cx, cy, celW[i], celH[i] };
@@ -856,7 +931,7 @@ static int menuNoFocado(void) {
     idx = it.imdb[0] ? cat_indice_por_imdb(it.imdb) : -1;
     if (idx < 0 && it.imdb[0]) idx = cat_acrescentar(&it);
   }
-  if (lay == VT_LAY_VITRINE) { r = vitFocoRect; arte = posterprov_card_addon(it.origem, it.imdb, it.tmdb, it.tipo, it.poster); }
+  if (lay == VT_LAY_VITRINE) { r = vitFocoRect; arte = vtLocPoster(&it); }
   else r = celulaRect(foco, &it, &arte);
   return ctxlista_abrir(idx, r, arte);
 }
@@ -2897,8 +2972,7 @@ static void painel(float a) {
   if (cartaz) {
     // Keeps the 2:3 geometry even with no art, so the metadata does not shift.
     GfxRect r = { VT_PAN_X, y, VT_PAN_ART_W, VT_PAN_ART_H };
-    const char *arte = posterprov_card_addon(it.origem, it.imdb, it.tmdb, it.tipo,
-                                              it.poster[0] ? it.poster : it.backdrop);
+    const char *arte = vtLocPoster(&it);
     float raio = ajustes_raio_poster_px() / VT_PAN_ART_H;   // o raio de cartaz do app
     GLuint t = arte[0] ? tex_obter_larg(arte, VT_PAN_ART_W) : 0;
     // Casa (2026-12-27): "Sem pôster" was written also over a poster on its way. Skeleton while it comes, then it fades in.
@@ -2919,9 +2993,9 @@ static void painel(float a) {
   // Casa (2026-12-27): without the poster the name has a box of its own (VT_PAN_NOME_H), standing on its foot: the name in
   // letters used to give way to the logo a moment later, and everything below went up or down by the difference.
   { float maxW = VT_PAN_W, maxH = cartaz ? 82.0f : 128.0f, y0 = y;
-    GLuint tl = !cartaz && it.logo[0] ? tex_obter_logo_larg(it.logo, maxW) : 0;
+    GLuint tl = !cartaz && !rtl_ativo() && it.logo[0] ? tex_obter_logo_larg(it.logo, maxW) : 0;
     float ap = tl ? tex_aspecto(it.logo) : 0.0f, rev = cartaz ? 1.0f : sagoma_revela(it.logo, tl && ap > 0.0f, SDL_GetTicks());
-    if (!cartaz && !(tl && ap > 0.0f) && sagoma_vem(it.logo)) {
+    if (!cartaz && !rtl_ativo() && !(tl && ap > 0.0f) && sagoma_vem(it.logo)) {
       sagoma_caixa((GfxRect){ VT_PAN_X, y + VT_PAN_NOME_H - 84.0f, 250.0f, 84.0f }, 0.14f, a);
     } else if (tl && ap > 0.0f) {
       float wL = maxW, hL = wL / ap;
@@ -2935,12 +3009,13 @@ static void painel(float a) {
       TxtEstilo es = cartaz ? TXT_HEADLINE : TXT_TITULO2;
       float ld = cartaz ? 38.0f : 58.0f;
       int nl = 2;
-      float alto = txt_bloco_crua(es, it.titulo, 0, 0, 0, 0, 0, VT_PAN_W, ld, 0.0f, 0);
+      const char *nomeLoc = vtLocTitulo(&it);
+      float alto = txt_bloco_crua(es, nomeLoc, 0, 0, 0, 0, 0, VT_PAN_W, ld, 0.0f, 0);
       if (alto > 2.0f * ld + 1.0f) {
         es = cartaz ? TXT_CALLOUT : TXT_HEADLINE; ld = cartaz ? 34.0f : 44.0f; nl = 3;
-        alto = fminf(nl * ld, txt_bloco_crua(es, it.titulo, 0, 0, 0, 0, 0, VT_PAN_W, ld, 0.0f, 0)); }
+        alto = fminf(nl * ld, txt_bloco_crua(es, nomeLoc, 0, 0, 0, 0, 0, VT_PAN_W, ld, 0.0f, 0)); }
       if (!cartaz) y += fmaxf(0.0f, VT_PAN_NOME_H - alto);
-      y += txt_bloco_corta_crua(es, it.titulo, 245, 245, 245, VT_PAN_X, y, VT_PAN_W, ld, a, nl) + 18.0f;
+      y += txt_bloco_corta_crua(es, nomeLoc, 245, 245, 245, VT_PAN_X, y, VT_PAN_W, ld, a, nl) + 18.0f;
     }
     if (!cartaz) y = y0 + VT_PAN_NOME_H + 16.0f; }
 
@@ -2971,7 +3046,8 @@ static void painel(float a) {
     if (it.elenco[k].nome[0])
       m += snprintf(elenco + m, sizeof elenco - (size_t)m, "%s%s", m ? ", " : "", it.elenco[k].nome);
   { float creditos = (it.direcao[0] ? 92.0f : 0.0f) + (elenco[0] ? 92.0f : 0.0f);
-    if (it.sinopse[0]) {
+    { const char *sinLoc = vtLocSinopse(&it);
+    if (sinLoc[0]) {
       // With no room for everything, the credits go before the three synopsis lines.
       float ld = sinopse_entrelinha(TXT_DET_META2, 32.0f);
       int linhas = (int)((base - creditos - y) / ld), cabe = (int)((base - y - 12.0f) / ld);
@@ -2979,9 +3055,10 @@ static void painel(float a) {
       if (linhas > (cartaz ? 6 : 9)) linhas = cartaz ? 6 : 9;
       if (linhas > 0) {
         y += 6.0f;
-        y += txt_bloco_corta(sinopse_estilo(TXT_DET_META2), it.sinopse, 226, 229, 236,
+        y += txt_bloco_corta(sinopse_estilo(TXT_DET_META2), sinLoc, 226, 229, 236,
                              VT_PAN_X, y, VT_PAN_W, ld, a * 0.9f, linhas) + 18.0f;
       }
+    }
     }
     if (it.direcao[0] && y + 70.0f <= base) y = painelCredito(i18n("Direção"), it.direcao, y, a);
     if (elenco[0] && y + 70.0f <= base) painelCredito(i18n("Elenco"), elenco, y, a); }
@@ -3000,6 +3077,10 @@ static void fundoColecao(float a) {
   if(modo==FUNDO_BORRADA&&t)fundo_desenhar_modo(FUNDO_BORRADA,tela,0.0f,art,a*rev);
 }
 static void themeBackground(float a) {
+  // nuvioX: Netflix/Cino theme -- the plain near-black background of the home
+  // (already painted by the caller), no Frost lights, blurred art or brand
+  // gradient: this screen read as the old purple Nuvio page.
+  if (ajustes_home_newflix()) return;
   fundoColecao(a);
   degradeMarca(a, NV_SHELF_TOP);
   if(collection) {
@@ -3352,8 +3433,8 @@ static void linhaVistos(float x0, float cy, float a) {
 
 static void themeHeader(float a,float x0) {
   TxtLinha eyebrow=vtTelefone()
-    ?txt_linha_corta(TXT_HERO_META,rotuloGrupo(),197,202,211,255,vtCabecalhoLargura(x0,960))
-    :txt_linha(TXT_HERO_META,rotuloGrupo(),197,202,211,255);
+    ?txt_linha_corta(TXT_HERO_META,i18n(rotuloGrupo()),197,202,211,255,vtCabecalhoLargura(x0,960))
+    :txt_linha(TXT_HERO_META,i18n(rotuloGrupo()),197,202,211,255);
   float ey=NV_ILHA_Y+(NV_ILHA_H-eyebrow.h)*.5f,fim=0;
   float aSob=a*(1.0f-menuCobre);   // Casa (2026-12-26): what sits under the menu bar fades while it is open
   if(!grupo("Streaming"))txt_desenhar_alpha(eyebrow,x0,ey,aSob);
@@ -3377,12 +3458,12 @@ static void themeHeader(float a,float x0) {
   } else {
     // Name at 76; what does not fit drops to 56, in up to two lines (only one with tabs: their row sits right below).
     float lw=vtCabecalhoLargura(x0,940);
-    if(vtTelefone()||txt_linha(TXT_TITULO1,titulo,242,243,247,255).w<=lw) {
-      TxtLinha title=txt_linha_corta(TXT_TITULO1,titulo,242,243,247,255,lw);
+    if(vtTelefone()||txt_linha(TXT_TITULO1,vtTituloTela(),242,243,247,255).w<=lw) {
+      TxtLinha title=txt_linha_corta(TXT_TITULO1,vtTituloTela(),242,243,247,255,lw);
       txt_desenhar_alpha(title,x0,80,a);
       cabTt=(GfxRect){x0,80,title.w,title.h};fim=80+title.h;
     } else {
-      float h=txt_bloco_corta(TXT_TITULO2,titulo,242,243,247,x0,86,lw,62,a,nAbas()?1:2);
+      float h=txt_bloco_corta(TXT_TITULO2,vtTituloTela(),242,243,247,x0,86,lw,62,a,nAbas()?1:2);
       cabTt=(GfxRect){x0,86,lw,h};fim=86+h;
     }
   }
@@ -3593,7 +3674,7 @@ static void timelineCard(int i,float cy,float a,float x0) {
   if(visto){gfx_cor(card,rc,ar,ag,ab,.07f*a);
     gfx_cor((GfxRect){card.x,card.y+12,3,card.h-24},.5f,ar,ag,ab,a);}
   // THE ART FILLS THE 16:9 FRAME (cover). With no backdrop: the blurred poster fills and the sharp poster stays in the middle; never a grey frame.
-  const char *art=posterprov_card_formato(it.origem,it.imdb,it.tmdb,it.tipo,it.backdrop[0]?it.backdrop:it.poster,1);GLuint tex=art[0]?tex_obter_larg(art,390):0;
+  const char *art=vtLocFundo(&it);GLuint tex=art[0]?tex_obter_larg(art,390):0;
   GLuint fundo=tex&&!it.backdrop[0]?gfx_desfocado(tex,art):tex;
   float rev=sagoma_revela(art,fundo!=0,SDL_GetTicks());   // Casa (2026-12-27): skeleton while it comes, then it fades in
   if(!fundo||rev<.999f)sagoma_arte(art,artRect,ra,a);
@@ -3607,7 +3688,7 @@ static void timelineCard(int i,float cy,float a,float x0) {
   else if(!tex&&!sagoma_vem(art)){TxtLinha sa=txt_linha_corta(TXT_R_APOIO,"Sem arte",184,188,198,255,artRect.w-24.0f);   // Casa (2026-12-28): 24 px, it was 15
     txt_desenhar_alpha(sa,artRect.x+(artRect.w-sa.w)*.5f,artRect.y+(artRect.h-sa.h)*.5f,a*.9f);}
   marcaEstado(artRect,&it,a);
-  TxtLinha name=txt_linha_corta_crua(TXT_CW_TITULO,it.titulo,242,243,247,255,tw);txt_desenhar_alpha(name,tx,cy+22,a);
+  TxtLinha name=txt_linha_corta_crua(TXT_CW_TITULO,vtLocTitulo(&it),242,243,247,255,tw);txt_desenhar_alpha(name,tx,cy+22,a);
   TxtLinha genre=txt_linha_corta(TXT_HERO_META,it.genero,187,194,207,255,tw);txt_desenhar_alpha(genre,tx,cy+64,a);
   char est[80];estadoLinha(&it,visto,est,sizeof est);
   if(est[0]){
@@ -3616,7 +3697,7 @@ static void timelineCard(int i,float cy,float a,float x0) {
     TxtLinha el=txt_linha_corta(TXT_HERO_META,est,visto?ar*255:226,visto?ag*255:230,visto?ab*255:238,255,tw-(ix-tx));
     txt_desenhar_alpha(el,ix,cy+102+(22-el.h)*.5f,a);
   }
-  sinopse_bloco_corta(TXT_DET_META2,it.sinopse,209,214,225,tx,cy+(est[0]?138:106),tw,30,a,est[0]?2:3);
+  sinopse_bloco_corta(TXT_DET_META2,vtLocSinopse(&it),209,214,225,tx,cy+(est[0]?138:106),tw,30,a,est[0]?2:3);
 }
 
 // --- COMMON PIECES OF THE DISPLAYS -------------------------------------------
@@ -3646,10 +3727,7 @@ static GfxRect cartaoArte(int i, GfxRect r0, const char *arte, float ac, Uint32 
   }
   return r;
 }
-static const char *artePoster(const CatItem *it) {
-  const char *pp = posterprov_card_addon(it->origem, it->imdb, it->tmdb, it->tipo, it->poster);
-  return pp[0] ? pp : it->backdrop;
-}
+static const char *artePoster(const CatItem *it) { return vtLocPoster(it); }
 
 static void fluxoCartaz(int i, float x0, float a, Uint32 agora) {
   CatItem it;
@@ -3709,17 +3787,17 @@ static void fluxoInfo(float a, float x0) {
   int nota;
   GLuint tl;
   if (!viewItem(foco, &it)) return;
-  tl = it.logo[0] ? tex_obter_logo_larg(it.logo, 360.0f) : 0;
+  tl = !rtl_ativo() && it.logo[0] ? tex_obter_logo_larg(it.logo, 360.0f) : 0;
   // Casa (2026-12-27): the name and the logo share one box 52 high, and the logo that is on its way has its skeleton there.
   float rev = sagoma_revela(it.logo, tl && tex_aspecto(it.logo) > 0.0f, SDL_GetTicks());
-  if (!(tl && tex_aspecto(it.logo) > 0.0f) && sagoma_vem(it.logo))
+  if (!rtl_ativo() && !(tl && tex_aspecto(it.logo) > 0.0f) && sagoma_vem(it.logo))
     sagoma_caixa((GfxRect){ x, y + 4.0f, 230.0f, 44.0f }, 0.18f, a);
   else if (tl && tex_aspecto(it.logo) > 0.0f) {
     float ap = tex_aspecto(it.logo), hL = 52.0f, wL = hL * ap;
     if (wL > 360.0f) { wL = 360.0f; hL = wL / ap; }
     gfx_rect((GfxRect){ x, y + (52.0f - hL) * 0.5f, wL, hL }, tl, tex_marca_escura(it.logo) ? GFX_MARCA : GFX_TEXTO,
              0, 0, 0, 0.0f, 1, 1, 1, a * rev);
-  } else txt_bloco_corta_crua(TXT_HEADLINE, it.titulo, 245, 245, 245, x, y + 7.0f, w, 38.0f, a, 1);
+  } else txt_bloco_corta_crua(TXT_HEADLINE, vtLocTitulo(&it), 245, 245, 245, x, y + 7.0f, w, 38.0f, a, 1);
   y += 52.0f + 10.0f;
   if (it.meta[0]) {
     TxtLinha t = txt_linha_corta(TXT_DET_META2, it.meta, 240, 241, 244, 255, 260.0f);
@@ -3735,13 +3813,11 @@ static void fluxoInfo(float a, float x0) {
   nota = imdbnota_obter(it.imdb, it.nota, !strcmp(it.tipo, "series"));
   badge_imdb(x, y, nota, 0, a);
   y += BADGE_H + 8.0f;
-  if (it.sinopse[0])
-    txt_bloco_corta(TXT_DET_META2, it.sinopse, 226, 229, 236, x0, y, w, 30.0f, a * 0.9f, 2);
+  { const char *sinLoc = vtLocSinopse(&it);
+    if (sinLoc[0])
+      txt_bloco_corta(TXT_DET_META2, sinLoc, 226, 229, 236, x0, y, w, 30.0f, a * 0.9f, 2); }
 }
-static const char *arteDeitada(const CatItem *it) {
-  return posterprov_card_formato(it->origem, it->imdb, it->tmdb, it->tipo,
-                                 it->backdrop[0] ? it->backdrop : it->poster, 1);
-}
+static const char *arteDeitada(const CatItem *it) { return vtLocFundo(it); }
 
 // THE GRID POSTER (Grid and Decades): 2:3 art, title underneath, and in a ranking's Grid the small outlined number as always.
 static void cartazGrade(int i, const CatItem *it, float cx, float cy, float w, float h,
@@ -3771,7 +3847,7 @@ static void cartazGrade(int i, const CatItem *it, float cx, float cy, float w, f
     }
   } else cartaoArte(i, (GfxRect){ cx, cy, w, h }, lay == VT_LAY_FILEIRAS ? posterNitido(artePoster(it), w) : artePoster(it), ac, agora, sel);
   marcaEstado((GfxRect){ cx, cy, w, h }, it, ac);
-  if (lay != VT_LAY_GRADE || vtTelefone()) { TxtLinha l = txt_linha_corta_crua(TXT_DET_META2, it->titulo, c, c, c, 255, w);
+  if (lay != VT_LAY_GRADE || vtTelefone()) { TxtLinha l = txt_linha_corta_crua(TXT_DET_META2, vtLocTitulo(it), c, c, c, 255, w);
     txt_desenhar_alpha(l, cx, cy + h + 10.0f, ac * (sel ? 1.0f : 0.86f)); }
   if (ranked && lay == VT_LAY_GRADE) {
     char rank[8];snprintf(rank,sizeof rank,"%d",it->ranking > 0 ? it->ranking : i+1);
@@ -3803,7 +3879,7 @@ static void rankingCard(int i, const CatItem *it, float cx, float cy, float w, f
   cartaoArte(i, (GfxRect){ cx, cy, w, h }, artePoster(it), ac, agora, sel);
   marcaEstado((GfxRect){ cx, cy, w, h }, it, ac);
   { int c = sel ? 255 : 214;
-    TxtLinha l = txt_linha_corta_crua(TXT_DET_META2, it->titulo, c, c, c, 255, w);
+    TxtLinha l = txt_linha_corta_crua(TXT_DET_META2, vtLocTitulo(it), c, c, c, 255, w);
     txt_desenhar_alpha(l, cx, cy + h + 10.0f, ac * (sel ? 1.0f : 0.86f)); }
 }
 
@@ -3839,7 +3915,7 @@ static void sagaCard(int i, const CatItem *it, float cx, float cy, float w, floa
   snprintf(cap, sizeof cap, i18n("Capítulo %d"), i + 1);
   { TxtLinha e = txt_linha(TXT_MINI, cap, 170, 176, 188, 255);
     int c = sel ? 255 : 226;
-    TxtLinha t = txt_linha_corta_crua(TXT_CW_TITULO, it->titulo, c, c, c, 255, w);
+    TxtLinha t = txt_linha_corta_crua(TXT_CW_TITULO, vtLocTitulo(it), c, c, c, 255, w);
     char ano[16]; int y = yearOf(it);
     txt_desenhar_alpha(e, cx, cy + h + 12.0f, ac * 0.9f);
     txt_desenhar_alpha(t, cx, cy + h + 12.0f + e.h + 4.0f, ac);
@@ -3875,7 +3951,7 @@ static void muralTile(int i, const CatItem *it, float cx, float cy, float w, flo
       sagoma_caixa((GfxRect){ r.x + pad, yb - 72.0f, fminf(240.0f, r.w - 2 * pad), 72.0f }, 0.16f, ac);
     } else {
       int c = sel ? 255 : 236;
-      TxtLinha t = txt_linha_corta_crua(grande ? TXT_TITULO2 : TXT_DET_META2, it->titulo, c, c, c, 255,
+      TxtLinha t = txt_linha_corta_crua(grande ? TXT_TITULO2 : TXT_DET_META2, vtLocTitulo(it), c, c, c, 255,
                                    r.w - 2 * pad);
       txt_desenhar_alpha(t, r.x + pad, yb - t.h, ac);
     } }
@@ -4133,16 +4209,17 @@ static void vitDesenhar(float a, float x0) {
   // The whole screen is already painted by the highlight's art (and the frame's clear): only the opening/exit, with the Home underneath, needs the dark background.
   if (a < 0.99f) { GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
     gfx_cor(tela, 0.0f, NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, a); }
-  if (rev < 0.999f) fundoColecao(a);
+  if (rev < 0.999f && !ajustes_home_newflix()) fundoColecao(a);
   if (hero) {
     if (ant && vitHeroEntra < 1.0f) arte |= home_vitrine_arte(ant, a);
     arte |= home_vitrine_arte(hero, a * (ant ? vitHeroEntra : rev));
   }
-  if (!arte && rev >= 0.999f) fundoColecao(a);
+  if (!arte && rev >= 0.999f && !ajustes_home_newflix()) fundoColecao(a);
   // Casa (2026-12-21): Reddit, red tint on the Streaming folders' Escaparate. Over the sharp hero art the 0.78 brand
   // gradient covered almost the whole image (all of it in Dinamica); with art on screen it stays as a light veil (the
   // layout veil already keeps the header text readable), full strength only over the art-less background.
-  degradeMarca(arte ? a * (1.0f - 0.7f * rev) : a, home_vitrine_layout() == HOME_LAYOUT_DINAMICA ? NV_TELA_H : NV_SHELF_TOP);
+  if (!ajustes_home_newflix())
+    degradeMarca(arte ? a * (1.0f - 0.7f * rev) : a, home_vitrine_layout() == HOME_LAYOUT_DINAMICA ? NV_TELA_H : NV_SHELF_TOP);
   // The highlight block starts below the header (ring and caption go down to ~34 px from the centre of the line), with slack: a wide logo, tall or a name in text.
   cabCy = NV_ILHA_Y + NV_ILHA_H + 14.0f + NV_CTRL_H * 0.5f;
   if (hero) vitHeroTopo = home_vitrine_texto(hero, topo, cabCy + 34.0f + VIT_CAB_FOLGA, a);
@@ -4249,7 +4326,7 @@ static void vitDesenhar(float a, float x0) {
   gfx_sem_recorte();
 
   // The top strip: the collection this belongs to and the "Exibição" button.
-  { TxtLinha eb = txt_linha(TXT_HERO_META, rotuloGrupo(), 214, 219, 227, 255);
+  { TxtLinha eb = txt_linha(TXT_HERO_META, i18n(rotuloGrupo()), 214, 219, 227, 255);
     const char *wm = wordmarkServico();
     GLuint tl = wm[0] ? tex_obter_logo_larg(wm, 420.0f) : 0;
     float ap = tl ? tex_aspecto(wm) : 0.0f;
@@ -4264,7 +4341,7 @@ static void vitDesenhar(float a, float x0) {
     } else {
       // ONE LINE ONLY (owner, 14/10): supertitle and name side by side, on the same baseline, centred on the clock island; the name cuts off before it.
       float ex = grupo("Streaming") ? x0 : x0 + eb.w + 20.0f;
-      TxtLinha tt = txt_linha_corta(TXT_TITULO3, titulo, 246, 247, 250, 255,
+      TxtLinha tt = txt_linha_corta(TXT_TITULO3, vtTituloTela(), 246, 247, 250, 255,
                                     NV_TELA_W - NV_ILHA_MARGEM_D - NV_ILHA_REP_W - 40.0f - ex);
       float ty = NV_ILHA_Y + (NV_ILHA_H - tt.h) * 0.5f, base = ty + tt.h * 0.8f;
       if (!grupo("Streaming")) txt_desenhar_alpha(eb, x0, base - eb.h * 0.8f, a * 0.85f);
