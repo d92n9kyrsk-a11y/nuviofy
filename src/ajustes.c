@@ -6114,7 +6114,7 @@ void ajustes_dir(const char *dir) {
     valor[AJ_IDIOMA] = 1 + IDIOMA_AR;
     idiomaEfetivo = IDIOMA_AR;
     valor[AJ_FONTE_UI] = TXT_FAMILIA_CAIRO;
-    dados_gravar("arabe-padrao-x.txt", "1\n");
+    dados_gravar("arabe-padrao-x2.txt", "1\n");
     performanceAutoMigrar();
 #ifdef NV_TEX_MB_FIXO
     memoriaMigrar();
@@ -6338,13 +6338,13 @@ void ajustes_dir(const char *dir) {
   // nuvioX one-time migration: installs that came up in Portuguese/English
   // (automatic resolution or the account blob) move to Arabic + Cairo once.
   // Marker-guarded: any language/font change made afterwards is respected.
-  { char *m = dados_ler("arabe-padrao-x.txt");
+  { char *m = dados_ler("arabe-padrao-x2.txt");
     if (m) free(m);
     else {
       valor[AJ_IDIOMA] = 1 + IDIOMA_AR;
       idiomaEfetivo = IDIOMA_AR;
       if (valor[AJ_FONTE_UI] == TXT_FAMILIA_INTER) valor[AJ_FONTE_UI] = TXT_FAMILIA_CAIRO;
-      dados_gravar("arabe-padrao-x.txt", "1\n");
+      dados_gravar("arabe-padrao-x2.txt", "1\n");
       gravar();
       printf("[idioma] nuvioX: arabe + Cairo por padrao (migracao unica)\n");
       fflush(stdout);
@@ -7014,7 +7014,7 @@ static void idiomaResolver(int notificar) {
 // Voltar a "Automático" resolve de novo agora; qualquer outro valor e escolha
 // manual e o automatico nao toca mais no idioma.
 static void idiomaEscolhido(void) {
-  if (valor[AJ_IDIOMA] != 0) return;
+  if (valor[AJ_IDIOMA] != 0) { idiomaEfetivo = ajustes_idioma(); return; }
   idiomaUltimaFonte = -1;
   // "O que estava na tela" era o idioma manual de que a pessoa acabou de sair;
   // o resolvido pode coincidir com o guardado de antes e ainda assim precisa

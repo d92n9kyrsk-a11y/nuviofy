@@ -11,6 +11,9 @@
 static int ajusteAparelho(int op) {
   switch (op) {
     case AJ_DV7: return 0;
+    // nuvioX: UI language/font are this TV's explicit choice; an old device
+    // backup in the account blob must never restore Portuguese over Arabic.
+    case AJ_IDIOMA: case AJ_FONTE_UI: return 0;
     case AJ_VIDRO: case AJ_VIDRO_CONTORNO: case AJ_FUNDO:
     case AJ_VIDRO_OPAC: case AJ_VIDRO_FOSCO: case AJ_RAIL_BLUR:
     case AJ_VIDRO_ESTILO: case AJ_VIDRO_BOLHA:   // Casa (2026-12-24)
